@@ -62,6 +62,8 @@ function Get-Hardware {
     }
     [pscustomobject]@{
         Gpu = $name; Gen = $gen
+        # DLSS runs on GeForce RTX cards only (tensor cores); GTX and other vendors get FSR.
+        Rtx = [bool]($name -match '(NVIDIA|GeForce).*RTX|RTX\s*\d{4}')
         VramGB = [math]::Round($vram / 1GB)
         RamGB = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
         Threads = [Environment]::ProcessorCount
@@ -209,6 +211,8 @@ function Get-AutoSettings($hw) {
         if ($hw.Gen -eq 'RDNA2' -or $hw.VramGB -lt 16) { $set.UpscaleQuality = 'Quality'; $why += "$(if ($hw.Gen -eq 'RDNA2') { 'RX 6000' } else { "$($hw.VramGB) GB card" }): High end, FSR Quality (renders at 2/3 size)" }
         else { $why += "$($hw.Gen) with $($hw.VramGB) GB and $($hw.RamGB) GB RAM: High end, FSR at native size (sharpest)" }
     }
+    # GeForce RTX: DLSS in place of FSR (FSR 3.1 is what other vendors get; DLSS is sharper and cheaper there).
+    if ($hw.Rtx) { $why += 'GeForce RTX: DLSS upscaling (in place of FSR 3.1)' }
     if ($hw.Threads -lt 12) { $set.FrameRate = '40'; $why += "$($hw.Threads) processor threads: 40 fps cap (even frame pacing)" }
     $mh = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height
     if ($mh -lt 1080) { $set.Resolution = 'Monitor'; $why += "Monitor ${mh}p: renders at the monitor's size" }
@@ -259,7 +263,7 @@ function Invoke-Tune($target) {
         foreach ($st in $TuneSteps) {
             foreach ($k in $keep.Keys) { $s[$k] = $keep[$k] }
             foreach ($k in @($s.Keys)) { if ($k -like 'D_*') { $s[$k] = 'Profile' } }
-            $s.Resolution = '1080p'; $s.Upscaler = 'FSR'; $s.UpscaleQuality = 'Native'; $s.FsrVersion = 'Auto'
+            $s.Resolution = '1080p'; $s.Upscaler = $(if ($hw.Rtx) { 'DLSS' } else { 'FSR' }); $s.UpscaleQuality = 'Native'; $s.FsrVersion = 'Auto'
             foreach ($k in $st.Keys) { if ($k -ne 'N') { $s[$k] = $st[$k] } }
             $s.FrameRate = 'Uncapped'; $s.FrameGen = 'Off'
             $s.Extra = (@($keep.Extra, "JAXE_INPUT_SCRIPT=$script") | Where-Object { $_ }) -join ';'
@@ -287,7 +291,7 @@ function Invoke-Tune($target) {
     }
     $last = if ($chosen) { $chosen } elseif ($best) { $best } else { $TuneSteps[0] }
     foreach ($k in @($s.Keys)) { if ($k -like 'D_*') { $s[$k] = 'Profile' } }
-    $s.Resolution = '1080p'; $s.Upscaler = 'FSR'; $s.UpscaleQuality = 'Native'
+    $s.Resolution = '1080p'; $s.Upscaler = $(if ($hw.Rtx) { 'DLSS' } else { 'FSR' }); $s.UpscaleQuality = 'Native'
     foreach ($k in $last.Keys) { if ($k -ne 'N') { $s[$k] = $last[$k] } }
     $s.FrameRate = "$target"
     if ($boxes) { foreach ($k in @($boxes.Keys)) { Set-Val $k } }
@@ -341,6 +345,10 @@ function Get-Launch($hw, $s) {
         $res = if ($h -ge 2160) { 'Game' } elseif ($h -ge 1440) { '1440p' } else { '1080p' }
     }
     $up = & $pick $s.Upscaler 'FSR' 'FSR'
+    # The profile's upscaler on a GeForce RTX card is DLSS (the engine's NGX path, dlss.rs; its model DLL is fetched
+    # by Get-Dlss). DLSS picked on any other card: FSR, which runs everywhere.
+    if ($s.Upscaler -eq 'Profile' -and $hw.Rtx) { $up = 'DLSS' }
+    if ($up -eq 'DLSS' -and -not $hw.Rtx) { $up = 'FSR' }
     # Low end renders at half size (FSR Performance), as up to 06.13: native at 1080p (07.2-08.1) drew 4x the pixels and
     # weak cards lost the most there (players: 25-40 fps on 06.13, 17-23 after). High end keeps native (anti-aliasing only).
     $uq = & $pick $s.UpscaleQuality 'Quality' 'Performance'
@@ -357,7 +365,7 @@ function Get-Launch($hw, $s) {
     $uw = Get-UltrawideSize $s.Ultrawide
     if ($uw) { $e.JAXE_ULTRAWIDE_DLL = $UwDll; $res = "$uw ultrawide" }
     elseif ($res -ne 'Game') { $e.JAXE_RESOLUTION = switch ($res) { '4K' { '3840x2160' } '1440p' { '2560x1440' } '936p' { '1664x936' } '720p' { '1280x720' } default { '1920x1080' } } }
-    if ($up -in 'FSR', 'XeSS') { $e.JAXE_UPSCALER = $up.ToLower(); if ($uq -ne 'Game') { $e.JAXE_UPSCALER_SCALE = switch ($uq) { 'Native' { '1.0' } 'Ultra Quality' { '0.77' } 'Quality' { '0.6667' } 'Balanced' { '0.58' } 'Ultra Performance' { '0.3333' } default { '0.5' } } } }
+    if ($up -in 'DLSS', 'FSR', 'XeSS') { $e.JAXE_UPSCALER = $up.ToLower(); if ($uq -ne 'Game') { $e.JAXE_UPSCALER_SCALE = switch ($uq) { 'Native' { '1.0' } 'Ultra Quality' { '0.77' } 'Quality' { '0.6667' } 'Balanced' { '0.58' } 'Ultra Performance' { '0.3333' } default { '0.5' } } } }
     else { $e.JAXE_UPSCALER = 'off' }  # Game or Off: none of ours
     # Off: no upscaling at all, the game renders at the full output size (its own render scale 1/1; Game keeps its 2/3).
     # (Anything else puts the game's own back: a 1/1 left from an Off pick kept rendering at full size.)
@@ -366,7 +374,10 @@ function Get-Launch($hw, $s) {
     # takes the game's jittered frames). A '0' an earlier version wrote goes back to the default.
     $game['taa'] = 'default'
     # Frame generation needs an upscaler of ours (its inputs come from the upscale): FSR unless one is picked.
-    if ($fgPick -ne 'Off' -and $e.JAXE_UPSCALER -notin 'fsr', 'xess') {
+    # The layer's own FSR 2x takes its inputs from DLSS as well as FSR (dlssfg.rs: either generator with either
+    # upscaler); XeSS and OptiScaler frame generation want FSR or XeSS (OptiScaler hooks _nvngx.dll, DLSS's too).
+    $fgUps = if ($fgPick -eq 'FSR 2x') { 'dlss', 'fsr', 'xess' } else { 'fsr', 'xess' }
+    if ($fgPick -ne 'Off' -and $e.JAXE_UPSCALER -notin $fgUps) {
         # Frame generation takes its inputs from our upscaler. With the upscaler off it runs FSR at native size
         # (quality 1.0: no upscaling, only the frame generation's inputs).
         $native = ($up -eq 'Off')
@@ -887,6 +898,36 @@ function Get-Xess {
     finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue } }
 }
 
+# NVIDIA DLSS (the upscaler's model, nvngx_dlss.dll): fetched once from NVIDIA's own DLSS SDK repository (pinned
+# commit, hash-checked, NVIDIA's signature checked) into bin\dlss with NVIDIA's licence, only when DLSS is used.
+# Not shipped (59 MB). The engine loads the driver's NGX core and finds the model there (JAXE_DLSS_PATH).
+$DlssBase = 'https://github.com/NVIDIA/DLSS/raw/9981c6350dc58c0ce21f024fd65e31e851c31689'   # DLSS 310.9.16
+$DlssFiles = @(
+    @{ Src = 'lib/Windows_x86_64/rel/nvngx_dlss.dll'; Name = 'nvngx_dlss.dll'; Sha = 'D00B5B0AB29C3CA101B70C3A5ECB3A01B7EF33766A3383A28A18623083E6123E' }
+    @{ Src = 'LICENSE.txt'; Name = 'LICENSE-DLSS.txt'; Sha = 'D4216E39EBEF5F9B50A6712EBB37BEEB5379862A67733A9999C651F21592AAF0' }
+)
+function Get-Dlss {
+    $dir = Join-Path $Bin 'dlss'
+    $dll = Join-Path $dir 'nvngx_dlss.dll'
+    if ((Test-Path -LiteralPath $dll) -and (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash -eq $DlssFiles[0].Sha) { return $true }
+    $tmp = Join-Path $env:TEMP "jaxe-dlss-$(Get-Random)"
+    try {
+        New-Item -ItemType Directory -Force $tmp, $dir | Out-Null
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $ProgressPreference = 'SilentlyContinue'
+        foreach ($f in $DlssFiles) {
+            $out = Join-Path $tmp $f.Name
+            Invoke-WebRequest "$DlssBase/$($f.Src)" -OutFile $out -UseBasicParsing -Headers @{ 'User-Agent' = 'jaxe-launcher' } -TimeoutSec 900
+            if ((Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash -ne $f.Sha) { throw "hash mismatch: $($f.Name)" }
+        }
+        $sig = Get-AuthenticodeSignature -LiteralPath (Join-Path $tmp 'nvngx_dlss.dll')
+        if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=NVIDIA Corporation') { throw 'not signed by NVIDIA' }
+        foreach ($f in $DlssFiles) { Copy-Item -LiteralPath (Join-Path $tmp $f.Name) $dir -Force }
+        $true
+    } catch { $false }
+    finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue } }
+}
+
 # Apex Neural Rendering FG (V.B20): fetched once from its GitHub release (pinned, hash-checked) into
 # bin\OptiScaler\custom\Apex Neural Rendering FG, only when ANR is picked. Not shipped (no redistribution licence).
 $AnrUrl = 'https://github.com/apex-compute/ANR/releases/download/FG-V.B20/anr-fg-V.B20-addon.zip'
@@ -931,6 +972,11 @@ function Start-Game($s, $hw) {
     if ($l.Env.JAXE_ULTRAWIDE_DLL -and -not (Get-UltrawideMod (Get-UltrawideSize $s.Ultrawide))) {
         Show-Msg "The ultrawide mod could not be downloaded (offline?). The game starts at the profile's own size, with bars." | Out-Null
         $l.Env.Remove('JAXE_ULTRAWIDE_DLL')
+    }
+    if ($l.Env.JAXE_UPSCALER -eq 'dlss' -and -not (Get-Dlss)) {
+        Show-Msg "NVIDIA's DLSS file could not be downloaded (offline?). FSR is used instead this time." | Out-Null
+        $l.Env.JAXE_UPSCALER = 'fsr'
+        $l.Summary = $l.Summary -replace '\bDLSS\b', 'FSR'
     }
     $needXess = ($l.Env.JAXE_UPSCALER -eq 'xess' -or $l.Env.JAXE_XESS_FG -or ($l.Opti -and $l.Opti.Mode -eq 'xefg'))
     if ($needXess -and -not (Get-Xess)) {
@@ -5267,8 +5313,8 @@ function Update-UiFonts($scale, $pageW = 720) {
 $help = @{
     Console        = "What the game thinks it runs on. Series X: full detail (12 GB+ cards, 24 GB+ RAM). Series S: less memory and GPU time (8 GB+ cards, 16 GB+ RAM). Ultra (Maxed PC): Series X maxed out (16 GB+ VRAM, 32 GB+ RAM). Ray tracing stays on with all: the game needs it for its lighting.`nProfile: X with High end or Ultra, S with Low end. Takes effect at the next start."
     Resolution     = "The size the game renders its picture and HUD at.`nGame: its own (4K on Series X). Lower sizes are faster. Monitor: this monitor's size (1440p on a 1440p monitor, at most 4K). Profile: Monitor with High end, 1080p with Low end."
-    Upscaler       = "What scales the rendered picture up to the output.`nGame: the game's own built-in FSR. FSR: AMD FSR 4 (ML) on RX 9000 series, or FSR 3.1 on RX 6000/7000, NVIDIA, and Intel cards. XeSS: Intel XeSS (sharpest on Intel Arc, runs on any card). Off: native output with no upscaling.`nFrame generation requires FSR or XeSS."
-    UpscaleQuality = "Internal render resolution scale before FSR or XeSS upscaling:`n- Native (1.0x): Full output resolution (anti-aliasing only $([char]0x2014) sharpest image, highest GPU cost)`n- Ultra Quality (0.77x / 1.3x scale): Near-native clarity with a modest FPS boost`n- Quality (0.67x / 1.5x scale): 2/3 per axis (1440p -> 960p, 4K -> 1440p) $([char]0x2014) best balance`n- Balanced (0.58x / 1.72x scale): Good middle ground for demanding scenes`n- Performance (0.50x / 2.0x scale): Half resolution per axis (1080p -> 540p, 4K -> 1080p)`n- Ultra Performance (0.33x / 3.0x scale): One-third per axis $([char]0x2014) maximum FPS, softest image`nOnly active when Upscaler is set to FSR or XeSS. Profile default: Native at 1080p, Quality above 1080p on High end; Performance on Low end."
+    Upscaler       = "What scales the rendered picture up to the output.`nProfile: DLSS on GeForce RTX cards, FSR on every other card. Game: the game's own built-in FSR. DLSS: NVIDIA DLSS (GeForce RTX only; downloaded from NVIDIA the first time, about 60 MB; other cards get FSR). FSR: AMD FSR 4 (ML) on RX 9000 series, or FSR 3.1 on RX 6000/7000, NVIDIA, and Intel cards. XeSS: Intel XeSS (sharpest on Intel Arc, runs on any card). Off: native output with no upscaling.`nFrame generation FSR 2x works with DLSS, FSR or XeSS; the other frame generation picks need FSR or XeSS (DLSS switches to FSR then)."
+    UpscaleQuality = "Internal render resolution scale before DLSS, FSR or XeSS upscaling:`n- Native (1.0x): Full output resolution (anti-aliasing only $([char]0x2014) sharpest image, highest GPU cost)`n- Ultra Quality (0.77x / 1.3x scale): Near-native clarity with a modest FPS boost`n- Quality (0.67x / 1.5x scale): 2/3 per axis (1440p -> 960p, 4K -> 1440p) $([char]0x2014) best balance`n- Balanced (0.58x / 1.72x scale): Good middle ground for demanding scenes`n- Performance (0.50x / 2.0x scale): Half resolution per axis (1080p -> 540p, 4K -> 1080p)`n- Ultra Performance (0.33x / 3.0x scale): One-third per axis $([char]0x2014) maximum FPS, softest image`nOnly active when Upscaler is DLSS, FSR or XeSS (Native with DLSS is DLAA). Profile default: Native at 1080p, Quality above 1080p on High end; Performance on Low end."
     FsrVersion     = "Selects the AMD FidelityFX Super Resolution version used by FSR upscaling and FSR 2x frame generation.`nAuto: Uses FSR 4 on RX 9000 GPUs and FSR 3.1 on all other GPUs. Picking 3.1 on an RX 9000 forces the lighter analytical shader path if you want higher FPS over ML reconstruction."
     FrameRate      = "The frame-rate cap. The game runs at normal speed at any frame rate (its timers follow real time).`n60: default. Uncapped: as fast as the PC can. 30 game, 60 shown: the game at 30 and FSR frame generation to 60 (smoother on weak PCs).`nProfile: 60."
     FrameGen       = "Extra generated frames between the game's own: smoother motion, not faster game speed or input. Use only from about 40 real fps up; below that it smears.`nFSR 2x / XeSS 2x: any card. XeSS 3x / 4x: Intel Arc only (other cards get 2x). XeSS 3x / 4x (OptiScaler): any card via OptiFG -> XeFG with XeLL low latency (Insert opens menu). ANR 2x / 3x / 4x (OptiScaler): Apex Neural Rendering FG, downloaded on demand, any card.`nTurns FSR on if the upscaler is Game. Turns Anti-Lag 2 off."
@@ -6115,7 +6161,7 @@ $pPl.Controls.Add($plSpacer)
 $pGr = New-Page 'Graphics' "On top of the profile ('Profile' keeps the profile's choice)." 92
 Add-Choice $pGr 'Console profile' 'Console' @('Profile', ([string][char]0x2605 + ' Ultra PC'), 'Series X', 'Series S')
 Add-Choice $pGr 'Resolution' 'Resolution' @('Profile', 'Monitor', 'Game', '4K', '1440p', '1080p', '936p', '720p')
-Add-Choice $pGr 'Upscaler' 'Upscaler' @('Profile', 'Game', 'FSR', 'XeSS', 'Off')
+Add-Choice $pGr 'Upscaler' 'Upscaler' @('Profile', 'Game', 'DLSS', 'FSR', 'XeSS', 'Off')
 Add-Choice $pGr 'FSR version' 'FsrVersion' @('Auto', '4.1 (FSR 4)', '4.0 (FSR 4)', '3.1 (FSR 3)')
 Add-Choice $pGr 'Upscale quality' 'UpscaleQuality' @('Profile', 'Native', 'Ultra Quality', 'Quality', 'Balanced', 'Performance', 'Ultra Performance')
 Add-Choice $pGr 'Ultrawide' 'Ultrawide' @('Off', 'Auto (this monitor)', '2560x1080 (21:9)', '3440x1440 (21:9)', '3840x1600 (21:9)', '5120x2160 (21:9)', '3840x1080 (32:9)', '5120x1440 (32:9)')
