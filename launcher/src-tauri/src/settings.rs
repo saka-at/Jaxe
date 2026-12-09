@@ -78,6 +78,45 @@ pub fn save(path: &Path, updates: &BTreeMap<String, String>) -> io::Result<Entri
     Ok(entries)
 }
 
+/// The one-time changes `jaxe.ps1` (Load-Settings) makes to an older install's
+/// settings at its first start, as updates to save. ViCity makes them itself
+/// when it opens such a file: made later, by the Play run's `jaxe.ps1 -NoGui`,
+/// they would put back picks made here in the meantime.
+pub fn migrate(entries: &Entries) -> BTreeMap<String, String> {
+    let get = |k: &str| {
+        entries
+            .iter()
+            .find(|(ek, _)| ek == k)
+            .map(|(_, v)| v.as_str())
+    };
+    let mut up = BTreeMap::new();
+    let mut once = get("SmoothOnce").unwrap_or("").to_owned();
+    if once != "3" && once != "4" {
+        up.insert("Compile".to_owned(), "Smooth".to_owned());
+        up.insert("CrashData".to_owned(), "Off".to_owned());
+        once = "3".to_owned();
+    }
+    if once != "4" {
+        for (k, v) in [
+            ("FrameGen", "Off"),
+            ("Upscaler", "Profile"),
+            ("UpscaleQuality", "Profile"),
+            ("Resolution", "Profile"),
+        ] {
+            up.insert(k.to_owned(), v.to_owned());
+        }
+        up.insert("SmoothOnce".to_owned(), "4".to_owned());
+    }
+    // Global illumination at ultra speckles reflections: not offered, a saved ultra goes to high.
+    if get("D_global_illumination_quality") == Some("ultra") {
+        up.insert(
+            "D_global_illumination_quality".to_owned(),
+            "high".to_owned(),
+        );
+    }
+    up
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,6 +144,33 @@ mod tests {
         );
         assert!(save(&p, &BTreeMap::from([("bad key".to_owned(), String::new())])).is_err());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn migrates_like_jaxe_ps1() {
+        let e = |s: &[(&str, &str)]| -> Entries {
+            s.iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        };
+        assert!(migrate(&e(&[("SmoothOnce", "4"), ("Upscaler", "XeSS")])).is_empty());
+        let m = migrate(&e(&[
+            ("SmoothOnce", "3"),
+            ("Upscaler", "XeSS"),
+            ("Compile", "Complete"),
+        ]));
+        assert_eq!(m.get("Upscaler").map(String::as_str), Some("Profile"));
+        assert_eq!(m.get("SmoothOnce").map(String::as_str), Some("4"));
+        assert!(!m.contains_key("Compile"));
+        let m = migrate(&e(&[
+            ("SmoothOnce", ""),
+            ("D_global_illumination_quality", "ultra"),
+        ]));
+        assert_eq!(m.get("Compile").map(String::as_str), Some("Smooth"));
+        assert_eq!(
+            m.get("D_global_illumination_quality").map(String::as_str),
+            Some("high")
+        );
     }
 
     #[test]

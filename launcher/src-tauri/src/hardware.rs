@@ -27,7 +27,6 @@ pub struct Hardware {
 pub struct Auto {
     pub profile: String,
     pub upscaler: String,
-    pub frame_rate: String,
     pub why: Vec<String>,
 }
 
@@ -80,24 +79,12 @@ pub fn is_rtx(name: &str) -> bool {
     (up.contains("NVIDIA") || up.contains("GEFORCE")) && up.contains("RTX")
 }
 
-fn is_laptop(name: &str) -> bool {
-    // jaxe.ps1: 'RX\s*\d{4}\s*M\b|Radeon\s*\d{3}M|8\d0M'
-    let up = name.to_ascii_uppercase();
-    let words: Vec<&str> = up.split_whitespace().collect();
-    words
-        .windows(2)
-        .any(|w| w[0].len() == 4 && w[0].chars().all(|c| c.is_ascii_digit()) && w[1] == "M")
-        || words.iter().any(|w| {
-            let b = w.as_bytes();
-            (b.len() == 5 && b[..4].iter().all(u8::is_ascii_digit) && b[4] == b'M')
-                || (b.len() == 4 && b[..3].iter().all(u8::is_ascii_digit) && b[3] == b'M')
-        })
-}
-
+/// What Auto plays with on this PC: the profile `jaxe.ps1` picks at every start
+/// (Get-Profile: Low end below 12 GB of video memory or 24 GB of RAM) and the
+/// upscaler its Profile pick means (DLSS on GeForce RTX, else FSR).
 pub fn auto(hw: &Hardware) -> Auto {
     let mut why = Vec::new();
-    let laptop = is_laptop(&hw.gpu);
-    let low = hw.vram_gb < 12 || hw.ram_gb < 24 || laptop;
+    let low = hw.vram_gb < 12 || hw.ram_gb < 24;
     let profile = if low { "Low end" } else { "High end" };
     if hw.vram_gb < 12 {
         why.push(format!(
@@ -111,53 +98,22 @@ pub fn auto(hw: &Hardware) -> Auto {
             hw.ram_gb
         ));
     }
-    if laptop {
-        why.push("Laptop graphics: Low end".to_owned());
-    }
-    let mut quality = if low { "Performance" } else { "Quality" };
     if !low {
-        if hw.family == "RDNA2" || hw.vram_gb < 16 {
-            quality = "Quality";
-            let what = if hw.family == "RDNA2" {
-                "RX 6000".to_owned()
-            } else {
-                format!("{} GB card", hw.vram_gb)
-            };
-            why.push(format!(
-                "{what}: High end, upscaler Quality (renders at 2/3 size)"
-            ));
-        } else {
-            why.push(format!(
-                "{} with {} GB and {} GB RAM: High end",
-                hw.family, hw.vram_gb, hw.ram_gb
-            ));
-        }
+        why.push(format!(
+            "{} GB graphics memory and {} GB RAM: High end",
+            hw.vram_gb, hw.ram_gb
+        ));
     }
+    let quality = if low { "Performance" } else { "Quality" };
     let upscaler = if hw.rtx {
         why.push("GeForce RTX: DLSS upscaling (in place of FSR 3.1)".to_owned());
         "DLSS"
     } else {
         "FSR"
     };
-    let mut frame_rate = "60".to_owned();
-    if hw.threads < 12 {
-        frame_rate = "40".to_owned();
-        why.push(format!(
-            "{} processor threads: 40 fps cap (even frame pacing)",
-            hw.threads
-        ));
-    }
-    if hw.monitor_height > 0 && hw.monitor_height < 1080 {
-        why.push(format!(
-            "Monitor {}p: renders at the monitor's size",
-            hw.monitor_height
-        ));
-    }
-    why.push("Anti-Lag 2 on, frame generation off, smooth shader compiles".to_owned());
     Auto {
         profile: profile.to_owned(),
         upscaler: format!("{upscaler} {quality}"),
-        frame_rate,
         why,
     }
 }
@@ -272,14 +228,11 @@ mod tests {
     }
 
     #[test]
-    fn rtx_and_laptops() {
+    fn rtx() {
         assert!(is_rtx("NVIDIA GeForce RTX 5050"));
         assert!(is_rtx("NVIDIA GeForce RTX 4060 Laptop GPU"));
         assert!(!is_rtx("NVIDIA GeForce GTX 1660 SUPER"));
         assert!(!is_rtx("AMD Radeon RX 9070 XT"));
-        assert!(is_laptop("AMD Radeon RX 7600M XT") || is_laptop("AMD Radeon RX 7600 M"));
-        assert!(is_laptop("AMD Radeon 890M Graphics"));
-        assert!(!is_laptop("AMD Radeon RX 9070 XT"));
     }
 
     #[test]

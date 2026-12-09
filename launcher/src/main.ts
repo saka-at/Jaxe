@@ -6,7 +6,7 @@ import { DEFAULTS, PAGES, PROFILES, QUICK, STAR, THEMES, findSetting, help, unst
 // ---- backend ----------------------------------------------------------------
 
 interface Hardware { gpu: string; family: string; vendor: string; rtx: boolean; vramGb: number; ramGb: number; threads: number; cpu: string; monitorHeight: number }
-interface Auto { profile: string; upscaler: string; frameRate: string; why: string[] }
+interface Auto { profile: string; upscaler: string; why: string[] }
 interface Title { exe: string; titleId: string }
 interface Boot { root: string; rootOk: boolean; rootProblem: string | null; version: string; launcherVersion: string; settings: Record<string, string>; title: Title | null; hardware: Hardware; auto: Auto }
 interface CacheInfo { path: string; bytes: number; files: number; hasPipelines: boolean }
@@ -17,7 +17,7 @@ const demoBoot: Boot = {
   root: "D:\\Games\\ViCity", rootOk: true, rootProblem: null, version: "2026.12.09.3", launcherVersion: "0.1.0",
   settings: { GameDir: "D:\\Games\\Title" }, title: { exe: "game.exe", titleId: "1A2B3C4D" },
   hardware: { gpu: "NVIDIA GeForce RTX 5050", family: "Other", vendor: "NVIDIA", rtx: true, vramGb: 8, ramGb: 16, threads: 12, cpu: "AMD Ryzen 5 7600 6-Core Processor", monitorHeight: 1440 },
-  auto: { profile: "Low end", upscaler: "DLSS Performance", frameRate: "60", why: ["8 GB graphics memory: Low end (High end needs 12 GB+)", "16 GB RAM: Low end (High end needs 24 GB+)", "GeForce RTX: DLSS upscaling (in place of FSR 3.1)", "Anti-Lag 2 on, frame generation off, smooth shader compiles"] },
+  auto: { profile: "Low end", upscaler: "DLSS Performance", why: ["8 GB graphics memory: Low end (High end needs 12 GB+)", "16 GB RAM: Low end (High end needs 24 GB+)", "GeForce RTX: DLSS upscaling (in place of FSR 3.1)"] },
 };
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!demo) return invoke<T>(cmd, args);
@@ -35,6 +35,11 @@ let boot: Boot;
 const values: Record<string, string> = { ...DEFAULTS };
 let page = "play";
 let running = false;
+/** Play was pressed and jaxe.exe has not shown up yet (jaxe.ps1 prepares first: downloads, settings). */
+let startingSince = 0;
+const STARTING_MS = 120_000;
+const starting = () => startingSince > 0 && Date.now() - startingSince < STARTING_MS;
+const ready = () => boot.rootOk && !!boot.title;
 let cache: CacheInfo | null = null;
 let toastTimer = 0;
 const pending: Record<string, string> = {};
@@ -47,6 +52,8 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 function set(key: string, value: string) {
   values[key] = value;
   pending[key] = value;
+  // The classic launcher drops an Ultra PC pick unless its "Show Ultra PC pill" is on.
+  if (key === "Console" && unstar(value) === "Ultra PC") { values.ShowUltraPill = "On"; pending.ShowUltraPill = "On"; }
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(flush, 250);
   if (key === "Theme") applyTheme();
@@ -93,7 +100,7 @@ function shown(key: string, v: string): string {
   if (v !== "Profile") return v;
   if (key === "Upscaler") return `Profile \u00b7 ${upscalerNow()}`;
   if (key === "UpscaleQuality") return `Profile \u00b7 ${qualityNow()}`;
-  if (key === "FrameRate") return `Profile \u00b7 ${profileNow() === "Low end" ? boot.auto.frameRate : "60"}`;
+  if (key === "FrameRate") return "Profile \u00b7 60";
   return v;
 }
 
@@ -137,8 +144,8 @@ function gb(bytes: number) {
 
 function playPage(): string {
   const hw = boot.hardware;
-  const ready = boot.rootOk && !!boot.title;
-  const headline = !boot.rootOk ? "Install not found" : !boot.title ? "Pick your game folder" : running ? "Game running" : "Ready to play";
+  const busy = running || starting();
+  const headline = !boot.rootOk ? "Install not found" : !boot.title ? "Pick your game folder" : running ? "Game running" : starting() ? "Starting\u2026" : "Ready to play";
   const sub = !boot.rootOk
     ? esc(boot.rootProblem ?? "")
     : !boot.title
@@ -153,7 +160,7 @@ function playPage(): string {
   return `
   <section class="hero">
     <div><h1>${headline}</h1><p>${sub}</p></div>
-    <button class="play ${running ? "busy" : ""}" id="play" ${ready ? "" : "disabled"}>${running ? "RUNNING" : "\u25b6 PLAY"}</button>
+    <button class="play ${busy ? "busy" : ""}" id="play" ${ready() && !busy ? "" : "disabled"}>${running ? "RUNNING" : busy ? "STARTING" : "\u25b6 PLAY"}</button>
   </section>
   <section class="grid">
     <div class="card">
@@ -339,19 +346,30 @@ async function pickFolder() {
 }
 
 async function doPlay() {
-  if (running) return;
+  if (running || starting() || !ready()) return;
+  // A text box still being edited (Advanced switches) saves first.
+  const active = document.activeElement;
+  if (active instanceof HTMLInputElement && active.classList.contains("text")) set(active.dataset.key!, active.value.trim());
+  startingSince = Date.now();
+  render();
+  clearTimeout(saveTimer);
   await flush();
   try {
     await call("play");
-    running = true;
-    render();
     toast("Starting\u2026 the first start compiles shaders (a progress bar shows it).");
-  } catch (e) { toast(String(e), true); }
+  } catch (e) {
+    startingSince = 0;
+    render();
+    toast(String(e), true);
+  }
 }
 
 async function poll() {
   const now = await call<boolean>("running").catch(() => false);
-  if (now !== running) {
+  const wasStarting = startingSince > 0;
+  // The game showed up, or never did in time: no longer starting.
+  if (now || (wasStarting && !starting())) startingSince = 0;
+  if (now !== running || wasStarting !== startingSince > 0) {
     running = now;
     if (page === "play") render();
   }

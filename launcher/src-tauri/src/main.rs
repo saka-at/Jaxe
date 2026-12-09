@@ -60,8 +60,17 @@ struct Boot {
 }
 
 #[tauri::command]
-fn boot(app: State<'_, App>) -> Boot {
-    boot_of(&app)
+fn boot(app: State<'_, App>) -> Reply<Boot> {
+    // An older install's settings: the one-time changes jaxe.ps1 makes at its first start, made and saved now.
+    if let Ok(ini) = app.ini() {
+        let _lock = app.io.lock().map_err(err)?;
+        let entries = settings::load(&ini).map_err(err)?;
+        let up = settings::migrate(&entries);
+        if !entries.is_empty() && !up.is_empty() {
+            settings::save(&ini, &up).map_err(err)?;
+        }
+    }
+    Ok(boot_of(&app))
 }
 
 fn boot_of(app: &App) -> Boot {
@@ -77,9 +86,10 @@ fn boot_of(app: &App) -> Boot {
         }
         // No game folder saved: the one the classic launcher finds by itself.
         if settings.get("GameDir").is_none_or(|d| d.trim().is_empty())
-            && let Some(d) = game::guess_game_dir(&root) {
-                settings.insert("GameDir".into(), d.display().to_string());
-            }
+            && let Some(d) = game::guess_game_dir(&root)
+        {
+            settings.insert("GameDir".into(), d.display().to_string());
+        }
     }
     let title = settings
         .get("GameDir")
