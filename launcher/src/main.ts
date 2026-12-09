@@ -367,10 +367,17 @@ const END_ASK = "The game is already running (it may still be starting, or be st
 
 async function doPlay() {
   if (starting() || !ready()) return;
+  // Taken at once: a second press (a double-click, F5) while the question below is open does nothing.
+  launching = true;
   // The game runs (or is stuck with no window): Play ends it and starts again, once confirmed.
   let force = false;
   if (running) {
-    if (!(await ask(END_ASK, { title: "ViCity", kind: "warning" }))) return;
+    render();
+    if (!(await ask(END_ASK, { title: "ViCity", kind: "warning" }))) {
+      launching = false;
+      render();
+      return;
+    }
     force = true;
   }
   playGen++;

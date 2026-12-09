@@ -203,7 +203,7 @@ pub fn set_vise(d: &Dirs, on: bool) -> bool {
             // Read as .NET's ReadAllText reads it: without a byte-order mark.
             let text = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
             let new = vise_ini(text);
-            if new != raw {
+            if new != text {
                 let _ = fs::write(&ini, new);
             }
         }
