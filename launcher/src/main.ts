@@ -40,6 +40,8 @@ let running = false;
 let preparing = false;
 /** The step Play is at, while it prepares. */
 let progress = "";
+/** Changes when Play starts and ends: a status poll begun before is stale and dropped. */
+let playGen = 0;
 /** Between the click and the backend's answer (a poll then must not re-enable Play). */
 let launching = false;
 const starting = () => preparing || launching;
@@ -167,7 +169,7 @@ function playPage(): string {
   return `
   <section class="hero">
     <div><h1>${headline}</h1><p>${sub}</p></div>
-    <button class="play ${busy ? "busy" : ""}" id="play" ${ready() && !busy ? "" : "disabled"}>${running ? "RUNNING" : busy ? "STARTING" : "\u25b6 PLAY"}</button>
+    <button class="play ${busy ? "busy" : ""}" id="play" ${ready() && !starting() ? "" : "disabled"} title="${running ? "End the running game and start it again" : ""}">${running ? "\u21bb RESTART" : busy ? "STARTING" : "\u25b6 PLAY"}</button>
   </section>
   <section class="grid">
     <div class="card">
@@ -361,8 +363,17 @@ function detailChoices(): Record<string, string[]> {
   return out;
 }
 
+const END_ASK = "The game is already running (it may still be starting, or be stuck with no window).\n\nEnd it and start again?";
+
 async function doPlay() {
-  if (running || starting() || !ready()) return;
+  if (starting() || !ready()) return;
+  // The game runs (or is stuck with no window): Play ends it and starts again, once confirmed.
+  let force = false;
+  if (running) {
+    if (!(await ask(END_ASK, { title: "ViCity", kind: "warning" }))) return;
+    force = true;
+  }
+  playGen++;
   // A text box still being edited (Advanced switches) saves first.
   const active = document.activeElement;
   if (active instanceof HTMLInputElement && active.classList.contains("text")) set(active.dataset.key!, active.value.trim());
@@ -374,10 +385,10 @@ async function doPlay() {
   try {
     let started: Started | null = null;
     try {
-      started = await call<Started>("play", { force: false, detailChoices: detailChoices() });
+      started = await call<Started>("play", { force, detailChoices: detailChoices() });
     } catch (e) {
       if (String(e) !== "running") throw e;
-      const end = await ask("The game is already running (it may still be starting, or be stuck with no window).\n\nEnd it and start again?", { title: "ViCity", kind: "warning" });
+      const end = await ask(END_ASK, { title: "ViCity", kind: "warning" });
       if (!end) return;
       started = await call<Started>("play", { force: true, detailChoices: detailChoices() });
     }
@@ -393,12 +404,15 @@ async function doPlay() {
   } finally {
     launching = false;
     progress = "";
+    playGen++;
     render();
   }
 }
 
 async function poll() {
+  const gen = playGen;
   const s = await call<string>("status").catch(() => "idle");
+  if (gen !== playGen || launching) return;
   const now = s === "running";
   const prep = s === "preparing";
   if (now !== running || prep !== preparing) {

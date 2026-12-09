@@ -106,26 +106,43 @@ fn full(p: &Path) -> String {
         .unwrap_or_else(|_| p.to_path_buf())
         .to_string_lossy()
         .trim_end_matches('\\')
-        .to_ascii_lowercase()
+        .to_lowercase()
+}
+
+/// One folder under two names (letter case, a link): moving it into itself would delete it.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    full(a) == full(b)
+        || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
 }
 
 /// `Merge-Tree`: `from` into `to`. On one drive a move is folder renames; else
 /// robocopy (moving, or copying what is newer).
 fn merge_tree(from: &Path, to: &Path, mv: bool) -> bool {
+    if same_dir(from, to) {
+        return true;
+    }
     let _ = fs::create_dir_all(to);
     if mv && path_root(from) == path_root(to) {
-        if let Ok(rd) = fs::read_dir(from) {
-            for e in rd.flatten() {
-                let dest = to.join(e.file_name());
-                if !dest.exists() {
-                    let _ = fs::rename(e.path(), &dest);
-                } else if e.file_type().is_ok_and(|t| t.is_dir()) {
-                    merge_tree(&e.path(), &dest, true);
+        // What is in both stays the target's; `from` goes only once everything else moved (a failed
+        // move leaves it, where the script deleted what had not moved).
+        let mut ok = true;
+        match fs::read_dir(from) {
+            Ok(rd) => {
+                for e in rd.flatten() {
+                    let dest = to.join(e.file_name());
+                    if !dest.exists() {
+                        ok &= fs::rename(e.path(), &dest).is_ok();
+                    } else if e.file_type().is_ok_and(|t| t.is_dir()) {
+                        ok &= merge_tree(&e.path(), &dest, true);
+                    }
                 }
             }
+            Err(_) => ok = false,
         }
-        let _ = fs::remove_dir_all(from);
-        return true;
+        if ok {
+            let _ = fs::remove_dir_all(from);
+        }
+        return ok;
     }
     let mut cmd = Command::new("robocopy");
     cmd.arg(from)
@@ -154,7 +171,7 @@ fn initialize_cache(inp: &Input, s: &mut Settings, say: &dyn Fn(&str)) -> PathBu
     let mut cache = game::cache_dir(s.get("CacheDir"));
     let _ = fs::create_dir_all(&cache);
     let old = inp.root.join("cache");
-    let shared = full(&old) == full(&cache);
+    let shared = same_dir(&old, &cache);
     let other_drive = path_root(&old) != path_root(&cache);
     let shared_has = cache
         .join("pipelines")
@@ -359,7 +376,11 @@ pub fn set_game_settings(
     let wrote_file = dir.join("launcher-wrote.ini");
     fs::create_dir_all(&dir)?;
     let mut text = match fs::read(&file) {
-        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        // As ReadAllText: without a byte-order mark.
+        Ok(b) => {
+            let t = String::from_utf8_lossy(&b);
+            t.strip_prefix('\u{feff}').unwrap_or(&t).to_owned()
+        }
         Err(_) => "[untested]\r\n".to_owned(),
     };
     let mut wrote: BTreeMap<String, String> = BTreeMap::new();
@@ -458,9 +479,12 @@ pub fn start(inp: &Input, say: &dyn Fn(&str)) -> R<(Started, Child)> {
     fetch_unblock(&d);
     // A newer build put beside the exe while the game ran takes its place now.
     let new = d.bin.join("jaxe.exe.new");
-    if new.is_file() {
-        fs::rename(&new, &exe)
-            .map_err(|e| format!("bin\\jaxe.exe.new could not replace jaxe.exe: {e}"))?;
+    if new.is_file()
+        && let Err(e) = fs::rename(&new, &exe)
+    {
+        warnings.push(format!(
+            "The engine's update (bin\\jaxe.exe.new) could not replace jaxe.exe ({e}). This start uses the one there."
+        ));
     }
     if !exe.is_file() {
         return Err(format!(
@@ -468,8 +492,29 @@ pub fn start(inp: &Input, say: &dyn Fn(&str)) -> R<(Started, Child)> {
             root.display()
         ));
     }
-    let entries = settings::load(&root.join("jaxe.ini")).map_err(|e| e.to_string())?;
+    let mut entries = settings::load(&root.join("jaxe.ini")).map_err(|e| e.to_string())?;
+    // An older install's one-time changes (the window makes them when it opens; --play may come first).
+    let up = settings::migrate(&entries);
+    if !up.is_empty() {
+        if !entries.is_empty() {
+            let pairs: Vec<(&str, &str)> =
+                up.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            save_keys(inp, &pairs);
+        }
+        for (k, v) in up {
+            match entries.iter_mut().find(|(ek, _)| *ek == k) {
+                Some(slot) => slot.1 = v,
+                None => entries.push((k, v)),
+            }
+        }
+    }
     let mut s = Settings::from_entries(&entries);
+    // No game folder saved: the one the classic launcher finds by itself (the install's parent or itself).
+    if s.get("GameDir").trim().is_empty()
+        && let Some(g) = game::guess_game_dir(root)
+    {
+        s.set("GameDir", &g.display().to_string());
+    }
     // A scripted pad press is the Tune benchmark's alone: one left in the switches would press A in play.
     let extra: Vec<&str> = s
         .get("Extra")
@@ -782,6 +827,45 @@ mod tests {
             text,
             "[graphics]\r\nlod_scale = 0.5\r\nother = x\r\nlod_scale = 0.5\r\ngrass_lod = 1.5\r\n"
         );
+    }
+
+    #[test]
+    fn game_settings_read_past_a_bom() {
+        let t = tmp("gsbom");
+        let dir = t.0.join("data").join("ABC");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("settings.ini"), "\u{feff}lod_scale = 2\r\n").unwrap();
+        let s = Settings::from_entries(&Vec::new());
+        let mut game: BTreeMap<String, String> = BTreeMap::new();
+        game.insert("lod_scale".into(), "0.5".into());
+        set_game_settings(&t.0, "ABC", &mut game, &s, &BTreeMap::new()).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("settings.ini")).unwrap(),
+            "lod_scale = 0.5\r\n"
+        );
+    }
+
+    #[test]
+    fn merge_never_into_itself() {
+        let t = tmp("merge");
+        let a = t.join("Cache");
+        fs::create_dir_all(a.join("pipelines")).unwrap();
+        fs::write(a.join("pipelines").join("x.bin"), "x").unwrap();
+        // The same folder by another letter case: nothing moves, nothing is deleted.
+        assert!(merge_tree(&a, &t.join("cache"), true));
+        assert!(a.join("pipelines").join("x.bin").is_file());
+        // Into another folder: moved, what was in both stays the target's, the source goes.
+        let b = t.join("shared");
+        fs::create_dir_all(b.join("pipelines")).unwrap();
+        fs::write(b.join("pipelines").join("x.bin"), "keep").unwrap();
+        fs::write(a.join("y.bin"), "y").unwrap();
+        assert!(merge_tree(&a, &b, true));
+        assert_eq!(
+            fs::read_to_string(b.join("pipelines").join("x.bin")).unwrap(),
+            "keep"
+        );
+        assert!(b.join("y.bin").is_file());
+        assert!(!a.exists());
     }
 
     #[test]

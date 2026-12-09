@@ -20,7 +20,11 @@ fn agent(timeout_s: u64) -> ureq::Agent {
                 .root_certs(RootCerts::PlatformVerifier)
                 .build(),
         )
-        .timeout_global(Some(Duration::from_secs(timeout_s)))
+        // As PowerShell's Invoke-WebRequest -TimeoutSec: a limit on getting the answer, and on each read of
+        // the body (a stalled download), not on the whole download: a 100 MB file on a slow line still arrives.
+        .timeout_connect(Some(Duration::from_secs(30)))
+        .timeout_recv_response(Some(Duration::from_secs(timeout_s)))
+        .timeout_per_read(Some(Duration::from_secs(120)))
         .user_agent("vicity-launcher")
         .build()
         .new_agent()

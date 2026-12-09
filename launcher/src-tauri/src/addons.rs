@@ -199,9 +199,11 @@ pub fn set_vise(d: &Dirs, on: bool) -> bool {
             &[],
         );
         let ini = bin.join("vise.ini");
-        if let Ok(text) = fs::read_to_string(&ini) {
-            let new = vise_ini(&text);
-            if new != text {
+        if let Ok(raw) = fs::read_to_string(&ini) {
+            // Read as .NET's ReadAllText reads it: without a byte-order mark.
+            let text = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+            let new = vise_ini(text);
+            if new != raw {
                 let _ = fs::write(&ini, new);
             }
         }
@@ -220,9 +222,12 @@ fn vise_ini(text: &str) -> String {
     let mut text = text.to_owned();
     for (k, v) in [("enable_overlay", "true"), ("enable_luau_watch", "true")] {
         let set = text.lines().any(|l| {
+            // Any letter case, as PowerShell's -notmatch.
             let l = l.trim_start_matches([' ', '\t']);
-            l.strip_prefix(k)
-                .is_some_and(|r| r.trim_start_matches([' ', '\t']).starts_with('='))
+            l.get(..k.len()).is_some_and(|h| h.eq_ignore_ascii_case(k))
+                && l[k.len()..]
+                    .trim_start_matches([' ', '\t'])
+                    .starts_with('=')
         });
         if set {
             continue;
@@ -724,6 +729,12 @@ mod tests {
             out,
             "[FrameGen]\r\nEnabled=true\r\nFGInput=auto\r\n[Menu]\r\nShortcutKey=0x24\r\nEnabled=x\r\n\r\n"
         );
+    }
+
+    #[test]
+    fn vise_ini_keeps_a_key_in_any_case() {
+        let t = "[vise]\r\nEnable_Overlay = false\r\nENABLE_LUAU_WATCH=false\r\n";
+        assert_eq!(vise_ini(t), t);
     }
 
     #[test]
