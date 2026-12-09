@@ -3551,16 +3551,20 @@ enum Hazard {
     Scratch,
     /// A top level after bottom levels: its build reads the bottom levels it names.
     Top,
+    /// A bottom level after a top level: the top level's build reads the bottom levels it
+    /// names, and this one may be one of them, written while it is read.
+    Bottom,
 }
 
 impl Hazard {
-    const ALL: [Hazard; 3] = [Hazard::Dest, Hazard::Scratch, Hazard::Top];
+    const ALL: [Hazard; 4] = [Hazard::Dest, Hazard::Scratch, Hazard::Top, Hazard::Bottom];
 
     fn name(self) -> &'static str {
         match self {
             Hazard::Dest => "its destination meets an earlier build's",
             Hazard::Scratch => "its scratch meets an earlier build's",
             Hazard::Top => "a top level after bottom levels",
+            Hazard::Bottom => "a bottom level after a top level",
         }
     }
 }
@@ -3573,9 +3577,12 @@ fn meets(a: (u64, u64), b: (u64, u64)) -> bool {
 /// Whether the build `next` of a call depends on the builds `before` it with no barrier between
 /// them. D3D12 builds with no barrier between them may run at once, so a build whose inputs are
 /// another's output (a top level over bottom levels; an update of a structure just written) or
-/// whose bytes another writes (its destination, its scratch) goes behind a barrier after the
-/// other. Whether the console's batched call orders such builds itself was not read; a title
-/// call that holds one is said once ([`hazard_seen`]).
+/// whose bytes another writes or reads (its destination, its scratch; a bottom level a top
+/// level before it may name) goes behind a barrier after the other. The two levels are not
+/// matched by the structures a top level names: any change of level since the last barrier
+/// counts, which is one barrier a call where the title builds its bottom levels first.
+/// Whether the console's batched call orders such builds itself was not read; a title call
+/// that holds one is said once ([`hazard_seen`]).
 fn hazard(before: &[Shape], next: &Shape) -> Option<Hazard> {
     if before.iter().any(|b| meets(b.dest, next.dest)) {
         return Some(Hazard::Dest);
@@ -3588,11 +3595,14 @@ fn hazard(before: &[Shape], next: &Shape) -> Option<Hazard> {
     if next.top && before.iter().any(|b| !b.top) {
         return Some(Hazard::Top);
     }
+    if !next.top && before.iter().any(|b| b.top) {
+        return Some(Hazard::Bottom);
+    }
     None
 }
 
 /// Barriers put between builds of one call, by [`Hazard`], since the start.
-static HAZARDS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+static HAZARDS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
 /// Builds in one call, the most since the start.
 static MOST_BUILDS: AtomicU64 = AtomicU64::new(0);
@@ -3626,11 +3636,18 @@ fn build_barriers() -> bool {
     })
 }
 
-/// Without diagnostics (whose report has it all): a line about the host structures every
-/// [`SUMMARY_US`] while the title builds, from [`built`], so that a player's log before a card
-/// stop says what the builds were (updates, top levels, the most builds in one call, barriers
-/// between them, refusals) and what the structures' reserved memory did (chunks mapped and
-/// unmapped). Counts since the start.
+/// The barriers put between builds of one call, by [`Hazard`], since the start.
+fn hazards_said() -> String {
+    let [dest, scratch, top, bottom] = HAZARDS.each_ref().map(|h| h.load(Ordering::Relaxed));
+    format!("dest {dest}, scratch {scratch}, top {top}, bottom {bottom}")
+}
+
+/// Without diagnostics (whose report has the builds per frame): a line about the host
+/// structures every [`SUMMARY_US`] while the title builds, from [`built`], and one when the
+/// host device is removed ([`summary_at_removal`]), so that a player's log of a card stop says
+/// what the builds were (updates, top levels, the most builds in one call, barriers between
+/// them, refusals) and what the structures' reserved memory did (chunks mapped and unmapped).
+/// Counts since the start.
 #[cfg(not(feature = "diagnostics"))]
 fn summary() {
     static LAST: AtomicU64 = AtomicU64::new(0);
@@ -3643,6 +3660,22 @@ fn summary() {
     if LAST.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err() || last == 0 {
         return;
     }
+    say_summary("since the start");
+}
+
+/// [`summary`]'s line as the host device is removed (`crate::host::log_removal_context`, once):
+/// the timed line is up to [`SUMMARY_US`] old by then, and a run that stops in its first minute
+/// of builds has none. Nothing where the title built no structure. Reads counters only: no lock
+/// of this module's is taken, whichever thread found the removal.
+#[cfg(not(feature = "diagnostics"))]
+pub(crate) fn summary_at_removal() {
+    if C[C_CALL_BUILDS].load(Ordering::Relaxed) != 0 {
+        say_summary("since the start, at the device's removal");
+    }
+}
+
+#[cfg(not(feature = "diagnostics"))]
+fn say_summary(when: &str) {
     let c = |i: usize| C[i].load(Ordering::Relaxed);
     let refused = (C_REFUSED..C_REFUSED + Refusal::ALL.len()).map(c).sum::<u64>()
         + [C_LARGER, C_UNPLACED, C_SCRATCH_NONE, C_SCRATCH_NOT_OWNED, C_SCRATCH_SHORT, C_SCRATCH_UNALIGNED, C_NO_LIST]
@@ -3650,7 +3683,6 @@ fn summary() {
             .map(c)
             .sum::<u64>();
     let [held, mapped, spans_refused, maps, unmaps] = crate::sparse::totals(Class::Structures);
-    let [dest, scratch, top] = HAZARDS.each_ref().map(|h| h.load(Ordering::Relaxed));
     tracing::info!(
         calls = c(C_CALL_BUILDS),
         builds = c(C_BUILDS),
@@ -3660,7 +3692,7 @@ fn summary() {
         rehydrates = c(C_REHYDRATES),
         copies = c(C_COPIES),
         most_in_a_call = MOST_BUILDS.load(Ordering::Relaxed),
-        barriers = format_args!("dest {dest}, scratch {scratch}, top {top}"),
+        barriers = %hazards_said(),
         serial = build_barriers(),
         refused,
         scratch_short = c(C_SCRATCH_SHORT),
@@ -3669,7 +3701,7 @@ fn summary() {
             "{} MB held, {mapped} chunks mapped, {maps} maps, {unmaps} unmaps, {spans_refused} spans refused",
             held >> 20
         ),
-        "host ray tracing, since the start"
+        "host ray tracing, {when}"
     );
 }
 
@@ -5062,6 +5094,13 @@ pub(crate) fn report(frames: f64) {
         lp(L_UNREADABLE),
         lp(L_TAKEN),
     );
+    tracing::debug!(
+        "  host ray tracing, builds of one call (since the start): the most in a call {}; barriers put between \
+         them: {}; a barrier between every two (JAXE_RT_BUILD_BARRIERS) {}",
+        MOST_BUILDS.load(Ordering::Relaxed),
+        hazards_said(),
+        build_barriers(),
+    );
     {
         let (leases, leased, slabs, slab_bytes, own) = slab_counts();
         let mb = |b: u64| b as f64 / (1 << 20) as f64;
@@ -5412,6 +5451,10 @@ mod hazard_tests {
         let other = Shape { top: true, dest: (0x4000, 0x100), scratch: Some((0xB000, 0x100)) };
         assert_eq!(hazard(&[other], &top), None);
         assert_eq!(hazard(&[], &top), None);
+        // A bottom level after a top level (which may name it and be reading it); not first.
+        assert_eq!(hazard(&[top], &bottom(0x5000, 0xC000)), Some(Hazard::Bottom));
+        assert_eq!(hazard(&[a, top], &bottom(0x5000, 0xC000)), Some(Hazard::Bottom));
+        assert_eq!(hazard(&[], &bottom(0x5000, 0xC000)), None);
         // Only the builds since the last barrier are passed: a bottom level before it is not seen.
         let builds = [a, other, top];
         assert_eq!(hazard(&builds[1..2], &builds[2]), None);
