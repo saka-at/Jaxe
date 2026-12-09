@@ -13580,6 +13580,25 @@ impl Plots {
     }
 }
 
+/// Beside the line of times between presents: the title threads' waits for pipelines not made yet since it
+/// ([`crate::pipeline::take_waits`]), said only where there were any. Whether a long time between presents in that
+/// line is a pipeline's first use (#12) or something else.
+fn pipeline_waits_line() {
+    let taken = crate::pipeline::take_waits();
+    // A wait counted on another thread while they are taken can land partly in the next line: all zero is none.
+    if taken == [0; 4] {
+        return;
+    }
+    let [waits, us, longest_us, compute] = taken;
+    tracing::info!(
+        "pipelines: title threads waited {waits} times for a pipeline not made yet over these frames ({compute} of \
+         them compute), {:.1} ms in all, the longest {:.1} ms; still being made {}",
+        us as f64 / 1e3,
+        longest_us as f64 / 1e3,
+        crate::pipeline::making(),
+    );
+}
+
 /// The frame rate, shown in the window's caption every second and logged
 /// every few seconds.
 struct Meter {
@@ -13857,6 +13876,7 @@ impl Meter {
         if self.logged.elapsed() >= std::time::Duration::from_secs(5) {
             self.logged = std::time::Instant::now();
             self.intervals_line();
+            pipeline_waits_line();
             crate::reflex::line();
             #[cfg(feature = "diagnostics")]
             crate::descriptor::makings_line();

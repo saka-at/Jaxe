@@ -329,6 +329,36 @@ pub(crate) fn waiting() -> u64 {
     WAITING.load(Ordering::Relaxed)
 }
 
+/// Title threads' waits in [`ready`] for a pipeline not made yet, of a millisecond or more, since the last
+/// [`take_waits`]: how many, their milliseconds in all, the longest's, and how many of them were for compute
+/// pipelines. A release log had no line for such a wait (the episode lines are debug), so a long time between
+/// presents could not be told from a pipeline's first use (#12: a hitch at aiming).
+static WAITS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+/// Counts a wait in [`ready`] when dropped: when it was asked, and whether the pipeline is a compute one.
+struct WaitCounted(Instant, bool);
+
+impl Drop for WaitCounted {
+    fn drop(&mut self) {
+        note_wait(self.0.elapsed().as_micros().min(u128::from(u64::MAX)) as u64, self.1);
+    }
+}
+
+/// Counts a wait of `us` in [`WAITS`] if it is a millisecond or more.
+fn note_wait(us: u64, compute: bool) {
+    if us >= 1000 {
+        WAITS[0].fetch_add(1, Ordering::Relaxed);
+        WAITS[1].fetch_add(us, Ordering::Relaxed);
+        WAITS[2].fetch_max(us, Ordering::Relaxed);
+        WAITS[3].fetch_add(u64::from(compute), Ordering::Relaxed);
+    }
+}
+
+/// [`WAITS`] since the last call, cleared: waits, µs in all, the longest in µs, waits for compute pipelines.
+pub(crate) fn take_waits() -> [u64; 4] {
+    [0, 1, 2, 3].map(|i| WAITS[i].swap(0, Ordering::Relaxed))
+}
+
 /// The host pipeline if it is made (or is made within the frame's budget);
 /// queues it on first use.
 pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
@@ -341,6 +371,7 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
         super::created::note_quad(&base.key);
     }
     if p.made.get().is_none() {
+        let _counted = WaitCounted(Instant::now(), p.computes());
         start(p, REQUESTED);
         if !p.lasting()
             && may_drop(p)
@@ -1607,5 +1638,19 @@ mod tests {
         assert_eq!(parse_wait_budget(Some("invalid")), None);
         assert_eq!(parse_wait_budget(Some("8")), Some(Duration::from_millis(8)));
         assert_eq!(parse_wait_budget(Some(" 12 ")), Some(Duration::from_millis(12)));
+    }
+
+    #[test]
+    fn waits_of_a_millisecond_or_more_are_counted_and_taken_once() {
+        let _ = take_waits();
+        note_wait(999, true);
+        note_wait(3_000, false);
+        note_wait(7_000, true);
+        assert_eq!(take_waits(), [2, 10_000, 7_000, 1]);
+        assert_eq!(take_waits(), [0; 4]);
+        drop(WaitCounted(Instant::now() - Duration::from_millis(5), true));
+        let [waits, us, longest_us, compute] = take_waits();
+        assert_eq!((waits, compute), (1, 1));
+        assert!(us == longest_us && (5_000..1_000_000).contains(&us), "{us}");
     }
 }
