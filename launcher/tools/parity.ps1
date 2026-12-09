@@ -1,0 +1,89 @@
+# Checks the launcher's launch plan (src-tauri/src/launch.rs) against jaxe.ps1's own Get-Launch: random settings and
+# PCs go through the script's functions (taken from jaxe.ps1 as they are), then the Rust test compares its plans.
+#   powershell -File launcher\tools\parity.ps1 [-Count 3000]
+param([int]$Count = 3000, [int]$Seed = 7)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+$repo = Split-Path (Split-Path $PSScriptRoot)
+$ps1 = Join-Path $repo 'release\jaxe.ps1'
+$out = Join-Path $env:TEMP 'vicity-parity'
+New-Item -ItemType Directory -Force $out | Out-Null
+
+# The functions and tables Get-Launch uses, from the script itself.
+$ast = [Management.Automation.Language.Parser]::ParseFile($ps1, [ref]$null, [ref]$null)
+$want = 'Remove-Star', 'Get-Profile', 'Get-ThemeHex', 'Get-UltrawideSize', 'Get-Launch'
+foreach ($f in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $want -contains $n.Name }, $false)) {
+    . ([scriptblock]::Create($f.Extent.Text))
+}
+foreach ($a in $ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.AssignmentStatementAst] }) {
+    if ($a.Left.Extent.Text -in '$GameKeys', '$HighGame', '$LowGame', '$UltraGame', '$Defaults') { . ([scriptblock]::Create($a.Extent.Text)) }
+}
+$Root = $out
+$UwDll = 'C:\vicity\ultrawide\ultrawide-mod.dll'
+Set-Content -LiteralPath (Join-Path $Root 'version.txt') -Value '2026.12.09.2'
+
+$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$rnd = New-Object Random $Seed
+function Pick($list) { $list[$rnd.Next($list.Count)] }
+$q5 = 'Profile', 'low', 'medium', 'high', 'ultra'
+$opts = [ordered]@{
+    Profile = 'Auto', 'Low end', 'High end', 'Ultra'
+    Console = 'Profile', 'Ultra PC', 'Series X', 'Series S', ([char]0x2605 + ' Ultra PC')
+    Resolution = 'Profile', 'Monitor', 'Game', '4K', '1440p', '1080p', '936p', '720p'
+    Ultrawide = 'Off', 'Off', 'Off', 'Auto (this monitor)', '3440x1440 (21:9)', '5120x1440 (32:9)'
+    Hdr = 'Off', 'On'
+    Upscaler = 'Profile', 'Game', 'DLSS', 'FSR', 'XeSS', 'Off', 'fsr'
+    UpscaleQuality = 'Profile', 'Native', 'Ultra Quality', 'Quality', 'Balanced', 'Performance', 'Ultra Performance'
+    FsrVersion = 'Auto', '4.1 (FSR 4)', '4.0 (FSR 4)', '3.1 (FSR 3)'
+    FrameRate = 'Profile', '30', '40', '60', '120', 'Uncapped', '30 game, 60 shown'
+    FrameGen = 'Off', 'Off', 'FSR 2x', 'XeSS 2x', 'XeSS 3x', 'XeSS 4x', 'XeSS 3x (OptiScaler)', 'XeSS 4x (OptiScaler)', 'ANR 2x (OptiScaler)', 'ANR 3x (OptiScaler)', 'ANR 4x (OptiScaler)'
+    AntiLag = 'Off', 'On'
+    StreamBudget = 'Auto', 'Auto', '4000 MB', '1600 MB', "Game's own (6236 MB)", '5000', 'junk'
+    CrashFix = 'Auto', 'On (all AMD cards)', 'Off'
+    CrashData = 'Off', 'On'
+    Overlay = 'Off', 'On'
+    Compile = 'Complete', 'Smooth'
+    CompileThreads = 'Auto', 'Max', 'Fewer', 'Few'
+    Window = 'Borderless', 'Fullscreen', 'Windowed', 'Borderless (No Signal fix)'
+    Controls = 'Auto', 'Mouse and keyboard', 'Controller only'
+    Prompts = 'Auto', 'Keyboard', 'PlayStation', 'Xbox'
+    FirstPerson = 'Off', 'On'
+    ModMenu = 'Off', 'On'
+    Mods = 'Off', 'On'
+    Ultimate = 'Off', 'On'
+    Vignette = 'Off', 'On'
+    DepthOfField = 'Off', 'On'
+    Theme = 'Purple', 'Red', 'Midnight', 'Santos', 'Gold', 'Synth', 'Slate', 'Nope'
+    Extra = '', '', '', 'JAXE_FOO=1', 'JAXE_COOP=1; JAXE_FRAME_RATE=90', ' JAXE_CARD_BUDGET_MB=7000 ;JAXE_UPSCALER=xess', 'jaxe_lower=a b ;NOTJAXE=1;JAXE_=2'
+    D_texture_detail = 'Profile', 'full', '1 level down', ([char]0x2605 + ' full')
+    D_lod_scale = 'Profile', '0.5', '1.5'
+    D_global_illumination_quality = 'Profile', 'low', 'high'
+    D_motion_blur = 'Profile', 'off', 'on'
+    D_exposure = 'Profile', '-0.25', '+0.5'
+}
+$gpus = @(
+    @{ Gpu = 'AMD Radeon RX 9070 XT'; Gen = 'RDNA4'; Rtx = $false }
+    @{ Gpu = 'AMD Radeon RX 7800 XT'; Gen = 'RDNA3'; Rtx = $false }
+    @{ Gpu = 'AMD Radeon RX 6700 XT'; Gen = 'RDNA2'; Rtx = $false }
+    @{ Gpu = 'NVIDIA GeForce RTX 5050'; Gen = 'Other'; Rtx = $true }
+    @{ Gpu = 'NVIDIA GeForce GTX 1660'; Gen = 'Other'; Rtx = $false }
+)
+$cases = New-Object System.Collections.ArrayList
+$expected = New-Object System.Collections.ArrayList
+for ($i = 0; $i -lt $Count; $i++) {
+    $g = Pick $gpus
+    $hw = [pscustomobject]@{ Gpu = $g.Gpu; Gen = $g.Gen; Rtx = $g.Rtx; VramGB = (Pick @(6, 8, 10, 12, 16, 24)); RamGB = (Pick @(8, 16, 24, 32)); Threads = (Pick @(6, 8, 12, 16, 32)) }
+    $s = [ordered]@{}; foreach ($k in $Defaults.Keys) { $s[$k] = $Defaults[$k] }
+    $given = [ordered]@{}
+    foreach ($k in $opts.Keys) { if ($rnd.Next(3) -ne 0) { $v = Pick $opts[$k]; $s[$k] = $v; $given[$k] = $v } }
+    $l = Get-Launch $hw $s
+    $env = [ordered]@{}; foreach ($k in $l.Env.Keys) { $env[$k] = [string]$l.Env[$k] }
+    $game = [ordered]@{}; foreach ($k in $l.Game.Keys) { $game[$k] = [string]$l.Game[$k] }
+    $opti = if ($l.Opti) { [ordered]@{ Mode = $l.Opti.Mode; Count = [int]$l.Opti.Count; Upscaler = [string]$l.Opti.Upscaler; Fsr31 = [bool]$l.Opti.Fsr31 } } else { $null }
+    [void]$cases.Add([ordered]@{ hw = $hw; s = $given; mw = $b.Width; mh = $b.Height; release = '2026.12.09.2'; uw = $UwDll })
+    [void]$expected.Add([ordered]@{ Env = $env; Cmd = @($l.Cmd | ForEach-Object { [string]$_ }); Game = $game; Summary = $l.Summary; Opti = $opti })
+}
+$utf8 = New-Object Text.UTF8Encoding $false
+[IO.File]::WriteAllText((Join-Path $out 'cases.json'), (ConvertTo-Json -InputObject $cases.ToArray() -Depth 5 -Compress), $utf8)
+[IO.File]::WriteAllText((Join-Path $out 'expected.json'), (ConvertTo-Json -InputObject $expected.ToArray() -Depth 5 -Compress), $utf8)
+"$Count cases in $out; now: `$env:VICITY_PARITY='$out'; cargo test parity -- --nocapture (in launcher\src-tauri)"

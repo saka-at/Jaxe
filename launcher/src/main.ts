@@ -1,11 +1,12 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
 import { DEFAULTS, PAGES, PROFILES, QUICK, STAR, THEMES, findSetting, help, unstar, type Ctx, type Setting } from "./schema";
 
 // ---- backend ----------------------------------------------------------------
 
-interface Hardware { gpu: string; family: string; vendor: string; rtx: boolean; vramGb: number; ramGb: number; threads: number; cpu: string; monitorHeight: number }
+interface Hardware { gpu: string; family: string; vendor: string; rtx: boolean; vramGb: number; ramGb: number; threads: number; cpu: string; monitorWidth: number; monitorHeight: number }
 interface Auto { profile: string; upscaler: string; why: string[] }
 interface Title { exe: string; titleId: string }
 interface Boot { root: string; rootOk: boolean; rootProblem: string | null; version: string; launcherVersion: string; settings: Record<string, string>; title: Title | null; hardware: Hardware; auto: Auto }
@@ -16,7 +17,7 @@ const demo = !isTauri();
 const demoBoot: Boot = {
   root: "D:\\Games\\ViCity", rootOk: true, rootProblem: null, version: "2026.12.09.3", launcherVersion: "0.1.0",
   settings: { GameDir: "D:\\Games\\Title" }, title: { exe: "game.exe", titleId: "1A2B3C4D" },
-  hardware: { gpu: "NVIDIA GeForce RTX 5050", family: "Other", vendor: "NVIDIA", rtx: true, vramGb: 8, ramGb: 16, threads: 12, cpu: "AMD Ryzen 5 7600 6-Core Processor", monitorHeight: 1440 },
+  hardware: { gpu: "NVIDIA GeForce RTX 5050", family: "Other", vendor: "NVIDIA", rtx: true, vramGb: 8, ramGb: 16, threads: 12, cpu: "AMD Ryzen 5 7600 6-Core Processor", monitorWidth: 2560, monitorHeight: 1440 },
   auto: { profile: "Low end", upscaler: "DLSS Performance", why: ["8 GB graphics memory: Low end (High end needs 12 GB+)", "16 GB RAM: Low end (High end needs 24 GB+)", "GeForce RTX: DLSS upscaling (in place of FSR 3.1)"] },
 };
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -35,8 +36,10 @@ let boot: Boot;
 const values: Record<string, string> = { ...DEFAULTS };
 let page = "play";
 let running = false;
-/** Play was pressed and jaxe.exe has not shown up yet (jaxe.ps1 prepares first: downloads, settings). */
+/** Play prepares the game (downloads, settings) and has not started jaxe.exe yet. */
 let preparing = false;
+/** The step Play is at, while it prepares. */
+let progress = "";
 /** Between the click and the backend's answer (a poll then must not re-enable Play). */
 let launching = false;
 const starting = () => preparing || launching;
@@ -71,7 +74,8 @@ function toast(text: string, bad = false) {
   t.textContent = text;
   t.className = bad ? "toast show bad" : "toast show";
   clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (t.className = "toast"), bad ? 6000 : 2600);
+  // Long texts (Play's warnings) stay long enough to read.
+  toastTimer = window.setTimeout(() => (t.className = "toast"), Math.max(bad ? 6000 : 2600, text.length * 45));
 }
 
 function applyTheme() {
@@ -147,7 +151,9 @@ function playPage(): string {
   const hw = boot.hardware;
   const busy = running || starting();
   const headline = !boot.rootOk ? "Install not found" : !boot.title ? "Pick your game folder" : running ? "Game running" : starting() ? "Starting\u2026" : "Ready to play";
-  const sub = !boot.rootOk
+  const sub = starting() && progress
+    ? `${esc(progress)}\u2026`
+    : !boot.rootOk
     ? esc(boot.rootProblem ?? "")
     : !boot.title
       ? "The folder with MicrosoftGame.Config and the game's .exe."
@@ -346,23 +352,47 @@ async function pickFolder() {
   } catch (e) { toast(String(e), true); }
 }
 
+interface Started { summary: string; warnings: string[]; log: string; pid: number }
+
+/** The Detail page's choices per D_ key: a value changed in the game's F10 menu is taken into the pick when it is one. */
+function detailChoices(): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const p of PAGES) for (const g of p.groups) for (const r of g.rows) if (r.key.startsWith("D_") && r.choices) out[r.key] = r.choices;
+  return out;
+}
+
 async function doPlay() {
   if (running || starting() || !ready()) return;
   // A text box still being edited (Advanced switches) saves first.
   const active = document.activeElement;
   if (active instanceof HTMLInputElement && active.classList.contains("text")) set(active.dataset.key!, active.value.trim());
   launching = true;
+  progress = "";
   render();
   clearTimeout(saveTimer);
   await flush();
   try {
-    await call("play");
-    preparing = true;
-    toast("Starting\u2026 the first start compiles shaders (a progress bar shows it).");
+    let started: Started | null = null;
+    try {
+      started = await call<Started>("play", { force: false, detailChoices: detailChoices() });
+    } catch (e) {
+      if (String(e) !== "running") throw e;
+      const end = await ask("The game is already running (it may still be starting, or be stuck with no window).\n\nEnd it and start again?", { title: "ViCity", kind: "warning" });
+      if (!end) return;
+      started = await call<Started>("play", { force: true, detailChoices: detailChoices() });
+    }
+    // The game is up: running until the status poll sees it end.
+    running = true;
+    // Play can change saved settings (a Detail value changed in the game's F10 menu, the cache folder): shown now.
+    const fresh = await call<Boot>("boot").catch(() => null);
+    if (fresh) for (const [k, v] of Object.entries(fresh.settings)) if (!(k in pending)) values[k] = v;
+    if (started?.warnings.length) toast(started.warnings.join("\n\n"), true);
+    else toast("Starting… the first start compiles shaders (a progress bar shows it).");
   } catch (e) {
     toast(String(e), true);
   } finally {
     launching = false;
+    progress = "";
     render();
   }
 }
@@ -387,8 +417,14 @@ async function start() {
   shell();
   render();
   call<CacheInfo>("cache_info", { dir: values.CacheDir ?? "" }).then((c) => { cache = c; if (page === "play") render(); });
-  // The game can take a while to show up (jaxe.ps1 prepares first): look every two seconds.
+  // Whether the game runs (also one started elsewhere, or ended): every two seconds.
   setInterval(poll, 2000);
+  if (!demo) {
+    await listen<string>("play-progress", (e) => {
+      progress = e.payload;
+      if (page === "play") render();
+    });
+  }
   window.addEventListener("keydown", (e) => {
     if (e.key === "F5" || (e.ctrlKey && e.key === "Enter")) { e.preventDefault(); doPlay(); }
     const n = Number(e.key);

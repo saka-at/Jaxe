@@ -1,41 +1,41 @@
-//! ViCity launcher: a window over the install's `jaxe.ini`, with the game
-//! started through `jaxe.ps1 -NoGui` (see `game`).
+//! ViCity launcher: a window over the install's `jaxe.ini` that prepares and
+//! starts the game itself (`start`, a port of `jaxe.ps1`'s Play).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod addons;
+mod fetch;
 mod game;
 mod hardware;
+mod launch;
 mod settings;
+mod start;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, Emitter, Manager, State};
 
 struct App {
     root: Option<PathBuf>,
     hardware: hardware::Hardware,
     /// One settings write at a time.
     io: Mutex<()>,
-    /// The `jaxe.ps1 -NoGui` Play started, while it prepares the game.
-    preparing: Mutex<Option<std::process::Child>>,
+    /// Play is preparing the game (downloads, files) and has not started it yet.
+    preparing: AtomicBool,
+    /// The game Play started (kept so its handle stays open while it runs).
+    game: Mutex<Option<std::process::Child>>,
 }
 
-impl App {
-    fn is_preparing(&self) -> bool {
-        let Ok(mut p) = self.preparing.lock() else {
-            return false;
-        };
-        match p.as_mut().map(|c| c.try_wait()) {
-            Some(Ok(None)) => true,
-            Some(_) => {
-                *p = None;
-                false
-            }
-            None => false,
-        }
+/// Clears `preparing` however Play ends.
+struct Preparing<'a>(&'a AtomicBool);
+
+impl Drop for Preparing<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
     }
 }
 
@@ -153,29 +153,62 @@ fn check_game_dir(dir: String) -> Reply<game::Title> {
     Ok(t)
 }
 
+/// Play: prepares and starts the game (see `start`), telling the window each
+/// step (`play-progress`). The game already running: the answer is the error
+/// "running" unless `force`, which ends it first (as the classic launcher's
+/// "End it and start again?").
 #[tauri::command]
-fn play(app: State<'_, App>) -> Reply<()> {
-    let root = app.install()?;
-    if !root.join("bin").join("jaxe.exe").is_file() {
-        return Err("bin\\jaxe.exe is missing. Extract the release zip again (some antivirus tools quarantine it).".into());
+async fn play(
+    handle: AppHandle,
+    force: bool,
+    detail_choices: BTreeMap<String, Vec<String>>,
+) -> Reply<start::Started> {
+    let app = handle.state::<App>();
+    let root = app.install()?.to_path_buf();
+    if app
+        .preparing
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("The game is already starting.".into());
     }
-    if app.is_preparing() || game::running() {
-        return Err("The game is already starting or running.".into());
-    }
-    let child = game::play(root).map_err(err)?;
-    if let Ok(mut p) = app.preparing.lock() {
-        *p = Some(child);
-    }
-    Ok(())
+    let h = handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = h.state::<App>();
+        let _preparing = Preparing(&app.preparing);
+        if game::running() {
+            if !force {
+                return Err("running".to_owned());
+            }
+            let _ = h.emit("play-progress", "Ending the running game");
+            game::end_game();
+        }
+        let say = |m: &str| {
+            let _ = h.emit("play-progress", m);
+        };
+        let inp = start::Input {
+            root: &root,
+            hw: &app.hardware,
+            detail_choices: &detail_choices,
+            io: &app.io,
+        };
+        let (started, child) = start::start(&inp, &say)?;
+        if let Ok(mut g) = app.game.lock() {
+            *g = Some(child);
+        }
+        Ok(started)
+    })
+    .await
+    .map_err(err)?
 }
 
-/// "running" (jaxe.exe is there), "preparing" (Play's jaxe.ps1 still prepares) or "idle".
+/// "running" (jaxe.exe is there), "preparing" (Play still prepares) or "idle".
 #[tauri::command]
 fn status(app: State<'_, App>) -> &'static str {
-    if game::running() {
-        "running"
-    } else if app.is_preparing() {
+    if app.preparing.load(Ordering::SeqCst) {
         "preparing"
+    } else if game::running() {
+        "running"
     } else {
         "idle"
     }
@@ -224,7 +257,8 @@ fn main() {
         root: game::find_root(),
         hardware: hardware::detect(),
         io: Mutex::new(()),
-        preparing: Mutex::new(None),
+        preparing: AtomicBool::new(false),
+        game: Mutex::new(None),
     };
     // `vicity.exe --info`: what the launcher sees (install, settings, PC, Auto), as JSON, for bug reports.
     if std::env::args().any(|a| a == "--info") {
@@ -234,6 +268,52 @@ fn main() {
             serde_json::to_string_pretty(&boot).unwrap_or_default()
         );
         return;
+    }
+    // `vicity.exe --plan`: what Play would hand the engine with the saved settings (environment, command line,
+    // the game's settings), as JSON. Nothing is written or started.
+    if std::env::args().any(|a| a == "--plan") {
+        let Some(root) = app.root.as_deref() else {
+            eprintln!("The install folder could not be found.");
+            return;
+        };
+        let plan = start::plan_for(root, &app.hardware);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&plan).unwrap_or_default()
+        );
+        return;
+    }
+    // `vicity.exe --play`: starts the game with the saved settings and no window (for a shortcut), as the classic
+    // launcher's -NoGui. Its warnings go to the error output.
+    if std::env::args().any(|a| a == "--play") {
+        let Ok(root) = app.install().map(Path::to_path_buf) else {
+            eprintln!("The install folder could not be found.");
+            std::process::exit(2);
+        };
+        if game::running() {
+            eprintln!("The game is already running.");
+            std::process::exit(1);
+        }
+        let choices = BTreeMap::new();
+        let inp = start::Input {
+            root: &root,
+            hw: &app.hardware,
+            detail_choices: &choices,
+            io: &app.io,
+        };
+        match start::start(&inp, &|m| eprintln!("{m}")) {
+            Ok((started, _)) => {
+                for w in &started.warnings {
+                    eprintln!("warning: {w}");
+                }
+                println!("{}", started.summary);
+                return;
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

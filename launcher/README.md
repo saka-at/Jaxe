@@ -7,15 +7,23 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
 ## What it does now
 
 - **Play:** your PC (card, video memory, RAM, processor) and what **Auto** picks on it and why; profile cards; quick
-  settings; the game folder; the shader cache's size. **Play** (or F5) starts the game with the saved settings
-  through `jaxe.ps1 -NoGui`, the same path the classic launcher's Play button takes (environment, game settings,
-  DLSS/XeSS/mod menu downloads, OptiScaler).
+  settings; the game folder; the shader cache's size. **Play** (or F5) prepares and starts the game itself, with no
+  PowerShell: the same steps, files and downloads as the classic launcher's Play (`src-tauri/src/start.rs`, a port of
+  `jaxe.ps1` Start-Game): the engine's environment and command line from the settings (`launch.rs`, Get-Launch), the
+  game's own settings file (a value changed in the game's F10 menu is kept and taken into the Detail page), the mod
+  menu (VISE) and multiplayer (sixm), DLSS / XeSS / Apex ANR / the ultrawide mod fetched when a pick needs them
+  (pinned and hash-checked; a failed download falls back as the classic launcher does and says so), OptiScaler, the
+  shader cache, a bundled save, a save backup and the logs (`logs\run-*.log`, `logs\settings-*.txt`). The window
+  shows each step; a game already running asks to end it first.
 - **Graphics, Detail, System:** every setting of the classic launcher's tabs of the same name, with its help text
   (point at a row). Rows that do nothing on this card are hidden (Anti-Lag 2, FSR version and the AMD crash fix on
   NVIDIA). A dot marks a setting changed from its default. Changes save by themselves.
 - **Tools:** logs, mods, saves, shader cache and install folders, and the classic launcher for the tools not moved
   here yet (compile shaders, import saves, updates, feedback, Tune).
 - `vicity.exe --info > info.json`: what the launcher detects (install, settings, PC, Auto), for bug reports.
+- `vicity.exe --plan`: what Play would hand the engine with the saved settings (environment, command line, the game's
+  settings), as JSON; nothing is written or started.
+- `vicity.exe --play`: starts the game with the saved settings and no window (for a shortcut), as `jaxe.ps1 -NoGui`.
 
 Keys: F5 or Ctrl+Enter plays, 1-5 switch pages.
 
@@ -35,9 +43,21 @@ Put `vicity.exe` in the install folder, beside `jaxe.ps1` and `bin\`. It finds t
 `pnpm dev` serves the UI alone at http://127.0.0.1:1420 with made-up data (no backend), for work on the look;
 `pnpm tauri dev` runs the real window with hot reload.
 
+## Checks
+
+- `cargo test` (in `src-tauri`): unit tests of the settings file, the launch plan, the game settings file, saves,
+  OptiScaler's and VISE's ini files.
+- `powershell -File tools\parity.ps1`, then `$env:VICITY_PARITY="$env:TEMP\vicity-parity"; cargo test parity`: the
+  launch plan against `jaxe.ps1`'s own Get-Launch for 3000 random settings and PCs (environment, command line, game
+  settings, summary, OptiScaler pick).
+- `powershell -File tools\e2e-play.ps1 -Stub <exe> -Vicity <vicity.exe> -GameDir <game> [-Install <install>]
+  [-WithDownloads]`: Play end to end from both launchers into one test install whose `bin\jaxe.exe` is a stub that
+  records its arguments and environment; the stub's record, the game settings file, OptiScaler's ini and the files
+  put in place are compared.
+- `cargo test downloads -- --ignored`: every download for real (about 200 MB) into a temporary folder.
+
 ## Next steps
 
-1. Launch logic in Rust (Get-Launch, Set-GameSettings, Start-Game), so Play no longer goes through PowerShell.
-2. Tools: compile shaders with progress, save import, update check, crash reports and feedback through the relay.
-3. Languages (the classic launcher's ten translations) and the Tune benchmark.
-4. Retire `jaxe.ps1` once nothing needs it.
+1. Tools: compile shaders with progress, save import, update check, crash reports and feedback through the relay.
+2. Languages (the classic launcher's ten translations) and the Tune benchmark.
+3. Retire `jaxe.ps1` once nothing needs it.

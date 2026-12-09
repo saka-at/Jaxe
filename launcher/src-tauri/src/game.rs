@@ -1,11 +1,6 @@
 //! The install and the game: where the install is, the title in the game
-//! folder, the shader cache, starting the game, whether it runs.
-//!
-//! Starting the game goes through `jaxe.ps1 -NoGui` for now: it turns the
-//! saved settings into the engine's environment, writes the game's own
-//! settings file, fetches what a pick needs (DLSS, XeSS, the mod menu) and
-//! starts `bin\jaxe.exe`, exactly as the classic launcher's Play button does.
-//! Moving that logic here comes in a later step.
+//! folder, the shader cache, whether the game runs (and ending it). Starting
+//! it is `start`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -13,10 +8,7 @@ use std::process::Command;
 use serde::Serialize;
 
 #[cfg(windows)]
-use std::os::windows::process::CommandExt;
-
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// The install's folder: `VICITY_ROOT`, else the folder of this program or
 /// the nearest one above it that has `jaxe.ps1` (a build run from
@@ -74,6 +66,15 @@ pub fn guess_game_dir(root: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+/// The release's version as `jaxe.ps1` reads it for the shader pack's stamp
+/// (`$Version`): 2026.12.09.1 shipped saying .2's files.
+pub fn release_version(root: &Path) -> String {
+    match version(root).as_str() {
+        "" | "2026.12.09.1" => "2026.12.09.2".to_owned(),
+        v => v.to_owned(),
+    }
+}
+
 pub fn version(root: &Path) -> String {
     std::fs::read_to_string(root.join("version.txt"))
         .map(|v| v.trim().to_owned())
@@ -128,24 +129,6 @@ pub fn cache_info(dir: &Path) -> CacheInfo {
     }
 }
 
-fn powershell(root: &Path, args: &[&str]) -> std::io::Result<std::process::Child> {
-    let script = root.join("jaxe.ps1");
-    let mut cmd = Command::new("powershell.exe");
-    cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-        .arg(&script)
-        .args(args)
-        .current_dir(root);
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    cmd.spawn()
-}
-
-/// Starts the game with the saved settings (`jaxe.ps1 -NoGui`): the script
-/// prepares (downloads, settings) and ends once it has started `jaxe.exe`.
-pub fn play(root: &Path) -> std::io::Result<std::process::Child> {
-    powershell(root, &["-NoGui"])
-}
-
 /// Opens the classic launcher (every tool not moved here yet).
 pub fn classic(root: &Path) -> std::io::Result<()> {
     let script = root.join("jaxe.ps1");
@@ -169,24 +152,24 @@ pub fn open_folder(dir: &Path) -> std::io::Result<()> {
     Command::new("explorer.exe").arg(dir).spawn().map(drop)
 }
 
-/// Whether `jaxe.exe` runs.
+/// The process ids of every running `jaxe.exe`.
 #[cfg(windows)]
-pub fn running() -> bool {
+pub fn game_pids() -> Vec<u32> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
         TH32CS_SNAPPROCESS,
     };
+    let mut pids = Vec::new();
     // SAFETY: a process snapshot, walked with an entry of the right size, then closed.
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-            return false;
+            return pids;
         };
         let mut e = PROCESSENTRY32W {
             dwSize: size_of::<PROCESSENTRY32W>() as u32,
             ..Default::default()
         };
-        let mut found = false;
         let mut ok = Process32FirstW(snap, &mut e).is_ok();
         while ok {
             let len = e
@@ -195,20 +178,50 @@ pub fn running() -> bool {
                 .position(|&c| c == 0)
                 .unwrap_or(e.szExeFile.len());
             if String::from_utf16_lossy(&e.szExeFile[..len]).eq_ignore_ascii_case("jaxe.exe") {
-                found = true;
-                break;
+                pids.push(e.th32ProcessID);
             }
             ok = Process32NextW(snap, &mut e).is_ok();
         }
         let _ = CloseHandle(snap);
-        found
+    }
+    pids
+}
+
+#[cfg(not(windows))]
+pub fn game_pids() -> Vec<u32> {
+    Vec::new()
+}
+
+/// Whether `jaxe.exe` runs.
+pub fn running() -> bool {
+    !game_pids().is_empty()
+}
+
+/// Ends every `jaxe.exe` (a game stuck starting, or with no window) and
+/// waits up to 10 seconds for them to go.
+#[cfg(windows)]
+pub fn end_game() {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    for pid in game_pids() {
+        // SAFETY: a handle opened for this process only, closed after use.
+        unsafe {
+            let Ok(h) = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, pid) else {
+                continue;
+            };
+            let _ = TerminateProcess(h, 1);
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            let _ = WaitForSingleObject(h, left.as_millis() as u32);
+            let _ = CloseHandle(h);
+        }
     }
 }
 
 #[cfg(not(windows))]
-pub fn running() -> bool {
-    false
-}
+pub fn end_game() {}
 
 #[cfg(test)]
 mod tests {
