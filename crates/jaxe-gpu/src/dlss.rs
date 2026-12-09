@@ -124,12 +124,16 @@ fn upscaler_of(taken: u64) -> u32 {
 }
 
 /// The upscaler asked for, as it can answer: the default is DLSS where it
-/// is ready, else FSR where it is, else the title's own; one asked that is
-/// not ready leaves the title's own ([`status`] says why).
+/// is ready, else FSR where it is, else the title's own. DLSS asked but not
+/// ready (an old driver, NGX refusing the model) is answered by FSR where it
+/// is ready: the title's own renders at two thirds and looks blurry, and
+/// frame generation takes no inputs from it. Any other one asked that is not
+/// ready leaves the title's own ([`status`] says why).
 fn asked_upscaler() -> u32 {
     match ASKED_UPSCALER.load(Relaxed) {
         DEFAULT => [DLSS, FSR].into_iter().find(|&u| ready(u)).unwrap_or(OWN),
         u if ready(u) => u,
+        DLSS if ready(FSR) => FSR,
         _ => OWN,
     }
 }
