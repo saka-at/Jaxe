@@ -128,7 +128,7 @@ pub fn cache_info(dir: &Path) -> CacheInfo {
     }
 }
 
-fn powershell(root: &Path, args: &[&str]) -> std::io::Result<()> {
+fn powershell(root: &Path, args: &[&str]) -> std::io::Result<std::process::Child> {
     let script = root.join("jaxe.ps1");
     let mut cmd = Command::new("powershell.exe");
     cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
@@ -137,11 +137,12 @@ fn powershell(root: &Path, args: &[&str]) -> std::io::Result<()> {
         .current_dir(root);
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
-    cmd.spawn().map(drop)
+    cmd.spawn()
 }
 
-/// Starts the game with the saved settings (`jaxe.ps1 -NoGui`).
-pub fn play(root: &Path) -> std::io::Result<()> {
+/// Starts the game with the saved settings (`jaxe.ps1 -NoGui`): the script
+/// prepares (downloads, settings) and ends once it has started `jaxe.exe`.
+pub fn play(root: &Path) -> std::io::Result<std::process::Child> {
     powershell(root, &["-NoGui"])
 }
 

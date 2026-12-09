@@ -22,7 +22,7 @@ const demoBoot: Boot = {
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!demo) return invoke<T>(cmd, args);
   const fake: Record<string, unknown> = {
-    boot: demoBoot, running: false, save_settings: null, play: null, open_folder: null, open_classic: null,
+    boot: demoBoot, status: "idle", save_settings: null, play: null, open_folder: null, open_classic: null,
     cache_info: { path: "C:\\Users\\you\\AppData\\Local\\jaxe\\cache", bytes: 2.3e9, files: 41000, hasPipelines: true },
     check_game_dir: { exe: "game.exe", titleId: "1A2B3C4D" },
   };
@@ -36,9 +36,10 @@ const values: Record<string, string> = { ...DEFAULTS };
 let page = "play";
 let running = false;
 /** Play was pressed and jaxe.exe has not shown up yet (jaxe.ps1 prepares first: downloads, settings). */
-let startingSince = 0;
-const STARTING_MS = 120_000;
-const starting = () => startingSince > 0 && Date.now() - startingSince < STARTING_MS;
+let preparing = false;
+/** Between the click and the backend's answer (a poll then must not re-enable Play). */
+let launching = false;
+const starting = () => preparing || launching;
 const ready = () => boot.rootOk && !!boot.title;
 let cache: CacheInfo | null = null;
 let toastTimer = 0;
@@ -350,27 +351,29 @@ async function doPlay() {
   // A text box still being edited (Advanced switches) saves first.
   const active = document.activeElement;
   if (active instanceof HTMLInputElement && active.classList.contains("text")) set(active.dataset.key!, active.value.trim());
-  startingSince = Date.now();
+  launching = true;
   render();
   clearTimeout(saveTimer);
   await flush();
   try {
     await call("play");
+    preparing = true;
     toast("Starting\u2026 the first start compiles shaders (a progress bar shows it).");
   } catch (e) {
-    startingSince = 0;
-    render();
     toast(String(e), true);
+  } finally {
+    launching = false;
+    render();
   }
 }
 
 async function poll() {
-  const now = await call<boolean>("running").catch(() => false);
-  const wasStarting = startingSince > 0;
-  // The game showed up, or never did in time: no longer starting.
-  if (now || (wasStarting && !starting())) startingSince = 0;
-  if (now !== running || wasStarting !== startingSince > 0) {
+  const s = await call<string>("status").catch(() => "idle");
+  const now = s === "running";
+  const prep = s === "preparing";
+  if (now !== running || prep !== preparing) {
     running = now;
+    preparing = prep;
     if (page === "play") render();
   }
 }

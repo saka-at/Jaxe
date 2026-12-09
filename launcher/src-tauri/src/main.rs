@@ -19,6 +19,24 @@ struct App {
     hardware: hardware::Hardware,
     /// One settings write at a time.
     io: Mutex<()>,
+    /// The `jaxe.ps1 -NoGui` Play started, while it prepares the game.
+    preparing: Mutex<Option<std::process::Child>>,
+}
+
+impl App {
+    fn is_preparing(&self) -> bool {
+        let Ok(mut p) = self.preparing.lock() else {
+            return false;
+        };
+        match p.as_mut().map(|c| c.try_wait()) {
+            Some(Ok(None)) => true,
+            Some(_) => {
+                *p = None;
+                false
+            }
+            None => false,
+        }
+    }
 }
 
 type Reply<T> = Result<T, String>;
@@ -60,17 +78,19 @@ struct Boot {
 }
 
 #[tauri::command]
-fn boot(app: State<'_, App>) -> Reply<Boot> {
+fn boot(app: State<'_, App>) -> Boot {
     // An older install's settings: the one-time changes jaxe.ps1 makes at its first start, made and saved now.
-    if let Ok(ini) = app.ini() {
-        let _lock = app.io.lock().map_err(err)?;
-        let entries = settings::load(&ini).map_err(err)?;
+    // Best effort: a file that cannot be written (read-only, a protected folder) still opens; jaxe.ps1 then
+    // makes the changes itself, and saving a pick shows the write error.
+    if let (Ok(ini), Ok(_lock)) = (app.ini(), app.io.lock())
+        && let Ok(entries) = settings::load(&ini)
+    {
         let up = settings::migrate(&entries);
         if !entries.is_empty() && !up.is_empty() {
-            settings::save(&ini, &up).map_err(err)?;
+            let _ = settings::save(&ini, &up);
         }
     }
-    Ok(boot_of(&app))
+    boot_of(&app)
 }
 
 fn boot_of(app: &App) -> Boot {
@@ -139,12 +159,26 @@ fn play(app: State<'_, App>) -> Reply<()> {
     if !root.join("bin").join("jaxe.exe").is_file() {
         return Err("bin\\jaxe.exe is missing. Extract the release zip again (some antivirus tools quarantine it).".into());
     }
-    game::play(root).map_err(err)
+    if app.is_preparing() || game::running() {
+        return Err("The game is already starting or running.".into());
+    }
+    let child = game::play(root).map_err(err)?;
+    if let Ok(mut p) = app.preparing.lock() {
+        *p = Some(child);
+    }
+    Ok(())
 }
 
+/// "running" (jaxe.exe is there), "preparing" (Play's jaxe.ps1 still prepares) or "idle".
 #[tauri::command]
-fn running() -> bool {
-    game::running()
+fn status(app: State<'_, App>) -> &'static str {
+    if game::running() {
+        "running"
+    } else if app.is_preparing() {
+        "preparing"
+    } else {
+        "idle"
+    }
 }
 
 #[tauri::command]
@@ -190,6 +224,7 @@ fn main() {
         root: game::find_root(),
         hardware: hardware::detect(),
         io: Mutex::new(()),
+        preparing: Mutex::new(None),
     };
     // `vicity.exe --info`: what the launcher sees (install, settings, PC, Auto), as JSON, for bug reports.
     if std::env::args().any(|a| a == "--info") {
@@ -208,7 +243,7 @@ fn main() {
             save_settings,
             check_game_dir,
             play,
-            running,
+            status,
             cache_info,
             open_folder,
             open_classic
