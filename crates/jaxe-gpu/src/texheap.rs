@@ -15,11 +15,11 @@
 //! size (`d3d12ma/shim.cpp` has why the pools are the layer's, their heaps
 //! of a fixed size, and which pool takes what), and a piece taken back when
 //! the host destroys the texture placed in it (the piece is the texture's
-//! private data). The heaps are of 32 MiB under a budget of
-//! [`SMALL_BLOCKS_UNDER`] and of 64 MiB from it (`JAXE_TEX_BLOCK_MB` names
-//! another size): a pool's last heap is part full and a pool keeps an
-//! empty heap, so on a small card smaller heaps hold less that no texture
-//! uses.
+//! private data). The heaps of the five pools are of 32 MiB under a budget
+//! of [`SMALL_BLOCKS_UNDER`] and of 64 MiB from it, those of three of
+//! 64 MiB as before (`JAXE_TEX_BLOCK_MB` names another size): a pool's last
+//! heap is part full and a pool keeps an empty heap, so on a small card
+//! smaller heaps hold less that no texture uses.
 //!
 //! Whether a heap may be made for a texture is the budget's word
 //! (`crate::cardmem::may_grow`): while the card's use with one more heap is
@@ -89,11 +89,14 @@ const BLOCK_SMALL: u64 = 32 << 20;
 /// compact heaps).
 const SMALL_BLOCKS_UNDER: u64 = 10 << 30;
 
-/// The size of the pools' largest heaps: `asked`'s (`JAXE_TEX_BLOCK_MB`,
-/// [`asked_block`]) where it names one, else by the card's `budget`
-/// ([`SMALL_BLOCKS_UNDER`]); 64 MiB where the system reports no budget.
-fn block_for(asked: Option<&str>, budget: Option<u64>) -> u64 {
-    let by_budget = if budget.is_some_and(|b| b < SMALL_BLOCKS_UNDER) { BLOCK_SMALL } else { BLOCK };
+/// The size of the largest heaps of `pools` pools: `asked`'s
+/// (`JAXE_TEX_BLOCK_MB`, [`asked_block`]) where it names one, else of five
+/// by the card's `budget` ([`SMALL_BLOCKS_UNDER`]; 64 MiB where the system
+/// reports none), of three 64 MiB, so that `JAXE_TEX_POOLS=3` alone is the
+/// layout before.
+fn block_for(asked: Option<&str>, budget: Option<u64>, pools: i32) -> u64 {
+    let small = pools == 5 && budget.is_some_and(|b| b < SMALL_BLOCKS_UNDER);
+    let by_budget = if small { BLOCK_SMALL } else { BLOCK };
     asked.and_then(asked_block).unwrap_or(by_budget)
 }
 
@@ -131,14 +134,14 @@ fn allocator(host: &crate::host::Host) -> Option<&'static Allocator> {
     // The budget is looked at before the allocator is made, not while: a
     // look asks for the allocator's bytes (`crate::cardmem` `look`). By the
     // first figures, for the run: a pool's heaps keep their size.
+    let pools = pools_for(std::env::var("JAXE_TEX_POOLS").ok().as_deref());
     let asked = std::env::var("JAXE_TEX_BLOCK_MB").ok();
-    let block = block_for(asked.as_deref(), crate::cardmem::figures().map(|f| f.budget));
+    let block = block_for(asked.as_deref(), crate::cardmem::figures().map(|f| f.budget), pools);
     if let Some(a) = asked.as_deref()
         && asked_block(a).is_none()
     {
         tracing::warn!("placed textures: JAXE_TEX_BLOCK_MB={a} is no power of two from 8 to 256: not used");
     }
-    let pools = pools_for(std::env::var("JAXE_TEX_POOLS").ok().as_deref());
     ALLOCATOR
         .get_or_init(|| {
             // SAFETY: plain queries and object creation; the allocator
@@ -287,18 +290,23 @@ mod tests {
 
     #[test]
     fn heaps_are_smaller_under_10_gib_and_asked_sizes_are_bounded() {
-        assert_eq!(block_for(None, None), 64 * MIB);
-        assert_eq!(block_for(None, Some(7_600 * MIB)), 32 * MIB);
-        assert_eq!(block_for(None, Some(SMALL_BLOCKS_UNDER - 1)), 32 * MIB);
-        assert_eq!(block_for(None, Some(SMALL_BLOCKS_UNDER)), 64 * MIB);
-        assert_eq!(block_for(None, Some(15 * GIB)), 64 * MIB);
-        assert_eq!(block_for(Some(" 8 "), Some(15 * GIB)), 8 * MIB);
-        assert_eq!(block_for(Some("256"), Some(7 * GIB)), 256 * MIB);
-        assert_eq!(block_for(Some("64"), Some(7 * GIB)), 64 * MIB);
+        assert_eq!(block_for(None, None, 5), 64 * MIB);
+        assert_eq!(block_for(None, Some(7_600 * MIB), 5), 32 * MIB);
+        assert_eq!(block_for(None, Some(SMALL_BLOCKS_UNDER - 1), 5), 32 * MIB);
+        assert_eq!(block_for(None, Some(SMALL_BLOCKS_UNDER), 5), 64 * MIB);
+        assert_eq!(block_for(None, Some(15 * GIB), 5), 64 * MIB);
+        assert_eq!(block_for(Some(" 8 "), Some(15 * GIB), 5), 8 * MIB);
+        assert_eq!(block_for(Some("256"), Some(7 * GIB), 5), 256 * MIB);
+        assert_eq!(block_for(Some("64"), Some(7 * GIB), 5), 64 * MIB);
         for bad in ["4", "512", "48", "x", "", "-32"] {
-            assert_eq!(block_for(Some(bad), Some(7 * GIB)), 32 * MIB, "{bad}");
-            assert_eq!(block_for(Some(bad), Some(15 * GIB)), 64 * MIB, "{bad}");
+            assert_eq!(block_for(Some(bad), Some(7 * GIB), 5), 32 * MIB, "{bad}");
+            assert_eq!(block_for(Some(bad), Some(15 * GIB), 5), 64 * MIB, "{bad}");
         }
+        // Three pools are the layout before: heaps of 64 MiB on any card,
+        // unless a size is asked.
+        assert_eq!(block_for(None, Some(7 * GIB), 3), 64 * MIB);
+        assert_eq!(block_for(None, None, 3), 64 * MIB);
+        assert_eq!(block_for(Some("32"), Some(7 * GIB), 3), 32 * MIB);
         // The alias pool's line is another: a 12 to 16 GB card shares its
         // alias pool and keeps heaps of 64 MiB.
         const { assert!(SMALL_BLOCKS_UNDER < 12 * GIB) };

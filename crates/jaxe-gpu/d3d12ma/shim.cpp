@@ -194,9 +194,11 @@ static HRESULT place(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DE
 // A texture of `asked` in `state`, placed in a piece of a heap; `bytes` is the piece's size. With
 // `grow` its pool may make a heap for it; without, it is placed in the heaps there are, and only
 // where none has room is a heap made all the same (`how` 1: the texture is needed). A texture
-// larger than a heap gets a heap of its own (`how` 2). `how` has 4 added for a texture placed on
-// 4 KiB, and `saved` is what that took less than the default alignment would have. A texture the
-// device said it places on 4 KiB and then does not is placed at the default alignment.
+// `jaxe_d3d12ma_pool_of` gives no pool (larger than its pool's heaps; of five pools, also one of
+// several samples or a large non-target) gets a heap of its own (`how` 2). `how` has 4 added for a
+// texture placed on 4 KiB, and `saved` is what that took less than the default alignment would
+// have. A texture the device said it places on 4 KiB and then does not is placed at the default
+// alignment.
 extern "C" HRESULT jaxe_d3d12ma_texture(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DESC* asked,
                                            D3D12_RESOURCE_STATES state, BOOL grow, ID3D12Resource** texture,
                                            UINT64* bytes, UINT32* how, UINT64* saved) {
