@@ -338,12 +338,12 @@ pub(crate) fn range(src: usize, len: usize, us: u64, kind: u32) {
 /// to 1 MiB, larger): bytes, then blocks. "Our own" is the Rust code of
 /// every crate in the process: in the `jaxe` binary's diagnostics builds
 /// [`Counting`] stands in front of the global allocator. On the system's
-/// heap (`--no-default-features`) the memory map's "process heap segments"
+/// heap (the default) the memory map's "process heap segments"
 /// hold the blocks under about half a megabyte of ours, of the graphics
 /// runtime and of the driver alike (3.5 GB in one run's gameplay, growing by
 /// some 2 MB a frame, and nothing said whose): this says which part is
 /// ours. Bigger blocks are allocations of their own in the map. On mimalloc
-/// (the default) ours are in its own reserved regions instead.
+/// (`--features mimalloc`) ours are in its own reserved regions instead.
 static OWN: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 
 /// The class of [`OWN`] a block of `size` bytes counts in.
