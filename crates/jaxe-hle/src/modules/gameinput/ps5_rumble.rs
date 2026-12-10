@@ -30,7 +30,7 @@ const SINGLE: usize = 0x41C_5E30;
 const DUAL: usize = 0xC1_6170;
 const DUAL_TABLE: usize = 0x65B_4C68;
 
-type Single = extern "system" fn(*const u8, usize, usize);
+type Single = extern "system" fn(*const u8, usize, usize, usize);
 type Dual = extern "system" fn(*mut u8, usize, usize);
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -60,12 +60,14 @@ pub(super) fn split(x: f32) -> (f32, f32) {
     }
 }
 
-extern "system" fn single(this: *const u8, arg: usize, sink: usize) {
+/// In place of the Xbox emitter. A fourth register argument, if the
+/// emitter has one, is passed on as it came.
+extern "system" fn single(this: *const u8, arg: usize, sink: usize, d: usize) {
     let base = BASE.load(Ordering::Relaxed);
     if !ACTIVE.load(Ordering::Relaxed) {
         // SAFETY: the Xbox emitter that [`install`] found in the entry.
         let original: Single = unsafe { std::mem::transmute(base + SINGLE) };
-        original(this, arg, sink);
+        original(this, arg, sink, d);
         return;
     }
     if sink == 0 || this.is_null() {

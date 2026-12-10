@@ -517,6 +517,8 @@ static ORIGINAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize
 unsafe extern "system" fn apply_hook(
     pad: *mut std::ffi::c_void,
     list: *const std::ffi::c_void,
+    c: usize,
+    d: usize,
 ) -> u8 {
     use std::sync::atomic::Ordering;
     let original = ORIGINAL.load(Ordering::Acquire);
@@ -524,13 +526,19 @@ unsafe extern "system" fn apply_hook(
         return 0;
     }
     // SAFETY: the slot held this function until [`install_hook`] replaced it.
-    let original: unsafe extern "system" fn(*mut std::ffi::c_void, *const std::ffi::c_void) -> u8 =
-        unsafe { std::mem::transmute(original) };
-    // SAFETY: forwarded from the title's call.
-    let result = unsafe { original(pad, list) };
-    // Read while no pad is connected too, so a pad that connects later gets
-    // the effect the title holds now; [`triggers`] sends nothing until then.
-    if !RELEASING.load(Ordering::Acquire)
+    let original: unsafe extern "system" fn(
+        *mut std::ffi::c_void,
+        *const std::ffi::c_void,
+        usize,
+        usize,
+    ) -> u8 = unsafe { std::mem::transmute(original) };
+    // SAFETY: forwarded from the title's call, the other two register
+    // arguments as they came.
+    let result = unsafe { original(pad, list, c, d) };
+    // Only while a PlayStation pad takes the effects: without one the
+    // title's own apply runs alone, as before this hook.
+    if enabled()
+        && !RELEASING.load(Ordering::Acquire)
         && let Some(base) = crate::runtime::main_image()
     {
         // SAFETY: the list is the title's, and `capture` checks every pointer.
@@ -749,9 +757,15 @@ pub(super) fn rumble_report(
     high: u16,
     triggers: Triggers,
 ) -> Vec<u8> {
-    rumble_report_with_lightbar(pad, bluetooth, length, low, high, triggers, None)
+    rumble_report_with_lightbar(pad, bluetooth, length, low, high, triggers, None, false)
 }
 
+/// [`rumble_report`] with the light bar, when set. `haptics`: the pad's
+/// audio haptics are playing ([`super::haptics`]); a DualSense's motor bits
+/// then go out only while a motor runs, since they switch the pad from its
+/// audio haptics to rumble emulation, and a report without them gives the
+/// haptics back (as SDL's PS5 driver does it).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn rumble_report_with_lightbar(
     pad: Sony,
     bluetooth: bool,
@@ -760,6 +774,7 @@ pub(super) fn rumble_report_with_lightbar(
     high: u16,
     triggers: Triggers,
     lightbar: Option<[u8; 3]>,
+    haptics: bool,
 ) -> Vec<u8> {
     let (low, high) = ((low >> 8) as u8, (high >> 8) as u8);
     let min_usb = if pad == Sony::DualSense && lightbar.is_some() {
@@ -790,9 +805,11 @@ pub(super) fn rumble_report_with_lightbar(
             3
         }
     };
-    // DualSense: compatible vibration and haptics select, plus the triggers
-    // that carry an effect. DualShock 4: the motors only (not the light bar).
+    // DualSense: compatible vibration and haptics select (rumble
+    // emulation), plus the triggers that carry an effect. DualShock 4: the
+    // motors only (not the light bar).
     r[common] = match pad {
+        Sony::DualSense if haptics && low == 0 && high == 0 => 0x00,
         Sony::DualSense => 0x03,
         Sony::DualShock4 => 0x01,
     };
@@ -1089,10 +1106,18 @@ mod host {
     fn forget(id: u64) {
         let mut pads = lock();
         pads.retain(|pad| pad.id != id);
-        CONNECTED_NOW.store(!pads.is_empty(), Ordering::Release);
+        CONNECTED_NOW.store(
+            !pads.is_empty() && !RELEASING.load(Ordering::Acquire),
+            Ordering::Release,
+        );
         RELEASED.notify_all();
         drop(pads);
         sync_active_hooks();
+        // The last pad gone: what the title last set is not sent to the
+        // next one (effects are only read while a pad takes them).
+        if !enabled() {
+            clear_effects();
+        }
     }
 
     /// Windows sizes each report buffer for its top-level HID collection.
@@ -1317,8 +1342,13 @@ mod host {
         }
         // A pad listed at the start but asleep (paired over Bluetooth and
         // switched off) never opens: connected means open.
-        let open = !lock().is_empty();
-        if CONNECTED_NOW.swap(open, Ordering::AcqRel) != open {
+        // Under the list's lock, as [`forget`] stores it.
+        let changed = {
+            let pads = lock();
+            let open = !pads.is_empty() && !RELEASING.load(Ordering::Acquire);
+            CONNECTED_NOW.swap(open, Ordering::AcqRel) != open
+        };
+        if changed {
             sync_active_hooks();
         }
     }
@@ -1372,6 +1402,11 @@ mod host {
         };
         let lightbar = configured_lightbar();
         let mut sent_lightbar = false;
+        // Whether the pad's audio haptics were playing when it was last sent
+        // a report: when they start, the pad is sent one without the motor
+        // bits, so a report sent before does not keep them off.
+        let haptics = || kind == Sony::DualSense && super::super::haptics::playing();
+        let mut sent_haptics = false;
         let mut write_failed = false;
         let exiting = || RELEASING.load(Ordering::Acquire);
         let why = 'pad: loop {
@@ -1383,7 +1418,11 @@ mod host {
             }
             let wanted_triggers = triggers();
             let need_lightbar = lightbar.is_some() && !sent_lightbar;
-            if (wanted != sent || wanted_triggers != sent_triggers || need_lightbar)
+            let wanted_haptics = haptics();
+            if (wanted != sent
+                || wanted_triggers != sent_triggers
+                || need_lightbar
+                || wanted_haptics != sent_haptics)
                 && reports.output > 0
                 && !wrote.is_null()
             {
@@ -1391,6 +1430,7 @@ mod host {
                 sent = wanted;
                 sent_triggers = wanted_triggers;
                 sent_lightbar = true;
+                sent_haptics = wanted_haptics;
                 let report = rumble_report_with_lightbar(
                     kind,
                     bluetooth,
@@ -1399,6 +1439,7 @@ mod host {
                     wanted.1,
                     outgoing_triggers,
                     lightbar,
+                    wanted_haptics,
                 );
                 if !write(handle, wrote, &report) && !write_failed && !exiting() {
                     write_failed = true;
@@ -1408,6 +1449,9 @@ mod host {
                         "a PlayStation pad rumble report did not go out"
                     );
                 }
+            }
+            if exiting() {
+                break 'pad "exiting";
             }
             // SAFETY: plain data; only the event is set.
             let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
@@ -1487,8 +1531,10 @@ mod host {
         // (the game is ending, or the pad stopped answering but is not
         // gone): it would keep rumbling, or its triggers stiff, until it is
         // switched off. A pad that is gone fails the write at once.
+        // Nothing held from here on: the release write can take a while.
         if let Some(pad) = lock().iter_mut().find(|pad| pad.id == id) {
             pad.releasing = true;
+            pad.state = None;
         }
         if reports.output > 0 && !wrote.is_null() {
             let off = if kind == Sony::DualSense && hooks_enabled() {
@@ -1499,8 +1545,16 @@ mod host {
             } else {
                 Triggers::default()
             };
-            let report =
-                rumble_report_with_lightbar(kind, bluetooth, reports.output, 0, 0, off, None);
+            let report = rumble_report_with_lightbar(
+                kind,
+                bluetooth,
+                reports.output,
+                0,
+                0,
+                off,
+                None,
+                haptics(),
+            );
             let _ = write(handle, wrote, &report);
         }
         forget(id);
@@ -2033,6 +2087,27 @@ mod tests {
         assert_eq!(&bt[74..78], &crc.to_le_bytes());
     }
 
+    /// With the pad's audio haptics playing, the motor bits (rumble
+    /// emulation, which turns them off) go out only while a motor runs.
+    #[test]
+    fn motor_bits_leave_audio_haptics_alone_while_the_motors_are_still() {
+        let off = Triggers {
+            left: effect_off(),
+            right: effect_off(),
+        };
+        let still = rumble_report_with_lightbar(Sony::DualSense, false, 48, 0, 0, off, None, true);
+        assert_eq!(&still[..5], &[0x02, 0x0C, 0x00, 0x00, 0x00]);
+        let running =
+            rumble_report_with_lightbar(Sony::DualSense, false, 48, 0, 0x8000, off, None, true);
+        assert_eq!(&running[..5], &[0x02, 0x0F, 0x00, 0x80, 0x00]);
+        let bt = rumble_report_with_lightbar(Sony::DualSense, true, 78, 0, 0, off, None, true);
+        assert_eq!(bt[3], 0x0C);
+        assert_eq!(&bt[74..78], &crc32(&[&[0xA2], &bt[..74]]).to_le_bytes());
+        // A DualShock 4 has no audio haptics: its motor bit stays.
+        let ds4 = rumble_report_with_lightbar(Sony::DualShock4, false, 32, 0, 0, off, None, true);
+        assert_eq!(ds4[1], 0x01);
+    }
+
     #[test]
     fn an_effect_on_one_trigger_leaves_the_other_to_its_level() {
         let level = vibration_for(0.5, false);
@@ -2114,6 +2189,7 @@ mod tests {
             0,
             Triggers::default(),
             Some(title_presets::LIGHTBAR_MAGENTA),
+            false,
         );
         assert_eq!(usb[2] & 0x04, 0x04);
         assert_eq!(&usb[45..48], &[0xF3, 0x30, 0xD9]);
@@ -2126,6 +2202,7 @@ mod tests {
             0,
             Triggers::default(),
             Some(title_presets::LIGHTBAR_RED),
+            false,
         );
         assert_eq!(bt[4] & 0x04, 0x04);
         assert_eq!(&bt[47..50], &[0xFF, 0x00, 0x00]);

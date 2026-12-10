@@ -1,8 +1,10 @@
 //! DualSense audio haptics: the title's haptic sounds played on the
 //! DualSense's actuators through the controller's USB audio device.
 //!
-//! `JAXE_DS_HAPTICS`: unset (or `auto`) on while a PlayStation pad is
-//! connected, `0` off, `1` on whether or not one is seen.
+//! `JAXE_DS_HAPTICS`: unset (or `auto`) on when a DualSense is connected
+//! as the game starts (then also after it is unplugged and plugged back),
+//! `0` off, `1` on whether or not one is seen (for a pad connected later).
+//! In auto without a DualSense at the start nothing is placed at all.
 //! `JAXE_HAPTICS_GAIN_DB` (default 8) sets the gain, `JAXE_HAPTICS_LOG=1`
 //! logs levels every few seconds.
 //!
@@ -346,8 +348,9 @@ pub(super) fn stop() {
 }
 
 /// Places the detour on the mixer's output step and starts the player when
-/// `JAXE_DS_HAPTICS` asks (on with a PlayStation pad present now, or when
-/// one connects later). Once; before the title runs.
+/// `JAXE_DS_HAPTICS` asks: in auto only with a DualSense connected now, so
+/// that nothing of the title's mixer changes for anyone else. Once; before
+/// the title runs.
 #[cfg(windows)]
 pub(super) fn install() {
     static INSTALLED: AtomicBool = AtomicBool::new(false);
@@ -360,8 +363,10 @@ pub(super) fn install() {
             tracing::debug!("haptics: off (JAXE_DS_HAPTICS=0)");
             return;
         }
-        Setting::Auto if super::playstation::mode() == super::playstation::Mode::Off => {
-            tracing::debug!("haptics: off (JAXE_DUALSENSE=0)");
+        Setting::Auto if !super::playstation::dualsense_present() => {
+            tracing::debug!(
+                "haptics: off (no DualSense at the start; JAXE_DS_HAPTICS=1 places it anyway)"
+            );
             return;
         }
         Setting::Auto | Setting::On => {}
@@ -398,11 +403,14 @@ pub(super) fn install() {
         return;
     }
     HOOKED.store(true, Ordering::Release);
-    if setting == Setting::On || super::playstation::dualsense_present() {
-        start_player();
-    } else {
-        tracing::info!("haptics: waiting for a PlayStation pad (JAXE_DS_HAPTICS=0 turns this off)");
-    }
+    start_player();
+}
+
+/// Whether the haptics are playing on a pad's endpoint now (its HID
+/// reports then leave the motor bits off while the motors are still).
+#[cfg(windows)]
+pub(super) fn playing() -> bool {
+    PLAYING.load(Ordering::Acquire)
 }
 
 /// Plays the ring on the controller's audio endpoint.
