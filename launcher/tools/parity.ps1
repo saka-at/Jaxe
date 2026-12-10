@@ -54,7 +54,7 @@ $opts = [ordered]@{
     Vignette = 'Off', 'On'
     DepthOfField = 'Off', 'On'
     Theme = 'Purple', 'Red', 'Midnight', 'Santos', 'Gold', 'Synth', 'Slate', 'Nope'
-    Extra = '', '', '', 'JAXE_FOO=1', 'JAXE_COOP=1; JAXE_FRAME_RATE=90', ' JAXE_CARD_BUDGET_MB=7000 ;JAXE_UPSCALER=xess', 'jaxe_lower=a b ;NOTJAXE=1;JAXE_=2'
+    Extra = '', '', '', 'JAXE_FOO=1', 'JAXE_COOP=1; JAXE_FRAME_RATE=90', ' JAXE_CARD_BUDGET_MB=7000 ;JAXE_UPSCALER=xess', 'jaxe_lower=a b ;NOTJAXE=1;JAXE_=2', 'JAXE_FG_REFRESH_CAP=0', 'JAXE_FG_REFRESH_CAP=off; JAXE_FRAME_RATE=30', 'JAXE_FRAME_RATE=+45', 'JAXE_FRAME_RATE=00060 ;JAXE_FG_REFRESH_CAP=FALSE'
     D_texture_detail = 'Profile', 'full', '1 level down', ([char]0x2605 + ' full')
     D_lod_scale = 'Profile', '0.5', '1.5'
     D_global_illumination_quality = 'Profile', 'low', 'high'
@@ -72,7 +72,7 @@ $cases = New-Object System.Collections.ArrayList
 $expected = New-Object System.Collections.ArrayList
 for ($i = 0; $i -lt $Count; $i++) {
     $g = Pick $gpus
-    $hw = [pscustomobject]@{ Gpu = $g.Gpu; Gen = $g.Gen; Rtx = $g.Rtx; VramGB = (Pick @(6, 8, 10, 12, 16, 24)); RamGB = (Pick @(8, 16, 24, 32)); Threads = (Pick @(6, 8, 12, 16, 32)) }
+    $hw = [pscustomobject]@{ Gpu = $g.Gpu; Gen = $g.Gen; Rtx = $g.Rtx; VramGB = (Pick @(6, 8, 10, 12, 16, 24)); RamGB = (Pick @(8, 16, 24, 32)); Threads = (Pick @(6, 8, 12, 16, 32)); Hz = (Pick @(0, 1, 59, 60, 60, 119, 120, 144, 165)) }
     $s = [ordered]@{}; foreach ($k in $Defaults.Keys) { $s[$k] = $Defaults[$k] }
     $given = [ordered]@{}
     foreach ($k in $opts.Keys) { if ($rnd.Next(3) -ne 0) { $v = Pick $opts[$k]; $s[$k] = $v; $given[$k] = $v } }

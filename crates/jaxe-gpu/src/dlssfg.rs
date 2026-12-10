@@ -1095,15 +1095,22 @@ impl Presenting {
             shot.finish_after_fence(self.fence.clone(), self.sent);
         }
         if ran {
-            self.present();
+            self.present(matches!(shown, Shown::Generated(_)));
         }
     }
 
-    fn present(&self) {
+    /// Presents the swap chain's current buffer; a `generated` picture whose present succeeded is counted for the
+    /// caption ([`crate::fgrate`]).
+    fn present(&self, generated: bool) {
         let _zone = jaxe_tracy::zone!("frame generation: swap chain Present");
         // SAFETY: our swap chain, whose current buffer a list on the queue writes.
-        crate::host::presented(unsafe { self.swap_chain.Present(0, crate::host::present_flags()) });
+        let result = unsafe { self.swap_chain.Present(0, crate::host::present_flags()) };
+        crate::host::presented(result);
         PRESENTED.fetch_add(1, Relaxed);
+        // S_OK only: DXGI_STATUS_OCCLUDED succeeds and shows nothing.
+        if generated && result.0 == 0 {
+            crate::fgrate::generated(1, generated_each() + 1);
+        }
     }
 
     /// The title's next frame is here: of what still waits, the generated

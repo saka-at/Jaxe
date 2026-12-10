@@ -168,6 +168,8 @@ pub struct Plan {
 pub struct Ctx {
     pub monitor_width: u32,
     pub monitor_height: u32,
+    /// The primary display's refresh in Hz (0: not known), for frame generation's note.
+    pub monitor_hz: u32,
     /// `version.txt` as it is (JAXE_RELEASE).
     pub release: String,
     /// Where the ultrawide mod is (JAXE_ULTRAWIDE_DLL).
@@ -305,6 +307,48 @@ fn fg_count(pick: &str, prefix: &str, suffix: &str) -> Option<u32> {
     let tail = ch.as_str();
     let want = format!("x{suffix}");
     is(tail, &want).then_some(d)
+}
+
+/// A display shows at most its refresh: the engine holds the game to refresh / multiplier while frame generation
+/// presents (`jaxe-gpu`'s `fgrate`; `JAXE_FG_REFRESH_CAP=0` off), so 2x on 60 Hz runs the game at 30 and shows 60.
+/// The summary's note when that applies: frame generation picked, the refresh known and the frame-rate cap (`rate`,
+/// none: uncapped) above refresh / multiplier.
+fn refresh_note(fg_pick: &str, rate: &str, switch: &str, hz: u32) -> Option<String> {
+    let n = if is(fg_pick, "FSR 2x") {
+        2
+    } else {
+        fg_count(fg_pick, "XeSS", "")
+            .or_else(|| fg_count(fg_pick, "XeSS", " (OptiScaler)"))
+            .or_else(|| fg_count(fg_pick, "ANR", " (OptiScaler)"))?
+    };
+    let n = u64::from(n);
+    // The refresh in millihertz as the engine takes it: 59, 119 and the like are the 1000/1001 rates (59.94 Hz).
+    let mhz = match u64::from(hz) {
+        0 | 1 => return None,
+        h @ (23 | 29 | 47 | 59 | 71 | 89 | 119 | 143 | 239) => ((h + 1) * 1_000_000).div_ceil(1001),
+        h => h * 1000,
+    };
+    if n < 2 {
+        return None;
+    }
+    // The cap as the engine reads it (a whole number, `+` allowed, 1 to 1000); anything else: none.
+    let digits = rate.trim();
+    let digits = digits.strip_prefix('+').unwrap_or(digits);
+    let rate = if (1..=9).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()) {
+        digits.parse::<u64>().ok().filter(|r| (1..=1000).contains(r))
+    } else {
+        None
+    };
+    // Held as the engine holds (`frame.rs`'s `under_cap`): n / refresh longer than 1 / rate by more than a 500th.
+    if rate.is_some_and(|r| r * n * 500_000 <= mhz * 501) {
+        return None;
+    }
+    let shown_hz = (mhz + 500) / 1000;
+    Some(if ["0", "off", "false"].iter().any(|v| is(switch.trim(), v)) {
+        format!(", more than this {shown_hz} Hz display shows (JAXE_FG_REFRESH_CAP=0)")
+    } else {
+        format!(", game held to {} fps on this {shown_hz} Hz display", (mhz / n + 500) / 1000)
+    })
 }
 
 /// The value of `JAXE_CARD_BUDGET_MB=<digits>` anywhere in the switches.
@@ -678,6 +722,9 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     if !is(&fg_pick, "Off") {
         sum.push_str(&format!(" + {fg_pick} frame gen"));
     }
+    if let Some(note) = refresh_note(&fg_pick, e.val("JAXE_FRAME_RATE"), e.val("JAXE_FG_REFRESH_CAP"), ctx.monitor_hz) {
+        sum.push_str(&note);
+    }
     if is(s.get("Compile"), "Smooth") {
         sum.push_str(", smooth compiles");
     }
@@ -819,6 +866,38 @@ mod tests {
         assert_eq!(ultrawide_size("Auto (this monitor)", &wide), None);
     }
 
+    #[test]
+    fn refresh_note_for_frame_generation() {
+        // The user's pick: 60 fps cap + FSR 2x on a 60 Hz display.
+        assert_eq!(refresh_note("FSR 2x", "60", "", 60).as_deref(), Some(", game held to 30 fps on this 60 Hz display"));
+        assert_eq!(
+            refresh_note("FSR 2x", "60", " OFF ", 60).as_deref(),
+            Some(", more than this 60 Hz display shows (JAXE_FG_REFRESH_CAP=0)")
+        );
+        // Fits the display, refresh not known, frame generation off: nothing said.
+        assert_eq!(refresh_note("FSR 2x", "30", "", 60), None);
+        assert_eq!(refresh_note("XeSS 2x", "60", "", 144), None);
+        assert_eq!(refresh_note("FSR 2x", "60", "", 0), None);
+        assert_eq!(refresh_note("Off", "60", "", 60), None);
+        // Uncapped (0, junk) is above any refresh; the multiplier of each pick.
+        assert_eq!(refresh_note("XeSS 3x (OptiScaler)", "0", "", 144).as_deref(), Some(", game held to 48 fps on this 144 Hz display"));
+        assert_eq!(refresh_note("ANR 4x (OptiScaler)", "99999", "", 165).as_deref(), Some(", game held to 41 fps on this 165 Hz display"));
+        // As the engine reads the cap: +30 and 00060 are numbers; full-width digits are not (uncapped).
+        assert_eq!(refresh_note("FSR 2x", "+30", "", 60), None);
+        assert_eq!(refresh_note("FSR 2x", "00060", "", 60).as_deref(), Some(", game held to 30 fps on this 60 Hz display"));
+        assert_eq!(refresh_note("FSR 2x", "\u{ff16}\u{ff10}", "", 60).as_deref(), Some(", game held to 30 fps on this 60 Hz display"));
+        // 59.94 Hz (Windows says 59): 30 x 2 fits, as the engine does not hold it; 60 x 2 is held to 30.
+        assert_eq!(refresh_note("XeSS 2x", "30", "", 59), None);
+        assert_eq!(refresh_note("FSR 2x", "60", "", 59).as_deref(), Some(", game held to 30 fps on this 60 Hz display"));
+        assert_eq!(refresh_note("XeSS 4x", "60", "", 120).as_deref(), Some(", game held to 30 fps on this 120 Hz display"));
+        let p = plan(
+            &hw("AMD Radeon RX 9070 XT", "RDNA4", false, 16, 32, 16),
+            &settings(&[("FrameRate", "60"), ("FrameGen", "FSR 2x")]),
+            &Ctx { monitor_width: 1920, monitor_height: 1080, monitor_hz: 60, ..Default::default() },
+        );
+        assert!(p.summary.contains("60 fps + FSR 2x frame gen, game held to 30 fps on this 60 Hz display"), "{}", p.summary);
+    }
+
     /// Get-Launch itself against this port: `VICITY_PARITY=<dir>` with
     /// `cases.json` and `expected.json` from `launcher/tools/parity.ps1`.
     #[test]
@@ -853,6 +932,7 @@ mod tests {
             let ctx = Ctx {
                 monitor_width: c["mw"].as_u64().unwrap() as u32,
                 monitor_height: c["mh"].as_u64().unwrap() as u32,
+                monitor_hz: h["Hz"].as_u64().unwrap_or(0) as u32,
                 release: c["release"].as_str().unwrap().into(),
                 ultrawide_dll: c["uw"].as_str().unwrap().into(),
             };

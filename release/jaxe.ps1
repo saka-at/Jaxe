@@ -65,6 +65,16 @@ function Get-Hardware {
         if ($p.DriverDesc -eq $name -and $v -and [uint64]$v -gt $vram) { $vram = [uint64]$v }
     }
     if (-not $vram -and $gpu.AdapterRAM) { $vram = [uint64]$gpu.AdapterRAM }
+    # The primary display's refresh in Hz (0: not known), its current mode as the engine reads it (fgrate.rs), for
+    # frame generation's note (Get-Launch). WMI's CurrentRefreshRate said 480 for a 60 Hz display.
+    $hz = 0
+    try {
+        if (-not ('jaxeLauncher.Disp' -as [type])) { Add-Type -Namespace jaxeLauncher -Name Disp -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool EnumDisplaySettingsW(string d, int m, byte[] dm);' }
+        # DEVMODEW: 220 bytes, dmSize at 68, dmDisplayFrequency at 184; -1 is ENUM_CURRENT_SETTINGS.
+        $dm = New-Object byte[] 220; [BitConverter]::GetBytes([int16]220).CopyTo($dm, 68)
+        if ([jaxeLauncher.Disp]::EnumDisplaySettingsW([System.Windows.Forms.Screen]::PrimaryScreen.DeviceName, -1, $dm)) { $hz = [BitConverter]::ToInt32($dm, 184) }
+        if ($hz -le 1) { $hz = 0 }
+    } catch { $hz = 0 }
     $gen = switch -Regex ($name) {
         'RX\s*9\d{3}' { 'RDNA4' } 'RX\s*7\d{3}' { 'RDNA3' } 'RX\s*6\d{3}' { 'RDNA2' } 'Radeon\s*(8\d{2}0S|8\d0M)' { 'RDNA3.5' } default { 'Other' }
     }
@@ -76,6 +86,7 @@ function Get-Hardware {
         RamGB = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
         Threads = [Environment]::ProcessorCount
         Cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name.Trim()
+        Hz = $hz
     }
 }
 
@@ -508,6 +519,22 @@ function Get-Launch($hw, $s) {
     if ($s.Extra -match 'JAXE_CARD_BUDGET_MB=(\d+)') { $cmd += @('--card-budget', $Matches[1]) }
     $sum = "$prof  |  $console, $(if ($res -eq 'Game') { "game's own size" } else { $res }), $(if ($up -eq 'Game') { "game's FSR" } else { "$up $uq" }), $rate fps"
     if ($fgPick -ne 'Off') { $sum += " + $($fgPick) frame gen" }
+    # A display shows at most its refresh: the engine holds the game to refresh / multiplier while frame generation
+    # presents (fgrate.rs; JAXE_FG_REFRESH_CAP=0 off), so 2x on 60 Hz runs the game at 30 and shows 60. Said here.
+    $fgN = if ($fgPick -eq 'FSR 2x') { 2 } elseif ($fgPick -match '^(XeSS|ANR) ([0-9])x( \(OptiScaler\))?$' -and ($Matches[1] -eq 'XeSS' -or $Matches[3])) { [int]$Matches[2] } else { 0 }
+    $fgHz = [int]$hw.Hz
+    if ($fgN -ge 2 -and $fgHz -gt 1) {
+        # Millihertz as the engine takes them: 59, 119 and the like are the 1000/1001 rates (59.94 Hz).
+        $fgMhz = if ($fgHz -in 23, 29, 47, 59, 71, 89, 119, 143, 239) { [int64][math]::Ceiling(($fgHz + 1) * 1000000 / 1001) } else { [int64]$fgHz * 1000 }
+        # The cap as the engine reads it (a whole number, + allowed, 1 to 1000); anything else: none.
+        $fgRate = if ([string]$e.JAXE_FRAME_RATE -match '^\s*\+?([0-9]{1,9})\s*$' -and [int64]$Matches[1] -ge 1 -and [int64]$Matches[1] -le 1000) { [int64]$Matches[1] } else { [int64]0 }
+        # Held as the engine holds (frame.rs under_cap): n / refresh longer than 1 / rate by more than a 500th.
+        if ($fgRate -eq 0 -or $fgRate * $fgN * 500000 -gt $fgMhz * 501) {
+            $fgShown = [math]::Floor(($fgMhz + 500) / 1000)
+            if (([string]$e.JAXE_FG_REFRESH_CAP).Trim() -in '0', 'off', 'false') { $sum += ", more than this $fgShown Hz display shows (JAXE_FG_REFRESH_CAP=0)" }
+            else { $sum += ", game held to $([math]::Floor(([math]::Floor($fgMhz / $fgN) + 500) / 1000)) fps on this $fgShown Hz display" }
+        }
+    }
     if ($s.Compile -eq 'Smooth') { $sum += ', smooth compiles' }
     if ($s.ModMenu -eq 'On') { $sum += ', mod menu' }
     if ($e.JAXE_ANTILAG2) { $sum += ', Anti-Lag 2' }

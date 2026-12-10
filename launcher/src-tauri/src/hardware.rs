@@ -20,6 +20,8 @@ pub struct Hardware {
     pub cpu: String,
     pub monitor_width: u32,
     pub monitor_height: u32,
+    /// The primary display's refresh in Hz, its current mode (0: not known).
+    pub monitor_hz: u32,
 }
 
 /// What Auto picks on this PC and why, one line per reason.
@@ -177,12 +179,24 @@ pub fn detect() -> Hardware {
         }
         hw.monitor_width = GetSystemMetrics(SM_CXSCREEN).max(0) as u32;
         hw.monitor_height = GetSystemMetrics(SM_CYSCREEN).max(0) as u32;
+        hw.monitor_hz = refresh_hz();
     }
     hw.family = generation(&hw.gpu).to_owned();
     hw.rtx = is_rtx(&hw.gpu);
     hw.threads = std::thread::available_parallelism().map_or(0, |n| n.get() as u32);
     hw.cpu = cpu_name().unwrap_or_default();
     hw
+}
+
+/// The primary display's refresh in Hz, its current mode as the engine reads it (`jaxe-gpu`'s `fgrate`); 0 when
+/// not known (Windows' 0 and 1 are the hardware's default). WMI's CurrentRefreshRate said 480 for a 60 Hz display.
+#[cfg(windows)]
+fn refresh_hz() -> u32 {
+    use windows::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
+    let mut mode = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
+    // SAFETY: a structure of ours whose size is set; no name: the display of the calling thread (the primary one).
+    let ok = unsafe { EnumDisplaySettingsW(windows::core::PCWSTR::null(), ENUM_CURRENT_SETTINGS, &mut mode) };
+    if ok.as_bool() && mode.dmDisplayFrequency > 1 { mode.dmDisplayFrequency } else { 0 }
 }
 
 #[cfg(windows)]
