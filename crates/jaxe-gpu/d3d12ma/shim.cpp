@@ -1,9 +1,18 @@
 // The layer's use of D3D12 Memory Allocator (D3D12MemAlloc.h, D3D12MemAlloc.cpp: AMD's, v3.3.0, as
 // released; LICENSE.txt, NOTICES.txt), as C functions for `jaxe_gpu::texheap`.
 //
-// A texture is placed in a piece of a heap of one of three pools of the allocator's: by what the heap
-// may hold (textures that are targets, and those that are not: as the lowest heap tier wants them),
-// and the textures placed on 4 KiB apart from the others (below).
+// A texture is placed in a piece of a heap of one of the allocator's pools (`pool_of`). Five by
+// default: the targets (as the lowest heap tier wants them apart), the textures placed on 4 KiB
+// (below), and the other textures by size, up to 1 MiB, to 4 MiB and larger, so that pieces of a few
+// hundred KiB coming and going do not cut up the free space a texture of megabytes needs. Each pool
+// takes the piece that leaves the least behind (`ALLOCATION_FLAG_STRATEGY_MIN_MEMORY`), and the
+// pools of the small textures have smaller heaps (`pool_block`), so that a pool's last heap, part
+// full, holds less. A non-target texture larger than `XLARGE_MOST` has a heap of its own where the
+// heaps are larger than `COMPACT_BLOCK`, and a texture of several samples always has: the five pools'
+// heaps are made at 64 KiB alignment (`D3D12MA_RECOMMENDED_POOL_FLAGS`), which such a texture cannot
+// be placed at. Three pools (`count` 3) are the layout before: the targets, the others, those on
+// 4 KiB, all of heaps of `block`, the first piece that fits. Ported from a fork of this layer
+// (GPL-3.0-or-later; its size-segregated pools).
 // The pools have a fixed heap size. That is what keeps the allocator's own budget rule out: in its
 // default pools, and in a pool that sizes its heaps itself, an allocation made while the process is
 // over the system's budget gets a heap of its own before the heaps there are looked at
@@ -28,17 +37,59 @@ static const GUID PIECE = { 0x5c2e8e1b, 0x93f4, 0x4b0c, { 0xa6, 0xd1, 0x3e, 0x7f
 
 struct Heaps {
     D3D12MA::Allocator* allocator;
-    // [0] textures that are no targets, [1] targets, [2] textures placed on 4 KiB (no targets).
-    D3D12MA::Pool* pools[3];
+    // [0] textures that are no targets (of three pools: all of them; of five: up to `MEDIUM_MOST`),
+    // [1] targets, [2] textures placed on 4 KiB (no targets); of five, [3] the other textures up to
+    // `LARGE_MOST`, [4] those larger. Only the first `count` are made.
+    D3D12MA::Pool* pools[5];
+    int count;
     UINT64 block;
 };
+
+// The bounds of the five pools' sizes, and the heaps from which a non-target texture larger than
+// `XLARGE_MOST` has a heap of its own (a whole chain of levels of a BC7 texture of 4096 by 4096 is
+// about 21 MiB: in heaps of `COMPACT_BLOCK` it is still placed).
+static const UINT64 MEDIUM_MOST = 1ULL << 20;
+static const UINT64 LARGE_MOST = 4ULL << 20;
+static const UINT64 XLARGE_MOST = 16ULL << 20;
+static const UINT64 COMPACT_BLOCK = 32ULL << 20;
 
 static D3D12_HEAP_FLAGS holds(int target) {
     return target ? D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES : D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES;
 }
 
-// The allocator and its pools of heaps of `block` bytes.
-extern "C" HRESULT jaxe_d3d12ma_create(ID3D12Device* device, IDXGIAdapter* adapter, UINT64 block, Heaps** heaps) {
+// The size of the heaps of pool `pool` of `count`, for heaps of `block`: of five, the pools of
+// textures up to `MEDIUM_MOST` and up to `LARGE_MOST` have heaps of half of it, the one of textures
+// on 4 KiB of a quarter, where `block` is 16 MiB or more.
+extern "C" UINT64 jaxe_d3d12ma_pool_block(int count, UINT64 block, int pool) {
+    if (count != 5 || block < (16ULL << 20)) return block;
+    switch (pool) {
+        case 0: case 3: return block / 2;
+        case 2: return block / 4;
+        default: return block;
+    }
+}
+
+// The pool of `count` for a piece of `bytes`: of a target with `target`, of a texture placed on
+// 4 KiB with `on_small`; -1 where the texture has a heap of its own (larger than its pool's heaps,
+// or, of five, of several samples or a non-target larger than `XLARGE_MOST` in heaps larger than
+// `COMPACT_BLOCK`).
+extern "C" int jaxe_d3d12ma_pool_of(int count, UINT64 block, UINT64 bytes, int target, int on_small, int samples) {
+    if (count != 5) {
+        if (bytes > block) return -1;
+        return on_small ? 2 : target ? 1 : 0;
+    }
+    if (samples > 1) return -1;
+    const UINT64 own_over = target || block <= COMPACT_BLOCK ? block : XLARGE_MOST;
+    if (bytes > own_over) return -1;
+    const int pool = target ? 1 : on_small ? 2 : bytes <= MEDIUM_MOST ? 0 : bytes <= LARGE_MOST ? 3 : 4;
+    // A pool of smaller heaps than `block` (an asked size under the bounds above): the texture larger
+    // than its heaps has one of its own.
+    return bytes > jaxe_d3d12ma_pool_block(count, block, pool) ? -1 : pool;
+}
+
+// The allocator and its `count` pools (3 or 5), of heaps of `block` bytes (`jaxe_d3d12ma_pool_block`).
+extern "C" HRESULT jaxe_d3d12ma_create(ID3D12Device* device, IDXGIAdapter* adapter, UINT64 block, int count,
+                                       Heaps** heaps) {
     *heaps = nullptr;
     D3D12MA::ALLOCATOR_DESC desc = {};
     desc.pDevice = device;
@@ -47,12 +98,15 @@ extern "C" HRESULT jaxe_d3d12ma_create(ID3D12Device* device, IDXGIAdapter* adapt
     desc.Flags = D3D12MA::ALLOCATOR_FLAG_DEFAULT_POOLS_NOT_ZEROED;
     Heaps made = {};
     made.block = block;
+    made.count = count == 3 ? 3 : 5;
     HRESULT hr = D3D12MA::CreateAllocator(&desc, &made.allocator);
-    for (int i = 0; SUCCEEDED(hr) && i < 3; ++i) {
+    for (int i = 0; SUCCEEDED(hr) && i < made.count; ++i) {
         D3D12MA::POOL_DESC pool = {};
+        // Of five, heaps at 64 KiB alignment: a texture of several samples has a heap of its own.
+        if (made.count == 5) pool.Flags = D3D12MA_RECOMMENDED_POOL_FLAGS;
         pool.HeapProperties.Type = D3D12_HEAP_TYPE_DEFAULT;
         pool.HeapFlags = holds(i == 1) | D3D12MA_RECOMMENDED_HEAP_FLAGS;
-        pool.BlockSize = block;
+        pool.BlockSize = jaxe_d3d12ma_pool_block(made.count, block, i);
         hr = made.allocator->CreatePool(&pool, &made.pools[i]);
     }
     if (FAILED(hr)) {
@@ -103,7 +157,9 @@ static HRESULT place(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DE
     const int target = (desc->Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)) != 0;
     D3D12MA::Allocation* piece = nullptr;
     HRESULT hr;
-    if (info->SizeInBytes > heaps->block) {
+    const int pool = jaxe_d3d12ma_pool_of(heaps->count, heaps->block, info->SizeInBytes, target, on_small,
+                                          (int)desc->SampleDesc.Count);
+    if (pool < 0) {
         D3D12MA::ALLOCATION_DESC own = {};
         own.HeapType = D3D12_HEAP_TYPE_DEFAULT;
         own.ExtraHeapFlags = holds(target);
@@ -111,12 +167,14 @@ static HRESULT place(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DE
         hr = heaps->allocator->AllocateMemory(&own, info, &piece);
         *how = 2;
     } else {
+        const D3D12MA::ALLOCATION_FLAGS strategy =
+            heaps->count == 5 ? D3D12MA::ALLOCATION_FLAG_STRATEGY_MIN_MEMORY : D3D12MA::ALLOCATION_FLAG_NONE;
         D3D12MA::ALLOCATION_DESC in = {};
-        in.CustomPool = heaps->pools[on_small ? 2 : target];
-        in.Flags = grow ? D3D12MA::ALLOCATION_FLAG_NONE : D3D12MA::ALLOCATION_FLAG_NEVER_ALLOCATE;
+        in.CustomPool = heaps->pools[pool];
+        in.Flags = strategy | (grow ? D3D12MA::ALLOCATION_FLAG_NONE : D3D12MA::ALLOCATION_FLAG_NEVER_ALLOCATE);
         hr = heaps->allocator->AllocateMemory(&in, info, &piece);
         if (FAILED(hr) && !grow) {
-            in.Flags = D3D12MA::ALLOCATION_FLAG_NONE;
+            in.Flags = strategy;
             hr = heaps->allocator->AllocateMemory(&in, info, &piece);
             *how = 1;
         }
@@ -136,9 +194,11 @@ static HRESULT place(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DE
 // A texture of `asked` in `state`, placed in a piece of a heap; `bytes` is the piece's size. With
 // `grow` its pool may make a heap for it; without, it is placed in the heaps there are, and only
 // where none has room is a heap made all the same (`how` 1: the texture is needed). A texture
-// larger than a heap gets a heap of its own (`how` 2). `how` has 4 added for a texture placed on
-// 4 KiB, and `saved` is what that took less than the default alignment would have. A texture the
-// device said it places on 4 KiB and then does not is placed at the default alignment.
+// `jaxe_d3d12ma_pool_of` gives no pool (larger than its pool's heaps; of five pools, also one of
+// several samples or a large non-target) gets a heap of its own (`how` 2). `how` has 4 added for a
+// texture placed on 4 KiB, and `saved` is what that took less than the default alignment would
+// have. A texture the device said it places on 4 KiB and then does not is placed at the default
+// alignment.
 extern "C" HRESULT jaxe_d3d12ma_texture(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DESC* asked,
                                            D3D12_RESOURCE_STATES state, BOOL grow, ID3D12Resource** texture,
                                            UINT64* bytes, UINT32* how, UINT64* saved) {
@@ -176,9 +236,9 @@ extern "C" void jaxe_d3d12ma_bytes(Heaps* heaps, UINT64* all, UINT64* taken) {
 extern "C" void jaxe_d3d12ma_blocks(Heaps* heaps, UINT64* count, UINT64* bytes) {
     *count = 0;
     *bytes = 0;
-    for (D3D12MA::Pool* pool : heaps->pools) {
+    for (int i = 0; i < heaps->count; ++i) {
         D3D12MA::Statistics s = {};
-        pool->GetStatistics(&s);
+        heaps->pools[i]->GetStatistics(&s);
         *count += s.BlockCount;
         *bytes += s.BlockBytes;
     }
