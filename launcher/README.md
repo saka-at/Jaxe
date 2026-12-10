@@ -26,6 +26,11 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   checked against the SHA-256 in the release's `SHA256SUMS.txt`, and put in place with the replaced files kept in
   `.vicity-update\previous` until the game has started once; `jaxe.ini`, saves, mods, caches and logs stay), logs,
   mods, saves, shader cache and install folders, and the classic launcher for the tools not moved here yet.
+- **Above Play** (every page): **Join Fluxer** opens the ViCity community (https://fluxer.gg/C2pOGQfG) and
+  **Support ViCity** the PayPal page, in the browser; then the build's version with **Check updates** (it runs
+  Tools > Updates' check and shows it there). The window passes only a link's id; the address is fixed in
+  `src-tauri/src/pcsetup.rs` (`link_target`). Support shows only once `SUPPORT_PAYPAL` there is filled in. A window
+  under 680 pixels tall shows them in one row.
 - `vicity.exe --info > info.json`: what the launcher detects (install, settings, PC, Auto), for bug reports.
 - `vicity.exe --plan`: what Play would hand the engine with the saved settings (environment, command line, the game's
   settings), as JSON; nothing is written or started.
@@ -46,7 +51,8 @@ pnpm tauri build --no-bundle        # -> src-tauri\target\release\vicity.exe
 Put `vicity.exe` in the install folder, beside `jaxe.ps1` and `bin\`. It finds the install by looking for
 `jaxe.ps1` in its own folder and the folders above it; `VICITY_ROOT` names another one.
 
-`pnpm dev` serves the UI alone at http://127.0.0.1:1420 with made-up data (no backend), for work on the look;
+`pnpm dev` serves the UI alone at http://127.0.0.1:1420 with made-up data (no backend), for work on the look
+(`?support=0`: no PayPal link set);
 `pnpm tauri dev` runs the real window with hot reload.
 
 ## Checks

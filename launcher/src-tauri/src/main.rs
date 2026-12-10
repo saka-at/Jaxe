@@ -94,6 +94,8 @@ struct Boot {
     auto: hardware::Auto,
     /// Settings recommended for this PC, for the player to take or leave.
     recommend: hardware::Recommendation,
+    /// The Support button has a page to open (`pcsetup::SUPPORT_PAYPAL` is filled in).
+    support: bool,
 }
 
 #[tauri::command]
@@ -148,6 +150,7 @@ fn boot_of(app: &App) -> Boot {
         auto: hardware::auto(&app.hardware),
         recommend: hardware::recommend(&app.hardware),
         hardware: app.hardware.clone(),
+        support: pcsetup::has_support(),
     }
 }
 
@@ -756,6 +759,7 @@ async fn setup_checks(handle: AppHandle) -> Vec<pcsetup::Check> {
     .unwrap_or_default()
 }
 
+/// Opens a fixed link by its id: a PC setup check's, or a community button's (`pcsetup::link_target`).
 #[tauri::command]
 fn setup_open(id: String) -> Reply<()> {
     pcsetup::open_link(&id)

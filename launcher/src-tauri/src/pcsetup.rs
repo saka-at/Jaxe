@@ -818,10 +818,39 @@ pub fn run(_inp: &Input) -> Vec<Check> {
     Vec::new()
 }
 
-/// What a link of a check opens: a Windows setting or Microsoft's (or the card maker's) page. Fixed here, so the
-/// window cannot have anything else opened.
+/// The ViCity community on Fluxer (the rail's Join Fluxer button, link `fluxer`).
+pub const FLUXER_INVITE: &str = "https://fluxer.gg/C2pOGQfG";
+/// The PayPal page that supports ViCity (the rail's Support button, link `support`). Empty: no Support button.
+pub const SUPPORT_PAYPAL: &str = "";
+
+/// A community address that may be opened: https, with nothing that a command line (explorer.exe's) could split,
+/// quote or expand (`%` only as an escape such as `%40`). Anything else opens nothing.
+fn community(url: &'static str) -> Option<&'static str> {
+    let rest = url.strip_prefix("https://")?;
+    let b = url.as_bytes();
+    let escape = |i: usize| {
+        b.get(i + 1..i + 3)
+            .is_some_and(|h| h.iter().all(u8::is_ascii_hexdigit))
+    };
+    let plain = b.iter().enumerate().all(|(i, &c)| {
+        c.is_ascii_graphic()
+            && !matches!(c, b'"' | b'\\' | b'^' | b'`' | b',' | b'<' | b'>' | b'|')
+            && (c != b'%' || escape(i))
+    });
+    (!rest.is_empty() && plain).then_some(url)
+}
+
+/// Whether the Support button has somewhere to go (the window shows it only then).
+pub fn has_support() -> bool {
+    link_target("support").is_some()
+}
+
+/// What a link of a check or a community button opens: a Windows setting, Microsoft's (or the card maker's) page,
+/// or the community's. Fixed here, so the window cannot have anything else opened.
 pub fn link_target(id: &str) -> Option<&'static str> {
     Some(match id {
+        "fluxer" => return community(FLUXER_INVITE),
+        "support" => return community(SUPPORT_PAYPAL),
         "graphics" => "ms-settings:display-advancedgraphics",
         "gamemode" => "ms-settings:gaming-gamemode",
         "storage" => "ms-settings:storagesense",
@@ -841,7 +870,8 @@ pub fn link_target(id: &str) -> Option<&'static str> {
 /// Opens link `id` (see [`link_target`]).
 pub fn open_link(id: &str) -> R<()> {
     let t = link_target(id).ok_or_else(|| format!("unknown link {id}"))?;
-    let r = if t.ends_with(".exe") {
+    // A program of Windows' own is a bare file name; an address (`https:`, `ms-settings:`) never runs as one.
+    let r = if !t.contains(':') && t.ends_with(".exe") {
         std::process::Command::new(system_dir().join(t)).spawn()
     } else {
         std::process::Command::new("explorer.exe").arg(t).spawn()
@@ -1237,5 +1267,41 @@ mod tests {
         assert!(!PAGEFILE_SCRIPT.contains('"'));
         // Its modules come from Windows' own PowerShell folder, not from a folder the user can write.
         assert!(PAGEFILE_SCRIPT.contains(r"$env:PSModulePath = $PSHOME + '\Modules'"));
+    }
+
+    #[test]
+    fn community_links() {
+        assert_eq!(link_target("fluxer"), Some(FLUXER_INVITE));
+        // Support opens the PayPal page once it is filled in, and there is no button while it is empty.
+        assert_eq!(
+            has_support(),
+            !SUPPORT_PAYPAL.is_empty(),
+            "SUPPORT_PAYPAL must be a plain https address"
+        );
+        // Only plain https addresses open.
+        for bad in [
+            "",
+            "https://",
+            "http://paypal.me/x",
+            "javascript:alert(1)",
+            "file:///C:/Windows/System32/calc.exe",
+            "ms-settings:display",
+            "https://paypal.me/x y",
+            "https://paypal.me/x\" /select,C:\\",
+            "https://paypal.me/%USERNAME%",
+            "https://paypal.me/x%4",
+            "https://paypal.me/x%zz",
+            "https://paypal.me/x,/root",
+            " https://paypal.me/x",
+        ] {
+            assert_eq!(community(bad), None, "{bad}");
+        }
+        for good in [
+            "https://paypal.me/someone",
+            "https://www.paypal.com/donate/?hosted_button_id=ABC123&locale.x=en_US",
+            "https://www.paypal.com/donate?business=a%40b.example&item_name=ViCity%20support",
+        ] {
+            assert_eq!(community(good), Some(good));
+        }
     }
 }
