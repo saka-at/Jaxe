@@ -7576,6 +7576,9 @@ impl State {
         let parts = based
             .filter(|_| exempt.is_none())
             .zip(host_signature(DISPATCH, crate::indirect::PART_BYTES as u32));
+        // Every other record clamped too (`JAXE_INDIRECT_CLAMP=1`): into a
+        // place of the scratch buffer, executed from there.
+        let clamped = parts.is_some() || crate::indirect::clamp_all();
         let (bounded, at) = {
             args.refresh(list, arguments, len, Ask::sized(Who::Indirect, len));
             if let Some((s, at)) = &counter {
@@ -7592,10 +7595,14 @@ impl State {
             // record changed the counts of none. The list's budget does not
             // apply to it. Records executed in parts are clamped: a clamp
             // binds a compute pipeline of its own and copies clamped active
-            // records into a place of a scratch buffer.
-            let unclamped = parts.is_none();
+            // records into a place of a scratch buffer; with
+            // `JAXE_INDIRECT_CLAMP=1` every record is (`crate::indirect::clamp_all`).
+            let unclamped = !clamped;
             let bounded = if parts.is_some() {
                 crate::indirect::bound_split(list, (&args.buffer, offset))
+            } else if clamped {
+                let count = counter.as_ref().map(|(s, at)| (&s.buffer, s.offset(*at)));
+                crate::indirect::bound(list, (kind, stride, max), (&args.buffer, offset), count)
             } else {
                 Some((args.buffer.clone(), offset))
             };
@@ -7606,11 +7613,12 @@ impl State {
             #[cfg(feature = "diagnostics")]
             note_based(exempt, parts.is_some().then_some(p));
             // Diagnostics: whether a record executed as made by its count's
-            // bound asks more than the host runs.
+            // bound asks more than the host runs (the title's record: a
+            // clamp's scratch is not ordered before the check's read).
             #[cfg(feature = "diagnostics")]
             let checked = exempt.is_some() && {
                 let tag = p.stages.first().and_then(|s| u32::from_str_radix(s.shader.hash.get(..8)?, 16).ok());
-                crate::indirect::record_check(list, (&bounded, at), tag.unwrap_or(u32::MAX))
+                crate::indirect::record_check(list, (&args.buffer, offset), tag.unwrap_or(u32::MAX))
             };
             #[cfg(not(feature = "diagnostics"))]
             let checked = false;
@@ -7650,6 +7658,8 @@ impl State {
                 note: format!("kind {kind}, {max} record(s) of {stride} bytes, as the execution reads them"),
                 host: if parts.is_some() {
                     Err("clamped into the scratch buffer in parts: not read".to_owned())
+                } else if clamped {
+                    Err("clamped into the scratch buffer (JAXE_INDIRECT_CLAMP): not read".to_owned())
                 } else {
                     Ok((bounded.clone(), at, format!("copy {} {}", args.id(), args.placement()), len))
                 },
@@ -7688,7 +7698,7 @@ impl State {
         #[cfg(feature = "diagnostics")]
         self.cells_after(list, cells);
         #[cfg(feature = "diagnostics")]
-        self.note_views(list, kind == DISPATCH, Some(if parts.is_some() { None } else { Some((arguments, len)) }));
+        self.note_views(list, kind == DISPATCH, Some(if clamped { None } else { Some((arguments, len)) }));
         if kind == DISPATCH {
             DISPATCHED.fetch_add(1, Ordering::Relaxed);
         } else {
