@@ -1,41 +1,52 @@
-//! ViCity launcher: a window over the install's `jaxe.ini`, with the game
-//! started through `jaxe.ps1 -NoGui` (see `game`).
+//! ViCity launcher: a window over the install's `jaxe.ini` that prepares and
+//! starts the game itself (`start`, a port of `jaxe.ps1`'s Play).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod addons;
+mod fetch;
 mod game;
 mod hardware;
+mod launch;
+mod reports;
+mod saves;
 mod settings;
+mod shaders;
+mod start;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, Emitter, Manager, State};
 
 struct App {
     root: Option<PathBuf>,
     hardware: hardware::Hardware,
     /// One settings write at a time.
     io: Mutex<()>,
-    /// The `jaxe.ps1 -NoGui` Play started, while it prepares the game.
-    preparing: Mutex<Option<std::process::Child>>,
+    /// Play is preparing the game (downloads, files) and has not started it yet.
+    preparing: AtomicBool,
+    /// The game Play started (kept so its handle stays open while it runs).
+    game: Mutex<Option<std::process::Child>>,
+    /// Shaders are being compiled (`compile_shaders`).
+    compiling: AtomicBool,
+    /// The engine compiling them, for Stop.
+    compile: Mutex<Option<std::process::Child>>,
+    /// Stop was pressed for the compile that runs.
+    stop: AtomicBool,
+    /// One change of the saves at a time.
+    saves_io: Mutex<()>,
 }
 
-impl App {
-    fn is_preparing(&self) -> bool {
-        let Ok(mut p) = self.preparing.lock() else {
-            return false;
-        };
-        match p.as_mut().map(|c| c.try_wait()) {
-            Some(Ok(None)) => true,
-            Some(_) => {
-                *p = None;
-                false
-            }
-            None => false,
-        }
+/// Clears `preparing` (or `compiling`) however Play (or the compile) ends.
+struct Preparing<'a>(&'a AtomicBool);
+
+impl Drop for Preparing<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
     }
 }
 
@@ -153,32 +164,138 @@ fn check_game_dir(dir: String) -> Reply<game::Title> {
     Ok(t)
 }
 
+/// Play: prepares and starts the game (see `start`), telling the window each
+/// step (`play-progress`). The game already running: the answer is the error
+/// "running" unless `force`, which ends it first (as the classic launcher's
+/// "End it and start again?").
 #[tauri::command]
-fn play(app: State<'_, App>) -> Reply<()> {
-    let root = app.install()?;
-    if !root.join("bin").join("jaxe.exe").is_file() {
-        return Err("bin\\jaxe.exe is missing. Extract the release zip again (some antivirus tools quarantine it).".into());
+async fn play(
+    handle: AppHandle,
+    force: bool,
+    detail_choices: BTreeMap<String, Vec<String>>,
+) -> Reply<start::Started> {
+    let app = handle.state::<App>();
+    let root = app.install()?.to_path_buf();
+    if app
+        .preparing
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("The game is already starting.".into());
     }
-    if app.is_preparing() || game::running() {
-        return Err("The game is already starting or running.".into());
+    // Shaders being compiled: jaxe.exe already runs (and Restart would end the compile).
+    if app.compiling.load(Ordering::SeqCst) {
+        app.preparing.store(false, Ordering::SeqCst);
+        return Err(
+            "Shaders are compiling. Wait until they are done, or stop the compile on Home.".into(),
+        );
     }
-    let child = game::play(root).map_err(err)?;
-    if let Ok(mut p) = app.preparing.lock() {
-        *p = Some(child);
+    // A save action copying the saves (Back up, Export, Restore...): the game would write them meanwhile. Checked
+    // after `preparing` is set, which a save action checks after it takes the lock: one of the two waits.
+    if matches!(
+        app.saves_io.try_lock(),
+        Err(std::sync::TryLockError::WouldBlock)
+    ) {
+        app.preparing.store(false, Ordering::SeqCst);
+        return Err("The saves are being copied. Start the game once that is done.".into());
     }
-    Ok(())
+    let h = handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = h.state::<App>();
+        let _preparing = Preparing(&app.preparing);
+        if game::running() {
+            if !force {
+                return Err("running".to_owned());
+            }
+            let _ = h.emit("play-progress", "Ending the running game");
+            game::end_game();
+        }
+        let say = |m: &str| {
+            let _ = h.emit("play-progress", m);
+        };
+        let inp = start::Input {
+            root: &root,
+            hw: &app.hardware,
+            detail_choices: &detail_choices,
+            io: &app.io,
+        };
+        let (started, child) = start::start(&inp, &say)?;
+        if let Ok(mut g) = app.game.lock() {
+            *g = Some(child);
+        }
+        Ok(started)
+    })
+    .await
+    .map_err(err)?
 }
 
-/// "running" (jaxe.exe is there), "preparing" (Play's jaxe.ps1 still prepares) or "idle".
+/// "compiling" (the shader compile runs), "running" (jaxe.exe is there), "preparing" (Play still prepares) or
+/// "idle".
 #[tauri::command]
 fn status(app: State<'_, App>) -> &'static str {
-    if game::running() {
-        "running"
-    } else if app.is_preparing() {
+    if app.compiling.load(Ordering::SeqCst) {
+        "compiling"
+    } else if app.preparing.load(Ordering::SeqCst) {
         "preparing"
+    } else if game::running() {
+        "running"
     } else {
         "idle"
     }
+}
+
+/// Compiles every shader the game has met, ahead of play (`fresh`: all of them again, the compiled ones set
+/// aside first), telling the window (`compile-progress`). Not while the game runs or starts.
+#[tauri::command]
+async fn compile_shaders(handle: AppHandle, fresh: bool) -> Reply<shaders::Compiled> {
+    let app = handle.state::<App>();
+    let root = app.install()?.to_path_buf();
+    if app
+        .compiling
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("Shaders are already compiling.".into());
+    }
+    let busy = if app.preparing.load(Ordering::SeqCst) {
+        Some("The game is starting. Compile after it, with the game closed.")
+    } else if game::running() {
+        Some("Close the game first, then compile the shaders.")
+    } else {
+        None
+    };
+    if let Some(why) = busy {
+        app.stop.store(false, Ordering::SeqCst);
+        app.compiling.store(false, Ordering::SeqCst);
+        return Err(why.into());
+    }
+    let h = handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = h.state::<App>();
+        let _compiling = Preparing(&app.compiling);
+        let choices = BTreeMap::new();
+        let inp = start::Input {
+            root: &root,
+            hw: &app.hardware,
+            detail_choices: &choices,
+            io: &app.io,
+        };
+        let step = |s: shaders::Step| {
+            let _ = h.emit("compile-progress", s);
+        };
+        // A Stop pressed before this call came counts (the window shows Stop at once); it is spent here.
+        let done = shaders::compile(&inp, fresh, &step, &app.compile, &app.stop);
+        app.stop.store(false, Ordering::SeqCst);
+        done
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Stops the shader compile that runs; what it made is kept.
+#[tauri::command]
+fn stop_compile(app: State<'_, App>) {
+    shaders::stop(&app.compile, &app.stop);
 }
 
 #[tauri::command]
@@ -194,7 +311,190 @@ async fn cache_info(dir: String) -> game::CacheInfo {
         })
 }
 
-/// Opens one of the install's folders: logs, mods, saves, install, game, cache.
+/// The saved settings with their defaults, and the game's title id (from the saved or found game folder).
+fn saved(root: &Path) -> (launch::Settings, Option<String>) {
+    let s =
+        launch::Settings::from_entries(&settings::load(&root.join("jaxe.ini")).unwrap_or_default());
+    let dir = if s.get("GameDir").trim().is_empty() {
+        game::guess_game_dir(root)
+    } else {
+        Some(PathBuf::from(s.get("GameDir")))
+    };
+    let tid = dir.and_then(|d| game::read_title(&d)).map(|t| t.title_id);
+    (s, tid)
+}
+
+/// A crash of the game the launcher has not asked about yet (see `reports::check`); remembered as asked about.
+#[tauri::command]
+async fn crash_check(handle: AppHandle) -> Option<reports::Crash> {
+    // Off the window's thread: the newest error log is read whole.
+    tauri::async_runtime::spawn_blocking(move || crash_check_now(&handle.state::<App>()))
+        .await
+        .ok()
+        .flatten()
+}
+
+fn crash_check_now(app: &App) -> Option<reports::Crash> {
+    let root = app.install().ok()?;
+    let (s, tid) = saved(root);
+    let ini = root.join("jaxe.ini");
+    reports::check(root, &tid?, s.get("CrashSeen"), &|stamp| {
+        if let Ok(_lock) = app.io.lock() {
+            let _ = settings::save(
+                &ini,
+                &BTreeMap::from([("CrashSeen".to_owned(), stamp.to_owned())]),
+            );
+        }
+    })
+}
+
+/// Sends a crash report or feedback to the developers (`reports::send`). The answer is the text to show: Ok when
+/// it was sent, Err when not.
+#[tauri::command]
+async fn send_report(
+    handle: AppHandle,
+    kind: String,
+    message: String,
+    with_logs: bool,
+) -> Reply<String> {
+    if kind != "crash" && kind != "feedback" {
+        return Err(format!("unknown report {kind}"));
+    }
+    let root = handle.state::<App>().install()?.to_path_buf();
+    let h = handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = h.state::<App>();
+        let (s, title_id) = saved(&root);
+        let ctx = reports::Ctx {
+            root: &root,
+            title_id,
+            // The version jaxe.ps1 reports (its fallbacks included), so both launchers name an install alike.
+            version: game::release_version(&root),
+            hw: &app.hardware,
+            profile: s.get("Profile").to_owned(),
+            lang: s.get("Language").to_owned(),
+            tester_key: s.get("TesterKey").to_owned(),
+        };
+        let r = reports::send(&ctx, &kind, &message, with_logs);
+        let text = reports::result_text(&r);
+        if r.ok { Ok(text) } else { Err(text) }
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Puts the logs zip on the desktop; its path.
+#[tauri::command]
+async fn save_logs(app: State<'_, App>) -> Reply<String> {
+    let root = app.install()?.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (_, tid) = saved(&root);
+        reports::save_logs(&root, tid.as_deref()).map(|p| p.display().to_string())
+    })
+    .await
+    .map_err(err)?
+}
+
+/// The install and the title its saves are kept under.
+fn save_place(app: &App) -> Reply<(PathBuf, String)> {
+    let root = app.install()?.to_path_buf();
+    let tid = saved(&root).1.ok_or(
+        "Pick the game folder first (the one with MicrosoftGame.Config and the game's .exe).",
+    )?;
+    Ok((root, tid))
+}
+
+/// Saves change only with the game closed (it writes them while it runs) and not while Play prepares (it backs
+/// them up).
+fn saves_free(app: &App) -> Reply<()> {
+    if app.preparing.load(Ordering::SeqCst) {
+        return Err("The game is starting. Change saves with the game closed.".into());
+    }
+    if game::running() && !app.compiling.load(Ordering::SeqCst) {
+        return Err("Close the game first: it writes the saves while it runs.".into());
+    }
+    Ok(())
+}
+
+/// How a save action may run.
+#[derive(Clone, Copy, PartialEq)]
+enum SaveUse {
+    /// Reads only what is there (the list): any time.
+    Look,
+    /// Changes the backups, not the saves (delete one): one at a time.
+    Backups,
+    /// Copies the saves or puts others in place: one at a time, and only with the game closed (it writes
+    /// them while it runs; a copy made meanwhile can hold a half-written save).
+    Saves,
+}
+
+/// Runs a save action off the window's thread.
+async fn with_saves<T: Send + 'static>(
+    handle: AppHandle,
+    to: SaveUse,
+    f: impl FnOnce(&Path, &str) -> Reply<T> + Send + 'static,
+) -> Reply<T> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = handle.state::<App>();
+        // One at a time (two windows, a double click, a delete during a restore). Taken before the check of
+        // the game: Play sets `preparing` first and then looks at this lock, so one of the two waits.
+        let _lock = (to != SaveUse::Look).then(|| app.saves_io.lock());
+        if to == SaveUse::Saves {
+            saves_free(&app)?;
+        }
+        let (root, tid) = save_place(&app)?;
+        f(&root, &tid)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// The story slots and every backup.
+#[tauri::command]
+async fn list_saves(handle: AppHandle) -> Reply<saves::Saves> {
+    with_saves(handle, SaveUse::Look, |r, t| Ok(saves::list(r, t))).await
+}
+
+#[tauri::command]
+async fn backup_saves(handle: AppHandle) -> Reply<String> {
+    with_saves(handle, SaveUse::Saves, saves::make_backup).await
+}
+
+#[tauri::command]
+async fn restore_backup(handle: AppHandle, kind: String, id: String) -> Reply<Option<String>> {
+    with_saves(handle, SaveUse::Saves, move |r, t| {
+        saves::restore(r, t, &kind, &id)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn delete_backup(handle: AppHandle, id: String) -> Reply<()> {
+    with_saves(handle, SaveUse::Backups, move |r, t| {
+        saves::delete_backup(r, t, &id)
+    })
+    .await
+}
+
+/// Imports a save zip or folder; the number of save folders taken.
+#[tauri::command]
+async fn import_saves(handle: AppHandle, path: String) -> Reply<usize> {
+    with_saves(handle, SaveUse::Saves, move |r, t| {
+        saves::import(r, t, Path::new(&path)).map(|(n, _)| n)
+    })
+    .await
+}
+
+/// Every save in a zip on the desktop; its path.
+#[tauri::command]
+async fn export_saves(handle: AppHandle) -> Reply<String> {
+    with_saves(handle, SaveUse::Saves, |r, t| {
+        saves::export(r, t).map(|p| p.display().to_string())
+    })
+    .await
+}
+
+/// Opens one of the install's folders: logs, mods, data, saves (the title's), install, game, cache.
 #[tauri::command]
 fn open_folder(app: State<'_, App>, which: String, extra: Option<String>) -> Reply<()> {
     let root = app.install()?;
@@ -203,6 +503,11 @@ fn open_folder(app: State<'_, App>, which: String, extra: Option<String>) -> Rep
         "logs" => root.join("logs"),
         "mods" => root.join("mods"),
         "data" => root.join("data"),
+        // The title's saves with their backups beside them.
+        "saves" => {
+            let (root, tid) = save_place(&app)?;
+            root.join("data").join(tid)
+        }
         "game" => PathBuf::from(
             extra
                 .filter(|d| !d.is_empty())
@@ -224,7 +529,12 @@ fn main() {
         root: game::find_root(),
         hardware: hardware::detect(),
         io: Mutex::new(()),
-        preparing: Mutex::new(None),
+        preparing: AtomicBool::new(false),
+        game: Mutex::new(None),
+        compiling: AtomicBool::new(false),
+        compile: Mutex::new(None),
+        stop: AtomicBool::new(false),
+        saves_io: Mutex::new(()),
     };
     // `vicity.exe --info`: what the launcher sees (install, settings, PC, Auto), as JSON, for bug reports.
     if std::env::args().any(|a| a == "--info") {
@@ -234,6 +544,52 @@ fn main() {
             serde_json::to_string_pretty(&boot).unwrap_or_default()
         );
         return;
+    }
+    // `vicity.exe --plan`: what Play would hand the engine with the saved settings (environment, command line,
+    // the game's settings), as JSON. Nothing is written or started.
+    if std::env::args().any(|a| a == "--plan") {
+        let Some(root) = app.root.as_deref() else {
+            eprintln!("The install folder could not be found.");
+            return;
+        };
+        let plan = start::plan_for(root, &app.hardware);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&plan).unwrap_or_default()
+        );
+        return;
+    }
+    // `vicity.exe --play`: starts the game with the saved settings and no window (for a shortcut), as the classic
+    // launcher's -NoGui. Its warnings go to the error output.
+    if std::env::args().any(|a| a == "--play") {
+        let Ok(root) = app.install().map(Path::to_path_buf) else {
+            eprintln!("The install folder could not be found.");
+            std::process::exit(2);
+        };
+        if game::running() {
+            eprintln!("The game is already running.");
+            std::process::exit(1);
+        }
+        let choices = BTreeMap::new();
+        let inp = start::Input {
+            root: &root,
+            hw: &app.hardware,
+            detail_choices: &choices,
+            io: &app.io,
+        };
+        match start::start(&inp, &|m| eprintln!("{m}")) {
+            Ok((started, _)) => {
+                for w in &started.warnings {
+                    eprintln!("warning: {w}");
+                }
+                println!("{}", started.summary);
+                return;
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -245,9 +601,27 @@ fn main() {
             play,
             status,
             cache_info,
+            compile_shaders,
+            stop_compile,
+            crash_check,
+            send_report,
+            save_logs,
+            list_saves,
+            backup_saves,
+            restore_backup,
+            delete_backup,
+            import_saves,
+            export_saves,
             open_folder,
             open_classic
         ])
-        .run(tauri::generate_context!())
-        .expect("the launcher window could not start");
+        .build(tauri::generate_context!())
+        .expect("the launcher window could not start")
+        .run(|h, e| {
+            // A compile left running with no window would hold jaxe.exe (the next launcher would see the game).
+            if let tauri::RunEvent::Exit = e {
+                let app = h.state::<App>();
+                shaders::stop(&app.compile, &app.stop);
+            }
+        });
 }

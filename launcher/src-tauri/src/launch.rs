@@ -1,0 +1,936 @@
+//! What a start uses: the engine's environment, its command line, the game's
+//! own settings and a one-line summary, from the saved settings and the PC.
+//! A port of `jaxe.ps1` Get-Launch (and Get-Profile, Get-ThemeHex,
+//! Get-UltrawideSize), kept line for line so both launchers start the game the
+//! same way; `tests::parity` checks it against the script itself.
+//!
+//! Comparisons ignore letter case, as PowerShell's `-eq`, `-like` and `-match` do.
+
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
+use crate::hardware::Hardware;
+use crate::settings::Entries;
+
+/// `jaxe.ps1` `$Defaults`: the settings a start reads, with their defaults.
+pub const DEFAULTS: &[(&str, &str)] = &[
+    ("GameDir", ""),
+    ("Profile", "Auto"),
+    ("Console", "Profile"),
+    ("Resolution", "Profile"),
+    ("Upscaler", "Profile"),
+    ("UpscaleQuality", "Profile"),
+    ("FrameRate", "Profile"),
+    ("FrameGen", "Off"),
+    ("AntiLag", "Off"),
+    ("CrashFix", "Auto"),
+    ("Compile", "Smooth"),
+    ("ModMenu", "On"),
+    ("Window", "Borderless"),
+    ("CrashReports", "Ask"),
+    ("TesterKey", ""),
+    ("AutoHideHelp", "Off"),
+    ("ShowUltraPill", "Off"),
+    ("Controls", "Auto"),
+    ("Overlay", "Off"),
+    ("Intro", "Skip"),
+    ("Ultrawide", "Off"),
+    ("Prompts", "Auto"),
+    ("FirstPerson", "Off"),
+    ("Hdr", "Off"),
+    ("FsrVersion", "Auto"),
+    ("RayTracing", "Profile"),
+    ("CrashData", "Off"),
+    ("Extra", ""),
+    ("Shortcut", ""),
+    ("CacheDir", ""),
+    ("SmoothOnce", ""),
+    ("Theme", "Purple"),
+    ("Language", "English"),
+    ("UiScale", "Auto"),
+    ("CrashSeen", ""),
+    ("StreamBudget", "Auto"),
+    ("Vignette", "Off"),
+    ("CompileThreads", "Auto"),
+    ("Multiplayer", "Off"),
+    ("DepthOfField", "Off"),
+    ("Ultimate", "On"),
+    ("Mods", "On"),
+    ("ShaderOptSeen", ""),
+    ("D_texture_detail", "Profile"),
+    ("D_texture_streaming_quality", "Profile"),
+    ("D_lod_scale", "Profile"),
+    ("D_grass_lod", "Profile"),
+    ("D_small_cull_threshold", "Profile"),
+    ("D_directional_shadow_quality", "Profile"),
+    ("D_reflection_quality", "Profile"),
+    ("D_global_illumination_quality", "Profile"),
+    ("D_volumetrics_quality", "Profile"),
+    ("D_particle_quality", "Profile"),
+    ("D_hair_gpu_memory_budget", "Profile"),
+    ("D_rt_directional_shadows", "Profile"),
+    ("D_rt_dynamic_shadows", "Profile"),
+    ("D_motion_blur", "Profile"),
+    ("D_upscaler_sharpening", "Profile"),
+    ("D_exposure", "Profile"),
+];
+
+/// The settings as `jaxe.ps1` Load-Settings holds them: every default, with
+/// the file's value over it for the keys it knows (others are not read).
+#[derive(Clone, Debug)]
+pub struct Settings(Vec<(String, String)>);
+
+impl Settings {
+    pub fn from_entries(entries: &Entries) -> Self {
+        let mut s: Vec<(String, String)> = DEFAULTS
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        for (k, v) in entries {
+            if let Some(slot) = s.iter_mut().find(|(sk, _)| sk.eq_ignore_ascii_case(k)) {
+                slot.1 = v.clone();
+            }
+        }
+        Settings(s)
+    }
+
+    pub fn get(&self, k: &str) -> &str {
+        self.0
+            .iter()
+            .find(|(sk, _)| sk.eq_ignore_ascii_case(k))
+            .map_or("", |(_, v)| v.as_str())
+    }
+
+    pub fn set(&mut self, k: &str, v: &str) {
+        if let Some(slot) = self.0.iter_mut().find(|(sk, _)| sk.eq_ignore_ascii_case(k)) {
+            slot.1 = v.to_owned();
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.iter().map(|(k, v)| (k.as_str(), v.as_str()))
+    }
+}
+
+/// An ordered map with keys compared without letter case (PowerShell's
+/// `[ordered]@{}`): the engine's environment.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Env(pub Vec<(String, String)>);
+
+impl Env {
+    pub fn set(&mut self, k: &str, v: impl Into<String>) {
+        let v = v.into();
+        if let Some(slot) = self.0.iter_mut().find(|(ek, _)| ek.eq_ignore_ascii_case(k)) {
+            slot.1 = v;
+        } else {
+            self.0.push((k.to_owned(), v));
+        }
+    }
+    pub fn get(&self, k: &str) -> Option<&str> {
+        self.0
+            .iter()
+            .find(|(ek, _)| ek.eq_ignore_ascii_case(k))
+            .map(|(_, v)| v.as_str())
+    }
+    /// The value, or "" (as PowerShell reads a missing key).
+    pub fn val(&self, k: &str) -> &str {
+        self.get(k).unwrap_or("")
+    }
+    pub fn remove(&mut self, k: &str) {
+        self.0.retain(|(ek, _)| !ek.eq_ignore_ascii_case(k));
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Opti {
+    /// "xefg" (XeSS frame generation with OptiScaler's count) or "anr".
+    pub mode: String,
+    pub count: u32,
+    pub upscaler: String,
+    pub fsr31: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Plan {
+    pub profile: String,
+    pub env: Env,
+    pub cmd: Vec<String>,
+    pub game: BTreeMap<String, String>,
+    pub summary: String,
+    pub opti: Option<Opti>,
+}
+
+/// What a plan reads beyond the settings and the card.
+#[derive(Clone, Debug, Default)]
+pub struct Ctx {
+    pub monitor_width: u32,
+    pub monitor_height: u32,
+    /// `version.txt` as it is (JAXE_RELEASE).
+    pub release: String,
+    /// Where the ultrawide mod is (JAXE_ULTRAWIDE_DLL).
+    pub ultrawide_dll: String,
+}
+
+fn is(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
+fn starts(a: &str, prefix: &str) -> bool {
+    a.len() >= prefix.len()
+        && a.is_char_boundary(prefix.len())
+        && a[..prefix.len()].eq_ignore_ascii_case(prefix)
+}
+
+/// `Remove-Star`: the Detail page's star before the top quality choice.
+pub fn unstar(v: &str) -> &str {
+    v.strip_prefix('\u{2605}').map_or(v, str::trim_start)
+}
+
+/// The game's own graphics settings a profile writes (`$GameKeys`).
+pub const GAME_KEYS: &[&str] = &[
+    "texture_detail",
+    "lod_scale",
+    "grass_lod",
+    "small_cull_threshold",
+    "volumetrics_quality",
+    "directional_shadow_quality",
+    "reflection_quality",
+    "particle_quality",
+    "hair_gpu_memory_budget",
+    "texture_streaming_quality",
+    "rt_directional_shadows",
+    "rt_local_shadows",
+    "rt_lod_light_shadows",
+    "rt_dynamic_shadows",
+    "bvh_quality",
+    "global_illumination_quality",
+    "motion_blur",
+    "upscaler_sharpening",
+    "taa",
+];
+
+/// Low end (`$LowGame`): what lowered memory and GPU time on 8 GB cards.
+const LOW_GAME: &[(&str, &str)] = &[
+    ("texture_detail", "1 level down"),
+    ("lod_scale", "0.5"),
+    ("grass_lod", "0.25"),
+    ("small_cull_threshold", "2"),
+    ("volumetrics_quality", "low"),
+    ("directional_shadow_quality", "low"),
+    ("reflection_quality", "low"),
+    ("particle_quality", "low"),
+    ("hair_gpu_memory_budget", "low"),
+    ("texture_streaming_quality", "low"),
+    ("global_illumination_quality", "medium"),
+];
+
+/// Ultra (`$UltraGame`): every Detail setting at its top safe value.
+const ULTRA_GAME: &[(&str, &str)] = &[
+    ("texture_detail", "full"),
+    ("lod_scale", "1.5"),
+    ("grass_lod", "1.5"),
+    ("small_cull_threshold", "0"),
+    ("rt_dynamic_shadows", "on"),
+    ("texture_streaming_quality", "ultra"),
+    ("directional_shadow_quality", "ultra"),
+    ("reflection_quality", "ultra"),
+    ("volumetrics_quality", "ultra"),
+    ("particle_quality", "ultra"),
+    ("hair_gpu_memory_budget", "ultra"),
+    ("rt_directional_shadows", "ultra"),
+    ("global_illumination_quality", "high"),
+];
+
+fn lookup(table: &[(&str, &'static str)], k: &str) -> Option<&'static str> {
+    table.iter().find(|(tk, _)| *tk == k).map(|(_, v)| *v)
+}
+
+/// `Get-ThemeHex`: accent and background of a skin (Purple for an unknown one).
+pub fn theme_hex(name: &str) -> (&'static str, &'static str) {
+    const T: &[(&str, &str, &str)] = &[
+        ("Purple", "#FFA846", "#3A1A5C"),
+        ("Red", "#ED1C24", "#161619"),
+        ("Midnight", "#38BDF8", "#131A24"),
+        ("Santos", "#34D399", "#161B19"),
+        ("Gold", "#EAB308", "#121216"),
+        ("Synth", "#EC4899", "#180E26"),
+        ("Slate", "#CBD5E1", "#1C1D21"),
+    ];
+    let t = T.iter().find(|t| is(t.0, name)).unwrap_or(&T[0]);
+    (t.1, t.2)
+}
+
+/// `Get-Profile`: Auto follows the PC (never Ultra); any other pick stays.
+pub fn profile(hw: &Hardware, s: &Settings) -> String {
+    let p = s.get("Profile");
+    if !is(p, "Auto") {
+        return p.to_owned();
+    }
+    if hw.vram_gb < 12 || hw.ram_gb < 24 {
+        "Low end".into()
+    } else {
+        "High end".into()
+    }
+}
+
+/// `Get-UltrawideSize`: "WxH" for the pick (Auto: the monitor's, if wider than 1.85:1).
+pub fn ultrawide_size(pick: &str, ctx: &Ctx) -> Option<String> {
+    if is(pick, "Off") {
+        return None;
+    }
+    if starts(pick, "Auto") {
+        if ctx.monitor_height == 0
+            || f64::from(ctx.monitor_width) / f64::from(ctx.monitor_height) <= 1.85
+        {
+            return None;
+        }
+        return Some(format!("{}x{}", ctx.monitor_width, ctx.monitor_height));
+    }
+    let first = pick.split(' ').next().unwrap_or_default();
+    (!first.is_empty()).then(|| first.to_owned())
+}
+
+/// "XeSS 3x (OptiScaler)" -> 3: the digit in `<prefix> <d>x<suffix>`.
+fn fg_count(pick: &str, prefix: &str, suffix: &str) -> Option<u32> {
+    let head = format!("{prefix} ");
+    if !starts(pick, &head) {
+        return None;
+    }
+    let rest = &pick[head.len()..];
+    let mut ch = rest.chars();
+    let d = ch.next()?.to_digit(10)?;
+    let tail = ch.as_str();
+    let want = format!("x{suffix}");
+    is(tail, &want).then_some(d)
+}
+
+/// The value of `JAXE_CARD_BUDGET_MB=<digits>` anywhere in the switches.
+fn card_budget(extra: &str) -> Option<String> {
+    let low = extra.to_ascii_lowercase();
+    let key = "jaxe_card_budget_mb=";
+    let mut from = 0;
+    while let Some(i) = low[from..].find(key) {
+        let at = from + i + key.len();
+        let digits: String = extra[at..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        if !digits.is_empty() {
+            return Some(digits);
+        }
+        from = at;
+    }
+    None
+}
+
+/// One Advanced switch, `JAXE_<word>=value`.
+fn switch(kv: &str) -> Option<(&str, &str)> {
+    let kv = kv.trim();
+    let (k, v) = kv.split_once('=')?;
+    if !starts(k, "JAXE_")
+        || k.len() <= 5
+        || !k.chars().all(|c| c.is_alphanumeric() || c == '_')
+        || v.contains('\n')
+    {
+        return None;
+    }
+    Some((k, v.trim()))
+}
+
+/// `Get-Launch`.
+pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
+    let prof = profile(hw, s);
+    let low = is(&prof, "Low end");
+    let ultra = is(&prof, "Ultra");
+    let mut e = Env::default();
+    let mut opti = None;
+    let mut game: BTreeMap<String, String> = BTreeMap::new();
+    for &k in GAME_KEYS {
+        let v = if ultra && let Some(v) = lookup(ULTRA_GAME, k) {
+            v
+        } else if low && let Some(v) = lookup(LOW_GAME, k) {
+            v
+        } else {
+            "default"
+        };
+        game.insert(k.to_owned(), v.to_owned());
+    }
+    // The Detail page's picks over the profile's; motion blur off by default.
+    game.insert("motion_blur".into(), "off".into());
+    for (k, v) in s.iter() {
+        if starts(k, "D_") && !v.is_empty() && !is(v, "Profile") {
+            game.insert(k[2..].to_owned(), unstar(v).to_owned());
+        }
+    }
+    let pick = |v: &str, hi: &str, lo: &str| -> String {
+        if is(v, "Profile") {
+            if low { lo.into() } else { hi.into() }
+        } else {
+            v.into()
+        }
+    };
+    let mut console = unstar(&pick(s.get("Console"), "Series X", "Series S")).to_owned();
+    if is(&console, "Ultra PC") {
+        console = "Series X".into();
+    }
+    let rate = pick(s.get("FrameRate"), "60", "60");
+    let mut res = pick(s.get("Resolution"), "1080p", "1080p");
+    if ultra && is(s.get("Resolution"), "Profile") {
+        res = "1440p".into();
+    }
+    if is(&res, "Monitor") {
+        let h = ctx.monitor_height;
+        res = if h >= 2160 {
+            "Game"
+        } else if h >= 1440 {
+            "1440p"
+        } else {
+            "1080p"
+        }
+        .into();
+    }
+    let mut up = pick(s.get("Upscaler"), "FSR", "FSR");
+    if is(s.get("Upscaler"), "Profile") && hw.rtx {
+        up = "DLSS".into();
+    }
+    if is(&up, "DLSS") && !hw.rtx {
+        up = "FSR".into();
+    }
+    let mut uq = pick(s.get("UpscaleQuality"), "Quality", "Performance");
+    if !low
+        && !ultra
+        && is(s.get("UpscaleQuality"), "Profile")
+        && !["1080p", "936p", "720p"].iter().any(|r| is(&res, r))
+    {
+        uq = "Quality".into();
+    }
+    if ultra && is(s.get("UpscaleQuality"), "Profile") {
+        uq = "Ultra Quality".into();
+    }
+    let fg30 = is(&rate, "30 game, 60 shown");
+    e.set(
+        "JAXE_FRAME_RATE",
+        if is(&rate, "Uncapped") {
+            "0".to_owned()
+        } else if fg30 {
+            "30".to_owned()
+        } else {
+            rate.clone()
+        },
+    );
+    let fg_pick = if fg30 && is(s.get("FrameGen"), "Off") {
+        "XeSS 2x".to_owned()
+    } else {
+        s.get("FrameGen").to_owned()
+    };
+    if let Some(uw) = ultrawide_size(s.get("Ultrawide"), ctx) {
+        e.set("JAXE_ULTRAWIDE_DLL", ctx.ultrawide_dll.clone());
+        res = format!("{uw} ultrawide");
+    } else if !is(&res, "Game") {
+        let r = match res.to_ascii_lowercase().as_str() {
+            "4k" => "3840x2160",
+            "1440p" => "2560x1440",
+            "936p" => "1664x936",
+            "720p" => "1280x720",
+            _ => "1920x1080",
+        };
+        e.set("JAXE_RESOLUTION", r);
+    }
+    if ["DLSS", "FSR", "XeSS"].iter().any(|u| is(&up, u)) {
+        e.set("JAXE_UPSCALER", up.to_lowercase());
+        if !is(&uq, "Game") {
+            let scale = match uq.to_ascii_lowercase().as_str() {
+                "native" => "1.0",
+                "ultra quality" => "0.77",
+                "quality" => "0.6667",
+                "balanced" => "0.58",
+                "ultra performance" => "0.3333",
+                _ => "0.5",
+            };
+            e.set("JAXE_UPSCALER_SCALE", scale);
+        }
+    } else {
+        e.set("JAXE_UPSCALER", "off");
+    }
+    game.insert(
+        "scaling_mode".into(),
+        if is(&up, "Off") { "1/1" } else { "default" }.into(),
+    );
+    game.insert("taa".into(), "default".into());
+    let fg_ups: &[&str] = if is(&fg_pick, "FSR 2x") {
+        &["dlss", "fsr", "xess"]
+    } else {
+        &["fsr", "xess"]
+    };
+    if !is(&fg_pick, "Off") && !fg_ups.iter().any(|u| is(e.val("JAXE_UPSCALER"), u)) {
+        let native = is(&up, "Off");
+        e.set("JAXE_UPSCALER", "fsr");
+        up = "FSR".into();
+        if native {
+            e.set("JAXE_UPSCALER_SCALE", "1.0");
+            uq = "Native".into();
+        }
+    }
+    if is(&fg_pick, "Off") || starts(&fg_pick, "XeSS") {
+        game.insert("frame_generation".into(), "off".into());
+    }
+    let fsr31 = starts(s.get("FsrVersion"), "3.1") && hw.family == "RDNA4";
+    if is(&fg_pick, "FSR 2x") {
+        e.set("JAXE_FRAME_GENERATION", "2x");
+        e.set("JAXE_FRAME_GENERATOR", "fsr");
+        game.insert("frame_generation".into(), "2x".into());
+        game.insert("frame_generator".into(), "fsr".into());
+        if hw.family != "RDNA4" {
+            e.set("JAXE_FSR_FG_VERSION", "3.1");
+        }
+    } else if let Some(n) = fg_count(&fg_pick, "XeSS", " (OptiScaler)") {
+        e.set("JAXE_XESS_FG", n.to_string());
+        e.set("JAXE_XESS_FG_UNCAPPED", "1");
+        opti = Some(Opti {
+            mode: "xefg".into(),
+            count: n,
+            upscaler: e.val("JAXE_UPSCALER").to_owned(),
+            fsr31,
+        });
+    } else if let Some(n) = fg_count(&fg_pick, "ANR", " (OptiScaler)") {
+        e.set("JAXE_FRAME_GENERATION", format!("{n}x"));
+        e.set("JAXE_FRAME_GENERATOR", "dlss");
+        game.insert("frame_generation".into(), format!("{n}x"));
+        game.insert("frame_generator".into(), "dlss".into());
+        e.set("JAXE_REFLEX", "off");
+        e.set("JAXE_FG_LABEL", "ANR");
+        opti = Some(Opti {
+            mode: "anr".into(),
+            count: n,
+            upscaler: e.val("JAXE_UPSCALER").to_owned(),
+            fsr31,
+        });
+    } else if let Some(n) = fg_count(&fg_pick, "XeSS", "") {
+        e.set("JAXE_XESS_FG", n.to_string());
+    }
+    let fv = s.get("FsrVersion");
+    let fb = fv.as_bytes();
+    if fb.len() >= 3 && fb[0].is_ascii_digit() && fb[1] == b'.' && fb[2].is_ascii_digit() {
+        e.set("JAXE_FSR_VERSION", &fv[..3]);
+        if is(e.val("JAXE_FRAME_GENERATOR"), "fsr") {
+            e.set("JAXE_FSR_FG_VERSION", &fv[..3]);
+        }
+    }
+    let window = s.get("Window");
+    if starts(window, "Borderless (") {
+        e.set("JAXE_DISPLAY_MODE", "borderless");
+        e.set("JAXE_BORDERLESS_SHORT", "1");
+        e.set("JAXE_NO_TEARING", "1");
+    } else {
+        e.set("JAXE_DISPLAY_MODE", window.to_lowercase());
+    }
+    e.set(
+        "JAXE_BORDERLESS",
+        if is(window, "Windowed") { "0" } else { "1" },
+    );
+    let controls = s.get("Controls");
+    e.set(
+        "JAXE_CONTROLS",
+        if is(controls, "Mouse and keyboard") {
+            "mnk"
+        } else if is(controls, "Controller only") {
+            "pad"
+        } else {
+            "auto"
+        },
+    );
+    if is(controls, "Controller only") {
+        e.set("JAXE_MNK", "0");
+    }
+    let prompts = s.get("Prompts");
+    if is(prompts, "Keyboard") {
+        e.set("JAXE_PROMPTS", "keys");
+    } else if is(prompts, "PlayStation") {
+        e.set("JAXE_PROMPTS", "playstation");
+    } else if is(prompts, "Xbox") {
+        e.set("JAXE_PROMPTS", "xbox");
+    } else if is(controls, "Mouse and keyboard") {
+        e.set("JAXE_PROMPTS", "keys");
+    }
+    if is(s.get("AntiLag"), "On") && (is(&fg_pick, "Off") || is(&fg_pick, "FSR 2x")) {
+        e.set("JAXE_ANTILAG2", "1");
+    }
+    let crash_fix = s.get("CrashFix");
+    if is(crash_fix, "On (all AMD cards)") || (is(crash_fix, "Auto") && hw.family == "RDNA2") {
+        e.set("JAXE_HEAP_FIRST_LANE", "1");
+        e.set("JAXE_MESH_COUNTS", "exact");
+    } else if is(crash_fix, "Off") {
+        e.set("JAXE_HEAP_FIRST_LANE", "0");
+    }
+    if is(s.get("CrashData"), "On") {
+        e.set("JAXE_D3D12_DRED", "1");
+    }
+    if is(s.get("Overlay"), "On") {
+        e.set("JAXE_PERF_OVERLAY", "1");
+    }
+    let fg = s.get("FrameGen");
+    if !fg.is_empty() && !is(fg, "Off") {
+        e.set("JAXE_EVEN_PACING", "1");
+    }
+    if is(s.get("Compile"), "Smooth") {
+        e.set("JAXE_PIPELINE_SMOOTH", "1");
+    }
+    e.set("JAXE_SHADER_OPT", "200959");
+    e.set("JAXE_FEED_DIRECT", "1");
+    if hw.vram_gb < 12 {
+        e.set("JAXE_LOAD_RESET", "0");
+    }
+    if is(s.get("FirstPerson"), "On") {
+        e.set("JAXE_FIRST_PERSON", "on");
+    }
+    if is(s.get("Ultimate"), "Off") {
+        e.set("JAXE_OWNED_ADDONS", "0");
+    }
+    if is(s.get("Mods"), "Off") {
+        e.set("JAXE_NO_MODS", "1");
+    }
+    let theme = s.get("Theme");
+    let (accent, bg) = theme_hex(theme);
+    if ["Red", "Santos", "Gold"].iter().any(|t| is(theme, t)) {
+        e.set("JAXE_THEME", "red");
+    }
+    e.set("JAXE_THEME_ACCENT", accent);
+    e.set("JAXE_THEME_BG", bg);
+    e.set("JAXE_RELEASE", ctx.release.trim());
+    if is(s.get("Vignette"), "On") {
+        e.set("JAXE_VIGNETTE", "on");
+    }
+    if is(s.get("DepthOfField"), "On") {
+        e.set("JAXE_DOF", "on");
+    }
+    if is(s.get("Hdr"), "On") {
+        e.set("JAXE_HDR", "1");
+        e.set("JAXE_HDR_PAPER_WHITE", "200");
+    }
+    if low && hw.threads < 12 {
+        e.set("JAXE_PRELOAD_THREADS", "medium");
+    }
+    let ct = s.get("CompileThreads");
+    if is(ct, "Max") {
+        e.set("JAXE_PRELOAD_THREADS", "max");
+    } else if is(ct, "Fewer") {
+        e.set("JAXE_PRELOAD_THREADS", "medium");
+    } else if is(ct, "Few") {
+        e.set("JAXE_PRELOAD_THREADS", "low");
+    }
+    let extra = s.get("Extra");
+    for kv in extra.split(';') {
+        if let Some((k, v)) = switch(kv) {
+            e.set(k, v);
+        }
+    }
+    e.remove("JAXE_COOP");
+    let mut cmd = vec![
+        "--console".to_owned(),
+        if is(&console, "Series S") {
+            "series-s"
+        } else {
+            "series-x"
+        }
+        .to_owned(),
+    ];
+    let sb = s.get("StreamBudget");
+    if is(sb, "Auto") && hw.vram_gb < 10 {
+        e.set("JAXE_STREAM_AUTO", "1");
+        e.set(
+            "JAXE_STREAM_FLOOR_MB",
+            if is(&console, "Series S") {
+                "2000"
+            } else {
+                "3600"
+            },
+        );
+    }
+    // A number ("4000") or a choice ("4000 MB"); anything else (Auto, Game's own) none.
+    let digits = sb.bytes().take_while(u8::is_ascii_digit).count();
+    let budget: u64 = if digits > 0 && (digits == sb.len() || starts(&sb[digits..], " MB")) {
+        sb[..digits].parse().unwrap_or(0)
+    } else {
+        0
+    };
+    if budget > 0 {
+        cmd.push("--stream-budget".into());
+        cmd.push(budget.to_string());
+    }
+    if let Some(mb) = card_budget(extra) {
+        cmd.push("--card-budget".into());
+        cmd.push(mb);
+    }
+    let res_text = if is(&res, "Game") {
+        "game's own size".to_owned()
+    } else {
+        res.clone()
+    };
+    let up_text = if is(&up, "Game") {
+        "game's FSR".to_owned()
+    } else {
+        format!("{up} {uq}")
+    };
+    let mut sum = format!("{prof}  |  {console}, {res_text}, {up_text}, {rate} fps");
+    if !is(&fg_pick, "Off") {
+        sum.push_str(&format!(" + {fg_pick} frame gen"));
+    }
+    if is(s.get("Compile"), "Smooth") {
+        sum.push_str(", smooth compiles");
+    }
+    if is(s.get("ModMenu"), "On") {
+        sum.push_str(", mod menu");
+    }
+    if !e.val("JAXE_ANTILAG2").is_empty() {
+        sum.push_str(", Anti-Lag 2");
+    } else if is(s.get("AntiLag"), "On") {
+        sum.push_str(", Anti-Lag 2 OFF (it works with frame gen Off or FSR 2x only)");
+    }
+    Plan {
+        profile: prof,
+        env: e,
+        cmd,
+        game,
+        summary: sum,
+        opti,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hw(gpu: &str, family: &str, rtx: bool, vram: u32, ram: u32, threads: u32) -> Hardware {
+        Hardware {
+            gpu: gpu.into(),
+            family: family.into(),
+            rtx,
+            vram_gb: vram,
+            ram_gb: ram,
+            threads,
+            ..Default::default()
+        }
+    }
+
+    fn settings(pairs: &[(&str, &str)]) -> Settings {
+        let e: Entries = pairs
+            .iter()
+            .map(|(k, v)| ((*k).into(), (*v).into()))
+            .collect();
+        Settings::from_entries(&e)
+    }
+
+    #[test]
+    fn high_end_amd() {
+        let p = plan(
+            &hw("AMD Radeon RX 9070 XT", "RDNA4", false, 16, 32, 16),
+            &settings(&[]),
+            &Ctx {
+                monitor_width: 2560,
+                monitor_height: 1440,
+                ..Default::default()
+            },
+        );
+        assert_eq!(p.profile, "High end");
+        assert_eq!(p.env.get("JAXE_UPSCALER"), Some("fsr"));
+        assert_eq!(p.env.get("JAXE_UPSCALER_SCALE"), Some("0.6667"));
+        assert_eq!(p.env.get("JAXE_RESOLUTION"), Some("1920x1080"));
+        assert_eq!(p.cmd, ["--console", "series-x"]);
+        assert_eq!(p.game["motion_blur"], "off");
+        assert_eq!(p.game["lod_scale"], "default");
+    }
+
+    #[test]
+    fn low_end_rtx_dlss() {
+        let p = plan(
+            &hw("NVIDIA GeForce RTX 5050", "Other", true, 8, 16, 12),
+            &settings(&[
+                ("StreamBudget", "4000 MB"),
+                ("Extra", "JAXE_FOO=1 ; JAXE_COOP=1;JAXE_CARD_BUDGET_MB=7000"),
+            ]),
+            &Ctx::default(),
+        );
+        assert_eq!(p.profile, "Low end");
+        assert_eq!(p.env.get("JAXE_UPSCALER"), Some("dlss"));
+        assert_eq!(p.env.get("JAXE_FOO"), Some("1"));
+        assert_eq!(p.env.get("JAXE_COOP"), None);
+        assert_eq!(p.env.get("JAXE_STREAM_AUTO"), None);
+        assert_eq!(
+            p.cmd,
+            [
+                "--console",
+                "series-s",
+                "--stream-budget",
+                "4000",
+                "--card-budget",
+                "7000"
+            ]
+        );
+        assert_eq!(p.game["lod_scale"], "0.5");
+    }
+
+    #[test]
+    fn frame_generation_picks() {
+        let amd = hw("AMD Radeon RX 7800 XT", "RDNA3", false, 16, 32, 16);
+        let p = plan(
+            &amd,
+            &settings(&[("FrameGen", "ANR 3x (OptiScaler)"), ("Upscaler", "Off")]),
+            &Ctx::default(),
+        );
+        assert_eq!(p.env.get("JAXE_FRAME_GENERATION"), Some("3x"));
+        assert_eq!(p.env.get("JAXE_UPSCALER"), Some("fsr"));
+        assert_eq!(p.env.get("JAXE_UPSCALER_SCALE"), Some("1.0"));
+        assert_eq!(p.opti.as_ref().map(|o| o.mode.as_str()), Some("anr"));
+        let p = plan(
+            &amd,
+            &settings(&[("FrameRate", "30 game, 60 shown")]),
+            &Ctx::default(),
+        );
+        assert_eq!(p.env.get("JAXE_XESS_FG"), Some("2"));
+        assert_eq!(p.env.get("JAXE_FRAME_RATE"), Some("30"));
+        assert!(p.summary.contains("+ XeSS 2x frame gen"));
+    }
+
+    #[test]
+    fn ultrawide() {
+        let ctx = Ctx {
+            monitor_width: 3440,
+            monitor_height: 1440,
+            ultrawide_dll: "x.dll".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            ultrawide_size("Auto (this monitor)", &ctx).as_deref(),
+            Some("3440x1440")
+        );
+        assert_eq!(
+            ultrawide_size("2560x1080 (21:9)", &ctx).as_deref(),
+            Some("2560x1080")
+        );
+        assert_eq!(ultrawide_size("Off", &ctx), None);
+        let wide = Ctx {
+            monitor_width: 2560,
+            monitor_height: 1440,
+            ..ctx
+        };
+        assert_eq!(ultrawide_size("Auto (this monitor)", &wide), None);
+    }
+
+    /// Get-Launch itself against this port: `VICITY_PARITY=<dir>` with
+    /// `cases.json` and `expected.json` from `launcher/tools/parity.ps1`.
+    #[test]
+    fn parity() {
+        let Some(dir) = std::env::var_os("VICITY_PARITY") else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(dir);
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_slice(&std::fs::read(dir.join("cases.json")).unwrap()).unwrap();
+        let expected: Vec<serde_json::Value> =
+            serde_json::from_slice(&std::fs::read(dir.join("expected.json")).unwrap()).unwrap();
+        assert_eq!(cases.len(), expected.len());
+        let mut bad = 0;
+        for (i, (c, want)) in cases.iter().zip(&expected).enumerate() {
+            let h = &c["hw"];
+            let hw = Hardware {
+                gpu: h["Gpu"].as_str().unwrap().into(),
+                family: h["Gen"].as_str().unwrap().into(),
+                rtx: h["Rtx"].as_bool().unwrap(),
+                vram_gb: h["VramGB"].as_u64().unwrap() as u32,
+                ram_gb: h["RamGB"].as_u64().unwrap() as u32,
+                threads: h["Threads"].as_u64().unwrap() as u32,
+                ..Default::default()
+            };
+            let entries: Entries = c["s"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_owned()))
+                .collect();
+            let ctx = Ctx {
+                monitor_width: c["mw"].as_u64().unwrap() as u32,
+                monitor_height: c["mh"].as_u64().unwrap() as u32,
+                release: c["release"].as_str().unwrap().into(),
+                ultrawide_dll: c["uw"].as_str().unwrap().into(),
+            };
+            let p = plan(&hw, &Settings::from_entries(&entries), &ctx);
+            let env: BTreeMap<String, String> = p
+                .env
+                .0
+                .iter()
+                .filter(|(_, v)| !v.is_empty())
+                .map(|(k, v)| (k.to_ascii_uppercase(), v.clone()))
+                .collect();
+            let want_env: BTreeMap<String, String> = want["Env"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .filter(|(_, v)| !v.as_str().unwrap().is_empty())
+                .map(|(k, v)| (k.to_ascii_uppercase(), v.as_str().unwrap().to_owned()))
+                .collect();
+            let want_game: BTreeMap<String, String> = want["Game"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_owned()))
+                .collect();
+            let want_cmd: Vec<String> = want["Cmd"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_owned())
+                .collect();
+            let want_opti = &want["Opti"];
+            let opti_ok = match (&p.opti, want_opti.is_null()) {
+                (None, true) => true,
+                (Some(o), false) => {
+                    o.mode == want_opti["Mode"].as_str().unwrap()
+                        && u64::from(o.count) == want_opti["Count"].as_u64().unwrap()
+                        && o.upscaler == want_opti["Upscaler"].as_str().unwrap()
+                        && o.fsr31 == want_opti["Fsr31"].as_bool().unwrap()
+                }
+                _ => false,
+            };
+            let ok = env == want_env
+                && p.game == want_game
+                && p.cmd == want_cmd
+                && p.summary == want["Summary"].as_str().unwrap()
+                && opti_ok;
+            if !ok {
+                bad += 1;
+                if bad <= 5 {
+                    eprintln!("case {i}: {}", c);
+                    if env != want_env {
+                        for (k, v) in &want_env {
+                            if env.get(k) != Some(v) {
+                                eprintln!("  env {k}: ps {v:?} rust {:?}", env.get(k));
+                            }
+                        }
+                        for (k, v) in &env {
+                            if !want_env.contains_key(k) {
+                                eprintln!("  env {k}: ps none rust {v:?}");
+                            }
+                        }
+                    }
+                    if p.game != want_game {
+                        eprintln!("  game ps {want_game:?}\n  game rust {:?}", p.game);
+                    }
+                    if p.cmd != want_cmd {
+                        eprintln!("  cmd ps {want_cmd:?} rust {:?}", p.cmd);
+                    }
+                    if p.summary != want["Summary"].as_str().unwrap() {
+                        eprintln!("  sum ps {}\n  sum rust {}", want["Summary"], p.summary);
+                    }
+                    if !opti_ok {
+                        eprintln!("  opti ps {want_opti} rust {:?}", p.opti);
+                    }
+                }
+            }
+        }
+        assert_eq!(bad, 0, "{bad} of {} cases differ", cases.len());
+        eprintln!("parity: {} cases match", cases.len());
+    }
+}

@@ -21,6 +21,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+# Downloads (the mod menu, multiplayer, DLSS, XeSS, ...): Windows' own TLS (SChannel), no TLS stack built in.
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
+zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+sha2 = "0.11"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
@@ -30,7 +34,9 @@ windows = { version = "0.62", features = [
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
+    "Win32_System_Com",
     "Win32_System_Threading",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

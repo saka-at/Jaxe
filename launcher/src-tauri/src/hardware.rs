@@ -18,6 +18,7 @@ pub struct Hardware {
     pub ram_gb: u32,
     pub threads: u32,
     pub cpu: String,
+    pub monitor_width: u32,
     pub monitor_height: u32,
 }
 
@@ -124,7 +125,7 @@ pub fn detect() -> Hardware {
         CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1,
     };
     use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CYSCREEN};
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
 
     let mut hw = Hardware::default();
     // The card: the hardware adapter with the most dedicated memory (the
@@ -174,6 +175,7 @@ pub fn detect() -> Hardware {
         if GlobalMemoryStatusEx(&mut mem).is_ok() {
             hw.ram_gb = ((mem.ullTotalPhys as f64) / (1u64 << 30) as f64).round() as u32;
         }
+        hw.monitor_width = GetSystemMetrics(SM_CXSCREEN).max(0) as u32;
         hw.monitor_height = GetSystemMetrics(SM_CYSCREEN).max(0) as u32;
     }
     hw.family = generation(&hw.gpu).to_owned();

@@ -1,0 +1,772 @@
+//! Saves: what each story slot holds, read from the game's own save files,
+//! and backups the player can make, restore and delete; import and export.
+//!
+//! A slot is a connected-storage container folder (`SARC0003~<hash>`) with
+//! numbered versions (`v7`), each holding "Save Game Data" as file `0`: the
+//! game's ASAV container. Its first 0x170 bytes are not encrypted and say what
+//! the load menu shows (layout as Save Garage documents it, engine/xboxsave.py):
+//!
+//! ```text
+//!   0x000  "ASAV"
+//!   0x008  u32 kind: 1 a story save
+//!   0x020  u64 when the game saved, Unix seconds (UTC)
+//!   0x028  the title the load menu shows, UTF-16LE, 128 units ("(Autosave) Day Release")
+//!   0x128  the slot's name, ASCII ("SARC0003"; SARC0015 is the Autosave)
+//!   0x150  u32 0x10000 on the Autosave
+//!   0x158  f32 completion percentage
+//!   0x15C  u32 the slot's number (0-14 manual saves, 15 the Autosave)
+//! ```
+//!
+//! Nothing here writes into a save: backups, restores and imports copy whole
+//! folders, and every restore or import keeps what it replaces as a backup.
+
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+use crate::fetch::{self, Existing, R, TempDir};
+
+const HEADER: usize = 0x170;
+const STORY: u32 = 1;
+/// The one player of the title's saves (as the engine keeps them).
+const USER: &str = "0009000000000001";
+/// The note an own backup keeps beside the saves (what it was made for).
+const NOTE: &str = "vicity-backup.txt";
+
+/// One story slot as the game's load menu shows it.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Slot {
+    pub slot: String,
+    pub index: u32,
+    pub autosave: bool,
+    pub title: String,
+    pub percent: f32,
+    /// Unix seconds.
+    pub saved: u64,
+}
+
+/// A copy of the saves.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Backup {
+    /// The folder's name, what restore and delete name it by.
+    pub id: String,
+    /// "play": made before a Play (the newest 3 are kept); "own": made here (kept until deleted).
+    pub kind: String,
+    /// What it was made for ("Before restoring", ...); "" for none.
+    pub note: String,
+    /// `yyyyMMdd-HHmmss`, local time.
+    pub stamp: String,
+    pub slots: Vec<Slot>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Saves {
+    pub slots: Vec<Slot>,
+    pub backups: Vec<Backup>,
+}
+
+/// The slot a container file holds, if it is a story save.
+fn parse(raw: &[u8]) -> Option<Slot> {
+    if raw.len() < HEADER || &raw[..4] != b"ASAV" {
+        return None;
+    }
+    let u32_at = |o: usize| u32::from_le_bytes(raw[o..o + 4].try_into().unwrap_or_default());
+    if u32_at(0x8) != STORY {
+        return None;
+    }
+    let saved = u64::from_le_bytes(raw[0x20..0x28].try_into().unwrap_or_default());
+    let units: Vec<u16> = raw[0x28..0x128]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
+        .take_while(|&u| u != 0)
+        .collect();
+    let title = String::from_utf16_lossy(&units).trim().to_owned();
+    let slot: String = raw[0x128..0x150]
+        .iter()
+        .take_while(|&&b| b != 0)
+        .map(|&b| b as char)
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    let percent = f32::from_le_bytes(raw[0x158..0x15C].try_into().unwrap_or_default());
+    let index = u32_at(0x15C);
+    Some(Slot {
+        autosave: index == 15 || slot == "SARC0015",
+        slot,
+        index,
+        title,
+        percent: if percent.is_finite() {
+            percent.clamp(0.0, 100.0)
+        } else {
+            0.0
+        },
+        saved,
+    })
+}
+
+/// The header of a slot folder's newest version that reads as a story save.
+fn read_slot(dir: &Path) -> Option<Slot> {
+    let mut versions: Vec<(u32, PathBuf)> = fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let n = e
+                .file_name()
+                .to_string_lossy()
+                .strip_prefix('v')?
+                .parse()
+                .ok()?;
+            Some((n, e.path()))
+        })
+        .collect();
+    versions.sort_by_key(|v| std::cmp::Reverse(v.0));
+    // (The game may be writing the newest one right now: an unreadable one falls back to the one before.)
+    versions.into_iter().find_map(|(_, v)| {
+        let mut raw = vec![0u8; HEADER];
+        fs::File::open(v.join("0"))
+            .ok()?
+            .read_exact(&mut raw)
+            .ok()?;
+        parse(&raw)
+    })
+}
+
+fn is_slot_dir(name: &str) -> bool {
+    name.split_once('~').is_some_and(|(n, _)| {
+        n.len() == 8 && n.starts_with("SARC") && n[4..].bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
+/// Folders kept beside the saves that hold other copies of them: the backups,
+/// and what a restore or import set aside. A folder of a title's data (what
+/// Open folder shows) holds them; only its `saves` are the saves.
+fn beside_saves(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n == "backups" || n == "auto-backups" || n.contains(".vicity-")
+}
+
+/// The save folders (`SARC0003~...`, `Player~...`) under `dir`, a few levels
+/// down (not in backups beside them).
+fn container_dirs(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        if !e.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let name = e.file_name().to_string_lossy().into_owned();
+        if beside_saves(&name) {
+            continue;
+        }
+        let save = is_slot_dir(&name) || name.starts_with("Player~");
+        if save {
+            out.push(e.path());
+        } else if depth > 0 {
+            container_dirs(&e.path(), depth - 1, out);
+        }
+    }
+}
+
+/// The story slots under a saves folder (or a backup of one): the Autosave
+/// first, then by number; one per slot (the newest).
+pub fn slots_in(dir: &Path) -> Vec<Slot> {
+    let mut dirs = Vec::new();
+    container_dirs(dir, 4, &mut dirs);
+    let mut slots: Vec<Slot> = Vec::new();
+    for d in dirs {
+        let name = d
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if !is_slot_dir(&name) {
+            continue;
+        }
+        let Some(s) = read_slot(&d) else { continue };
+        match slots.iter_mut().find(|x| x.slot == s.slot) {
+            Some(x) if x.saved < s.saved => *x = s,
+            Some(_) => {}
+            None => slots.push(s),
+        }
+    }
+    slots.sort_by_key(|s| (!s.autosave, s.index));
+    slots
+}
+
+fn title_dir(root: &Path, title_id: &str) -> PathBuf {
+    root.join("data").join(title_id)
+}
+
+fn is_stamp(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 15
+        && b[8] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 8 || c.is_ascii_digit())
+}
+
+/// The saves and every backup, newest backup first.
+pub fn list(root: &Path, title_id: &str) -> Saves {
+    let dir = title_dir(root, title_id);
+    let mut backups = Vec::new();
+    for (folder, kind) in [("auto-backups", "play"), ("backups", "own")] {
+        let Ok(rd) = fs::read_dir(dir.join(folder)) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let id = e.file_name().to_string_lossy().into_owned();
+            let stamp = id.strip_prefix("save-").unwrap_or(&id).to_owned();
+            if !e.file_type().is_ok_and(|t| t.is_dir()) || !is_stamp(&stamp) {
+                continue;
+            }
+            backups.push(Backup {
+                note: fs::read_to_string(e.path().join(NOTE))
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+                slots: slots_in(&e.path()),
+                kind: kind.to_owned(),
+                id,
+                stamp,
+            });
+        }
+    }
+    backups.sort_by(|a, b| b.stamp.cmp(&a.stamp));
+    Saves {
+        slots: slots_in(&dir.join("saves")),
+        backups,
+    }
+}
+
+/// The folder of one backup, checked to be one (no other path can be named).
+fn backup_dir(root: &Path, title_id: &str, kind: &str, id: &str) -> R<PathBuf> {
+    let (folder, ok) = match kind {
+        "play" => (
+            "auto-backups",
+            id.strip_prefix("save-").is_some_and(is_stamp),
+        ),
+        "own" => ("backups", is_stamp(id)),
+        _ => ("", false),
+    };
+    let p = title_dir(root, title_id).join(folder).join(id);
+    if !ok || !p.is_dir() {
+        return Err("That backup is not there any more.".into());
+    }
+    Ok(p)
+}
+
+/// A backup of the saves as they are now (and of the game's storage, with
+/// `storage`), kept until deleted. Its id; None when there is nothing to keep.
+fn backup_now(root: &Path, title_id: &str, note: &str, storage: bool) -> R<Option<String>> {
+    let dir = title_dir(root, title_id);
+    let saves = dir.join("saves");
+    let full = |p: &Path| fs::read_dir(p).is_ok_and(|mut rd| rd.next().is_some());
+    // The storage alone is kept, too (saves deleted to start afresh): an import replaces it.
+    if !full(&saves) && !(storage && full(&dir.join("storage"))) {
+        return Ok(None);
+    }
+    let mut id = crate::start::stamp();
+    // Two in one second (a backup, then a restore): the next free second.
+    while dir.join("backups").join(&id).exists() {
+        id = next_second(&id);
+    }
+    let to = dir.join("backups").join(&id);
+    let made = fetch::copy_tree(&saves, &to, Existing::Replace, &[]).and_then(|()| {
+        if storage && dir.join("storage").is_dir() {
+            fetch::copy_tree(
+                &dir.join("storage"),
+                &to.join("storage"),
+                Existing::Replace,
+                &[],
+            )?;
+        }
+        if note.is_empty() {
+            Ok(())
+        } else {
+            fs::create_dir_all(&to)?;
+            fs::write(to.join(NOTE), note)
+        }
+    });
+    if let Err(e) = made {
+        let _ = fs::remove_dir_all(&to);
+        return Err(format!(
+            "The backup could not be made ({e}). Nothing was changed."
+        ));
+    }
+    Ok(Some(id))
+}
+
+/// `yyyyMMdd-HHmmss` one second on (a name, not a date: 59 goes to 60).
+fn next_second(id: &str) -> String {
+    let n: u64 = id[9..].parse().unwrap_or(0) + 1;
+    format!("{}-{n:06}", &id[..8])
+}
+
+pub fn make_backup(root: &Path, title_id: &str) -> R<String> {
+    backup_now(root, title_id, "", false)?
+        .ok_or_else(|| "There are no saves to back up yet: play once first.".into())
+}
+
+pub fn delete_backup(root: &Path, title_id: &str, id: &str) -> R<()> {
+    let p = backup_dir(root, title_id, "own", id)?;
+    fs::remove_dir_all(&p).map_err(|e| format!("The backup could not be deleted ({e})."))
+}
+
+/// Puts `from` (a full saves folder) in place of the saves, the saves there
+/// now kept as a backup first. `storage` in `from` replaces the game's storage.
+fn put_in_place(root: &Path, title_id: &str, from: &Path, note: &str) -> R<Option<String>> {
+    let dir = title_dir(root, title_id);
+    let has_storage = from.join("storage").is_dir();
+    let kept = backup_now(root, title_id, note, has_storage)?;
+    let mut names = vec!["saves"];
+    if has_storage {
+        names.push("storage");
+    }
+    // What is there now, set aside (renamed: nothing is copied or lost) until the new ones are in.
+    let mut aside: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
+    for n in names {
+        let cur = dir.join(n);
+        let old = dir.join(format!("{n}.vicity-old"));
+        // A leftover of a change that could not be put back: it is in that change's backup.
+        let set = fs::remove_dir_all(&old)
+            .or_else(|e| if old.exists() { Err(e) } else { Ok(()) })
+            .and_then(|()| {
+                if cur.exists() {
+                    fs::rename(&cur, &old).map(|()| Some(old))
+                } else {
+                    Ok(None)
+                }
+            });
+        match set {
+            Ok(old) => aside.push((cur, old)),
+            Err(e) => {
+                return Err(undo(
+                    &aside,
+                    &kept,
+                    &format!(
+                        "The saves could not be replaced ({e}). Close anything that uses them (the game), then try again."
+                    ),
+                ));
+            }
+        }
+    }
+    let copied = fetch::copy_tree(from, &dir.join("saves"), Existing::Replace, &["storage"])
+        .and_then(|()| {
+            let _ = fs::remove_file(dir.join("saves").join(NOTE));
+            if has_storage {
+                fetch::copy_tree(
+                    &from.join("storage"),
+                    &dir.join("storage"),
+                    Existing::Replace,
+                    &[],
+                )?;
+            }
+            Ok(())
+        });
+    if let Err(e) = copied {
+        return Err(undo(
+            &aside,
+            &kept,
+            &format!("The saves could not be put in place ({e})."),
+        ));
+    }
+    for (_, old) in aside {
+        if let Some(old) = old {
+            let _ = fs::remove_dir_all(old);
+        }
+    }
+    Ok(kept)
+}
+
+/// Puts what `put_in_place` set aside back; the error to show, saying whether that worked.
+fn undo(aside: &[(PathBuf, Option<PathBuf>)], kept: &Option<String>, what: &str) -> String {
+    let mut ok = true;
+    for (cur, old) in aside.iter().rev() {
+        // The part of the new ones copied so far goes (aside, if it cannot be deleted: a file held open).
+        if cur.exists() && fs::remove_dir_all(cur).is_err() {
+            let failed = cur.with_extension(format!("vicity-failed-{}", crate::start::stamp()));
+            ok &= fs::rename(cur, failed).is_ok();
+        }
+        if let Some(old) = old {
+            ok &= !cur.exists() && fs::rename(old, cur).is_ok();
+        }
+    }
+    match (ok, kept) {
+        (true, _) => format!("{what} They are as they were."),
+        (false, Some(id)) => format!(
+            "{what} They could not all be put back: restore the backup from {} under Your backups, with the game closed.",
+            stamp_text(id)
+        ),
+        (false, None) => format!("{what} The saves folder may be incomplete now."),
+    }
+}
+
+/// `yyyyMMdd-HHmmss` as `yyyy-MM-dd HH:mm:ss`.
+fn stamp_text(id: &str) -> String {
+    if !is_stamp(id) {
+        return id.to_owned();
+    }
+    format!(
+        "{}-{}-{} {}:{}:{}",
+        &id[..4],
+        &id[4..6],
+        &id[6..8],
+        &id[9..11],
+        &id[11..13],
+        &id[13..15]
+    )
+}
+
+/// Restores a backup; the id of the backup made of the saves it replaced.
+pub fn restore(root: &Path, title_id: &str, kind: &str, id: &str) -> R<Option<String>> {
+    let from = backup_dir(root, title_id, kind, id)?;
+    // Copied out first: the backup made of the saves now could otherwise replace it (Play's keep only 3).
+    let tmp = TempDir::new("restore")?;
+    fetch::copy_tree(&from, &tmp.join("saves"), Existing::Replace, &[])
+        .map_err(|e| format!("The backup could not be read ({e}). Nothing was changed."))?;
+    put_in_place(root, title_id, &tmp.join("saves"), "Before restoring")
+}
+
+/// `Import-SaveFrom` for a zip or a folder: its save folders (`SARC...~`,
+/// `Player~...`) become the title's saves, its `storage` the game's storage.
+/// The number of save folders and the backup of what was there.
+pub fn import(root: &Path, title_id: &str, path: &Path) -> R<(usize, Option<String>)> {
+    let tmp = TempDir::new("import")?;
+    let inp = tmp.join("in");
+    if path.is_dir() {
+        fetch::copy_tree(path, &inp, Existing::Replace, &[]).map_err(|e| e.to_string())?;
+    } else {
+        fetch::unzip(path, &inp)?;
+    }
+    let mut dirs = Vec::new();
+    container_dirs(&inp, 6, &mut dirs);
+    // A slot twice (two copies of the saves in it): their versions would mix into one.
+    let mut seen = std::collections::HashSet::new();
+    if let Some(d) = dirs
+        .iter()
+        .find(|d| !seen.insert(d.file_name().unwrap_or_default().to_ascii_lowercase()))
+    {
+        return Err(format!(
+            "{} is in there twice (two copies of the saves). Pick the folder with one set of saves, or a zip of it. Nothing was imported.",
+            d.file_name().unwrap_or_default().to_string_lossy()
+        ));
+    }
+    if dirs.is_empty() {
+        return Err(
+            "No save slots found there (SARC...~ or Player~ folders). Nothing was imported.".into(),
+        );
+    }
+    let container = tmp.join("saves").join(USER).join(format!(
+        "00000000-0000-0000-0000-0000{}",
+        title_id.to_ascii_lowercase()
+    ));
+    for d in &dirs {
+        let name = d.file_name().unwrap_or_default();
+        fetch::copy_tree(d, &container.join(name), Existing::Replace, &[])
+            .map_err(|e| e.to_string())?;
+    }
+    let mut storage = Vec::new();
+    find_named(&inp, "storage", 6, &mut storage);
+    if let Some(st) = storage.first() {
+        fetch::copy_tree(
+            st,
+            &tmp.join("saves").join("storage"),
+            Existing::Replace,
+            &[],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let kept = put_in_place(root, title_id, &tmp.join("saves"), "Before an import")?;
+    Ok((dirs.len(), kept))
+}
+
+fn find_named(dir: &Path, name: &str, depth: u32, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        if !e.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        if e.file_name().eq_ignore_ascii_case(name) {
+            out.push(e.path());
+        } else if depth > 0 && !beside_saves(&e.file_name().to_string_lossy()) {
+            find_named(&e.path(), name, depth - 1, out);
+        }
+    }
+}
+
+/// Every save in one zip on the desktop (`saves\...` as the title keeps
+/// them), which the import here and the classic launcher's take. Its path.
+pub fn export(root: &Path, title_id: &str) -> R<PathBuf> {
+    let saves = title_dir(root, title_id).join("saves");
+    let mut files = Vec::new();
+    walk(&saves, &mut files);
+    if files.is_empty() {
+        return Err("There are no saves to export yet: play once first.".into());
+    }
+    let dest =
+        crate::reports::desktop().join(format!("ViCity-saves-{}.zip", crate::start::stamp()));
+    let write = || -> R<()> {
+        let f = fs::File::create(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+        let mut z = zip::ZipWriter::new(f);
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for p in files {
+            let rel = p.strip_prefix(&saves).map_err(|e| e.to_string())?;
+            let name = format!("saves/{}", rel.to_string_lossy().replace('\\', "/"));
+            z.start_file(name, opts).map_err(|e| e.to_string())?;
+            z.write_all(&fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?)
+                .map_err(|e| e.to_string())?;
+        }
+        z.finish().map(drop).map_err(|e| e.to_string())
+    };
+    write().inspect_err(|_| {
+        let _ = fs::remove_file(&dest);
+    })?;
+    Ok(dest)
+}
+
+fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        match e.file_type() {
+            Ok(t) if t.is_dir() => walk(&e.path(), out),
+            Ok(t) if t.is_file() => out.push(e.path()),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn header(slot: &str, index: u32, title: &str, pct: f32, saved: u64) -> Vec<u8> {
+        let mut h = vec![0u8; HEADER + 64];
+        h[..4].copy_from_slice(b"ASAV");
+        h[4..8].copy_from_slice(&2u32.to_le_bytes());
+        h[8..12].copy_from_slice(&STORY.to_le_bytes());
+        h[0x20..0x28].copy_from_slice(&saved.to_le_bytes());
+        for (i, u) in title.encode_utf16().enumerate() {
+            h[0x28 + i * 2..0x2A + i * 2].copy_from_slice(&u.to_le_bytes());
+        }
+        h[0x128..0x128 + slot.len()].copy_from_slice(slot.as_bytes());
+        h[0x158..0x15C].copy_from_slice(&pct.to_le_bytes());
+        h[0x15C..0x160].copy_from_slice(&index.to_le_bytes());
+        h
+    }
+
+    fn put(saves: &Path, slot: &str, v: u32, raw: &[u8]) {
+        let d = saves
+            .join(USER)
+            .join("00000000-0000-0000-0000-00007952987a")
+            .join(format!("{slot}~0123456789abcdef"))
+            .join(format!("v{v}"));
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("0"), raw).unwrap();
+    }
+
+    #[test]
+    fn reads_what_the_load_menu_shows() {
+        let s = parse(&header(
+            "SARC0015",
+            15,
+            "(Autosave) Day Release",
+            70.29,
+            1_765_000_000,
+        ))
+        .unwrap();
+        assert_eq!(s.slot, "SARC0015");
+        assert!(s.autosave);
+        assert_eq!(s.title, "(Autosave) Day Release");
+        assert!((s.percent - 70.29).abs() < 0.001);
+        assert_eq!(s.saved, 1_765_000_000);
+        assert!(parse(b"ASAV").is_none());
+        let mut player = header("Player", 0, "Player", 0.0, 1);
+        player[8] = 3;
+        assert!(parse(&player).is_none());
+    }
+
+    #[test]
+    fn backup_restore_import_and_export() {
+        let root = std::env::temp_dir().join(format!("vicity-saves-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let tid = "7952987A";
+        let saves = root.join("data").join(tid).join("saves");
+        put(
+            &saves,
+            "SARC0015",
+            3,
+            &header("SARC0015", 15, "(Autosave) A", 10.0, 100),
+        );
+        // The newest version is being written (cut short): the one before is read.
+        put(&saves, "SARC0015", 4, b"ASAV");
+        put(
+            &saves,
+            "SARC0002",
+            1,
+            &header("SARC0002", 2, "B", 20.0, 200),
+        );
+        let l = list(&root, tid);
+        assert_eq!(l.slots.len(), 2);
+        assert_eq!(l.slots[0].slot, "SARC0015");
+        assert_eq!(l.slots[0].title, "(Autosave) A");
+
+        let id = make_backup(&root, tid).unwrap();
+        // Progress after the backup, then the backup restored.
+        put(
+            &saves,
+            "SARC0015",
+            5,
+            &header("SARC0015", 15, "(Autosave) C", 30.0, 300),
+        );
+        assert_eq!(list(&root, tid).slots[0].title, "(Autosave) C");
+        let kept = restore(&root, tid, "own", &id).unwrap().unwrap();
+        let l = list(&root, tid);
+        assert_eq!(l.slots[0].title, "(Autosave) A");
+        let before = l.backups.iter().find(|b| b.id == kept).unwrap();
+        assert_eq!(before.note, "Before restoring");
+        assert_eq!(before.slots[0].title, "(Autosave) C");
+        // Nothing but a backup's own folders can be named.
+        assert!(restore(&root, tid, "own", "..\\..\\x").is_err());
+        assert!(delete_backup(&root, tid, "save-20000101-000000").is_err());
+
+        // An import: a zip of another install's saves.
+        let other = root.join("other");
+        put(
+            &other.join("saves"),
+            "SARC0007",
+            1,
+            &header("SARC0007", 7, "Imported", 55.0, 400),
+        );
+        let (n, _) = import(&root, tid, &other).unwrap();
+        assert_eq!(n, 1);
+        let l = list(&root, tid);
+        assert_eq!(l.slots.len(), 1);
+        assert_eq!(l.slots[0].title, "Imported");
+        assert!(l.backups.iter().any(|b| b.note == "Before an import"));
+        assert!(
+            import(
+                &root,
+                tid,
+                &root.join("data").join(tid).join("backups").join("nothing")
+            )
+            .is_err()
+        );
+
+        // A title's whole data folder (what Open folder shows): its saves, not the older copies in its backups.
+        let data = root.join("other2").join(tid);
+        put(
+            &data.join("saves"),
+            "SARC0003",
+            2,
+            &header("SARC0003", 3, "Now", 60.0, 500),
+        );
+        put(
+            &data.join("backups").join("20260101-000000"),
+            "SARC0003",
+            9,
+            &header("SARC0003", 3, "Old", 5.0, 50),
+        );
+        put(
+            &data.join("auto-backups").join("save-20260101-000000"),
+            "SARC0003",
+            8,
+            &header("SARC0003", 3, "Old", 5.0, 50),
+        );
+        fs::create_dir_all(data.join("storage")).unwrap();
+        fs::write(data.join("storage").join("now"), b"1").unwrap();
+        fs::create_dir_all(data.join("backups").join("20260101-000000").join("storage")).unwrap();
+        fs::write(
+            data.join("backups")
+                .join("20260101-000000")
+                .join("storage")
+                .join("old"),
+            b"1",
+        )
+        .unwrap();
+        let (n, _) = import(&root, tid, &data).unwrap();
+        assert_eq!(n, 1);
+        let l = list(&root, tid);
+        assert_eq!(l.slots[0].title, "Now");
+        let title = root.join("data").join(tid);
+        assert!(title.join("storage").join("now").is_file());
+        assert!(!title.join("storage").join("old").exists());
+        assert!(
+            !title.join("saves.vicity-old").exists() && !title.join("storage.vicity-old").exists()
+        );
+        // Two copies of a slot (a folder of backups): refused, nothing changed.
+        let twice = root.join("other3");
+        put(
+            &twice.join("a"),
+            "SARC0003",
+            1,
+            &header("SARC0003", 3, "X", 1.0, 1),
+        );
+        put(
+            &twice.join("b"),
+            "SARC0003",
+            1,
+            &header("SARC0003", 3, "Y", 1.0, 1),
+        );
+        assert!(import(&root, tid, &twice).unwrap_err().contains("twice"));
+        assert_eq!(list(&root, tid).slots[0].title, "Now");
+
+        delete_backup(&root, tid, &id).unwrap();
+        assert!(!list(&root, tid).backups.iter().any(|b| b.id == id));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn storage_alone_is_kept_before_an_import() {
+        let root = std::env::temp_dir().join(format!("vicity-storage-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let tid = "7952987A";
+        let title = root.join("data").join(tid);
+        fs::create_dir_all(title.join("saves")).unwrap();
+        fs::create_dir_all(title.join("storage")).unwrap();
+        fs::write(title.join("storage").join("mine"), b"1").unwrap();
+        let other = root.join("other");
+        put(
+            &other.join("saves"),
+            "SARC0001",
+            1,
+            &header("SARC0001", 1, "In", 9.0, 9),
+        );
+        fs::create_dir_all(other.join("storage")).unwrap();
+        fs::write(other.join("storage").join("theirs"), b"1").unwrap();
+        let (_, kept) = import(&root, tid, &other).unwrap();
+        let kept = title.join("backups").join(kept.unwrap());
+        assert!(kept.join("storage").join("mine").is_file());
+        assert!(title.join("storage").join("theirs").is_file());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Reads a real install's saves (nothing is written): `VICITY_ROOT=D:\Games\ViCity cargo test real_saves -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn real_saves() {
+        let root = PathBuf::from(std::env::var("VICITY_ROOT").unwrap());
+        let l = list(&root, "7952987A");
+        for s in &l.slots {
+            println!("{s:?}");
+        }
+        for b in &l.backups {
+            println!(
+                "{} {} {:?} {:?}",
+                b.kind,
+                b.id,
+                b.note,
+                b.slots
+                    .iter()
+                    .map(|s| (&s.title, s.percent))
+                    .collect::<Vec<_>>()
+            );
+        }
+        assert!(!l.slots.is_empty());
+    }
+}

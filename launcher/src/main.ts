@@ -1,30 +1,70 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { DEFAULTS, PAGES, PROFILES, QUICK, STAR, THEMES, findSetting, help, unstar, type Ctx, type Setting } from "./schema";
+import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
+import { logo } from "./logo";
+import { DEFAULTS, PAGES, PROFILES, QUICK, STAR, findSetting, help, unstar, type Ctx, type Setting } from "./schema";
 
 // ---- backend ----------------------------------------------------------------
 
-interface Hardware { gpu: string; family: string; vendor: string; rtx: boolean; vramGb: number; ramGb: number; threads: number; cpu: string; monitorHeight: number }
+interface Hardware { gpu: string; family: string; vendor: string; rtx: boolean; vramGb: number; ramGb: number; threads: number; cpu: string; monitorWidth: number; monitorHeight: number }
 interface Auto { profile: string; upscaler: string; why: string[] }
 interface Title { exe: string; titleId: string }
 interface Boot { root: string; rootOk: boolean; rootProblem: string | null; version: string; launcherVersion: string; settings: Record<string, string>; title: Title | null; hardware: Hardware; auto: Auto }
 interface CacheInfo { path: string; bytes: number; files: number; hasPipelines: boolean }
+/** The shader compile's progress (`compile-progress`): a step before it runs, then the count. */
+interface Step { say: string; done: number; total: number; secs: number }
+interface Compiled { total: number; left: number; secs: number; stopped: boolean; log: string }
+/** A crash of the game the launcher has not asked about yet. */
+interface Crash { deviceRemoved: boolean }
 
 // Outside Tauri (a plain browser on the dev server) the page runs on made-up data, to work on the look.
+// ?demo=running, ?demo=preparing, ?demo=compiling, ?demo=crash and ?demo=nofolder show those states.
 const demo = !isTauri();
+const demoState = demo ? (new URLSearchParams(location.search).get("demo") ?? "") : "";
 const demoBoot: Boot = {
   root: "D:\\Games\\ViCity", rootOk: true, rootProblem: null, version: "2026.12.09.3", launcherVersion: "0.1.0",
-  settings: { GameDir: "D:\\Games\\Title" }, title: { exe: "game.exe", titleId: "1A2B3C4D" },
-  hardware: { gpu: "NVIDIA GeForce RTX 5050", family: "Other", vendor: "NVIDIA", rtx: true, vramGb: 8, ramGb: 16, threads: 12, cpu: "AMD Ryzen 5 7600 6-Core Processor", monitorHeight: 1440 },
+  settings: { GameDir: demoState === "nofolder" ? "" : "D:\\Games\\Title" }, title: demoState === "nofolder" ? null : { exe: "game.exe", titleId: "1A2B3C4D" },
+  hardware: { gpu: "NVIDIA GeForce RTX 5050", family: "Other", vendor: "NVIDIA", rtx: true, vramGb: 8, ramGb: 16, threads: 12, cpu: "AMD Ryzen 5 7600 6-Core Processor", monitorWidth: 2560, monitorHeight: 1440 },
   auto: { profile: "Low end", upscaler: "DLSS Performance", why: ["8 GB graphics memory: Low end (High end needs 12 GB+)", "16 GB RAM: Low end (High end needs 24 GB+)", "GeForce RTX: DLSS upscaling (in place of FSR 3.1)"] },
 };
+/** Made-up saves, dated from now. */
+function demoSaves() {
+  const now = Math.floor(Date.now() / 1000);
+  const slot = (slot: string, index: number, title: string, percent: number, ago: number) =>
+    ({ slot, index, autosave: index === 15, title, percent, saved: now - ago });
+  const stamp = (ago: number) => {
+    const d = new Date((now - ago) * 1000);
+    const p = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  };
+  const slots = [
+    slot("SARC0015", 15, "(Autosave) Laying Pipe", 7.92, 1260),
+    slot("SARC0000", 0, "Gone Fishing", 2.97, 86400 + 7200),
+    slot("SARC0001", 1, "Imported save", 70.29, 4 * 86400),
+    slot("SARC0002", 2, "Night Shift", 41.5, 9 * 86400),
+  ];
+  return {
+    slots,
+    backups: [
+      { id: `save-${stamp(1300)}`, kind: "play", note: "", stamp: stamp(1300), slots: slots.slice(1) },
+      { id: stamp(3 * 3600), kind: "own", note: "Before restoring", stamp: stamp(3 * 3600), slots: slots.slice(0, 2) },
+      { id: `save-${stamp(86400)}`, kind: "play", note: "", stamp: stamp(86400), slots: slots.slice(1) },
+      { id: stamp(5 * 86400), kind: "own", note: "", stamp: stamp(5 * 86400), slots: slots.slice(2) },
+    ],
+  };
+}
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!demo) return invoke<T>(cmd, args);
   const fake: Record<string, unknown> = {
-    boot: demoBoot, status: "idle", save_settings: null, play: null, open_folder: null, open_classic: null,
+    boot: demoBoot, status: ["running", "preparing", "compiling"].includes(demoState) ? demoState : "idle", save_settings: null, play: null, open_folder: null, open_classic: null,
+    compile_shaders: null, stop_compile: null,
+    crash_check: demoState === "crash" ? { deviceRemoved: false } : null, send_report: "Sent. Thank you!",
+    save_logs: "C:\\Users\\you\\Desktop\\jaxe-logs-20261210-101500.zip",
     cache_info: { path: "C:\\Users\\you\\AppData\\Local\\jaxe\\cache", bytes: 2.3e9, files: 41000, hasPipelines: true },
     check_game_dir: { exe: "game.exe", titleId: "1A2B3C4D" },
+    list_saves: demoSaves(), backup_saves: "20261210-101500", restore_backup: null, delete_backup: null, import_saves: 3,
+    export_saves: "C:\\Users\\you\\Desktop\\ViCity-saves-20261210-101500.zip",
   };
   return fake[cmd] as T;
 }
@@ -35,16 +75,29 @@ let boot: Boot;
 const values: Record<string, string> = { ...DEFAULTS };
 let page = "play";
 let running = false;
-/** Play was pressed and jaxe.exe has not shown up yet (jaxe.ps1 prepares first: downloads, settings). */
+/** Play prepares the game (downloads, settings) and has not started jaxe.exe yet. */
 let preparing = false;
+/** The step Play is at, while it prepares. */
+let progress = demoState === "preparing" ? "Downloading the mod menu (VISE)" : "";
+/** Changes when Play starts and ends: a status poll begun before is stale and dropped. */
+let playGen = 0;
 /** Between the click and the backend's answer (a poll then must not re-enable Play). */
 let launching = false;
+/** The "end it and start again?" question is open: the page still shows the running game. */
+let asking = false;
 const starting = () => preparing || launching;
 const ready = () => boot.rootOk && !!boot.title;
 let cache: CacheInfo | null = null;
+/** Shaders are being compiled (ahead of play): its progress so far. */
+let compiling: (Step & { fresh: boolean }) | null = demoState === "compiling" ? { say: "", done: 1830, total: 4120, secs: 96, fresh: false } : null;
+/** This window asked for the compile and waits for its answer (else the status poll ends it). */
+let compileCall = false;
+/** Changes when a compile starts and ends: a status poll begun before is stale and dropped. */
+let compileGen = 0;
 let toastTimer = 0;
 const pending: Record<string, string> = {};
 let saveTimer = 0;
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const ctx = (): Ctx => ({ vendor: boot.hardware.vendor, rtx: boot.hardware.rtx });
 const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector<T>(sel)!;
@@ -57,7 +110,6 @@ function set(key: string, value: string) {
   if (key === "Console" && unstar(value) === "Ultra PC") { values.ShowUltraPill = "On"; pending.ShowUltraPill = "On"; }
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(flush, 250);
-  if (key === "Theme") applyTheme();
 }
 async function flush() {
   const batch = { ...pending };
@@ -66,18 +118,59 @@ async function flush() {
   try { await call("save_settings", { values: batch }); } catch (e) { toast(String(e), true); }
 }
 
+const ICON_OK = '<svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>';
+const ICON_BAD = '<svg viewBox="0 0 24 24"><path d="M12 7v6M12 17h.01"/></svg>';
+
 function toast(text: string, bad = false) {
   const t = $("#toast");
-  t.textContent = text;
-  t.className = bad ? "toast show bad" : "toast show";
+  // Long texts (Play's warnings) stay long enough to read.
+  const ms = Math.max(bad ? 6000 : 2600, text.length * 45);
+  t.innerHTML = `<span class="ti">${bad ? ICON_BAD : ICON_OK}</span><span>${esc(text)}</span><i class="tb"></i>`;
+  t.style.setProperty("--d", `${ms}ms`);
+  t.className = bad ? "toast bad" : "toast";
+  void t.offsetWidth;
+  t.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (t.className = "toast"), bad ? 6000 : 2600);
+  toastTimer = window.setTimeout(() => t.classList.remove("show"), ms);
 }
 
-function applyTheme() {
-  const [acc, bg] = THEMES[values.Theme] ?? THEMES.Purple;
-  document.documentElement.style.setProperty("--acc", acc);
-  document.documentElement.style.setProperty("--tint", bg);
+// ---- looks (this launcher's colours; the game's menus have their own Theme setting) ----
+
+const LOOKS = [
+  { id: "sunset", name: "Sunset", a1: "#ff4d7e", a2: "#ff9a3c" },
+  { id: "midnight", name: "Midnight", a1: "#38bdf8", a2: "#818cf8" },
+  { id: "neon", name: "Neon", a1: "#f0479b", a2: "#8b5cf6" },
+  { id: "mint", name: "Mint", a1: "#34d399", a2: "#22d3ee" },
+  { id: "gold", name: "Gold", a1: "#f59e0b", a2: "#fde047" },
+  { id: "mono", name: "Mono", a1: "#fafafa", a2: "#a1a1aa" },
+];
+// Kept by the launcher's web view: jaxe.ini is shared with the classic launcher, which drops keys it does not know.
+let look = (() => { try { return localStorage.getItem("vicity.look") ?? "sunset"; } catch { return "sunset"; } })();
+if (demo) look = new URLSearchParams(location.search).get("look") ?? look;
+if (!LOOKS.some((l) => l.id === look)) look = "sunset";
+
+function paintLook() {
+  document.documentElement.dataset.theme = look;
+  document.querySelectorAll<HTMLElement>(".look").forEach((s) => s.classList.toggle("on", s.dataset.look === look));
+}
+
+function setLook(id: string, x: number, y: number) {
+  if (id === look) return;
+  const swap = () => {
+    look = id;
+    try { localStorage.setItem("vicity.look", id); } catch { /* not kept: the next start is Sunset */ }
+    paintLook();
+  };
+  if (reduced || !("startViewTransition" in document)) return swap();
+  // The new look spreads in a circle from the swatch.
+  const t = document.startViewTransition(swap);
+  t.ready.then(() => {
+    const r = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+    document.documentElement.animate(
+      { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${r}px at ${x}px ${y}px)`] },
+      { duration: 800, easing: "cubic-bezier(0.22, 1, 0.36, 1)", pseudoElement: "::view-transition-new(root)" },
+    );
+  }).catch(() => {});
 }
 
 // ---- what a pick means on this PC ---------------------------------------------
@@ -105,36 +198,210 @@ function shown(key: string, v: string): string {
   return v;
 }
 
+
 // ---- controls -----------------------------------------------------------------
+
+const CHEVRON = '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const INFO = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.6v.1"/></svg>';
+
+function optLabel(s: Setting, c: string): string {
+  const t = c === "Profile" ? shown(s.key, c) : c;
+  return s.best === c ? STAR + t : t;
+}
 
 function control(s: Setting): string {
   const v = values[s.key] ?? "";
   const cur = unstar(v);
   if (s.text) return `<input class="text" data-key="${s.key}" value="${esc(v)}" placeholder="KEY=value; KEY=value" spellcheck="false">`;
   const choices = s.choices ?? [];
-  const label = (c: string) => (s.best === c ? STAR + c : c);
   if (s.slider) {
     const i = Math.max(0, choices.indexOf(cur));
-    return `<div class="slider"><input type="range" data-key="${s.key}" min="0" max="${choices.length - 1}" value="${i}"><span class="sv">${esc(label(choices[i]))}</span></div>`;
+    const p = (i / (choices.length - 1)) * 100;
+    return `<div class="slider"><input type="range" data-key="${s.key}" min="0" max="${choices.length - 1}" value="${i}" style="--p:${p}%"><span class="sv">${esc(optLabel(s, choices[i]))}</span></div>`;
   }
   const short = choices.length <= 4 && choices.every((c) => c.length <= 12);
   if (short) {
-    return `<div class="seg" data-key="${s.key}">${choices
-      .map((c) => `<button class="${c === cur ? "on" : ""}" data-v="${esc(c)}">${esc(label(c))}</button>`)
+    return `<div class="seg" data-key="${s.key}" style="--n:${choices.length};--i:${choices.indexOf(cur)}"><span class="thumb"></span>${choices
+      .map((c) => `<button class="${c === cur ? "on" : ""}" data-v="${esc(c)}">${esc(s.best === c ? STAR + c : c)}</button>`)
       .join("")}</div>`;
   }
-  const known = choices.includes(cur);
-  return `<div class="select"><select data-key="${s.key}">${known ? "" : `<option selected>${esc(cur)}</option>`}${choices
-    .map((c) => `<option value="${esc(c)}" ${c === cur ? "selected" : ""}>${esc(label(c === "Profile" ? shown(s.key, c) : c))}</option>`)
-    .join("")}</select></div>`;
+  const text = optLabel(s, cur);
+  const dot = text.indexOf(" · ");
+  const label = dot > 0 ? `${esc(text.slice(0, dot))} <em>${esc(text.slice(dot + 1))}</em>` : esc(text);
+  const open = menu?.key === s.key;
+  return `<button class="dd ${open ? "open" : ""}" data-dd="${s.key}" aria-haspopup="listbox" ${open ? 'aria-expanded="true"' : ""}><span class="v">${label}</span>${CHEVRON}</button>`;
 }
 
+/** A setting: its name (pointing at it explains it), whether it differs from the default, and its control. */
 function row(s: Setting): string {
   const changed = (values[s.key] ?? "") !== (DEFAULTS[s.key] ?? "");
-  return `<div class="row" data-help="${s.key}">
-    <div class="rl"><span class="dot ${changed ? "on" : ""}"></span>${esc(s.label)}</div>
+  return `<div class="row">
+    <div class="rl" data-tip="${s.key}"><span class="lbl">${esc(s.label)}</span><button class="info" aria-label="What ${esc(s.label)} does">${INFO}</button><span class="ch-dot ${changed ? "on" : ""}"></span></div>
     <div class="rc">${control(s)}</div>
   </div>`;
+}
+
+// ---- dropdown menu ----------------------------------------------------------------
+
+let menu: { key: string; btn: HTMLElement; el: HTMLElement; act: number } | null = null;
+
+function openMenu(btn: HTMLElement) {
+  const key = btn.dataset.dd!;
+  if (menu?.key === key) return closeMenu();
+  closeMenu();
+  hideTip(true);
+  const s = findSetting(key)!;
+  const cur = unstar(values[key] ?? "");
+  const choices = s.choices ?? [];
+  const el = document.createElement("div");
+  el.className = "menu";
+  el.setAttribute("role", "listbox");
+  el.innerHTML = choices
+    .map((c, i) => `<button class="opt ${c === cur ? "on" : ""}" data-v="${esc(c)}" role="option" style="--i:${i}" tabindex="-1"><span>${esc(optLabel(s, c))}</span>${ICON_OK}</button>`)
+    .join("");
+  $("#layer").appendChild(el);
+  // Below the button, or above it when there is more room there.
+  const r = btn.getBoundingClientRect();
+  el.style.minWidth = `${r.width}px`;
+  const below = innerHeight - r.bottom - 14;
+  const above = r.top - 14;
+  const up = el.offsetHeight > below && above > below;
+  el.style.maxHeight = `${Math.min(320, Math.max(140, up ? above : below))}px`;
+  const left = Math.max(12, Math.min(r.right - el.offsetWidth, innerWidth - el.offsetWidth - 12));
+  el.style.left = `${left}px`;
+  el.style.setProperty("--ox", `${r.left + r.width / 2 - left}px`);
+  if (up) { el.style.top = `${r.top - 6 - el.offsetHeight}px`; el.style.setProperty("--oy", "100%"); }
+  else el.style.top = `${r.bottom + 6}px`;
+  btn.classList.add("open");
+  btn.setAttribute("aria-expanded", "true");
+  menu = { key, btn, el, act: -1 };
+  mark(Math.max(0, choices.indexOf(cur)), true);
+  el.onclick = (e) => {
+    const o = (e.target as Element).closest<HTMLElement>(".opt");
+    if (o) pick(o.dataset.v!);
+  };
+  el.onpointermove = (e) => {
+    const o = (e.target as Element).closest<HTMLElement>(".opt");
+    if (o) mark([...el.children].indexOf(o));
+  };
+}
+
+function mark(i: number, center = false) {
+  if (!menu) return;
+  const opts = menu.el.children;
+  if (!opts.length) return;
+  i = Math.max(0, Math.min(opts.length - 1, i));
+  opts[menu.act]?.classList.remove("act");
+  opts[i].classList.add("act");
+  menu.act = i;
+  const o = opts[i] as HTMLElement;
+  if (center) menu.el.scrollTop = o.offsetTop - menu.el.clientHeight / 2 + o.offsetHeight / 2;
+  else o.scrollIntoView({ block: "nearest" });
+}
+
+function pick(v: string) {
+  if (!menu) return;
+  const key = menu.key;
+  closeMenu();
+  set(key, v);
+  render();
+}
+
+function closeMenu() {
+  if (!menu) return;
+  const { el, btn } = menu;
+  menu = null;
+  btn.classList.remove("open");
+  btn.removeAttribute("aria-expanded");
+  el.classList.add("closing");
+  el.style.pointerEvents = "none";
+  setTimeout(() => el.remove(), 170);
+}
+
+/** Keys while a menu is open; true when the menu took the key (others, like F5, go on as usual). */
+function menuKey(e: KeyboardEvent): boolean {
+  if (!menu) return false;
+  const n = menu.el.children.length;
+  const k = e.key;
+  if (k === "Tab") { closeMenu(); return false; }
+  if (k === "Escape") { const b = menu.btn; closeMenu(); b.focus(); }
+  else if (k === "ArrowDown") mark(menu.act + 1);
+  else if (k === "ArrowUp") mark(menu.act - 1);
+  else if (k === "Home") mark(0);
+  else if (k === "End") mark(n - 1);
+  else if (k === "PageDown") mark(menu.act + 8);
+  else if (k === "PageUp") mark(menu.act - 8);
+  else if (k === "Enter" || k === " ") pick((menu.el.children[menu.act] as HTMLElement).dataset.v!);
+  else return false;
+  e.preventDefault();
+  return true;
+}
+
+
+// ---- explanations: a tooltip next to the setting, so nothing on the page moves ------
+
+let tip: { el: HTMLElement; for: Element } | null = null;
+let tipTimer = 0;
+
+const para = (text: string) => text.split("\n").filter((l) => l.trim()).map((l) => `<p>${esc(l)}</p>`).join("");
+
+/** Title and HTML body of an explanation: a setting key, or one of the launcher's own (@...). */
+function tipContent(id: string): [string, string] | null {
+  if (id === "@auto") return ["Auto", `<p>Picks the profile for this PC:</p><ul>${boot.auto.why.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`];
+  if (id === "@play") return ["Play", para("Prepares the game with these settings and starts it.\nF5 starts it from anywhere in the launcher.")];
+  if (id === "@cache") return ["Shader cache", para("The game's shaders, compiled for your graphics card and shared by every install. The first start lists and compiles them; later starts are quick.\n\nCompile: builds every shader the game has met now, on every CPU core, so the game starts smooth after an update or a new driver.\nRebuild: sets the compiled shaders aside and builds them all again, for a broken picture or a crash while loading. Both need the game closed.")];
+  const s = findSetting(id);
+  const body = help[id];
+  return s && body ? [s.label, para(body)] : null;
+}
+
+function showTip(t: HTMLElement) {
+  hideTip(true);
+  const c = tipContent(t.dataset.tip!);
+  if (!c) return;
+  const el = document.createElement("div");
+  el.className = "tip";
+  el.setAttribute("role", "tooltip");
+  el.innerHTML = `<div class="tt">${esc(c[0])}</div>${c[1]}`;
+  // Long explanations get a wider box rather than a tall one.
+  el.style.setProperty("--tw", (el.textContent ?? "").length > 380 ? "440px" : "340px");
+  $("#layer").appendChild(el);
+  const r = (t.querySelector(".info") ?? t).getBoundingClientRect();
+  const w = el.offsetWidth;
+  const h = el.offsetHeight;
+  const left = Math.max(12, Math.min(r.left - 12, innerWidth - w - 12));
+  const below = innerHeight - r.bottom - 16;
+  const above = r.top - 16;
+  let top: number;
+  if (h <= below || below >= above) top = Math.min(r.bottom + 8, innerHeight - h - 12);
+  else { top = Math.max(12, r.top - 8 - h); el.style.setProperty("--oy", "100%"); }
+  el.style.left = `${left}px`;
+  el.style.top = `${Math.max(12, top)}px`;
+  el.style.setProperty("--ox", `${r.left + r.width / 2 - left}px`);
+  tip = { el, for: t };
+}
+
+function hideTip(now = false) {
+  clearTimeout(tipTimer);
+  if (!tip) return;
+  const { el } = tip;
+  tip = null;
+  if (now) return el.remove();
+  el.classList.add("closing");
+  setTimeout(() => el.remove(), 130);
+}
+
+function tipOver(e: PointerEvent) {
+  const t = (e.target as Element).closest?.<HTMLElement>("[data-tip]") ?? null;
+  if (tip && t === tip.for) return clearTimeout(tipTimer);
+  clearTimeout(tipTimer);
+  if (!t) {
+    if (tip) tipTimer = window.setTimeout(() => hideTip(), 80);
+    return;
+  }
+  if (menu) return;
+  // A short rest first (passing over a row says nothing); moving on from one tip to the next is quick.
+  tipTimer = window.setTimeout(() => showTip(t), tip ? 80 : 420);
 }
 
 // ---- pages ----------------------------------------------------------------------
@@ -143,175 +410,664 @@ function gb(bytes: number) {
   return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
 }
 
+/** A headline whose words rise into place; the last word carries the gradient. */
+function words(text: string): string {
+  const w = text.split(" ");
+  return `<span data-k="${esc(text)}">${w
+    .map((x, i) => `<span class="w"><span class="wi ${i === w.length - 1 ? "grad" : ""}" style="--i:${i}">${esc(x)}</span></span>`)
+    .join(" ")}</span>`;
+}
+
+/** A small night city along the hero's foot: two rows of blocks, three palms and lit windows. */
+const SKYLINE = (() => {
+  let seed = 20261210;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const f = (n: number) => n.toFixed(1);
+  let back = "";
+  let front = "";
+  const lit = ["", "", ""];
+  for (let x = -10; x < 1210; ) {
+    const w = 22 + rnd() * 40;
+    const h = 30 + rnd() * 52;
+    back += `<rect x="${f(x)}" y="${f(120 - h)}" width="${f(w)}" height="${f(h)}"/>`;
+    if (rnd() < 0.2) back += `<rect x="${f(x + w / 2 - 1)}" y="${f(120 - h - 14)}" width="2" height="14"/>`;
+    x += w + rnd() * 6;
+  }
+  for (let x = -6; x < 1210; ) {
+    const w = 16 + rnd() * 34;
+    const h = 12 + rnd() * 34;
+    front += `<rect x="${f(x)}" y="${f(120 - h)}" width="${f(w)}" height="${f(h)}"/>`;
+    for (let wy = 120 - h + 5; wy < 116; wy += 6)
+      for (let wx = x + 4; wx < x + w - 4; wx += 5)
+        if (rnd() < 0.16) lit[Math.floor(rnd() * 3)] += `<rect x="${f(wx)}" y="${f(wy)}" width="2" height="2.4"/>`;
+    x += w + rnd() * 3;
+  }
+  const palm = (x: number, h: number) => {
+    const tx = x + 7;
+    const ty = 120 - h;
+    const fronds = [[-24, 8], [-16, 15], [-6, -6], [10, -5], [18, 14], [26, 7]]
+      .map(([dx, dy]) => `<path d="M${tx} ${ty} q${dx / 2} ${-8 + dy / 3} ${dx} ${dy}"/>`)
+      .join("");
+    return `<path d="M${x} 120 q4 ${-h / 2} ${tx - x} ${-h}" stroke-width="3.2"/>${fronds}`;
+  };
+  const svg = (cls: string, body: string) => `<svg class="${cls}" viewBox="0 0 1200 120" preserveAspectRatio="xMidYMax slice" aria-hidden="true">${body}</svg>`;
+  // The lit windows are three layers of their own that fade as wholes (cheap to animate).
+  return (
+    svg("skyline", `<g class="b2">${back}</g><g class="b">${front}</g><g class="palms" fill="none" stroke-width="2.6" stroke-linecap="round">${palm(60, 84)}${palm(106, 66)}${palm(1080, 76)}</g>`) +
+    lit.map((l, i) => svg(`lights l${i + 1}`, l)).join("")
+  );
+})();
+
+const ICON_PLAY = '<svg viewBox="0 0 24 24"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.4-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>';
+const ICON_FOLDER = '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+const ICON_RESTART = '<svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 3v5h5"/></svg>';
+const ICON_CHAT = '<svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1 1 21 12z"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01"/></svg>';
+const ICON_SAVE = '<svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>';
+const ICON_KEY = '<svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l8.5-8.5M16 7l2.5 2.5M18.5 4.5L21 7"/></svg>';
+const ICON_CRASH = '<svg viewBox="0 0 24 24"><path d="M10.3 4.2L2.6 17.5A2 2 0 0 0 4.3 20.5h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z"/><path d="M12 9.5v4M12 17h.01"/></svg>';
+const ICON_BOLT = '<svg viewBox="0 0 24 24"><path d="M13 3L5 13.5h6L10 21l8-10.5h-6z"/></svg>';
+const ICON_STOP = '<svg viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/></svg>';
+const ICON_OPEN = '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>';
+
+/** The upscaler as it will run, in a few words. */
+function upscaleLine(): string {
+  const up = shown("Upscaler", values.Upscaler).replace("Profile · ", "");
+  return up === "Off" ? "No upscaling" : `${up} ${qualityNow()}`;
+}
+
+const num = (n: number) => n.toLocaleString("en-US");
+/** The compile's share done, 0 to 100. */
+const compPct = () => (compiling && compiling.total ? Math.min(100, Math.floor((compiling.done / compiling.total) * 100)) : 0);
+/** How long the compile still takes, from its pace so far. */
+function compLeft(): string {
+  const c = compiling;
+  if (!c || !c.total || c.done <= 0 || c.secs < 6) return "estimating";
+  const left = ((c.total - c.done) * c.secs) / c.done;
+  if (left < 60) return "< 1 min left";
+  const m = Math.round(left / 60);
+  return m < 60 ? `${m} min left` : `${Math.floor(m / 60)} h ${m % 60} min left`;
+}
+function minutes(secs: number): string {
+  return secs < 60 ? `${secs} s` : `${Math.round(secs / 60)} min`;
+}
+
+/** Play, at the foot of the rail on every page: one line on what happens, and the button. */
+function launch(): string {
+  const busy = preparing || (launching && !asking);
+  const needDir = boot.rootOk && !boot.title;
+  let tone: string;
+  let line: string;
+  let btn: string;
+  if (!boot.rootOk) {
+    [tone, line] = ["bad", "Install not found"];
+    btn = `<button class="play quiet" id="play" disabled><span class="halo"></span><span class="fill"></span><span class="in">${ICON_PLAY}<span>PLAY</span></span></button>`;
+  } else if (needDir) {
+    [tone, line] = ["warn", "Pick your game folder first"];
+    btn = `<button class="play icon-line" id="play" data-pick><span class="halo"></span><span class="fill"></span><span class="in">${ICON_FOLDER}<span>PICK FOLDER</span></span></button>`;
+  } else if (compiling) {
+    const pct = compPct();
+    [tone, line] = ["busy", compiling.say ? `${compiling.say}…` : compiling.total ? `Shaders ${pct}% · ${compLeft()}` : "Compiling shaders…"];
+    btn = `<button class="play quiet busy" id="play" disabled><span class="halo"></span><span class="fill"></span><span class="in"><span class="spinner"></span><span>COMPILING</span></span><span class="bar-prog${compiling.total ? " det" : ""}" style="--p:${(pct / 100).toFixed(3)}"></span></button>`;
+  } else if (busy) {
+    [tone, line] = ["busy", progress ? `${progress}…` : "Preparing…"];
+    btn = `<button class="play quiet busy" id="play" disabled><span class="halo"></span><span class="fill"></span><span class="in"><span class="spinner"></span><span>PREPARING</span></span><span class="bar-prog"></span></button>`;
+  } else if (running) {
+    [tone, line] = ["", "Game running"];
+    btn = `<button class="play quiet restart icon-line" id="play" title="End the game and start it again"><span class="halo"></span><span class="fill"></span><span class="in">${ICON_RESTART}<span>RESTART</span></span></button>`;
+  } else {
+    [tone, line] = ["calm", `${profileNow()} · ${upscaleLine()}`];
+    btn = `<button class="play" id="play" data-tip="@play"><span class="halo"></span><span class="fill"></span><span class="in">${ICON_PLAY}<span>PLAY</span></span></button>`;
+  }
+  return `<div class="launch"><div class="cap" title="${esc(line)}"><span class="dot ${tone}"></span><span>${esc(line)}</span></div>${btn}</div>`;
+}
+
+function hero(): string {
+  const busy = preparing || (launching && !asking);
+  const [headline, lede] = !boot.rootOk
+    ? ["Install not found", boot.rootProblem ?? ""]
+    : !boot.title
+      ? ["Find your game", "Pick the folder with the game's .exe; ViCity remembers it."]
+      : compiling
+        ? [compiling.fresh ? "Rebuilding shaders" : "Compiling shaders", "Built now, so play starts smooth. Stop any time; what is done is kept."]
+        : busy
+        ? ["Getting ready", "Settings, mods and downloads; then the game starts."]
+        : running
+          ? ["Game on", "Restart ends it and starts it again with these settings."]
+          : ["Ready to play", [`${profileNow()} profile`, upscaleLine(), values.FrameGen !== "Off" ? `${values.FrameGen} frame generation` : ""].filter(Boolean).join(" · ")];
+  return `
+  <section class="hero reveal" style="--i:0">
+    <div class="stars"></div><div class="sun-glow"></div><div class="floor"></div><div class="sun"></div>${SKYLINE}
+    <h1 class="display">${words(headline)}</h1>
+    <p class="lede" data-k="${esc(lede)}">${esc(lede)}</p>
+  </section>`;
+}
+
+const LEVEL: Record<string, number> = { "Low end": 2, "High end": 3, Ultra: 4 };
+const PROFILE_LINE: Record<string, string> = { Auto: "", "Low end": "Series S · 8 GB", "High end": "Series X · 12 GB", Ultra: "Maxed · 16 GB" };
+
 function playPage(): string {
   const hw = boot.hardware;
-  const busy = running || starting();
-  const headline = !boot.rootOk ? "Install not found" : !boot.title ? "Pick your game folder" : running ? "Game running" : starting() ? "Starting\u2026" : "Ready to play";
-  const sub = !boot.rootOk
-    ? esc(boot.rootProblem ?? "")
-    : !boot.title
-      ? "The folder with MicrosoftGame.Config and the game's .exe."
-      : `${esc(profileNow())} \u00b7 ${esc(shown("Upscaler", values.Upscaler).replace("Profile \u00b7 ", ""))} ${esc(qualityNow())} \u00b7 ${cache?.hasPipelines ? "shaders compiled" : "first start compiles shaders"}`;
-  const tag = hw.rtx ? `<span class="tag ok">DLSS ready</span>` : hw.family !== "Other" ? `<span class="tag">${esc(hw.family)}</span>` : "";
-  const profiles = PROFILES.map(
-    (p) => `<button class="pcard ${values.Profile === p.key ? "on" : ""}" data-profile="${p.key}"><b>${esc(p.name)}</b><small>${esc(p.key === "Auto" ? `${p.line}: ${boot.auto.profile}` : p.line)}</small></button>`,
-  ).join("");
+  const pi = PROFILES.findIndex((p) => p.key === values.Profile);
+  const profiles = PROFILES.map((p) => {
+    const lv = LEVEL[p.key === "Auto" ? boot.auto.profile : p.key] ?? 2;
+    const line = p.key === "Auto" ? `This PC: ${boot.auto.profile}` : PROFILE_LINE[p.key];
+    return `<button class="pcard ${values.Profile === p.key ? "on" : ""}" data-profile="${p.key}" ${p.key === "Auto" ? 'data-tip="@auto"' : ""}>
+      <span class="bars">${[1, 2, 3, 4].map((n) => `<i class="${n <= lv ? "f" : ""}"></i>`).join("")}</span>
+      <b>${esc(p.name)}</b><small>${esc(line)}</small></button>`;
+  }).join("");
   const quick = QUICK.map((k) => findSetting(k)).filter((s): s is Setting => !!s).map(row).join("");
-  const cachePct = cache ? (cache.hasPipelines ? 100 : Math.min(95, Math.round((cache.bytes / 2.2e9) * 100))) : 0;
-  return `
-  <section class="hero">
-    <div><h1>${headline}</h1><p>${sub}</p></div>
-    <button class="play ${busy ? "busy" : ""}" id="play" ${ready() && !busy ? "" : "disabled"}>${running ? "RUNNING" : busy ? "STARTING" : "\u25b6 PLAY"}</button>
+  const pct = compiling ? compPct() : cache ? (cache.hasPipelines ? 100 : Math.min(95, Math.round((cache.bytes / 2.2e9) * 100))) : 0;
+  const cacheLine = compiling
+    ? compiling.say ? `${compiling.say}…` : compiling.total ? `${num(compiling.done)} of ${num(compiling.total)} · ${compLeft()}` : "Starting…"
+    : cache ? `${gb(cache.bytes)} · ${cache.hasPipelines ? "ready to compile" : "builds at the first start"}` : "Looking…";
+  // Only with the game closed, and once a run has listed the game's shaders.
+  const canCompile = ready() && !running && !starting() && !!cache?.hasPipelines;
+  const cacheBtns = compiling
+    ? `<button class="btn" data-stop-compile ${compiling.say === "Stopping" ? "disabled" : ""}>${ICON_STOP}Stop</button>`
+    : `<button class="btn" data-compile="0" ${canCompile ? "" : "disabled"}>${ICON_BOLT}Compile</button><button class="btn" data-compile="1" ${canCompile ? "" : "disabled"}>${ICON_RESTART}Rebuild</button>`;
+  const dir = values.GameDir;
+  const folder = dir ? (dir.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? dir) : "";
+  const gpu = hw.gpu ? `your ${hw.gpu}` : "this PC";
+  return `${hero()}
+  <section class="card reveal" style="--i:1">
+    <div class="ch"><div><h2>Profile</h2><p class="desc">The base for every setting. Auto picks <b>${esc(boot.auto.profile)}</b> for ${esc(gpu)}.</p></div></div>
+    <div class="pcards"><span class="hl" style="--i:${pi}"></span>${profiles}</div>
   </section>
   <section class="grid">
-    <div class="card">
-      <h3>Your PC</h3>
-      <div class="hw">
-        <b>GPU</b><span>${esc(hw.gpu || "unknown")} \u00b7 ${hw.vramGb} GB${tag}</span>
-        <b>CPU</b><span>${esc(hw.cpu || "unknown")} \u00b7 ${hw.threads} threads</span>
-        <b>RAM</b><span>${hw.ramGb} GB</span>
+    <div class="card s7 reveal" style="--i:2">
+      <div class="ch"><div><h2>Quick settings</h2><p class="desc">The rest is under Graphics, Detail and System.</p></div></div>
+      <div class="rows">${quick}</div>
+    </div>
+    <div class="stack s5">
+      <div class="card game reveal" style="--i:3">
+        <div class="ch"><h2>Game</h2></div>
+        ${dir
+          ? `<div class="name" title="${esc(dir)}">${esc(folder)}</div><div class="path" title="${esc(dir)}">‎${esc(dir)}‎</div>`
+          : `<div class="name">No folder yet</div><div class="path">The folder with the game's .exe</div>`}
+        <div class="btns">
+          <button class="btn ${boot.title ? "" : "acc"}" data-pick>${ICON_FOLDER}${boot.title ? "Change" : "Pick folder"}</button>
+          ${dir ? `<button class="btn" data-open="game">${ICON_OPEN}Open</button>` : ""}
+        </div>
       </div>
-      <h3 class="mt">Profile</h3>
-      <div class="pcards">${profiles}</div>
-      <ul class="why">${boot.auto.why.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>
+      <div class="card reveal" style="--i:4">
+        <div class="cache">
+          <svg class="ring" viewBox="0 0 52 52"><defs><linearGradient id="ringgrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--a1)"/><stop offset="1" style="stop-color:var(--a2)"/></linearGradient></defs>
+            <circle class="bg" cx="26" cy="26" r="22"/><circle class="fg" cx="26" cy="26" r="22" style="stroke-dashoffset:${(138.2 * (1 - pct / 100)).toFixed(1)}"/></svg>
+          <div class="rl" data-tip="@cache"><div><div class="big">Shader cache</div><div class="desc">${esc(cacheLine)}</div></div></div>
+        </div>
+        <div class="btns">${cacheBtns}</div>
+      </div>
     </div>
-    <div class="card">
-      <h3>Quick settings</h3>
-      <div class="rows compact">${quick}</div>
-    </div>
-  </section>
-  <section class="card folder">
-    <div class="fl"><h3>Game folder</h3><span class="path">${esc(values.GameDir || "not picked")}</span>${boot.title ? `<span class="tag">${esc(boot.title.exe)}</span>` : ""}</div>
-    <div class="fb"><button class="btn" id="pick">Change\u2026</button><button class="btn ghost" data-open="game">Open</button></div>
-  </section>
-  <section class="foot">
-    <span>Shader cache</span><div class="prog"><i style="width:${cachePct}%"></i></div>
-    <span>${cache ? `${gb(cache.bytes)}${cache.hasPipelines ? " \u00b7 compiled" : ""}` : "\u2026"}</span>
   </section>`;
 }
 
 function settingsPage(id: string): string {
   const p = PAGES.find((x) => x.id === id)!;
-  return `<section class="head"><h1>${esc(p.title)}</h1><p>${esc(p.sub)}</p></section>
+  let i = 1;
+  return `<section class="head reveal" style="--i:0"><h1>${words(p.title)}</h1><p>${esc(p.sub)}</p></section>
   ${p.groups
     .map((g) => {
       const rows = g.rows.filter((r) => !r.when || r.when(ctx()));
-      return rows.length ? `<section class="card"><h3>${esc(g.title)}</h3><div class="rows">${rows.map(row).join("")}</div></section>` : "";
+      return rows.length ? `<section class="card reveal" style="--i:${i++}"><div class="ch"><h2>${esc(g.title)}</h2></div><div class="rows">${rows.map(row).join("")}</div></section>` : "";
     })
     .join("")}
-  <div class="pagefoot"><button class="btn ghost" id="reset-page">Reset this page</button></div>`;
+  <div class="pagefoot reveal" style="--i:${i}"><button class="btn" id="reset-page">${ICON_RESTART}Reset this page</button></div>`;
 }
 
-const TOOLS: { id: string; title: string; text: string; act: string }[] = [
-  { id: "logs", title: "Logs", text: "Every run writes a log and the settings it used. Attach them to a bug report.", act: "open:logs" },
-  { id: "mods", title: "Mods folder", text: "A mod's .dll or .asi goes here; it loads at the next start.", act: "open:mods" },
-  { id: "data", title: "Saves and data", text: "Your saves (data\\<title id>\\saves) and their automatic backups.", act: "open:data" },
-  { id: "cache", title: "Shader cache", text: "Compiled shaders, shared by every install (several GB).", act: "open:cache" },
-  { id: "install", title: "Install folder", text: "Where ViCity, jaxe.ps1 and bin\\ live.", act: "open:install" },
-  { id: "classic", title: "Classic launcher", text: "Compile shaders, import saves, check for updates, send feedback and every tool not moved here yet.", act: "classic" },
+const TOOLS: { title: string; text: string; act: string; icon: string }[] = [
+  { title: "Send feedback", text: "Write to the developers: a problem, a wish, what works well. Logs can go with it.", act: "feedback", icon: ICON_CHAT.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
+  { title: "Save logs", text: "The newest logs and settings in one zip on your desktop, for a bug report.", act: "savelogs", icon: ICON_SAVE.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
+  { title: "Tester key", text: "Only for testers who got a key from the developers: more reports, each in full.", act: "tester", icon: ICON_KEY.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
+  { title: "Logs", text: "Every run writes a log and the settings it used. Attach them to a bug report.", act: "open:logs", icon: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>' },
+  { title: "Mods", text: "A mod's .dll or .asi goes here and loads at the next start.", act: "open:mods", icon: '<path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3z"/>' },
+  { title: "Saves", text: "Your saves, their backups, import and export.", act: "go:saves", icon: '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>' },
+  { title: "Shader cache", text: "Compiled shaders, shared by every install.", act: "open:cache", icon: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>' },
+  { title: "Install folder", text: "Where ViCity, jaxe.ps1 and bin live.", act: "open:install", icon: ICON_FOLDER.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
+  { title: "Classic launcher", text: "Updates and the other tools of the classic launcher.", act: "classic", icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>' },
 ];
+const ARROW = '<svg viewBox="0 0 24 24"><path d="M7 17L17 7M8 7h9v9"/></svg>';
 
 function toolsPage(): string {
-  return `<section class="head"><h1>Tools</h1><p>Folders, and the classic launcher for everything not moved here yet.</p></section>
+  return `<section class="head reveal" style="--i:0"><h1>${words("Tools")}</h1><p>Feedback and logs, this launcher's look, its folders, and the classic launcher.</p></section>
+  <section class="card reveal" style="--i:1">
+    <div class="ch"><div><h2>Look</h2><p class="desc">This launcher's colours. The game's menus have their own theme under System.</p></div></div>
+    <div class="looks">${LOOKS.map((l) => `<button class="look ${l.id === look ? "on" : ""}" data-look="${l.id}" style="--s1:${l.a1};--s2:${l.a2}"><i></i>${l.name}</button>`).join("")}</div>
+  </section>
   <section class="tools">${TOOLS.map(
-    (t) => `<button class="tool" data-act="${t.act}"><b>${esc(t.title)}</b><small>${esc(t.text)}</small></button>`,
+    (t, i) => `<button class="tool reveal" style="--i:${i + 2}" data-act="${t.act}"><span class="ico"><svg viewBox="0 0 24 24">${t.icon}</svg></span><b>${esc(t.title)}${ARROW}</b><small>${esc(t.text)}</small></button>`,
   ).join("")}</section>
-  <section class="card about"><h3>About</h3><div class="hw">
-    <b>Launcher</b><span>ViCity ${esc(boot.launcherVersion)}</span>
-    <b>Build</b><span>${esc(boot.version || "unknown")}</span>
-    <b>Install</b><span>${esc(boot.root)}</span>
+  <section class="card about reveal" style="--i:${TOOLS.length + 2}">${logo("about")}<div style="min-width:0">
+    <div class="name">ViCity</div>
+    <div class="kv">
+      <b>Launcher</b><span>${esc(boot.launcherVersion)}</span>
+      <b>Build</b><span>${esc(boot.version || "unknown")}</span>
+      <b>Install</b><span title="${esc(boot.root)}">${esc(boot.root)}</span>
+    </div>
   </div></section>`;
+}
+
+// ---- saves ------------------------------------------------------------------------
+
+/** One story slot as the game's load menu shows it (the files' unencrypted header). */
+interface Slot { slot: string; index: number; autosave: boolean; title: string; percent: number; saved: number }
+interface Backup { id: string; kind: "play" | "own"; note: string; stamp: string; slots: Slot[] }
+interface Saves { slots: Slot[]; backups: Backup[] }
+
+let saves: Saves | null = null;
+let savesErr = "";
+/** What a save action is doing ("" for none): the page's buttons wait meanwhile. */
+let savesWork = "";
+let savesGen = 0;
+
+const ICON_SHIELD = '<svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>';
+const ICON_IN = '<svg viewBox="0 0 24 24"><path d="M12 15V3M7.5 10.5L12 15l4.5-4.5"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>';
+const ICON_OUT = '<svg viewBox="0 0 24 24"><path d="M12 15V3M7.5 7.5L12 3l4.5 4.5"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>';
+const ICON_TRASH = '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
+const ICON_BACK = '<svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>';
+
+/** The mission, without the "(Autosave) " the game puts before an autosave's (in the game's language). */
+const mission = (s: Slot) => (s.autosave ? s.title.replace(/^\s*\([^)]*\)\s*/, "") : s.title).trim() || "Untitled";
+const pctText = (p: number) => `${(Math.round(p * 100) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })} %`;
+const slotName = (s: Slot) => (s.autosave ? "Autosave" : `Slot ${s.index + 1}`);
+const newest = (list: Slot[]) => list.reduce<Slot | null>((a, s) => (!a || s.saved > a.saved ? s : a), null);
+
+/** `when` (a Date) as "just now", "12 min ago", "today, 11:43", "yesterday, 11:43" or "8 Dec 2026, 11:43". */
+function ago(when: Date): string {
+  const secs = (Date.now() - when.getTime()) / 1000;
+  if (secs < 60 && secs > -60) return "just now";
+  if (secs > 0 && secs < 3600) return `${Math.floor(secs / 60)} min ago`;
+  const time = when.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((day(new Date()) - day(when)) / 86400000);
+  if (days === 0) return `today, ${time}`;
+  if (days === 1) return `yesterday, ${time}`;
+  return `${when.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}, ${time}`;
+}
+const savedAt = (s: Slot) => new Date(s.saved * 1000);
+/** A backup's `yyyyMMdd-HHmmss` (local time) as a date. */
+const stampAt = (st: string) => new Date(+st.slice(0, 4), +st.slice(4, 6) - 1, +st.slice(6, 8), +st.slice(9, 11), +st.slice(11, 13), +st.slice(13, 15));
+const fullDate = (d: Date) => d.toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" });
+
+/** Saves change only with the game closed: it writes them while it runs, and Play backs them up as it starts. */
+const savesLocked = () => running || starting();
+
+/** Reads the slots and backups again (they change while the game runs, and by the buttons here). */
+async function loadSaves() {
+  if (!ready()) { saves = null; savesErr = ""; return; }
+  const gen = ++savesGen;
+  let next: Saves | null = null;
+  let err = "";
+  try { next = await call<Saves>("list_saves"); } catch (e) { err = String(e); }
+  if (gen !== savesGen) return;
+  if (JSON.stringify(next) === JSON.stringify(saves) && err === savesErr) return;
+  saves = next;
+  savesErr = err;
+  if (page === "saves") render();
+}
+
+function slotRow(s: Slot, i: number): string {
+  const at = savedAt(s);
+  return `<div class="slot reveal" style="--i:${i}">
+    <span class="tag ${s.autosave ? "auto" : ""}">${slotName(s)}</span>
+    <div class="si"><b title="${esc(s.title)}">${esc(mission(s))}</b><small title="${esc(fullDate(at))}">${esc(ago(at))} · ${esc(s.slot)}</small></div>
+    <div class="meter"><span class="track"><i style="--p:${Math.min(100, Math.max(0, s.percent)).toFixed(2)}%"></i></span><span class="pv">${pctText(s.percent)}</span></div>
+  </div>`;
+}
+
+function backupRow(b: Backup): string {
+  const at = stampAt(b.stamp);
+  const top = newest(b.slots);
+  const furthest = b.slots.reduce((m, s) => Math.max(m, s.percent), 0);
+  const what = b.kind === "play" ? "Before Play" : b.note || "Your backup";
+  const line = b.slots.length
+    ? `${b.slots.length} save${b.slots.length === 1 ? "" : "s"} · newest: ${mission(top!)} · furthest ${pctText(furthest)}`
+    : "No story saves in it (another kind of save)";
+  const lock = savesLocked() || !!savesWork;
+  return `<div class="bk">
+    <span class="bi ${b.kind}">${b.kind === "play" ? ICON_PLAY : ICON_SHIELD}</span>
+    <div class="si"><b>${esc(what)} <em title="${esc(fullDate(at))}">${esc(ago(at))}</em></b><small title="${esc(line)}">${esc(line)}</small></div>
+    <div class="bb">
+      <button class="btn sm" data-restore="${b.kind}:${esc(b.id)}" ${lock ? "disabled" : ""}>${ICON_BACK}Restore</button>
+      ${b.kind === "own" ? `<button class="btn sm icon" data-delete="${esc(b.id)}" title="Delete this backup" aria-label="Delete this backup" ${savesWork ? "disabled" : ""}>${ICON_TRASH}</button>` : ""}
+    </div>
+  </div>`;
+}
+
+function savesPage(): string {
+  const head = `<section class="head reveal" style="--i:0"><h1>${words("Saves")}</h1><p>Your story saves as the game's load menu shows them, with their backups. Restore one, or bring saves in from another PC.</p></section>`;
+  if (!ready())
+    return `${head}<section class="card reveal" style="--i:1"><div class="ch"><div><h2>No game folder yet</h2><p class="desc">The saves are kept per game: pick its folder first.</p></div></div>
+      <div class="btns"><button class="btn acc" data-pick>${ICON_FOLDER}Pick folder</button></div></section>`;
+  if (!saves)
+    return `${head}<section class="card reveal" style="--i:1"><div class="ch"><div><h2>${savesErr ? "The saves could not be read" : "Reading the saves…"}</h2>
+      <p class="desc">${esc(savesErr)}</p></div></div></section>`;
+  const lock = savesLocked();
+  const busy = !!savesWork;
+  const top = newest(saves.slots);
+  const furthest = saves.slots.reduce((m, s) => Math.max(m, s.percent), 0);
+  const pct = top ? Math.min(100, Math.max(0, top.percent)) : 0;
+  const note = savesWork
+    ? `<span class="dot busy"></span>${esc(savesWork)}…`
+    : lock
+      ? `<span class="dot warn calm"></span>The game is running: backups, restore, import and export wait until it is closed.`
+      : "";
+  const overview = `<section class="card over reveal" style="--i:1">
+    <div class="ov">
+      <svg class="ring big" viewBox="0 0 52 52"><defs><linearGradient id="ringgrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--a1)"/><stop offset="1" style="stop-color:var(--a2)"/></linearGradient></defs>
+        <circle class="bg" cx="26" cy="26" r="22"/><circle class="fg" cx="26" cy="26" r="22" style="stroke-dashoffset:${(138.2 * (1 - pct / 100)).toFixed(1)}"/></svg>
+      <span class="rp">${top ? `${Math.floor(pct)}<small>%</small>` : "–"}</span>
+      <div class="om">
+        <span class="eyebrow">${top ? "Latest save" : "No saves yet"}</span>
+        <div class="mname">${top ? esc(mission(top)) : "Start the story"}</div>
+        <p class="desc">${top
+          ? `${esc(slotName(top))} · ${esc(ago(savedAt(top)))} · ${pctText(top.percent)} of the story`
+          : "The game saves here once you play. Or bring saves in from another PC with Import."}</p>
+      </div>
+      <div class="stats">
+        <div><b>${saves.slots.length}</b><span>Saves</span></div>
+        <div><b>${top ? pctText(furthest) : "–"}</b><span>Furthest</span></div>
+        <div><b>${saves.backups.length}</b><span>Backups</span></div>
+      </div>
+    </div>
+    <div class="btns">
+      <button class="btn acc" data-saves="backup" ${lock || busy || !top ? "disabled" : ""}>${ICON_SHIELD}Back up now</button>
+      <button class="btn" data-saves="import" ${lock || busy ? "disabled" : ""}>${ICON_IN}Import</button>
+      <button class="btn" data-saves="export" ${lock || busy || !top ? "disabled" : ""}>${ICON_OUT}Export</button>
+      <button class="btn" data-open="saves">${ICON_OPEN}Open folder</button>
+      <span class="snote">${note}</span>
+    </div>
+  </section>`;
+  const slots = saves.slots.length
+    ? `<section class="card reveal" style="--i:2"><div class="ch"><div><h2>Slots</h2><p class="desc">Read from the saves themselves: what the load menu shows, how far into the story, and when.</p></div></div>
+      <div class="slots">${saves.slots.map((s, i) => slotRow(s, i)).join("")}</div></section>`
+    : "";
+  const own = saves.backups.filter((b) => b.kind === "own");
+  const play = saves.backups.filter((b) => b.kind === "play");
+  const group = (title: string, text: string, list: Backup[]) =>
+    list.length ? `<div class="bg-h"><b>${esc(title)}</b><span>${esc(text)}</span></div><div class="bks">${list.map(backupRow).join("")}</div>` : "";
+  const backups = `<section class="card reveal" style="--i:3"><div class="ch"><div><h2>Backups</h2><p class="desc">Restoring one keeps the saves you have now as a backup first, so it can be undone.</p></div></div>
+    ${saves.backups.length
+      ? group("Your backups", "Kept until you delete them. Restore and Import make one, too.", own) + group("Before Play", "Made each time Play starts the game; the newest 3 are kept.", play)
+      : `<p class="desc">None yet. Play makes one each time it starts the game, and Back up now makes one that stays.</p>`}
+  </section>`;
+  return `${head}${overview}${slots}${backups}`;
+}
+
+/** Runs a save action: its buttons wait meanwhile, the page is read again after. */
+async function savesDo<T>(say: string, f: () => Promise<T>): Promise<T> {
+  if (savesWork) throw new Error("Another save action is still running.");
+  savesWork = say;
+  render();
+  try {
+    return await f();
+  } finally {
+    savesWork = "";
+    await loadSaves();
+    render();
+  }
+}
+
+async function savesAct(a: string) {
+  if (savesWork || modalOpen) return;
+  if (a === "backup") {
+    if (savesLocked()) return;
+    await savesDo("Backing up", () => call<string>("backup_saves"))
+      .then(() => toast("Backup made. It stays until you delete it."), (e) => toast(String(e), true));
+  } else if (a === "export") {
+    if (savesLocked()) return;
+    await savesDo("Exporting", () => call<string>("export_saves"))
+      .then((p) => toast(`Saved to your desktop: ${p.split(/[\\/]/).pop()}. Import it on the other PC.`), (e) => toast(String(e), true));
+  } else if (a === "import") {
+    if (savesLocked()) return;
+    await importSaves();
+  }
+}
+
+async function importSaves() {
+  await modal({
+    icon: ICON_IN,
+    title: "Import saves",
+    body: `<p>Saves from another PC, an Export from here, or a save someone shared: a .zip, or a folder with the save folders (<b>SARC…~</b> or <b>Player~…</b>) in it.</p>
+      <p class="fine">They replace the saves you have now. Those are kept under Your backups first, so this can be undone.</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "folder", label: "A folder…", kind: "lead" }, { id: "cancel", label: "Cancel" }, { id: "zip", label: "A zip…", kind: "acc" }],
+    onAction: async (id, box) => {
+      if (id === "cancel") return;
+      const path = demo
+        ? "C:\\Users\\you\\Downloads\\saves.zip"
+        : await openDialog(id === "zip" ? { title: "Pick the save zip", filters: [{ name: "Save zip", extensions: ["zip"] }] } : { directory: true, title: "Pick the folder with the saves" });
+      if (typeof path !== "string") return false;
+      if (savesLocked()) { modalError(box, "The game is running. Close it, then import."); return false; }
+      modalError(box, "");
+      try {
+        const n = await savesDo("Importing", () => call<number>("import_saves", { path }));
+        toast(`${n} save folder${n === 1 ? "" : "s"} imported. The saves you had are under Your backups.`);
+      } catch (e) {
+        modalError(box, String(e));
+        return false;
+      }
+    },
+  });
+}
+
+async function restoreBackup(kind: string, id: string) {
+  const b = saves?.backups.find((x) => x.kind === kind && x.id === id);
+  if (!b || savesLocked() || savesWork) return;
+  const top = newest(b.slots);
+  const at = ago(stampAt(b.stamp));
+  await modal({
+    icon: ICON_BACK,
+    title: "Restore this backup?",
+    body: `<p>The saves from <b>${esc(at)}</b>${top ? ` (newest: <b>${esc(mission(top))}</b>, ${pctText(top.percent)})` : ""} take the place of the saves you have now.</p>
+      <p class="fine">The saves you have now are kept under Your backups first, so this can be undone.</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: "Cancel" }, { id: "restore", label: "Restore", kind: "acc" }],
+    onAction: async (a, box) => {
+      if (a !== "restore") return;
+      if (savesLocked()) { modalError(box, "The game is running. Close it, then restore."); return false; }
+      try {
+        await savesDo("Restoring", () => call<string | null>("restore_backup", { kind, id }));
+        toast(`The backup from ${at} is back in place.`);
+      } catch (e) {
+        modalError(box, String(e));
+        return false;
+      }
+    },
+  });
+}
+
+async function deleteBackup(id: string) {
+  const b = saves?.backups.find((x) => x.kind === "own" && x.id === id);
+  if (!b || savesWork) return;
+  await modal({
+    icon: ICON_TRASH,
+    title: "Delete this backup?",
+    body: `<p>The backup from <b>${esc(ago(stampAt(b.stamp)))}</b>${b.note ? ` (${esc(b.note)})` : ""} is gone for good. The saves you play with stay as they are.</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: "Cancel" }, { id: "delete", label: "Delete", kind: "acc" }],
+    onAction: async (a, box) => {
+      if (a !== "delete") return;
+      try {
+        await savesDo("Deleting", () => call("delete_backup", { id }));
+        toast("Backup deleted.");
+      } catch (e) {
+        modalError(box, String(e));
+        return false;
+      }
+    },
+  });
 }
 
 // ---- shell ------------------------------------------------------------------------
 
 const NAV = [
-  { id: "play", name: "Play", icon: '<path d="M8 5v14l11-7z" fill="currentColor" stroke="none"/>' },
-  { id: "graphics", name: "Graphics", icon: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8"/>' },
-  { id: "detail", name: "Detail", icon: '<path d="M4 6h16M4 12h10M4 18h6"/>' },
-  { id: "system", name: "System", icon: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>' },
+  { id: "play", name: "Home", icon: '<path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>' },
+  { id: "graphics", name: "Graphics", icon: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>' },
+  { id: "detail", name: "Detail", icon: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>' },
+  { id: "saves", name: "Saves", icon: '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>' },
+  { id: "system", name: "System", icon: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/>' },
   { id: "tools", name: "Tools", icon: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/>' },
 ];
 
 function shell() {
   $("#app").innerHTML = `
   <header class="bar" data-tauri-drag-region>
-    <span class="logo" data-tauri-drag-region>VICITY</span>
-    <span class="ver" data-tauri-drag-region>${esc(boot.version ? `build ${boot.version}` : "")}</span>
+    ${logo("bar")}
+    <span class="brand" data-tauri-drag-region>ViCity</span>
     <span class="spacer" data-tauri-drag-region></span>
     <div class="win">
       <button id="w-min" title="Minimize"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
-      <button id="w-max" title="Maximize"><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7"/></svg></button>
+      <button id="w-max" title="Maximize"><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1"/></svg></button>
       <button id="w-close" class="x" title="Close"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
     </div>
   </header>
-  <div class="body">
-    <nav class="side">
+  <nav class="rail">
+    <div class="navs"><span class="pill"></span>
       ${NAV.map((n) => `<button class="nav" data-page="${n.id}"><svg viewBox="0 0 24 24">${n.icon}</svg><span>${n.name}</span></button>`).join("")}
-      <span class="grow"></span>
-      <div class="hwmini">${esc(boot.hardware.gpu)}</div>
-    </nav>
-    <main id="main"></main>
-  </div>
-  <footer class="help" id="help"></footer>
-  <div class="toast" id="toast"></div>`;
+    </div>
+    <span class="grow"></span>
+    <div id="launch"></div>
+  </nav>
+  <main id="main"></main>
+  <div class="toast" id="toast"></div>
+  <div id="layer"></div>`;
   $("#w-min").onclick = () => !demo && getCurrentWindow().minimize();
   $("#w-max").onclick = () => !demo && getCurrentWindow().toggleMaximize();
-  $("#w-close").onclick = async () => { await flush(); if (!demo) getCurrentWindow().close(); };
+  $("#w-close").onclick = async () => {
+    // Closing ends a compile that runs (else jaxe.exe would go on with no window): asked first.
+    if (compiling && !(await ask(STOP_ASK, { title: "ViCity", kind: "warning" }).catch(() => false))) return;
+    await flush();
+    if (!demo) getCurrentWindow().close();
+  };
   document.querySelectorAll<HTMLButtonElement>(".nav").forEach((b) => (b.onclick = () => go(b.dataset.page!)));
+  $("#main").addEventListener("scroll", () => { closeMenu(); hideTip(true); }, { passive: true });
+  paintLook();
 }
 
-function setHelp(key?: string) {
-  const h = $("#help");
-  if (!key) {
-    const p = PAGES.find((x) => x.id === page);
-    h.innerHTML = `<span class="ht">${page === "play" ? "Tip" : esc(p?.title ?? "Tools")}</span><span class="hb">${
-      page === "play" ? "Point at a setting to see what it does. Changes save by themselves." : esc(p?.sub ?? "Folders and the classic launcher.")
-    }</span>`;
+// ---- rendering: the page is rebuilt as text and the live DOM brought in line with it,
+// so what stays stays (its CSS transitions run) and only what is new animates in.
+
+const LIVE = ["--mx", "--my"];
+
+function morph(from: Node, to: Node) {
+  const fe = from as Element;
+  const te = to as Element;
+  if (from.nodeType !== to.nodeType || from.nodeName !== to.nodeName || (from.nodeType === 1 && fe.getAttribute("data-k") !== te.getAttribute("data-k"))) {
+    from.parentNode!.replaceChild(to, from);
     return;
   }
-  const s = findSetting(key);
-  h.innerHTML = `<span class="ht">${esc(s?.label ?? key)}</span><span class="hb">${esc(help[key] ?? "").replace(/\n/g, "<br>")}</span>`;
+  if (from.nodeType !== 1) {
+    if (from.nodeValue !== to.nodeValue) from.nodeValue = to.nodeValue;
+    return;
+  }
+  // A slider being dragged keeps its place and its label until it is let go.
+  if (fe.classList.contains("slider") && fe.contains(document.activeElement)) return;
+  // The pointer's light on a card is set live, not by the template: kept.
+  const style = (fe as HTMLElement).style;
+  const live = style ? LIVE.map((p) => [p, style.getPropertyValue(p)]).filter(([, v]) => v) : [];
+  for (const a of [...fe.attributes]) if (!te.hasAttribute(a.name)) fe.removeAttribute(a.name);
+  for (const a of [...te.attributes]) if (fe.getAttribute(a.name) !== a.value) fe.setAttribute(a.name, a.value);
+  for (const [p, v] of live) if (!style.getPropertyValue(p)) style.setProperty(p, v);
+  // A text box being typed in keeps what is typed.
+  if (fe instanceof HTMLInputElement && fe !== document.activeElement && fe.value !== (te as HTMLInputElement).value) fe.value = (te as HTMLInputElement).value;
+  const a = [...from.childNodes];
+  const b = [...to.childNodes];
+  b.forEach((n, i) => (i < a.length ? morph(a[i], n) : from.appendChild(n)));
+  for (let i = b.length; i < a.length; i++) from.removeChild(a[i]);
 }
+
+function patch(host: HTMLElement, html: string) {
+  if (!host.firstElementChild) {
+    host.innerHTML = html;
+    return;
+  }
+  const t = document.createElement("div");
+  t.innerHTML = html;
+  morph(host.firstElementChild, t.firstElementChild!);
+}
+
+let shownPage = "";
+let entered = 0;
 
 function render() {
   document.querySelectorAll<HTMLButtonElement>(".nav").forEach((b) => b.classList.toggle("on", b.dataset.page === page));
+  movePill();
+  patch($("#launch"), launch());
+  const p = $<HTMLButtonElement>("#play");
+  p.onclick = p.hasAttribute("data-pick") ? pickFolder : doPlay;
   const m = $("#main");
-  const top = m.scrollTop;
-  m.innerHTML = page === "play" ? playPage() : page === "tools" ? toolsPage() : settingsPage(page);
-  m.scrollTop = top;
+  const fresh = shownPage !== page || !m.firstElementChild;
+  if (fresh) {
+    shownPage = page;
+    closeMenu();
+    hideTip(true);
+    entered = performance.now();
+  }
+  const body = page === "play" ? playPage() : page === "tools" ? toolsPage() : page === "saves" ? savesPage() : settingsPage(page);
+  // The page-enter animation runs once; a render while it runs keeps the class so it is not cut short.
+  const html = `<div class="page ${performance.now() - entered < 1600 ? "enter" : ""}">${body}</div>`;
+  if (fresh) {
+    m.innerHTML = html;
+    m.scrollTop = 0;
+  } else patch(m, html);
+  // The tip's row may have been rebuilt, or its button be something else now (Play turned Preparing).
+  if (tip && (!tip.for.isConnected || !tip.for.hasAttribute("data-tip"))) hideTip(true);
   wire(m);
-  setHelp();
+}
+
+function movePill() {
+  const on = document.querySelector<HTMLElement>(".nav.on");
+  const pill = document.querySelector<HTMLElement>(".pill");
+  if (on && pill) pill.style.transform = `translateY(${on.offsetTop}px)`;
+}
+
+/** The ambient motion rests while the game runs or the window is not in front (it costs GPU time). */
+function rest() {
+  // The compile takes every CPU core: the window keeps still meanwhile, too.
+  document.documentElement.classList.toggle("idle", running || !!compiling || document.hidden || !document.hasFocus());
 }
 
 function go(id: string) {
+  if (id === page) return;
   page = id;
-  $("#main").scrollTop = 0;
   render();
+  if (id === "saves") loadSaves();
 }
 
 function wire(m: HTMLElement) {
-  m.querySelectorAll<HTMLElement>(".row").forEach((r) => {
-    r.onmouseenter = () => setHelp(r.dataset.help);
-    r.onmouseleave = () => setHelp();
-  });
   m.querySelectorAll<HTMLElement>(".seg").forEach((seg) =>
     seg.querySelectorAll<HTMLButtonElement>("button").forEach((b) => (b.onclick = () => { set(seg.dataset.key!, b.dataset.v!); render(); })),
   );
-  m.querySelectorAll<HTMLSelectElement>("select").forEach((sel) => (sel.onchange = () => { set(sel.dataset.key!, sel.value); render(); }));
+  m.querySelectorAll<HTMLButtonElement>("[data-dd]").forEach((b) => {
+    b.onclick = () => openMenu(b);
+    b.onkeydown = (e) => { if (!menu && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); e.stopPropagation(); openMenu(b); } };
+  });
   m.querySelectorAll<HTMLInputElement>("input[type=range]").forEach((r) => {
     const s = findSetting(r.dataset.key!)!;
-    r.oninput = () => { r.nextElementSibling!.textContent = (s.best === s.choices![+r.value] ? STAR : "") + s.choices![+r.value]; };
+    r.oninput = () => {
+      r.style.setProperty("--p", `${(+r.value / (s.choices!.length - 1)) * 100}%`);
+      r.nextElementSibling!.textContent = optLabel(s, s.choices![+r.value]);
+    };
     r.onchange = () => { set(s.key, s.choices![+r.value]); render(); };
   });
-  m.querySelectorAll<HTMLInputElement>("input.text").forEach((t) => (t.onchange = () => set(t.dataset.key!, t.value.trim())));
+  m.querySelectorAll<HTMLInputElement>("input.text").forEach((t) => (t.onchange = () => { set(t.dataset.key!, t.value.trim()); render(); }));
   m.querySelectorAll<HTMLButtonElement>("[data-profile]").forEach((b) => (b.onclick = () => { set("Profile", b.dataset.profile!); render(); }));
   m.querySelectorAll<HTMLButtonElement>("[data-open]").forEach((b) => (b.onclick = () => openFolder(b.dataset.open!)));
+  m.querySelectorAll<HTMLButtonElement>("[data-compile]").forEach((b) => (b.onclick = () => compileShaders(b.dataset.compile === "1")));
+  m.querySelectorAll<HTMLButtonElement>("[data-stop-compile]").forEach((b) => (b.onclick = stopCompile));
   m.querySelectorAll<HTMLButtonElement>("[data-act]").forEach((b) => (b.onclick = () => act(b.dataset.act!)));
-  const play = m.querySelector<HTMLButtonElement>("#play");
-  if (play) play.onclick = doPlay;
-  const pick = m.querySelector<HTMLButtonElement>("#pick");
-  if (pick) pick.onclick = pickFolder;
+  m.querySelectorAll<HTMLButtonElement>("[data-pick]").forEach((b) => (b.onclick = pickFolder));
+  m.querySelectorAll<HTMLButtonElement>("[data-saves]").forEach((b) => (b.onclick = () => savesAct(b.dataset.saves!)));
+  m.querySelectorAll<HTMLButtonElement>("[data-restore]").forEach((b) => (b.onclick = () => {
+    const [kind, ...id] = b.dataset.restore!.split(":");
+    restoreBackup(kind, id.join(":"));
+  }));
+  m.querySelectorAll<HTMLButtonElement>("[data-delete]").forEach((b) => (b.onclick = () => deleteBackup(b.dataset.delete!)));
+  // The info mark opens and closes its explanation on a click or a tap, too.
+  m.querySelectorAll<HTMLButtonElement>(".info").forEach((b) => (b.onclick = () => {
+    const t = b.closest<HTMLElement>("[data-tip]");
+    if (!t) return;
+    if (tip?.for === t) hideTip();
+    else showTip(t);
+  }));
+  m.querySelectorAll<HTMLButtonElement>("[data-look]").forEach((b) => (b.onclick = (e) => setLook(b.dataset.look!, e.clientX, e.clientY)));
   const reset = m.querySelector<HTMLButtonElement>("#reset-page");
   if (reset) reset.onclick = () => {
     const p = PAGES.find((x) => x.id === page)!;
@@ -321,6 +1077,15 @@ function wire(m: HTMLElement) {
   };
 }
 
+/** The pointer's light on cards. */
+function pointer(e: PointerEvent) {
+  const card = (e.target as Element).closest?.<HTMLElement>(".card, .tool");
+  if (!card) return;
+  const r = card.getBoundingClientRect();
+  card.style.setProperty("--mx", `${e.clientX - r.left}px`);
+  card.style.setProperty("--my", `${e.clientY - r.top}px`);
+}
+
 async function openFolder(which: string) {
   const extra = which === "game" ? values.GameDir : which === "cache" ? values.CacheDir : undefined;
   try { await call("open_folder", { which, extra }); } catch (e) { toast(String(e), true); }
@@ -328,9 +1093,248 @@ async function openFolder(which: string) {
 
 async function act(a: string) {
   if (a.startsWith("open:")) return openFolder(a.slice(5));
+  if (a.startsWith("go:")) return go(a.slice(3));
+  if (a === "feedback") return feedback();
+  if (a === "savelogs") return saveLogs();
+  if (a === "tester") return testerKey();
   if (a === "classic") {
     await flush();
     try { await call("open_classic"); toast("Opening the classic launcher\u2026"); } catch (e) { toast(String(e), true); }
+  }
+}
+
+// ---- dialogs ------------------------------------------------------------------
+
+interface ModalButton { id: string; label: string; kind?: "acc" | "lead" }
+interface ModalOpts {
+  icon?: string;
+  title: string;
+  /** HTML (texts in it escaped by the caller). */
+  body: string;
+  buttons: ModalButton[];
+  /** Wires the body's fields once it is shown. */
+  onOpen?: (box: HTMLElement) => void;
+  /** Typed text a click beside the dialog must not throw away. */
+  dirty?: (box: HTMLElement) => boolean;
+  /** A button pressed: false keeps the dialog open (a check failed, a send went wrong). */
+  onAction?: (id: string, box: HTMLElement) => Promise<boolean | void> | boolean | void;
+}
+let modalOpen = false;
+
+/** A dialog in the launcher's own look. The pressed button's id, or null (Esc, a click beside it, or another
+ *  dialog already open: one at a time). */
+function modal(o: ModalOpts): Promise<string | null> {
+  if (modalOpen) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const before = document.activeElement as HTMLElement | null;
+    hideTip(true);
+    closeMenu();
+    const wrap = document.createElement("div");
+    wrap.className = "modal-wrap";
+    wrap.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="m-title">
+      ${o.icon ? `<div class="mi">${o.icon}</div>` : ""}<h2 id="m-title">${esc(o.title)}</h2>${o.body}
+      <div class="actions">${o.buttons.map((b) => `<button class="btn ${b.kind ?? ""}" data-m="${b.id}">${esc(b.label)}</button>`).join("")}</div></div>`;
+    document.body.append(wrap);
+    modalOpen = true;
+    const box = wrap.querySelector<HTMLElement>(".modal")!;
+    // A click on its text keeps the focus in the dialog (else it goes to the page behind, and its keys with it).
+    box.tabIndex = -1;
+    let busy = false;
+    const done = (v: string | null) => {
+      document.removeEventListener("keydown", key, true);
+      wrap.classList.add("out");
+      setTimeout(() => wrap.remove(), reduced ? 0 : 160);
+      modalOpen = false;
+      before?.focus?.();
+      resolve(v);
+    };
+    // Keys stay in the dialog (F5, the page's digits): Esc closes it, Tab goes round its own fields. Keys on its
+    // fields reach them first (Enter in the key field) and stop at the dialog; keys from outside it stop at once.
+    const handle = (e: KeyboardEvent) => {
+      // The browser's own reload (F5, Ctrl+R) would end the launcher's page, the dialog and a send with it.
+      if (e.key === "F5" || (e.ctrlKey && (e.key === "r" || e.key === "R"))) { e.preventDefault(); return; }
+      if (e.key === "Escape") { e.preventDefault(); if (!busy) done(null); return; }
+      if (e.key !== "Tab") return;
+      const f = [...box.querySelectorAll<HTMLElement>("button:not(:disabled), textarea, input")];
+      if (!f.length) return;
+      const i = f.indexOf(document.activeElement as HTMLElement);
+      const next = e.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : (i === f.length - 1 ? 0 : i + 1);
+      e.preventDefault();
+      f[next].focus();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (wrap.contains(e.target as Node)) return;
+      e.stopPropagation();
+      handle(e);
+    };
+    document.addEventListener("keydown", key, true);
+    wrap.addEventListener("keydown", (e) => { e.stopPropagation(); handle(e); });
+    wrap.addEventListener("pointerdown", (e) => { if (e.target === wrap && !busy && !o.dirty?.(box)) done(null); });
+    box.querySelectorAll<HTMLButtonElement>("[data-m]").forEach((b) => (b.onclick = async () => {
+      if (busy) return;
+      if (o.onAction) {
+        busy = true;
+        box.classList.add("busy");
+        let keep: boolean | void;
+        try { keep = await o.onAction(b.dataset.m!, box); } finally { busy = false; box.classList.remove("busy"); }
+        if (keep === false) return;
+      }
+      done(b.dataset.m!);
+    }));
+    o.onOpen?.(box);
+    (box.querySelector<HTMLElement>("textarea, input.text") ?? box.querySelector<HTMLElement>(".btn.acc") ?? box.querySelector<HTMLElement>(".btn"))?.focus();
+  });
+}
+
+/** Shows `text` as the dialog's error line (or clears it). */
+function modalError(box: HTMLElement, text: string) {
+  const e = box.querySelector<HTMLElement>(".err");
+  if (e) { e.textContent = text; e.classList.toggle("on", !!text); }
+}
+
+const PRIVACY = "Your user name, the PC's name and network addresses are taken out.";
+
+async function feedback() {
+  if (modalOpen) return;
+  await flush();
+  await modal({
+    icon: ICON_CHAT,
+    title: "Send feedback",
+    body: `<p>What happened, or what would you like? English if you can. It goes to the developers with jaxe's version and this PC's graphics card, processor and memory.</p>
+      <p class="fine">Nothing private, please: there is no reply.</p>
+      <textarea id="fb-text" maxlength="1500" placeholder="The game crashes when\u2026 / I'd like\u2026 / Works great on\u2026"></textarea>
+      <div class="under"><label class="check"><input type="checkbox" id="fb-logs" checked><i></i><span>Attach the newest logs and settings</span></label><span class="count" id="fb-count">0 / 1500</span></div>
+      <p class="fine">${esc(PRIVACY)}</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: "Cancel" }, { id: "send", label: "Send", kind: "acc" }],
+    dirty: (box) => !!box.querySelector<HTMLTextAreaElement>("#fb-text")?.value.trim(),
+    onOpen: (box) => {
+      const t = box.querySelector<HTMLTextAreaElement>("#fb-text")!;
+      const c = box.querySelector<HTMLElement>("#fb-count")!;
+      t.oninput = () => { c.textContent = `${t.value.length} / 1500`; modalError(box, ""); };
+    },
+    onAction: async (id, box) => {
+      if (id !== "send") return;
+      const words = box.querySelector<HTMLTextAreaElement>("#fb-text")!.value.trim();
+      if (words.length < 10) { modalError(box, "Write a few words first."); box.querySelector<HTMLElement>("#fb-text")!.focus(); return false; }
+      const btn = box.querySelector<HTMLButtonElement>('[data-m="send"]')!;
+      btn.textContent = "Sending\u2026";
+      try {
+        toast(await call<string>("send_report", { kind: "feedback", message: words, withLogs: box.querySelector<HTMLInputElement>("#fb-logs")!.checked }));
+      } catch (e) {
+        btn.textContent = "Try again";
+        modalError(box, String(e));
+        return false;
+      }
+    },
+  });
+}
+
+async function saveLogs() {
+  try {
+    const path = await call<string>("save_logs");
+    toast(`Logs saved to your desktop: ${path.split(/[\\/]/).pop()}. Attach that zip to your report.`);
+  } catch (e) {
+    toast(String(e), true);
+  }
+}
+
+async function testerKey() {
+  if (modalOpen) return;
+  await flush();
+  const has = !!(values.TesterKey ?? "").trim();
+  await modal({
+    icon: ICON_KEY,
+    title: "Tester key",
+    body: `<p>Only if the developers gave you one: paste your tester key (it starts with jxt_). Reports from this PC then go with it, in full and with your tester name.</p>
+      <p class="fine">${has ? "A tester key is set on this PC." : "No tester key is set on this PC."}</p>
+      <input class="text wide" id="tk" spellcheck="false" autocomplete="off" placeholder="jxt_\u2026" value="${esc(values.TesterKey ?? "")}"><div class="err" role="alert"></div>`,
+    buttons: [...(has ? [{ id: "remove", label: "Remove", kind: "lead" as const }] : []), { id: "cancel", label: "Cancel" }, { id: "save", label: "Save", kind: "acc" }],
+    onOpen: (box) => {
+      const i = box.querySelector<HTMLInputElement>("#tk")!;
+      i.oninput = () => modalError(box, "");
+      i.onkeydown = (e) => { if (e.key === "Enter") box.querySelector<HTMLButtonElement>('[data-m="save"]')!.click(); };
+    },
+    onAction: (id, box) => {
+      if (id === "save") {
+        const v = box.querySelector<HTMLInputElement>("#tk")!.value.trim();
+        if (!/^jxt_[A-Za-z0-9_-]{16,100}$/.test(v)) { modalError(box, "That is no tester key: it starts with jxt_."); return false; }
+        set("TesterKey", v);
+        toast("Tester key saved. Reports from this PC now go with it.");
+      } else if (id === "remove") {
+        set("TesterKey", "");
+        toast("Tester key removed.");
+      }
+    },
+  });
+}
+
+let crashAsking = false;
+
+/** After a crash (asked about once): a report, the logs on the desktop, or nothing, as System > Crash reports says;
+ *  then, for a driver stop on an AMD card, the AMD crash fix. */
+async function crashCheck() {
+  if (!ready() || running || starting() || compiling || modalOpen || crashAsking) return;
+  crashAsking = true;
+  try {
+    const c = await call<Crash | null>("crash_check").catch(() => null);
+    if (!c) return;
+    // The crash is remembered as asked about now: a dialog the user opened meanwhile (feedback) goes first, and the
+    // question waits for it rather than stacking on it.
+    while (modalOpen) await new Promise((r) => setTimeout(r, 300));
+    const mode = values.CrashReports ?? "Ask";
+    if (mode === "Always") {
+      // Chosen by the user: sent without a question; only a report that arrived is mentioned.
+      call<string>("send_report", { kind: "crash", message: "", withLogs: true })
+        .then(() => toast("The game crashed last time: a crash report went to the developers (System > Crash reports)."))
+        .catch(() => {});
+    } else if (mode !== "Never") {
+      const a = await modal({
+        icon: ICON_CRASH,
+        title: "The game crashed last time",
+        body: `<p>Send a crash report to the developers of this jaxe build?</p>
+          <p class="fine">It holds the newest logs and settings: what you were doing (mission, place), why it crashed, and this PC's graphics card, processor and memory. ${esc(PRIVACY)}</p>
+          <p class="fine">System › Crash reports: Always sends without asking, Never does not send.</p><div class="err" role="alert"></div>`,
+        buttons: [{ id: "save", label: "Save logs instead", kind: "lead" }, { id: "skip", label: "Not now" }, { id: "send", label: "Send report", kind: "acc" }],
+        onAction: async (id, box) => {
+          if (id !== "send") return;
+          const btn = box.querySelector<HTMLButtonElement>('[data-m="send"]')!;
+          btn.textContent = "Sending\u2026";
+          try {
+            toast(await call<string>("send_report", { kind: "crash", message: "", withLogs: true }));
+          } catch (e) {
+            btn.textContent = "Try again";
+            modalError(box, String(e));
+            return false;
+          }
+        },
+      });
+      if (a === "save") await saveLogs();
+    } else {
+      const a = await modal({
+        icon: ICON_CRASH,
+        title: "The game crashed last time",
+        body: `<p>Save the logs to your desktop for a bug report? They show what you were doing (mission, place) and why it crashed.</p>`,
+        buttons: [{ id: "skip", label: "Not now" }, { id: "save", label: "Save logs", kind: "acc" }],
+      });
+      if (a === "save") await saveLogs();
+    }
+    // A driver stop ('device removed') on an AMD card with the crash fix on Auto and not on by itself (RX 6000).
+    if (c.deviceRemoved && (values.CrashFix ?? "Auto") === "Auto" && boot.hardware.vendor === "AMD" && boot.hardware.family !== "RDNA2") {
+      const a = await modal({
+        icon: ICON_CRASH,
+        title: "Turn on the AMD crash fix?",
+        body: `<p>The crash was the graphics driver stopping the game (device removed). The AMD crash fix often stops these.</p>
+          <p class="fine">It can make some shadows flicker, and the next start builds the shaders again once (a few minutes). Graphics › AMD crash fix: set it back to Auto to undo.</p>`,
+        buttons: [{ id: "no", label: "Not now" }, { id: "yes", label: "Turn it on", kind: "acc" }],
+      });
+      if (a === "yes") {
+        set("CrashFix", "On (all AMD cards)");
+        render();
+        toast("AMD crash fix on. The next start builds the shaders again once.");
+      }
+    }
+  } finally {
+    crashAsking = false;
   }
 }
 
@@ -341,60 +1345,231 @@ async function pickFolder() {
     const t = await call<Title>("check_game_dir", { dir });
     boot.title = t;
     set("GameDir", dir);
+    // The saves are kept per title: the new one's, once the settings name it.
+    saves = null;
+    savesErr = "";
     render();
     toast(`Game folder set: ${t.exe}`);
+    await flush();
+    loadSaves();
   } catch (e) { toast(String(e), true); }
 }
 
+interface Started { summary: string; warnings: string[]; log: string; pid: number }
+
+/** The Detail page's choices per D_ key: a value changed in the game's F10 menu is taken into the pick when it is one. */
+function detailChoices(): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const p of PAGES) for (const g of p.groups) for (const r of g.rows) if (r.key.startsWith("D_") && r.choices) out[r.key] = r.choices;
+  return out;
+}
+
+const END_ASK = "The game is already running (it may still be starting, or be stuck with no window).\n\nEnd it and start again?";
+
 async function doPlay() {
-  if (running || starting() || !ready()) return;
+  if (starting() || !ready() || compiling) return;
+  // The game would write the saves while they are copied.
+  if (savesWork) { toast("The saves are being copied. Start the game once that is done.", true); return; }
+  // Taken at once: a second press (a double-click, F5) while the question below is open does nothing.
+  launching = true;
+  // The game runs (or is stuck with no window): Play ends it and starts again, once confirmed.
+  let force = false;
+  if (running) {
+    asking = true;
+    // A dialog that fails counts as "no" (Play must not stay dead).
+    const end = await ask(END_ASK, { title: "ViCity", kind: "warning" }).catch(() => false).finally(() => (asking = false));
+    if (!end) {
+      launching = false;
+      render();
+      return;
+    }
+    force = true;
+  }
+  playGen++;
   // A text box still being edited (Advanced switches) saves first.
   const active = document.activeElement;
   if (active instanceof HTMLInputElement && active.classList.contains("text")) set(active.dataset.key!, active.value.trim());
   launching = true;
+  progress = "";
   render();
   clearTimeout(saveTimer);
   await flush();
   try {
-    await call("play");
-    preparing = true;
-    toast("Starting\u2026 the first start compiles shaders (a progress bar shows it).");
+    let started: Started | null = null;
+    try {
+      started = await call<Started>("play", { force, detailChoices: detailChoices() });
+    } catch (e) {
+      if (String(e) !== "running") throw e;
+      // The backend just found the game running: the page says so behind the question.
+      running = true;
+      asking = true;
+      render();
+      const end = await ask(END_ASK, { title: "ViCity", kind: "warning" }).finally(() => (asking = false));
+      if (!end) return;
+      started = await call<Started>("play", { force: true, detailChoices: detailChoices() });
+    }
+    // The game is up: running until the status poll sees it end.
+    running = true;
+    rest();
+    // Play can change saved settings (a Detail value changed in the game's F10 menu, the cache folder): shown now.
+    const fresh = await call<Boot>("boot").catch(() => null);
+    if (fresh) for (const [k, v] of Object.entries(fresh.settings)) if (!(k in pending)) values[k] = v;
+    if (started?.warnings.length) toast(started.warnings.join("\n\n"), true);
+    else toast("Starting\u2026 the first start compiles shaders (a progress bar shows it).");
   } catch (e) {
     toast(String(e), true);
   } finally {
     launching = false;
+    progress = "";
+    playGen++;
     render();
   }
 }
 
-async function poll() {
-  const s = await call<string>("status").catch(() => "idle");
-  const now = s === "running";
-  const prep = s === "preparing";
-  if (now !== running || prep !== preparing) {
-    running = now;
-    preparing = prep;
-    if (page === "play") render();
+const REBUILD_ASK = "Rebuild every shader from scratch?\n\nThe compiled shaders are set aside (the newest set-aside copy stays beside the cache) and all of them are built again now: 10 to 30 minutes on every CPU core.\n\nFor a broken picture or a crash while loading. After an update, Compile is enough.";
+const STOP_ASK = "Shaders are still compiling.\n\nStop the compile and close? What is done is kept.";
+
+function refreshCache() {
+  call<CacheInfo>("cache_info", { dir: values.CacheDir ?? "" }).then((c) => { cache = c; render(); }).catch(() => {});
+}
+
+/** Compiles every shader the game has met (`fresh`: all of them again), with the game closed. */
+async function compileShaders(fresh: boolean) {
+  if (compiling || starting() || running || !ready()) return;
+  if (fresh) {
+    const yes = await ask(REBUILD_ASK, { title: "ViCity", kind: "warning" }).catch(() => false);
+    if (!yes || compiling || starting() || running) return;
+  }
+  compileCall = true;
+  compileGen++;
+  compiling = { say: fresh ? "Setting the old shaders aside" : "Preparing the shader cache", done: 0, total: 0, secs: 0, fresh };
+  rest();
+  render();
+  await flush();
+  try {
+    const r = await call<Compiled | null>("compile_shaders", { fresh });
+    if (r?.stopped) toast("Compile stopped. What was done is kept; the game builds the rest as it goes.");
+    else if (r && r.total === 0) toast("Every shader the game has met is compiled already. The game starts without compiling.");
+    else if (r) {
+      const slow = r.left ? ` The driver was slow on ${num(r.left)}: the game builds those.` : "";
+      toast(`${num(r.total - r.left)} shaders compiled in ${minutes(r.secs)}.${slow} The game starts without compiling now, until the next update or driver.`);
+    }
+  } catch (e) {
+    toast(String(e), true);
+  } finally {
+    compileCall = false;
+    compileGen++;
+    compiling = null;
+    rest();
+    render();
+    refreshCache();
   }
 }
+
+async function stopCompile() {
+  if (!compiling) return;
+  compiling = { ...compiling, say: "Stopping" };
+  render();
+  await call("stop_compile").catch(() => {});
+}
+
+let polls = 0;
+
+async function poll() {
+  // The saves page follows the game's saves while it runs (it autosaves), every ten seconds.
+  if (page === "saves" && ++polls % 5 === 0 && !document.hidden) loadSaves();
+  const gen = playGen;
+  const cgen = compileGen;
+  const s = await call<string>("status").catch(() => "idle");
+  if (gen !== playGen || cgen !== compileGen || launching) return;
+  const now = s === "running";
+  const prep = s === "preparing";
+  // A compile this window did not start (the window was reloaded), or one that ended without its answer here.
+  const comp = s === "compiling";
+  let changed = false;
+  if (comp && !compiling) {
+    compiling = { say: "", done: 0, total: 0, secs: 0, fresh: false };
+    changed = true;
+  } else if (!comp && compiling && !compileCall && !demo) {
+    compiling = null;
+    refreshCache();
+    changed = true;
+  }
+  if (now !== running || prep !== preparing || changed) {
+    // The game ended: its run may have listed shaders (Compile turns on), or it crashed (asked about once).
+    const ended = running && !now;
+    if (ended) refreshCache();
+    running = now;
+    preparing = prep;
+    rest();
+    if (shownPage) render();
+    // Play backs the saves up as it starts, and the game saves as it ends.
+    if (page === "saves") loadSaves();
+    if (ended) setTimeout(crashCheck, 1500);
+  }
+}
+
 
 async function start() {
   boot = await call<Boot>("boot");
   for (const [k, v] of Object.entries(boot.settings)) values[k] = v;
-  applyTheme();
   const want = location.hash.slice(1);
   if (NAV.some((n) => n.id === want)) page = want;
   shell();
+  // The first picture already says whether the game runs.
+  await poll();
+  document.documentElement.classList.add("still");
   render();
-  call<CacheInfo>("cache_info", { dir: values.CacheDir ?? "" }).then((c) => { cache = c; if (page === "play") render(); });
-  // The game can take a while to show up (jaxe.ps1 prepares first): look every two seconds.
+  requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.remove("still")));
+  rest();
+  window.addEventListener("focus", rest);
+  window.addEventListener("blur", () => { rest(); hideTip(true); });
+  document.addEventListener("visibilitychange", rest);
+  refreshCache();
+  // Whether the game runs (also one started elsewhere, or ended): every two seconds.
   setInterval(poll, 2000);
+  if (page === "saves") loadSaves();
+  if (!demo) {
+    await listen<string>("play-progress", (e) => {
+      progress = e.payload;
+      render();
+    });
+    await listen<Step>("compile-progress", (e) => {
+      // None known (one that already ended, or a reloaded window the status poll catches up on), or Stop
+      // pressed: the line says so until the compile's answer comes.
+      if (!compiling || compiling.say === "Stopping") return;
+      compiling = { ...compiling, ...e.payload };
+      render();
+    });
+  }
+  document.addEventListener("pointermove", pointer, { passive: true });
+  document.addEventListener("pointerover", tipOver, { passive: true });
+  document.addEventListener("focusin", (e) => {
+    const t = (e.target as Element).closest?.<HTMLElement>("[data-tip]");
+    if (t && e.target instanceof HTMLElement && e.target.matches(":focus-visible")) showTip(t);
+  });
+  document.addEventListener("focusout", () => hideTip());
+  document.addEventListener("pointerdown", (e) => {
+    if (!(e.target as Element).closest?.(".info")) hideTip(true);
+    else clearTimeout(tipTimer);
+    if (menu && !menu.el.contains(e.target as Node) && !menu.btn.contains(e.target as Node)) closeMenu();
+  });
+  window.addEventListener("resize", () => { closeMenu(); hideTip(true); movePill(); });
   window.addEventListener("keydown", (e) => {
+    if (menuKey(e)) return;
+    if (e.key === "Escape") hideTip(true);
     if (e.key === "F5" || (e.ctrlKey && e.key === "Enter")) { e.preventDefault(); doPlay(); }
     const n = Number(e.key);
     if (!e.ctrlKey && !(e.target instanceof HTMLInputElement) && n >= 1 && n <= NAV.length) go(NAV[n - 1].id);
   });
   window.addEventListener("beforeunload", () => void flush());
+  // A crash since the last start: asked about once the page has come in.
+  setTimeout(crashCheck, 900);
+  // Headless Edge (screenshots of the dev preview) focuses a button at load and scrolls to it.
+  if (demo) setTimeout(() => ($("#main").scrollTop = 0), 600);
+  // ?open=feedback (or tester): a Tools dialog opened, to work on its look.
+  const open = demo ? new URLSearchParams(location.search).get("open") : null;
+  if (open) setTimeout(() => act(open), 700);
 }
 
 start().catch((e) => {

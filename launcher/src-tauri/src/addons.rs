@@ -1,0 +1,794 @@
+//! What a start puts beside the engine: the mod menu (VISE), multiplayer
+//! (sixm), OptiScaler, the ultrawide mod, Intel XeSS, NVIDIA DLSS, Apex ANR,
+//! and old mods taken out. Ports of the same functions in `jaxe.ps1`: the
+//! same pinned downloads and hashes, the same files in the same places, so an
+//! install works the same from either launcher.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::fetch::{self, Existing, R, TempDir};
+use crate::launch::Opti;
+
+pub struct Dirs {
+    pub root: PathBuf,
+    pub bin: PathBuf,
+}
+
+impl Dirs {
+    pub fn new(root: &Path) -> Self {
+        Dirs {
+            root: root.to_path_buf(),
+            bin: root.join("bin"),
+        }
+    }
+}
+
+fn exists(p: &Path) -> bool {
+    p.exists()
+}
+
+fn read_trim(p: &Path) -> String {
+    fs::read_to_string(p)
+        .map(|s| s.trim().to_owned())
+        .unwrap_or_default()
+}
+
+/// `Set-Content` writes a line and a line break.
+fn write_line(p: &Path, v: &str) -> std::io::Result<()> {
+    fs::write(p, format!("{v}\r\n"))
+}
+
+// ---------- old mods ----------
+
+/// `Remove-OldMods`: Menyoo (the old mod menu) and the Sprint Everywhere
+/// script. Menyoo's dxgi.dll goes only where it is the launcher's copy.
+pub fn remove_old_mods(d: &Dirs) {
+    let dll = d.bin.join("dxgi.dll");
+    let mark = d.bin.join("menyooStuff").join("jaxe-copy.txt");
+    let have = fetch::sha256(&dll);
+    let reference = if mark.is_file() {
+        read_trim(&mark)
+    } else {
+        fetch::sha256(&d.root.join("menyoo").join("dxgi.dll"))
+    };
+    if !have.is_empty() && !reference.is_empty() && have.eq_ignore_ascii_case(&reference) {
+        let _ = fs::remove_file(&dll);
+        let kept = d.bin.join("yours").join("dxgi.dll");
+        if kept.is_file() {
+            let _ = fs::rename(&kept, &dll);
+        }
+    }
+    for old in [
+        d.bin.join("menyooStuff"),
+        d.root.join("menyoo"),
+        d.bin.join("scripts").join("SprintEverywhere.luau"),
+        d.root.join("vise-scripts").join("SprintEverywhere.luau"),
+    ] {
+        if old.is_dir() {
+            let _ = fs::remove_dir_all(&old);
+        } else if old.is_file() {
+            let _ = fs::remove_file(&old);
+        }
+    }
+}
+
+// ---------- VISE (the mod menu) ----------
+
+const VISE_URL: &str = "https://github.com/letilav0/VISE/releases/download/v0.3.1/VISE-Runner-Bundle-0.3.1-windows-x64.zip";
+const VISE_SHA: &str = "22FF9FFBA72709A61097597B82C5112A81E2294E123D322492BD9913B0493031";
+const VISE_REPO: &str = "letilav0/VISE";
+static VISE_CHECKED: AtomicBool = AtomicBool::new(false);
+
+/// Copies the folder that has `vise_core.dll` in the unpacked zip into vise\.
+fn put_vise(x: &Path, vise: &Path) -> R<()> {
+    let src = fetch::find_dir_with(x, "vise_core.dll").ok_or("the zip has no vise_core.dll")?;
+    fetch::copy_tree(&src, vise, Existing::Replace, &[]).map_err(|e| e.to_string())?;
+    fetch::unblock(vise);
+    Ok(())
+}
+
+/// `Update-Vise`: the newest release, once a launcher run, checked against
+/// its SHA256SUMS.txt. Offline or nothing newer: vise\ stays as it is.
+fn update_vise(d: &Dirs) {
+    if VISE_CHECKED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let vise = d.root.join("vise");
+    let _ = (|| -> R<()> {
+        let r = fetch::json(
+            &format!("https://api.github.com/repos/{VISE_REPO}/releases/latest"),
+            15,
+        )?;
+        let tag = r["tag_name"].as_str().unwrap_or_default();
+        if tag.is_empty() {
+            return Ok(());
+        }
+        if read_trim(&vise.join("version.txt")) == tag && vise.join("vise_core.dll").is_file() {
+            return Ok(());
+        }
+        let assets = r["assets"].as_array().cloned().unwrap_or_default();
+        let name = |a: &serde_json::Value| a["name"].as_str().unwrap_or_default().to_owned();
+        let zip_a = assets.iter().find(|a| {
+            let n = name(a);
+            n.starts_with("VISE-Runner-Bundle-") && n.ends_with("-windows-x64.zip")
+        });
+        let sum_a = assets.iter().find(|a| name(a) == "SHA256SUMS.txt");
+        let (Some(zip_a), Some(sum_a)) = (zip_a, sum_a) else {
+            return Ok(());
+        };
+        let url = |a: &serde_json::Value| {
+            a["browser_download_url"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let t = TempDir::new("vise")?;
+        let (zip, sums) = (t.join("vise.zip"), t.join("sums.txt"));
+        fetch::download(&url(sum_a), &sums, 60)?;
+        fetch::download(&url(zip_a), &zip, 300)?;
+        let zip_name = name(zip_a);
+        let want = fs::read_to_string(&sums)
+            .unwrap_or_default()
+            .lines()
+            .find_map(|l| {
+                let (h, rest) = l.split_once(char::is_whitespace)?;
+                let file = rest.trim().trim_start_matches('*');
+                (h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()) && file == zip_name)
+                    .then(|| h.to_owned())
+            })
+            .ok_or("no checksum for the zip")?;
+        if !fetch::sha256(&zip).eq_ignore_ascii_case(&want) {
+            return Err("checksum mismatch".into());
+        }
+        fetch::unzip(&zip, &t.join("x"))?;
+        put_vise(&t.join("x"), &vise)?;
+        write_line(&vise.join("version.txt"), tag).map_err(|e| e.to_string())
+    })();
+}
+
+/// `Get-Vise`: vise\ ready (the newest, else the pinned release).
+fn get_vise(d: &Dirs) -> bool {
+    update_vise(d);
+    let vise = d.root.join("vise");
+    if vise.join("vise_core.dll").is_file() {
+        return true;
+    }
+    (|| -> R<()> {
+        let t = TempDir::new("vise")?;
+        let zip = t.join("vise.zip");
+        fetch::download_checked(VISE_URL, &zip, VISE_SHA, 300)?;
+        fetch::unzip(&zip, &t.join("x"))?;
+        put_vise(&t.join("x"), &vise)
+    })()
+    .is_ok()
+}
+
+/// `Set-Vise`: the mod menu's files in bin\ while it is on; off takes its
+/// proxy and core away (its settings and scripts stay). Whether it is on.
+pub fn set_vise(d: &Dirs, on: bool) -> bool {
+    let vise = d.root.join("vise");
+    let bin = &d.bin;
+    if on && get_vise(d) {
+        for f in ["xinput1_4.dll", "vise_core.dll", "vise-bundle.json"] {
+            let _ = fs::copy(vise.join(f), bin.join(f));
+        }
+        if !bin.join("vise.ini").exists() {
+            let _ = fs::copy(vise.join("vise.ini"), bin.join("vise.ini"));
+        }
+        for sub in ["profiles", "licenses"] {
+            let _ = fetch::copy_tree(&vise.join(sub), &bin.join(sub), Existing::Replace, &[]);
+        }
+        let _ = fs::create_dir_all(bin.join("plugins"));
+        let _ = fs::create_dir_all(bin.join("scripts"));
+        for p in ["vise-luau.asi", "vise-menu.asi", "vise-vfs.asi"] {
+            let _ = fs::copy(vise.join("plugins").join(p), bin.join("plugins").join(p));
+        }
+        // Its scripts (not the examples) and the bundled community mods: the player's own edits stay.
+        let _ = fetch::copy_tree(
+            &vise.join("scripts"),
+            &bin.join("scripts"),
+            Existing::Keep,
+            &["examples"],
+        );
+        let _ = fetch::copy_tree(
+            &d.root.join("vise-scripts"),
+            &bin.join("scripts"),
+            Existing::Keep,
+            &[],
+        );
+        let ini = bin.join("vise.ini");
+        if let Ok(raw) = fs::read_to_string(&ini) {
+            // Read as .NET's ReadAllText reads it: without a byte-order mark.
+            let text = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+            let new = vise_ini(text);
+            if new != text {
+                let _ = fs::write(&ini, new);
+            }
+        }
+        return true;
+    }
+    if vise.join("vise_core.dll").is_file() {
+        for f in ["xinput1_4.dll", "vise_core.dll"] {
+            let _ = fs::remove_file(bin.join(f));
+        }
+    }
+    false
+}
+
+/// The overlay and the Luau script watcher on, unless the player set them.
+fn vise_ini(text: &str) -> String {
+    let mut text = text.to_owned();
+    for (k, v) in [("enable_overlay", "true"), ("enable_luau_watch", "true")] {
+        let set = text.lines().any(|l| {
+            // Any letter case, as PowerShell's -notmatch.
+            let l = l.trim_start_matches([' ', '\t']);
+            l.get(..k.len()).is_some_and(|h| h.eq_ignore_ascii_case(k))
+                && l[k.len()..]
+                    .trim_start_matches([' ', '\t'])
+                    .starts_with('=')
+        });
+        if set {
+            continue;
+        }
+        let head = text.split_inclusive('\n').position(|l| {
+            l.trim_end_matches(['\r', '\n'])
+                .trim_end_matches([' ', '\t'])
+                == "[vise]"
+        });
+        if let Some(i) = head {
+            let mut out = String::new();
+            for (j, l) in text.split_inclusive('\n').enumerate() {
+                out.push_str(l);
+                if j == i {
+                    if !l.ends_with('\n') {
+                        out.push('\n');
+                    }
+                    out.push_str(&format!("{k} = {v}\r\n"));
+                }
+            }
+            text = out;
+        } else {
+            text = format!("[vise]\r\n{k} = {v}\r\n{text}");
+        }
+    }
+    text
+}
+
+// ---------- sixm (multiplayer) ----------
+
+const SIXM_REPO: &str = "traidy2222/sixm";
+const SIXM_NEED: [&str; 2] = ["sixm_host.dll", "sixm\\sixm.dll"];
+static SIXM_CHECKED: AtomicBool = AtomicBool::new(false);
+
+/// `Get-Sixm`: sixm\mods ready, the newest release once a launcher run.
+pub fn get_sixm(d: &Dirs, fresh: bool) -> bool {
+    let dir = d.root.join("sixm");
+    let have = SIXM_NEED.iter().all(|f| dir.join("mods").join(f).is_file());
+    if have && !fresh && SIXM_CHECKED.load(Ordering::SeqCst) {
+        return true;
+    }
+    SIXM_CHECKED.store(true, Ordering::SeqCst);
+    let r = (|| -> R<bool> {
+        let all = fetch::json(
+            &format!("https://api.github.com/repos/{SIXM_REPO}/releases?per_page=40"),
+            20,
+        )?;
+        let rels: Vec<&serde_json::Value> = all
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter(|r| {
+                        !r["prerelease"].as_bool().unwrap_or(false)
+                            && !r["draft"].as_bool().unwrap_or(false)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let asset = |r: &serde_json::Value, f: &dyn Fn(&str) -> bool| -> Option<String> {
+            r["assets"].as_array()?.iter().find_map(|a| {
+                let n = a["name"].as_str()?;
+                f(n).then(|| a["browser_download_url"].as_str().map(str::to_owned))?
+            })
+        };
+        let standalone = |n: &str| n.starts_with("sixm-standalone-") && n.ends_with(".zip");
+        let client = rels
+            .iter()
+            .find(|r| asset(r, &|n| n == "sixm.dll").is_some());
+        let alone = rels.iter().find(|r| asset(r, &standalone).is_some());
+        let (Some(client), Some(alone)) = (client, alone) else {
+            return Err("no sixm release found".into());
+        };
+        let tag = client["tag_name"].as_str().unwrap_or_default();
+        if have && read_trim(&dir.join("version.txt")) == tag {
+            return Ok(true);
+        }
+        let t = TempDir::new("sixm")?;
+        let zip = t.join("standalone.zip");
+        fetch::download(&asset(alone, &standalone).unwrap_or_default(), &zip, 300)?;
+        fetch::unzip(&zip, &t.join("x"))?;
+        let x = t.join("x").join("mods");
+        fs::create_dir_all(x.join("sixm")).map_err(|e| e.to_string())?;
+        fetch::download(
+            &asset(client, &|n| n == "sixm.dll").unwrap_or_default(),
+            &x.join("sixm").join("sixm.dll"),
+            300,
+        )?;
+        if let Some(f) = SIXM_NEED.iter().find(|f| !x.join(f).is_file()) {
+            return Err(format!("the download has no {f}"));
+        }
+        let to = dir.join("mods");
+        if to.exists() {
+            fs::remove_dir_all(&to).map_err(|e| e.to_string())?;
+        }
+        fetch::copy_tree(&x, &to, Existing::Replace, &[]).map_err(|e| e.to_string())?;
+        write_line(&dir.join("version.txt"), tag).map_err(|e| e.to_string())?;
+        fetch::unblock(&dir);
+        Ok(true)
+    })();
+    r.unwrap_or(have)
+}
+
+/// `Set-Sixm`: its mods tree in mods\ while it is on (a newer sixm.dll its own
+/// in-game update wrote stays); off takes its host away. Whether it is on.
+pub fn set_sixm(d: &Dirs, on: bool) -> bool {
+    let mods = d.root.join("mods");
+    if on && get_sixm(d, false) {
+        let from = d.root.join("sixm").join("mods");
+        fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+            let Ok(rd) = fs::read_dir(dir) else { return };
+            for e in rd.flatten() {
+                match e.file_type() {
+                    Ok(t) if t.is_dir() => walk(&e.path(), out),
+                    Ok(t) if t.is_file() => out.push(e.path()),
+                    _ => {}
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(&from, &mut files);
+        let mtime = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
+        for f in files {
+            let Ok(rel) = f.strip_prefix(&from) else {
+                continue;
+            };
+            let to = mods.join(rel);
+            if rel == Path::new("sixm").join("sixm.dll") && to.is_file() && mtime(&to) > mtime(&f) {
+                continue;
+            }
+            if let Some(p) = to.parent() {
+                let _ = fs::create_dir_all(p);
+            }
+            let _ = fs::copy(&f, &to);
+        }
+        return true;
+    }
+    let _ = fs::remove_file(mods.join("sixm_host.dll"));
+    false
+}
+
+// ---------- OptiScaler ----------
+
+/// What `set_optiscaler` did.
+#[derive(PartialEq, Debug)]
+pub enum OptiState {
+    /// Ours is in place for this start.
+    Ours,
+    /// The player's own OptiScaler is in bin\: it stays and does the frame generation.
+    Theirs,
+    /// None in place (not asked for, or optiscaler\ is missing from the install).
+    Off,
+}
+
+/// `Set-OptiScaler`: OptiScaler (as winmm.dll) and its ini for an OptiScaler
+/// pick; without one, only what the launcher itself wrote is taken away.
+pub fn set_optiscaler(d: &Dirs, opti: Option<&Opti>) -> OptiState {
+    let src = d.root.join("optiscaler");
+    let dll = d.bin.join("winmm.dll");
+    let ini = d.bin.join("OptiScaler.ini");
+    let mark = d.bin.join("OptiScaler.jaxe");
+    if opti.is_some() && exists(&ini) && !exists(&mark) {
+        return OptiState::Theirs;
+    }
+    if let Some(o) = opti
+        && src.join("OptiScaler.dll").is_file()
+        && fs::copy(src.join("OptiScaler.dll"), &dll).is_ok()
+        && let Ok(text) = fs::read_to_string(src.join("OptiScaler.ini"))
+    {
+        let n = o.count.saturating_sub(1);
+        let own = d.bin.join("OptiScaler");
+        let _ = fs::create_dir_all(own.join("plugins"));
+        let mut set: Vec<(&str, &str, String)> = vec![
+            (
+                "Upscalers",
+                "Dx12Upscaler",
+                if o.upscaler.eq_ignore_ascii_case("xess") {
+                    "xess"
+                } else {
+                    "ffx"
+                }
+                .into(),
+            ),
+            ("Spoofing", "Dxgi", "false".into()),
+            ("Spoofing", "StreamlineSpoofing", "false".into()),
+            (
+                "Libraries",
+                "FfxDx12Path",
+                "fsr\\amd_fidelityfx_loader_dx12.dll".into(),
+            ),
+            (
+                "Libraries",
+                "FfxDx12SRPath",
+                "fsr\\amd_fidelityfx_upscaler_dx12.dll".into(),
+            ),
+            (
+                "Libraries",
+                "FfxDx12FGPath",
+                "fsr\\amd_fidelityfx_framegeneration_dx12.dll".into(),
+            ),
+            ("Log", "LogToFile", "false".into()),
+            ("Menu", "ShortcutKey", "0x24".into()),
+        ];
+        if d.bin.join("xess").join("libxess.dll").is_file() {
+            set.push(("Libraries", "XeSSPath", "xess\\libxess.dll".into()));
+        }
+        if o.fsr31 {
+            set.push(("FSR", "UpscalerIndex", "1".into()));
+        }
+        let mut put = |s: &'static str, kvs: &[(&'static str, &str)]| {
+            for (k, v) in kvs {
+                set.push((s, *k, (*v).to_owned()));
+            }
+        };
+        if o.mode == "anr" {
+            put(
+                "FrameGen",
+                &[
+                    ("Enabled", "true"),
+                    ("FGInput", "nvngxfg"),
+                    ("FGOutput", "auto"),
+                    ("FGNvngxReplacement", "Apex Neural Rendering FG"),
+                    ("DisableHudless", "false"),
+                ],
+            );
+            put(
+                "Inputs",
+                &[
+                    ("EnableDlssInputs", "true"),
+                    ("EnableXeSSInputs", "true"),
+                    ("EnableFsr2Inputs", "false"),
+                    ("EnableFsr3Inputs", "false"),
+                    ("EnableFfxInputs", "true"),
+                    ("UseFfxInputs", "true"),
+                ],
+            );
+            put(
+                "fakenvapi",
+                &[
+                    ("UseFakenvapi", "true"),
+                    ("ForceReflex", "0"),
+                    ("LowLatencyInput", "auto"),
+                    ("LowLatencyOutput", "auto"),
+                ],
+            );
+            put("Plugins", &[("LoadAsiPlugins", "false")]);
+        } else {
+            let n = n.to_string();
+            put(
+                "FrameGen",
+                &[
+                    ("Enabled", "true"),
+                    ("FGInput", "xefg"),
+                    ("FGOutput", "xefg"),
+                ],
+            );
+            put(
+                "XeFG",
+                &[
+                    ("InterpolationCount", &n),
+                    ("OverrideInterpolationCount", &n),
+                    ("IgnoreInitChecks", "true"),
+                ],
+            );
+            put(
+                "Inputs",
+                &[
+                    ("EnableDlssInputs", "false"),
+                    ("EnableXeSSInputs", "false"),
+                    ("EnableFsr2Inputs", "false"),
+                    ("EnableFsr3Inputs", "false"),
+                    ("EnableFfxInputs", "false"),
+                ],
+            );
+            put("Plugins", &[("LoadAsiPlugins", "true")]);
+            let _ = fs::copy(
+                src.join("plugins").join("MFGUnlocker.asi"),
+                own.join("plugins").join("MFGUnlocker.asi"),
+            );
+            for f in ["libxess_fg.dll", "libxell.dll"] {
+                let from = d.bin.join("xess").join(f);
+                if from.is_file() && !own.join(f).exists() {
+                    let _ = fs::copy(&from, own.join(f));
+                }
+            }
+        }
+        let out = opti_ini(&text, &set);
+        if fs::write(&ini, out).is_ok() {
+            let _ = write_line(&mark, &fetch::sha256(&ini));
+            return OptiState::Ours;
+        }
+    }
+    // Only what the launcher wrote goes: its mark names the ini it wrote, unchanged since.
+    if mark.is_file() && ini.is_file() {
+        let wrote = fs::read_to_string(&mark).unwrap_or_default();
+        let first = wrote.lines().next().unwrap_or_default().trim();
+        if fetch::sha256(&ini).eq_ignore_ascii_case(first) {
+            let _ = fs::remove_file(&dll);
+            let _ = fs::remove_file(&ini);
+        }
+    }
+    let _ = fs::remove_file(&mark);
+    OptiState::Off
+}
+
+fn word(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// OptiScaler's ini with the picks set (`Key=value` in its `[Section]`).
+fn opti_ini(text: &str, set: &[(&str, &str, String)]) -> String {
+    let mut section = String::new();
+    let mut out = String::new();
+    for line in text.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let mut l = line.to_owned();
+        if let Some(rest) = line.strip_prefix('[')
+            && let Some(end) = rest.find(']')
+            && word(&rest[..end])
+        {
+            section = rest[..end].to_owned();
+        } else if let Some((k, _)) = line.split_once('=')
+            && word(k)
+            && let Some((_, _, v)) = set
+                .iter()
+                .find(|(s, sk, _)| s.eq_ignore_ascii_case(&section) && sk.eq_ignore_ascii_case(k))
+        {
+            l = format!("{k}={v}");
+        }
+        out.push_str(&l);
+        out.push_str("\r\n");
+    }
+    out
+}
+
+// ---------- ultrawide, XeSS, DLSS, ANR ----------
+
+const UW_URL: &str = "https://github.com/outcome/VI-Ultrawide/releases/download/v0.1.6/dxgi.dll";
+const UW_SHA: &str = "668A2831C01467D7D9375156E5836AEFAF5FCB9A94F9C850ECAC63C3BA7E41DA";
+
+pub fn ultrawide_dll(root: &Path) -> PathBuf {
+    root.join("ultrawide").join("ultrawide-mod.dll")
+}
+
+/// `Get-UltrawideMod`: the mod in ultrawide\ and its options file told the size.
+pub fn get_ultrawide(d: &Dirs, size: &str) -> bool {
+    let dll = ultrawide_dll(&d.root);
+    let dir = d.root.join("ultrawide");
+    if !dll.is_file() {
+        let _ = fs::create_dir_all(&dir);
+        if fetch::download_checked(UW_URL, &dll.with_extension("dll.download"), UW_SHA, 30)
+            .and_then(|()| {
+                fs::rename(dll.with_extension("dll.download"), &dll).map_err(|e| e.to_string())
+            })
+            .is_err()
+        {
+            return false;
+        }
+    }
+    let Some((w, h)) = size.split_once('x') else {
+        return false;
+    };
+    let ini = dir.join("uw-options.ini");
+    let mut text = fs::read_to_string(&ini).unwrap_or_default();
+    for (k, v) in [("auto_res", "false"), ("res_x", w), ("res_y", h)] {
+        let mut found = false;
+        let lines: Vec<String> = text
+            .split('\n')
+            .map(|l| {
+                let body = l.strip_suffix('\r').unwrap_or(l);
+                let t = body.trim_start_matches([' ', '\t']);
+                if t.strip_prefix(k)
+                    .is_some_and(|r| r.trim_start_matches([' ', '\t']).starts_with('='))
+                {
+                    found = true;
+                    format!("{k} = {v}{}", if l.ends_with('\r') { "\r" } else { "" })
+                } else {
+                    l.to_owned()
+                }
+            })
+            .collect();
+        text = lines.join("\n");
+        if !found {
+            text.push_str(&format!("\r\n{k} = {v}\r\n"));
+        }
+    }
+    fs::write(&ini, text).is_ok()
+}
+
+const XESS_URL: &str = "https://github.com/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip";
+const XESS_SHA: &str = "88B8A373F30E33F3558A77A93E634F11B8132FC3047EA1A8EDEEAD32B8471990";
+const XESS_FILES: [&str; 3] = ["libxess.dll", "libxess_fg.dll", "libxell.dll"];
+
+/// `Get-Xess`: Intel's XeSS DLLs in bin\xess, from Intel's own SDK release.
+pub fn get_xess(d: &Dirs) -> bool {
+    let dir = d.bin.join("xess");
+    if XESS_FILES.iter().all(|f| dir.join(f).is_file()) {
+        return true;
+    }
+    (|| -> R<()> {
+        let t = TempDir::new("xess")?;
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let zip = t.join("xess.zip");
+        fetch::download_checked(XESS_URL, &zip, XESS_SHA, 900)?;
+        fetch::unzip(&zip, &t.join("x"))?;
+        for f in XESS_FILES {
+            fs::copy(t.join("x").join("bin").join(f), dir.join(f)).map_err(|e| e.to_string())?;
+        }
+        fs::copy(
+            t.join("x").join("LICENSE.txt"),
+            dir.join("LICENSE-XeSS.txt"),
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    })()
+    .is_ok()
+}
+
+const DLSS_BASE: &str =
+    "https://github.com/NVIDIA/DLSS/raw/9981c6350dc58c0ce21f024fd65e31e851c31689";
+const DLSS_FILES: [(&str, &str, &str); 2] = [
+    (
+        "lib/Windows_x86_64/rel/nvngx_dlss.dll",
+        "nvngx_dlss.dll",
+        "D00B5B0AB29C3CA101B70C3A5ECB3A01B7EF33766A3383A28A18623083E6123E",
+    ),
+    (
+        "LICENSE.txt",
+        "LICENSE-DLSS.txt",
+        "D4216E39EBEF5F9B50A6712EBB37BEEB5379862A67733A9999C651F21592AAF0",
+    ),
+];
+
+/// `Get-Dlss`: NVIDIA's DLSS model in bin\dlss, from NVIDIA's own SDK
+/// repository at a pinned commit. The pinned SHA-256 is that exact
+/// NVIDIA-signed file (the classic launcher also checks the signature).
+pub fn get_dlss(d: &Dirs) -> bool {
+    let dir = d.bin.join("dlss");
+    if fetch::sha256(&dir.join(DLSS_FILES[0].1)).eq_ignore_ascii_case(DLSS_FILES[0].2) {
+        return true;
+    }
+    (|| -> R<()> {
+        let t = TempDir::new("dlss")?;
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        for (src, name, sha) in DLSS_FILES {
+            fetch::download_checked(&format!("{DLSS_BASE}/{src}"), &t.join(name), sha, 900)?;
+        }
+        for (_, name, _) in DLSS_FILES {
+            fs::copy(t.join(name), dir.join(name)).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })()
+    .is_ok()
+}
+
+const ANR_URL: &str =
+    "https://github.com/apex-compute/ANR/releases/download/FG-V.B20/anr-fg-V.B20-addon.zip";
+const ANR_SHA: &str = "750885D982B0E58E815004DA698999F3B85F20C84A28C33CC15AE54E555F70AE";
+
+/// `Get-Anr`: Apex ANR frame generation for OptiScaler.
+pub fn get_anr(d: &Dirs) -> bool {
+    let dir = d
+        .bin
+        .join("OptiScaler")
+        .join("custom")
+        .join("Apex Neural Rendering FG");
+    let have = |dir: &Path| dir.join("dlssg").join("nvngx_dlssg.dll").is_file();
+    if have(&dir) {
+        return true;
+    }
+    (|| -> R<()> {
+        let t = TempDir::new("anr")?;
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let zip = t.join("anr.zip");
+        fetch::download_checked(ANR_URL, &zip, ANR_SHA, 900)?;
+        fetch::unzip(&zip, &t.join("x"))?;
+        let src = t.join("x").join("Apex Neural Rendering FG");
+        if !have(&src) {
+            return Err("unexpected archive layout".into());
+        }
+        fetch::copy_tree(&src, &dir, Existing::Replace, &[]).map_err(|e| e.to_string())
+    })()
+    .is_ok()
+        && have(&dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opti_ini_sets_keys_in_their_section() {
+        let text = "[FrameGen]\r\nEnabled=auto\r\nFGInput=auto\r\n[Menu]\r\nShortcutKey=auto\r\nEnabled=x\r\n";
+        let set = vec![
+            ("FrameGen", "Enabled", "true".to_owned()),
+            ("Menu", "ShortcutKey", "0x24".to_owned()),
+        ];
+        let out = opti_ini(text, &set);
+        assert_eq!(
+            out,
+            "[FrameGen]\r\nEnabled=true\r\nFGInput=auto\r\n[Menu]\r\nShortcutKey=0x24\r\nEnabled=x\r\n\r\n"
+        );
+    }
+
+    #[test]
+    fn vise_ini_keeps_a_key_in_any_case() {
+        let t = "[vise]\r\nEnable_Overlay = false\r\nENABLE_LUAU_WATCH=false\r\n";
+        assert_eq!(vise_ini(t), t);
+    }
+
+    #[test]
+    fn vise_ini_adds_missing_keys() {
+        assert_eq!(
+            vise_ini("[vise]\r\nfoo = 1\r\nenable_overlay=false\r\n"),
+            "[vise]\r\nenable_luau_watch = true\r\nfoo = 1\r\nenable_overlay=false\r\n"
+        );
+        assert_eq!(
+            vise_ini("a=1"),
+            "[vise]\r\nenable_luau_watch = true\r\nenable_overlay = true\r\na=1"
+        );
+    }
+}
+
+/// Every download for real, into a temporary install: `cargo test downloads -- --ignored`.
+#[cfg(test)]
+mod online {
+    use super::*;
+
+    #[test]
+    #[ignore = "downloads ~200 MB"]
+    fn downloads() {
+        let t = TempDir::new("dl").unwrap();
+        let d = Dirs::new(&t.0);
+        fs::create_dir_all(&d.bin).unwrap();
+        assert!(get_ultrawide(&d, "3440x1440"), "ultrawide");
+        let uw = fs::read_to_string(t.join("ultrawide").join("uw-options.ini")).unwrap();
+        assert!(
+            uw.contains("res_x = 3440") && uw.contains("auto_res = false"),
+            "{uw}"
+        );
+        assert!(get_dlss(&d), "dlss");
+        assert!(get_dlss(&d), "dlss again (present)");
+        assert!(get_xess(&d), "xess");
+        assert!(d.bin.join("xess").join("LICENSE-XeSS.txt").is_file());
+        assert!(get_anr(&d), "anr");
+        assert!(set_vise(&d, true), "vise");
+        assert!(d.bin.join("xinput1_4.dll").is_file() && d.bin.join("vise_core.dll").is_file());
+        assert!(
+            fs::read_to_string(d.bin.join("vise.ini"))
+                .unwrap()
+                .contains("enable_overlay")
+        );
+        assert!(!set_vise(&d, false));
+        assert!(!d.bin.join("xinput1_4.dll").exists());
+        assert!(set_sixm(&d, true), "sixm");
+        assert!(t.join("mods").join("sixm_host.dll").is_file());
+        assert!(!set_sixm(&d, false));
+        assert!(!t.join("mods").join("sixm_host.dll").exists());
+        eprintln!(
+            "vise {} sixm {}",
+            read_trim(&t.join("vise").join("version.txt")),
+            read_trim(&t.join("sixm").join("version.txt"))
+        );
+    }
+}

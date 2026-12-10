@@ -5,6 +5,8 @@
 import helpJson from "./help.json";
 
 export const help: Record<string, string> = helpJson;
+// In jaxe.ps1 the theme also colours its own launcher; this one has its own looks (bottom left).
+help.Theme = help.Theme.replace("The colours of this launcher and of the game's F10 menu and F3 panel.", "The colours of the game's F10 menu and F3 panel (and of the classic launcher). This launcher's own look is picked under Tools.").replace(" The launcher changes colour at once, without restarting.", "");
 
 /** The top quality choice is marked with a star in the list; never saved with it. */
 export const STAR = "★ ";
@@ -40,7 +42,7 @@ export const DEFAULTS: Record<string, string> = {
   GameDir: "", Profile: "Auto", Console: "Profile", Resolution: "Profile", Upscaler: "Profile", UpscaleQuality: "Profile",
   FrameRate: "Profile", FrameGen: "Off", AntiLag: "Off", CrashFix: "Auto", Compile: "Smooth", ModMenu: "On", Window: "Borderless",
   Controls: "Auto", Overlay: "Off", Intro: "Skip", Ultrawide: "Off", Prompts: "Auto", FirstPerson: "Off", Hdr: "Off",
-  FsrVersion: "Auto", CrashData: "Off", Extra: "", CacheDir: "", Theme: "Purple", StreamBudget: "Auto", Vignette: "Off",
+  FsrVersion: "Auto", CrashData: "Off", CrashReports: "Ask", Extra: "", CacheDir: "", Theme: "Purple", StreamBudget: "Auto", Vignette: "Off",
   CompileThreads: "Auto", Multiplayer: "Off", DepthOfField: "Off", Ultimate: "On", Mods: "On",
   D_texture_detail: "Profile", D_texture_streaming_quality: "Profile", D_lod_scale: "Profile", D_grass_lod: "Profile",
   D_small_cull_threshold: "Profile", D_directional_shadow_quality: "Profile", D_reflection_quality: "Profile",
@@ -140,10 +142,11 @@ export const PAGES: Page[] = [
         { key: "CompileThreads", label: "Shader build threads", choices: ["Auto", "Max", "Fewer", "Few"] },
         { key: "Overlay", label: "F3 overlay at start", choices: ["Off", "On"] },
         { key: "CrashData", label: "Crash data", choices: ["Off", "On"] },
+        { key: "CrashReports", label: "Crash reports", choices: ["Ask", "Always", "Never"] },
         { key: "Extra", label: "Advanced switches", text: true },
       ] },
       { title: "Look", rows: [
-        { key: "Theme", label: "Theme", choices: Object.keys(THEMES) },
+        { key: "Theme", label: "Game menu theme", choices: Object.keys(THEMES) },
       ] },
     ],
   },
