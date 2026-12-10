@@ -45,7 +45,7 @@ pub(crate) fn counts() -> (u64, u64) {
 /// (`jaxe_shader::sources`: the rules by hash are not among them, each
 /// program's key takes its own, [`cached`]), of this file (the entries' encoding), of
 /// the package version, and of the translation settings it runs with (the loop limit, the view heap's null slot and the
-/// end of the title's slots there, the clean-up passes, and every
+/// end of the title's slots there, the clean-up passes and the AMD lowering switches, and every
 /// `JAXE_` switch a translation reads, `jaxe_shader::SWITCHES`).
 fn build() -> &'static [u8; 32] {
     static BUILD: OnceLock<[u8; 32]> = OnceLock::new();
@@ -94,8 +94,19 @@ fn build() -> &'static [u8; 32] {
             }
             hash.update(&[0]);
         }
-        // And which clean-up passes ran over the translated code.
-        hash.update(&jaxe_shader::emit::shader_opt().to_le_bytes());
+        // And which clean-up passes ran over the translated code, with the
+        // AMD lowering switches as this host takes them (JAXE_LOOP_EXIT,
+        // JAXE_JOIN_EDGES: bits of their own, `jaxe_shader::emit::lowering_key`;
+        // their default follows the host, which their variables do not show).
+        let lowering = jaxe_shader::emit::lowering_key();
+        if lowering != 0 {
+            tracing::info!(
+                loop_exit = jaxe_shader::emit::loop_exit(),
+                join_edges = jaxe_shader::emit::join_edges(),
+                "AMD lowering switches on (JAXE_LOOP_EXIT, JAXE_JOIN_EDGES)"
+            );
+        }
+        hash.update(&(jaxe_shader::emit::shader_opt() | lowering).to_le_bytes());
         *hash.finalize().as_bytes()
     })
 }

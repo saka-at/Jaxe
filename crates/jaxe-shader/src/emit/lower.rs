@@ -523,6 +523,10 @@ struct Lower<'a> {
     /// Loop headers' iteration counters (see [`LOOP_LIMIT`]): the phi by
     /// IR block, and its incoming (value, DXIL block) pairs.
     counters: HashMap<usize, (V, Vec<(V, usize)>)>,
+    /// `JAXE_LOOP_EXIT` ([`super::loop_exit`]): latches (IR blocks that only jump back to a
+    /// counted header) whose one predecessor counted the iteration and folded the limit into
+    /// its own exit branch ([`Self::folded_latch`]), with the count they carry back.
+    latch_next: HashMap<usize, V>,
     /// The block a loop stopped by [`LOOP_LIMIT`] leaves the program from.
     abort: Option<usize>,
     /// What is overridden for this one program ([`super::by_hash`]).
@@ -2131,6 +2135,11 @@ pub fn set_host_amd(on: bool) {
     HOST_IS_AMD.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Whether the host GPU is AMD's ([`set_host_amd`]).
+pub(super) fn host_amd() -> bool {
+    HOST_IS_AMD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Whether BVH builder (`is_spilled`) atomic instructions emit a UAV device
 /// memory fence (`dx.op.barrier(2)`): on by default on AMD GPUs (port of
 /// ported from GPL-3.0 code), off by default
@@ -3200,6 +3209,7 @@ impl<'a> Lower<'a> {
             section_out: HashSet::new(),
             code_table: None,
             counters: HashMap::new(),
+            latch_next: HashMap::new(),
             abort: None,
             rules: super::by_hash::current(),
             meets: Vec::new(),
@@ -14627,6 +14637,13 @@ impl<'a> Lower<'a> {
             .last()
             .map_or(self.x.p.blocks[b].offset, |i| i.machine.offset);
         let term = match self.x.st.exits[b] {
+            LaneExit::Jump(t) if self.latch_next.contains_key(&b) => {
+                // (`JAXE_LOOP_EXIT`: counted and limited by the branch that led here)
+                let next = self.latch_next[&b];
+                let c = self.cur;
+                self.counters.get_mut(&t).expect("header").1.push((next, c));
+                Term::Br(self.block[t].expect("reachable"))
+            }
             LaneExit::Jump(t) if self.counters.contains_key(&t) && self.rpo[t] <= self.rpo[b] => {
                 let ok = self.count_iteration(t, pred::IULT);
                 let abort = self.abort_block();
@@ -14727,7 +14744,29 @@ impl<'a> Lower<'a> {
                     |l: &Self, to: usize| l.counters.contains_key(&to) && l.rpo[to] <= l.rpo[b];
                 // (No `xor` of a compare: a loop exit testing one hung the
                 // AMD driver.)
-                let cond = if back(self, taken) {
+                // (`JAXE_LOOP_EXIT`: a latch of its own behind this branch is counted here,
+                // and the limit leaves through the branch's other side, the loop's exit)
+                let cond = if let Some(h) = self.folded_latch(b, taken, not_taken) {
+                    let (ok, next) = self.count_ahead(h, pred::IULT);
+                    if super::loop_report() {
+                        // (the lanes the limit stops: those the branch sends to the latch)
+                        let over = self.over_limit(next);
+                        let no = self.s.m.bool(false);
+                        let stop = self.s.m.select(self.cur, cond, over, no);
+                        self.report_limit(h, stop);
+                    }
+                    self.latch_next.insert(taken, next);
+                    self.s.m.bin(self.cur, Bin::And, cond, ok)
+                } else if let Some(h) = self.folded_latch(b, not_taken, taken) {
+                    let (stop, next) = self.count_ahead(h, pred::IUGE);
+                    if super::loop_report() {
+                        let no = self.s.m.bool(false);
+                        let stopped = self.s.m.select(self.cur, cond, no, stop);
+                        self.report_limit(h, stopped);
+                    }
+                    self.latch_next.insert(not_taken, next);
+                    self.s.m.bin(self.cur, Bin::Or, cond, stop)
+                } else if back(self, taken) {
                     let ok = self.count_iteration(taken, pred::IULT);
                     self.s.m.bin(self.cur, Bin::And, cond, ok)
                 } else if back(self, not_taken) {
@@ -14785,10 +14824,107 @@ impl<'a> Lower<'a> {
     /// critical-edge block): the count goes up; the result compares it with
     /// [`LOOP_LIMIT`] by `p` (below: go on; at or above: stop).
     fn count_iteration(&mut self, to: usize, p: u8) -> V {
+        let (over, next) = self.count_ahead(to, p);
+        if super::loop_report() {
+            // The loop report: the lanes the limit stops here say which
+            // program and loop, in a block only they run. The back edge
+            // then leaves from the block after it (`self.cur`).
+            let stop = if p == pred::IUGE {
+                over
+            } else {
+                self.over_limit(next)
+            };
+            self.report_limit(to, stop);
+        }
+        self.counters
+            .get_mut(&to)
+            .expect("header")
+            .1
+            .push((next, self.cur));
+        over
+    }
+
+    /// `JAXE_LOOP_EXIT` ([`super::loop_exit`]): the loop header `latch` jumps back to, when IR
+    /// block `latch` is a latch whose only predecessor is `from` (branching to it or to
+    /// `other`) and `other` lies outside the natural loop of the back edge `latch` -> header.
+    /// (A header with another latch may hold `other` in its loop: a lane the limit stops here
+    /// then runs on to that latch and is stopped there, as one stopped at a branch straight
+    /// back to a header is. A lane that leaves a loop nested in a counted one comes back to it
+    /// with a count of 0, so there the limits multiply, as they do for straight branches.)
+    /// `from` then counts the iteration and leaves
+    /// through `other` at the limit, as a branch straight back to a header does: the loop keeps
+    /// its one exit, where the latch's own count would add a second one, a return from the
+    /// program ([`Self::abort_block`]). That second exit (a return inside each loop) is what
+    /// made AMD's compiler keep the values of the whole program live through its loops
+    /// (CS_Gather_Classified_19 256 VGPRs and spills -> 144, measured by CNF-Larp on an RX
+    /// 7900 XT). Ported from larp-amd (GPL-3.0-or-later; `Lower::folded_latch`).
+    fn folded_latch(&self, from: usize, latch: usize, other: usize) -> Option<usize> {
+        // (Not where the other side is itself a back edge, "continue" of an outer loop: that
+        // edge must keep its own count, `count_iteration`, which the fold would skip.)
+        if !super::loop_exit() || latch == from || self.rpo[other] <= self.rpo[from] {
+            return None;
+        }
+        let LaneExit::Jump(h) = self.x.st.exits[latch] else {
+            return None;
+        };
+        if !self.counters.contains_key(&h) || self.rpo[h] > self.rpo[latch] || h == latch {
+            return None;
+        }
+        let preds = |n: usize| {
+            self.x.p.blocks[n]
+                .preds
+                .iter()
+                .copied()
+                .filter(|&q| self.block[q].is_some())
+        };
+        if preds(latch).any(|q| q != from) {
+            return None;
+        }
+        // The natural loop of the back edge latch -> h (`h` starts inside, so the walk never
+        // goes past it).
+        let mut inside: HashSet<usize> = [h, latch].into_iter().collect();
+        let mut work = vec![latch];
+        while let Some(n) = work.pop() {
+            for q in preds(n) {
+                if inside.insert(q) {
+                    work.push(q);
+                }
+            }
+        }
+        (!inside.contains(&other)).then_some(h)
+    }
+
+    /// The loop report ([`super::loop_report`]): the lanes where `stop` holds (stopped by the
+    /// limit of loop `to`) say which program and loop, in a block only they run. The code
+    /// after it goes on in the block after that block (`self.cur`).
+    fn report_limit(&mut self, to: usize, stop: V) {
+        let at = self.begin_guarded(Some(stop));
+        let offset = self.x.p.blocks[to].offset as u32;
+        self.s
+            .report_loop(self.cur, super::by_hash::current_hash(), offset);
+        self.end_guarded(at, &[]);
+    }
+
+    /// Whether count `next` is at or above the iteration limit, in the current block.
+    fn over_limit(&mut self, next: V) -> V {
+        let limit = self.iteration_limit();
+        self.s.m.cmp(self.cur, pred::IUGE, next, limit)
+    }
+
+    /// The count of loop `to`'s next iteration and its comparison with the limit by `p`, made
+    /// in the current block; the caller hands the count to the header's phi.
+    fn count_ahead(&mut self, to: usize, p: u8) -> (V, V) {
         let c = self.cur;
         let (phi, _) = self.counters[&to];
         let one = self.s.m.i32(1);
         let next = self.s.m.bin(c, Bin::Add, phi, one);
+        let limit = self.iteration_limit();
+        let over = self.s.m.cmp(c, p, next, limit);
+        (over, next)
+    }
+
+    /// The iteration limit of this program's loops, as a constant.
+    fn iteration_limit(&mut self) -> V {
         // Per stage unless the switch names one: a loop that never meets its
         // exit (a count read from a buffer the host has not got yet, say)
         // runs to the limit in every lane. A million iterations a pixel
@@ -14806,24 +14942,7 @@ impl<'a> Lower<'a> {
             LOOP_LIMIT => 1 << 12,
             named => named,
         };
-        let limit = self.s.m.i32(limit);
-        let over = self.s.m.cmp(c, p, next, limit);
-        if super::loop_report() {
-            // The loop report: the lanes the limit stops here say which
-            // program and loop, in a block only they run. The back edge
-            // then leaves from the block after it (`self.cur`).
-            let stop = if p == pred::IUGE { over } else { self.s.m.cmp(c, pred::IUGE, next, limit) };
-            let at = self.begin_guarded(Some(stop));
-            let offset = self.x.p.blocks[to].offset as u32;
-            self.s.report_loop(self.cur, super::by_hash::current_hash(), offset);
-            self.end_guarded(at, &[]);
-        }
-        self.counters
-            .get_mut(&to)
-            .expect("header")
-            .1
-            .push((next, self.cur));
-        over
+        self.s.m.i32(limit)
     }
 
     /// The block a lane stopped by [`LOOP_LIMIT`] leaves through.
@@ -14866,7 +14985,9 @@ impl<'a> Lower<'a> {
     /// a lane can take on its way there: each step back adds the branch a lane took on that
     /// edge, and a contradiction (a lane that skipped an arm is not one that ran it) leaves
     /// the edge dead. A back edge forgets the branches (the loop redefines their
-    /// conditions); so does a loop's exit, taken at the iteration limit too. A branch the
+    /// conditions); so does a loop's exit, taken at the iteration limit too (also a forward
+    /// branch into a latch of its own that `JAXE_LOOP_EXIT` counts, [`Self::folded_latch`]:
+    /// its other side, the loop's exit, takes the lanes the limit stops). A branch the
     /// whole wave takes together (`wide`), and the way out a wave with no lane left takes
     /// behind a branch a stripped form left out ([`Self::exit`]), say nothing of the lane's
     /// own condition. Fewer conditions are weaker, so keeping only the last few stays sound.
@@ -14918,6 +15039,10 @@ impl<'a> Lower<'a> {
                     && self.rpo[not_taken] > self.rpo[q]
                     && !st.wide.contains(&q)
                     && !way
+                    // (`JAXE_LOOP_EXIT`: a branch that counts its loop's latch also leaves
+                    // the loop at the limit, whatever its condition says)
+                    && !self.latch_next.contains_key(&taken)
+                    && !self.latch_next.contains_key(&not_taken)
                 {
                     k.clone_from(&known);
                     k.push((when, taken == b));
@@ -15617,5 +15742,363 @@ mod int_image_load_tests {
         ]));
         assert!(names.iter().any(|n| n == "dx.op.textureLoad.f32"), "{names:?}");
         assert!(!names.iter().any(|n| n == "dx.op.textureLoad.i32"), "{names:?}");
+    }
+}
+
+/// `JAXE_LOOP_EXIT` and `JAXE_JOIN_EDGES` on a compute program with a counted loop whose back
+/// edge is a block of its own ([`Lower::folded_latch`], [`super::bitcode::Module::skip_empty_edges`]).
+#[cfg(test)]
+mod loop_exit_tests {
+    use crate::native::{
+        ComputeIo, HwStage, NativeProgram, ResourceType, RootParam, RootType, StageIo, UsedResource,
+    };
+    use crate::{io, ir, resource, structure};
+
+    /// `v_mov_b32 vdst, src0`.
+    const fn v_mov(vdst: u32, src0: u32) -> u32 {
+        0x7E00_0000 | vdst << 17 | 0x01 << 9 | src0
+    }
+
+    /// The loop: v5 counts up from 0 while v6 > v5 (v6 the root constant in s0), then v5 is
+    /// stored to the UAV of the table in s4. The header tests and leaves (`s_cbranch_execz`),
+    /// the latch counts and jumps back: a back edge of its own.
+    const LATCH_LOOP: [u32; 14] = [
+        0xBE85_0380, // s_mov_b32 s5, 0
+        0xF408_0202, // s_load_dwordx4 s[8:11], s[4:5], 0
+        0xFA00_0000,
+        v_mov(6, 0),    // v_mov_b32 v6, s0
+        v_mov(5, 0x80), // v_mov_b32 v5, 0
+        0xBE90_037E,    // s_mov_b32 s16, exec_lo
+        0x7DA8_0B06,    // loop: v_cmpx_gt_u32 exec, v6, v5
+        0xBF88_0002,    // s_cbranch_execz done
+        0x4A0A_0A81,    // v_add_nc_u32 v5, 1, v5
+        0xBF82_FFFC,    // s_branch loop
+        0xBEFE_0310,    // done: s_mov_b32 exec_lo, s16
+        0xE070_0000,    // buffer_store_dword v5, off, s[8:11], 0
+        0x8002_0500,
+        0xBF81_0000, // s_endpgm
+    ];
+
+    /// A loop with two exits into one join: v5 counts up from 0 while v6 > v5 (v6 = s0), and
+    /// a lane leaves too once v5 reaches v7 (v7 = s1); then v5 is stored. The second exit's
+    /// branch leads to a latch of its own (`s_branch` alone), the join after the loop has two
+    /// ways in, each an edge block.
+    const TWO_EXITS: [u32; 17] = [
+        0xBE85_0380, // s_mov_b32 s5, 0
+        0xF408_0202, // s_load_dwordx4 s[8:11], s[4:5], 0
+        0xFA00_0000,
+        v_mov(6, 0),    // v_mov_b32 v6, s0
+        v_mov(7, 1),    // v_mov_b32 v7, s1
+        v_mov(5, 0x80), // v_mov_b32 v5, 0
+        0xBE90_037E,    // s_mov_b32 s16, exec_lo
+        0x7DA8_0B06,    // loop: v_cmpx_gt_u32 exec, v6, v5
+        0xBF88_0004,    // s_cbranch_execz done
+        0x4A0A_0A81,    // v_add_nc_u32 v5, 1, v5
+        0x7DAA_0B07,    // v_cmpx_ne_u32 exec, v7, v5
+        0xBF88_0001,    // s_cbranch_execz done
+        0xBF82_FFFA,    // s_branch loop
+        0xBEFE_0310,    // done: s_mov_b32 exec_lo, s16
+        0xE070_0000,    // buffer_store_dword v5, off, s[8:11], 0
+        0x8002_0500,
+        0xBF81_0000, // s_endpgm
+    ];
+
+    /// What a lane of [`TWO_EXITS`] stores (`None`: nothing, stopped by the limit in a
+    /// block that leaves the program), the limit counting the trips back to the header, and
+    /// whether the limit stopped it.
+    fn two_exits_model(bound: u64, brk: u64, limit: u64, loop_exit: bool) -> (Option<u64>, bool) {
+        let (mut v5, mut trips) = (0u64, 0u64);
+        loop {
+            if bound <= v5 {
+                return (Some(v5), false);
+            }
+            v5 += 1;
+            if v5 == brk {
+                return (Some(v5), false);
+            }
+            trips += 1;
+            if trips >= limit {
+                return (loop_exit.then_some(v5), true);
+            }
+        }
+    }
+
+    /// The lowered program's DXIL container and its module.
+    fn lower(words: &[u32], switches: (bool, bool)) -> (Vec<u8>, super::super::bitcode::Module) {
+        let native = NativeProgram {
+            stage: HwStage::Cs,
+            wave64: false,
+            vgprs: 8,
+            layout: vec![
+                RootParam {
+                    root: RootType::Constants,
+                    table_offset_dwords: 0,
+                    sgprs: 4,
+                    base_register: 0,
+                    user_data: 0,
+                    slot: 0,
+                },
+                RootParam {
+                    root: RootType::Table,
+                    table_offset_dwords: 0,
+                    sgprs: 1,
+                    base_register: 0,
+                    user_data: 4,
+                    slot: 1,
+                },
+            ],
+            used: vec![UsedResource {
+                kind: ResourceType::Uav,
+                root: RootType::Table,
+                table_offset_dwords: 0,
+                lower_bound: 0,
+                stride: 0,
+                dwords: 4,
+                user_data: 4,
+                slot: 1,
+            }],
+            io: StageIo::Cs(ComputeIo {
+                rsrc2: 5 << 1,
+                threads: [1, 1, 1],
+            }),
+            code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+        };
+        let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+        let st = structure::structure(&p).expect("structure");
+        let res =
+            resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resource::track");
+        let stage_io = io::raise(&p, &native).expect("io::raise");
+        let before = super::super::AMD_LOWERING_HERE.replace(Some(switches));
+        let lowered = super::lower(&super::Parts {
+            native: &native,
+            p: &p,
+            st: &st,
+            io: &stage_io,
+            res: &res,
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            prims: Vec::new(),
+            mesh_stride: 0,
+        });
+        super::super::AMD_LOWERING_HERE.set(before);
+        let lowered = lowered.expect("lower");
+        let m = super::super::bitcode::take_written().expect("the module written");
+        (lowered.dxil, m)
+    }
+
+    /// What a lane did: the values it stored, the loop reports it wrote (`JAXE_LOOP_REPORT`
+    /// with the `diagnostics` feature, `Shader::report_loop`), and whether it ended.
+    #[derive(Debug, PartialEq, Eq)]
+    struct Lane {
+        stores: Vec<u64>,
+        reports: usize,
+        ended: bool,
+    }
+
+    /// The loop reports a lane stopped by the limit writes (one where the report is on).
+    fn reports(stopped: bool) -> usize {
+        usize::from(stopped && super::super::loop_report())
+    }
+
+    /// Runs the lowered loop as one lane with `bound` in root constant 0.
+    fn run(m: &super::super::bitcode::Module, bound: u64) -> Lane {
+        run2(m, bound, 0)
+    }
+
+    /// [`run`] with `brk` in root constant 1.
+    fn run2(m: &super::super::bitcode::Module, bound: u64, brk: u64) -> Lane {
+        let mut answer = |name: &str, args: &[u64]| -> Vec<u64> {
+            if name.starts_with("dx.op.cbufferLoadLegacy") {
+                // (opcode, handle, row: the root constants are row 0)
+                if args[2] == 0 {
+                    vec![bound, brk, 0, 0]
+                } else {
+                    vec![0; 4]
+                }
+            } else if name.starts_with("dx.op.wave") {
+                // One lane: the wave's answer is the lane's own.
+                vec![args.get(1).copied().unwrap_or(0)]
+            } else {
+                vec![0; 5]
+            }
+        };
+        let r = m.run(1 << 16, &mut answer);
+        // (`rawBufferStore`: opcode, handle, index, offset, four values, their mask; the
+        // program's store has one value, a loop report four)
+        let stores = |mask: u64| {
+            r.calls
+                .iter()
+                .filter(move |(name, args)| {
+                    name.starts_with("dx.op.rawBufferStore") && args[8] == mask
+                })
+                .map(|(_, args)| args[4])
+        };
+        Lane {
+            stores: stores(1).collect(),
+            reports: stores(15).count(),
+            ended: r.returned,
+        }
+    }
+
+    /// The emitted container is whole: it parses, its digest is the one D3D12 checks, its
+    /// module's phis name their blocks' predecessors, and `dxil.dll`'s validator (where the
+    /// Windows SDK has one) accepts it.
+    fn check(dxil: &[u8], m: &super::super::bitcode::Module, what: &str) {
+        let c = crate::dxbc::Container::parse(dxil).unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert!(
+            c.part(crate::dxbc::FourCC::DXIL).is_some(),
+            "{what}: no DXIL part"
+        );
+        assert_eq!(
+            dxil[4..20],
+            super::super::container_digest(dxil),
+            "{what}: digest"
+        );
+        m.check_edges().unwrap_or_else(|e| panic!("{what}: {e}"));
+        if let Some(path) = super::super::validator::Validator::default_path() {
+            let mut v =
+                super::super::validator::Validator::load(Some(&path)).expect("dxil.dll loads");
+            let mut signed = dxil.to_vec();
+            v.validate(&mut signed)
+                .unwrap_or_else(|e| panic!("{what}: dxil.dll rejects it: {e}"));
+        }
+    }
+
+    /// Off, a lane the limit stops leaves the program from the abort block and stores nothing;
+    /// on, the header's branch counts the iteration and the lane leaves through the loop's own
+    /// exit, so it stores what it counted (the compute limit, 4,096 iterations, less the one
+    /// the header's test stops). Below the limit both store the bound.
+    #[test]
+    fn a_loop_at_its_limit_leaves_through_its_exit_with_loop_exit() {
+        let limit = 1u64 << 12;
+        for join in [false, true] {
+            let (off_dxil, off) = lower(&LATCH_LOOP, (false, join));
+            let (on_dxil, on) = lower(&LATCH_LOOP, (true, join));
+            check(&off_dxil, &off, "off");
+            check(&on_dxil, &on, "on");
+            assert_ne!(off_dxil, on_dxil);
+            let lane = |stores: Vec<u64>, stopped: bool| Lane {
+                stores,
+                reports: reports(stopped),
+                ended: true,
+            };
+            for bound in [0, 1, 10, limit - 2, limit - 1] {
+                assert_eq!(
+                    run(&off, bound),
+                    lane(vec![bound], false),
+                    "off, bound {bound}"
+                );
+                assert_eq!(
+                    run(&on, bound),
+                    lane(vec![bound], false),
+                    "on, bound {bound}"
+                );
+            }
+            for bound in [limit, limit + 1, u64::from(u32::MAX)] {
+                let (off, on) = (run(&off, bound), run(&on, bound));
+                assert_eq!(off, lane(vec![], true), "off at the limit, bound {bound}");
+                assert_eq!(
+                    on,
+                    lane(vec![limit - 1], true),
+                    "on at the limit, bound {bound}"
+                );
+            }
+        }
+    }
+
+    /// On, no block returns but the program's end: the loop has one exit.
+    #[test]
+    fn loop_exit_leaves_one_return() {
+        let returns = |m: &super::super::bitcode::Module| m.returns();
+        let (_, off) = lower(&LATCH_LOOP, (false, false));
+        let (_, on) = lower(&LATCH_LOOP, (true, false));
+        assert_eq!(returns(&off), 2, "off: the end and the abort block");
+        assert_eq!(returns(&on), 1, "on: the end alone");
+    }
+
+    /// Both off, the translation is the one the tree made before the switches were ported.
+    #[test]
+    fn both_off_changes_no_translation() {
+        if super::super::loop_report()
+            || super::super::shader_opt() != super::super::bitcode::opt::ALL
+            || super::super::loop_limit() != super::LOOP_LIMIT
+        {
+            // (the report, other passes or another limit make a translation of their own)
+            return;
+        }
+        let (dxil, _) = lower(&LATCH_LOOP, (false, false));
+        assert_eq!(blake3::hash(&dxil).to_hex().as_str(), BEFORE_THE_PORT);
+    }
+
+    /// [`both_off_changes_no_translation`]'s hash: [`LATCH_LOOP`] lowered by the tree before
+    /// the port (origin/main e2849b4, with this test harness alone added).
+    const BEFORE_THE_PORT: &str =
+        "488a140754804829485eb76f2a218e72886c8c8c70ee518de3b01f5a456203c7";
+
+    /// `JAXE_JOIN_EDGES` changes nothing a lane of [`LATCH_LOOP`] does.
+    #[test]
+    fn join_edges_keeps_what_the_loop_does() {
+        for exit in [false, true] {
+            let (_, apart) = lower(&LATCH_LOOP, (exit, false));
+            let (dxil, joined) = lower(&LATCH_LOOP, (exit, true));
+            check(&dxil, &joined, "joined");
+            assert!(joined.reached_blocks() <= apart.reached_blocks());
+            for bound in [0, 3, 1 << 12, 1 << 20] {
+                assert_eq!(
+                    run(&apart, bound),
+                    run(&joined, bound),
+                    "loop exit {exit}, bound {bound}"
+                );
+            }
+        }
+    }
+
+    /// A loop with two exits into one join, under each pair of switches: every lane does what
+    /// the model says, at the limit too (a lane the limit stops goes on to the store with
+    /// `JAXE_LOOP_EXIT`, and leaves the program without it); `JAXE_JOIN_EDGES` takes out the
+    /// join's edge blocks; the container is whole.
+    #[test]
+    fn a_loop_with_two_exits_under_each_pair_of_switches() {
+        let limit = 1u64 << 12;
+        let mut blocks = [[0; 2]; 2];
+        for exit in [false, true] {
+            for join in [false, true] {
+                let (dxil, m) = lower(&TWO_EXITS, (exit, join));
+                check(&dxil, &m, &format!("loop exit {exit}, join edges {join}"));
+                blocks[usize::from(exit)][usize::from(join)] = m.reached_blocks();
+                for (bound, brk) in [
+                    (0, 0),
+                    (0, 5),
+                    (3, 5),
+                    (5, 3),
+                    (9, 9),
+                    (9, 1),
+                    (limit - 1, limit + 7),
+                    (limit, limit + 7),
+                    (limit + 9, limit - 1),
+                    (limit + 9, limit),
+                    (limit + 9, limit + 1),
+                    (u64::from(u32::MAX), 0),
+                ] {
+                    let (stored, stopped) = two_exits_model(bound, brk, limit, exit);
+                    let want = Lane {
+                        stores: Vec::from_iter(stored),
+                        reports: reports(stopped),
+                        ended: true,
+                    };
+                    assert_eq!(
+                        run2(&m, bound, brk),
+                        want,
+                        "loop exit {exit}, join edges {join}, ({bound}, {brk})"
+                    );
+                }
+            }
+        }
+        for exit in 0..2 {
+            assert!(
+                blocks[exit][1] < blocks[exit][0],
+                "join edges leaves blocks out: {blocks:?}"
+            );
+        }
     }
 }
