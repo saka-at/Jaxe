@@ -38,6 +38,8 @@ struct Run {
     verdict: String,
     build: Option<String>,
     title: Option<String>,
+    /// The launcher that started the run (its settings are the launcher's).
+    launcher: Option<String>,
     /// The input played (gate.ps1's `build input=` line: the scenario's
     /// hash, or `none`).
     input: Option<String>,
@@ -79,6 +81,7 @@ impl Run {
             verdict: s(&["verdict"]).unwrap_or_default(),
             build: s(&["identity", "build", "jaxe_sha256"]),
             title: s(&["identity", "build", "title_sha256"]),
+            launcher: s(&["identity", "build", "launcher_sha256"]),
             input: s(&["identity", "build", "input"]),
             save: s(&["identity", "build", "save"]),
             adapter: s(&["adapter", "name"]),
@@ -190,6 +193,7 @@ pub fn compare(summaries: &[(String, Json)], o: &Options) -> Result<Outcome, Str
         }
     };
     same("the title's executable", &|r| r.title.clone().unwrap_or("?".into()), &mut refusals);
+    same("the launcher (jaxe.ps1, by content)", &|r| r.launcher.clone().unwrap_or("not recorded".into()), &mut refusals);
     same("run length (gate -Seconds)", &|r| r.nominal.map_or("?".into(), |n| format!("{n} s")), &mut refusals);
     same("skip (--skip-s)", &|r| r.skip_s.map_or("?".into(), |n| format!("{n} s")), &mut refusals);
     same("how gameplay was found", &|r| r.play_source.clone(), &mut refusals);

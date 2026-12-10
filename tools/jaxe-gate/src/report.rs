@@ -858,6 +858,22 @@ fn judge(s: &mut Summary, frames: Vec<Frame>, play_clock: Option<f64>, ended_at:
                 ));
             }
         }
+        // A run the gate ended at its boot timeout measured no segment,
+        // whatever the draw counts say (the gate's own rule for the world
+        // may be stricter than the one here).
+        if s.gate.play_clock.is_none() && s.gate.stop_how.as_deref().is_some_and(|h| h.contains("boot timeout")) {
+            r.push("the gate's boot timeout ended the run: the gate did not see the world, so no segment was measured".into());
+        }
+        // An exit code that is no crash's or device loss's, and not that of
+        // the gate's own kill: still an error of the title's or the layer's.
+        if let Some(code) = s.exit_code
+            && code != 0
+            && !crashed_by_code
+            && !lost_by_code
+            && s.gate.killed.is_none()
+        {
+            r.push(format!("jaxe.exe exited with {code:#010X} ({})", exit_meaning(code)).replacen("0X", "0x", 1));
+        }
         // (A stall already says how the run ended.)
         if th.require_gate_stop && !s.requested_by_gate && s.stalled.is_none() {
             let g = &s.gate;
@@ -1501,6 +1517,25 @@ mod tests {
         assert_eq!(empty.verdict.exit_code(), 2);
         assert!(empty.reasons.iter().any(|r| r.contains("missing or invalid gameplay FPS samples")));
         assert_eq!(judge(40.0, 40.0).to_json().at(&["thresholds", "min_p5_fps"]).and_then(Json::num), Some(40.0));
+    }
+
+    #[test]
+    fn a_run_ended_at_the_boot_timeout_fails() {
+        let log = gate_run(60.0, 420.0, 40.0);
+        assert_eq!(summarise("x.log", &log, &Thresholds::default()).verdict, Verdict::Pass);
+        let timeout = log.replace("stop requested (the window's close) at 420 s", "stop requested (the window's close) at 420 s: boot timeout: no world 400 s after the game's start");
+        assert_ne!(timeout, log);
+        let s = summarise("x.log", &timeout, &Thresholds::default());
+        assert_eq!(s.verdict, Verdict::Fail);
+        assert!(s.reasons.iter().any(|r| r.contains("boot timeout ended the run")), "{:?}", s.reasons);
+    }
+
+    #[test]
+    fn an_exit_code_that_is_not_zero_fails() {
+        let log = gate_run(60.0, 420.0, 40.0).replace("exited with 0x00000000", "exited with 0xC0000374");
+        let s = summarise("x.log", &log, &Thresholds::default());
+        assert_eq!(s.verdict, Verdict::Fail);
+        assert!(s.reasons.iter().any(|r| r.contains("exited with 0xC0000374")), "{:?}", s.reasons);
     }
 
     #[test]

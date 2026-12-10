@@ -77,24 +77,24 @@ $Weathers = 'EXTRASUNNY', 'CLEAR', 'CLOUDS', 'OVERCAST', 'RAIN', 'THUNDER', 'FOG
 
 function ConvertTo-Number([string]$word, [double]$low, [double]$high, [string]$what) {
     $v = 0.0
-    if (-not [double]::TryParse($word, [Globalization.NumberStyles]::Float, $Inv, [ref]$v) -or $v -lt $low -or $v -gt $high) { throw "$what`: ``$word`` is not a number from $low to $high" }
+    if (-not [double]::TryParse($word, [Globalization.NumberStyles]::Float, $Inv, [ref]$v) -or [double]::IsNaN($v) -or $v -lt $low -or $v -gt $high) { throw "$what`: ``$word`` is not a number from $low to $high" }
     $v
 }
 # A pad step as the layer's JAXE_INPUT_LIVE takes it (crates\jaxe-hle\src\modules\gameinput\script.rs): checked here,
 # since the layer only skips a bad line while the run goes on.
 function Test-PadStep([string[]]$w) {
     $button = { param($b) if ($Buttons -notcontains $b.ToUpper()) { throw "unknown button ``$b``" } }
-    $side = { param($x) if ($x -notin 'l', 'r', 'L', 'R') { throw "``$x`` is neither l nor r" } }
-    switch ($w[0]) {
+    $side = { param($x) if ($x -cnotin 'l', 'r') { throw "``$x`` is neither l nor r" } }
+    switch -CaseSensitive ($w[0]) {
         'press' {
             if ($w.Count -notin 2, 3) { throw 'press <button> [<ms>]' }
             & $button $w[1]
-            if ($w.Count -eq 3) { [void](ConvertTo-Number $w[2] 1 60000 'press') }
+            if ($w.Count -eq 3 -and ($w[2] -notmatch '^\d{1,5}$' -or [int]$w[2] -lt 1 -or [int]$w[2] -gt 60000)) { throw "press: ``$($w[2])`` is not a whole number of ms from 1 to 60000" }
         }
-        { $_ -in 'down', 'up' } { if ($w.Count -ne 2) { throw "$($w[0]) <button>" }; & $button $w[1] }
+        { $_ -cin 'down', 'up' } { if ($w.Count -ne 2) { throw "$($w[0]) <button>" }; & $button $w[1] }
         'stick' { if ($w.Count -ne 4) { throw 'stick <l|r> <x> <y>' }; & $side $w[1]; [void](ConvertTo-Number $w[2] -1 1 'stick'); [void](ConvertTo-Number $w[3] -1 1 'stick') }
         'trigger' { if ($w.Count -ne 3) { throw 'trigger <l|r> <v>' }; & $side $w[1]; [void](ConvertTo-Number $w[2] 0 1 'trigger') }
-        default { throw "``$($w[0])`` is no pad step (press, down, up, stick, trigger)" }
+        default { throw "``$($w[0])`` is no pad step (press, down, up, stick, trigger; in small letters)" }
     }
 }
 
@@ -116,7 +116,7 @@ function Read-Scenario($file) {
                 $t = ConvertTo-Number $w[0] 0 $seg.Seconds 'time'
                 $step = @($w | Select-Object -Skip 1)
                 Test-PadStep $step
-                $seg.Steps += [pscustomobject]@{ T = $t; Text = ($step -join ' ') }
+                $seg.Steps += [pscustomobject]@{ T = $t; N = $seg.Steps.Count; Text = ($step -join ' ') }
                 continue
             }
             switch ($w[0].ToLower()) {
@@ -158,7 +158,7 @@ function Read-Scenario($file) {
         } catch { throw "$file line $n ``$line``: $($_.Exception.Message)" }
     }
     foreach ($g in $sc.Segments) {
-        $g.Steps = @($g.Steps | Sort-Object T)
+        $g.Steps = @($g.Steps | Sort-Object T, N)
         if ($g.Settle -lt 0) { $g.Settle = if ($g.Teleport -or $g.Time -or $g.Weather) { 8.0 } else { 0.0 } }
     }
     # The scenario by content: its lines without comments and spacing, so that a note changed is no other scenario.
@@ -342,6 +342,7 @@ foreach ($f in $Launcher, $GameExe, $Ini) { if (-not (Test-Path -LiteralPath $f 
 if (-not (Select-String -LiteralPath $Launcher -Pattern 'VICITY_GATE_SETTINGS' -SimpleMatch -Quiet)) {
     Stop-NotStarted "$Launcher does not know gate runs (VICITY_GATE_SETTINGS): put this tree's release\jaxe.ps1 in the install" $null
 }
+$Out = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($Out)
 if (Test-InSourceTree $Out) { Stop-NotStarted "-Out $Out is inside a source tree: a run's logs hold game data and are not written there" $null }
 
 $iniSet = [ordered]@{}
@@ -378,6 +379,7 @@ if ($sc.Save) {
 if ($Exe) {
     if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { Stop-NotStarted "-Exe $Exe is not there" $null }
     $Exe = (Resolve-Path -LiteralPath $Exe).Path
+    if (Test-Path -LiteralPath "$GameExe.new") { Stop-NotStarted "$GameExe.new is there (an update the launcher puts in place at its next start, over the build of -Exe): start the launcher once first" $null }
 }
 
 $Label = ($Label -replace '[^\w.-]', '_')
@@ -419,7 +421,7 @@ if ($DryRun) {
     }
     if ($anyWorld) { Write-Host '  world      the steps are made by a script of the mod menu (VISE), which this run turns on' }
     if (Get-Process jaxe -ErrorAction SilentlyContinue) { Write-Host '  WARNING    a jaxe.exe runs now: a run would not start' }
-    foreach ($left in $savesKeep, $exeKeep) { if (Test-Path -LiteralPath $left) { Write-Host "  NOTE       $left is left from a run that did not end: the next run puts it back first" } }
+    foreach ($left in $savesKeep, $exeKeep) { if (Test-Path -LiteralPath $left) { Write-Host "  NOTE       $left is left from a run that did not end: the next run puts it back first, and keeps what is in place now beside it" } }
     Write-Host 'dry run: nothing was started'
     exit 0
 }
@@ -466,54 +468,88 @@ if ($MemoryStopMB -le 0 -and $mem) { $MemoryStopMB = [int][Math]::Min(1024, [Mat
 
 # ---- what is put back ------------------------------------------------------------------------------------------
 
-# A run that did not end (the PC stopped, the gate was killed) left the player's save and build aside: back first.
+# The player's save and the install's build are never moved: a copy of each is set aside (and checked) before the
+# run changes anything, and put back over what the run left. A move of a folder with a file held open by another
+# program (a backup, a scanner) would leave a part behind.
+function Save-Keep {
+    Remove-Item -LiteralPath "$savesKeep.tmp" -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $saves) {
+        Copy-Item -LiteralPath $saves "$savesKeep.tmp" -Recurse
+        if ((Get-TreeSha256 "$savesKeep.tmp") -ne (Get-TreeSha256 $saves)) { throw "the copy of the save ($savesKeep.tmp) is not the save: nothing was changed" }
+    } else { New-Item -ItemType Directory -Force "$savesKeep.tmp" | Out-Null }
+    Rename-Item -LiteralPath "$savesKeep.tmp" (Split-Path $savesKeep -Leaf)
+}
+# The copy set aside back over the save, and gone only once the save is the copy by content.
+function Restore-Save {
+    New-Item -ItemType Directory -Force $saves | Out-Null
+    & robocopy $savesKeep $saves /MIR /R:3 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ((Get-TreeSha256 $saves) -ne (Get-TreeSha256 $savesKeep)) { throw "the save is not yet the one set aside (robocopy said $LASTEXITCODE)" }
+    Remove-Item -LiteralPath $savesKeep -Recurse -Force
+}
+function Restore-Exe {
+    Copy-Item -LiteralPath $exeKeep $GameExe -Force
+    if ((Get-Sha256 $GameExe) -ne (Get-Sha256 $exeKeep)) { throw 'the build is not yet the one set aside' }
+    Remove-Item -LiteralPath $exeKeep -Force
+}
+# A run that did not end (the PC stopped, the gate was killed) left its changes in the install: back first. What is
+# in place now is kept beside it, in case somebody played on since.
 function Restore-Leftovers {
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    Remove-Item -LiteralPath "$savesKeep.tmp" -Recurse -Force -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $savesKeep) {
-        if (Test-Path -LiteralPath $saves) { Move-Item -LiteralPath $saves (Join-Path $dataDir "saves.gate-left-$(Get-Date -Format 'yyyyMMdd-HHmmss')") }
-        Move-Item -LiteralPath $savesKeep $saves
-        Add-Line "put back: the save an earlier run had set aside ($savesKeep)"
+        $left = Join-Path $dataDir "saves.gate-left-$stamp"
+        if ((Test-Path -LiteralPath $saves) -and (Get-TreeSha256 $saves) -ne (Get-TreeSha256 $savesKeep)) { Copy-Item -LiteralPath $saves $left -Recurse }
+        Restore-Save
+        Add-Line "PUT BACK: a run that did not end had left its save in place. The save is again the one from before that run$(if (Test-Path -LiteralPath $left) { "; what was in place (the run's save, and anything played on it since) is kept in $left" })"
     }
     if (Test-Path -LiteralPath $exeKeep) {
-        if (Test-Path -LiteralPath $GameExe) { Remove-Item -LiteralPath $GameExe -Force }
-        Move-Item -LiteralPath $exeKeep $GameExe
-        Add-Line "put back: the build an earlier run had set aside ($exeKeep)"
+        $left = "$GameExe.gate-left-$stamp"
+        if ((Test-Path -LiteralPath $GameExe) -and (Get-Sha256 $GameExe) -ne (Get-Sha256 $exeKeep)) { Copy-Item -LiteralPath $GameExe $left }
+        Restore-Exe
+        Add-Line "PUT BACK: a run that did not end had left its build in place. bin\jaxe.exe is again the one from before that run$(if (Test-Path -LiteralPath $left) { "; what was in place is kept as $left" })"
+    }
+    if (Test-Path -LiteralPath $worldScript) {
+        Remove-Item -LiteralPath $worldScript -Force
+        Add-Line "removed: the world step's script a run that did not end had left ($worldScript)"
     }
 }
 Restore-Leftovers
 
 $state = @{ Saves = $false; Exe = $false; GameSettings = @(); World = $false; Proc = $null }
+# Whether everything was put back.
 function Restore-Install {
+    $ok = $true
     # (Each on its own: one that fails does not keep the others from being put back.)
     if ($state.Saves) {
-        try {
-            if (Test-Path -LiteralPath $saves) { Remove-Item -LiteralPath $saves -Recurse -Force }
-            if (Test-Path -LiteralPath $savesKeep) { Move-Item -LiteralPath $savesKeep $saves }
-            $state.Saves = $false
-        } catch { Write-Host "gate: THE SAVE WAS NOT PUT BACK ($($_.Exception.Message)): the player's is in $savesKeep" }
+        try { Restore-Save; $state.Saves = $false } catch { $ok = $false; Write-Host "gate: THE SAVE WAS NOT PUT BACK ($($_.Exception.Message)): the player's is in $savesKeep, and the next run puts it back" }
     }
     if ($state.Exe) {
-        try {
-            if (Test-Path -LiteralPath $exeKeep) { if (Test-Path -LiteralPath $GameExe) { Remove-Item -LiteralPath $GameExe -Force }; Move-Item -LiteralPath $exeKeep $GameExe }
-            $state.Exe = $false
-        } catch { Write-Host "gate: THE BUILD WAS NOT PUT BACK ($($_.Exception.Message)): the install's is $exeKeep" }
+        try { Restore-Exe; $state.Exe = $false } catch { $ok = $false; Write-Host "gate: THE BUILD WAS NOT PUT BACK ($($_.Exception.Message)): the install's is $exeKeep, and the next run puts it back" }
     }
-    foreach ($f in $state.GameSettings) {
+    foreach ($g in $state.GameSettings) {
+        $f = $g.File
         try {
-            $kept = Join-Path $runDir "keep\$(Split-Path $f -Leaf)"
-            if (Test-Path -LiteralPath $kept) { Copy-Item -LiteralPath $kept $f -Force } elseif (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force }
-        } catch { Write-Host "gate: $f was not put back ($($_.Exception.Message)); its copy is in $runDir\keep" }
+            if ($g.Had) { Copy-Item -LiteralPath (Join-Path $runDir "keep\$(Split-Path $f -Leaf)") $f -Force } elseif (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force }
+        } catch { $ok = $false; Write-Host "gate: $f was not put back ($($_.Exception.Message)); its copy is in $runDir\keep" }
     }
     $state.GameSettings = @()
     if ($state.World) { Remove-Item -LiteralPath $worldScript -Force -ErrorAction SilentlyContinue; $state.World = $false }
+    $ok
 }
 
 function Install-Save {
+    Save-Keep
     $state.Saves = $true
-    if (Test-Path -LiteralPath $saves) { Move-Item -LiteralPath $saves $savesKeep }
-    if (-not $savePreset) {
-        if (Test-Path -LiteralPath $savesKeep) { Copy-Item -LiteralPath $savesKeep $saves -Recurse }
-        return
+    # The player's own stays in place for the run: beside the story's slots (SARC...~) it holds the profile
+    # (Player~, SettingsProfileSettings~), and a game without one opens with its first-start screens (warnings to
+    # read, boxes to tick), which pressing one button never gets through.
+    $slot = Join-Path $saves "0009000000000001\00000000-0000-0000-0000-0000$($TitleId.ToLower())"
+    if (-not @(Get-ChildItem -LiteralPath $slot -Directory -ErrorAction SilentlyContinue | Where-Object Name -match '^(Player|SettingsProfileSettings)~').Count) {
+        Add-Line "note: no profile in the install's save ($slot): the game opens with its first-start screens, which the gate cannot answer; start the game by hand once and accept them"
     }
+    if (-not $savePreset) { return }
+    # The story's slots are the preset's alone, so that the one the game continues is the preset's.
+    Get-ChildItem -LiteralPath $slot -Directory -ErrorAction SilentlyContinue | Where-Object Name -match '^SARC\d+~' | Remove-Item -Recurse -Force
     # As the launcher's Import-SaveFrom: the zip's (or folder's) SARC...~ and Player~ folders into the title's slot.
     $tmp = Join-Path $runDir 'save-tmp'
     New-Item -ItemType Directory -Force $tmp | Out-Null
@@ -521,9 +557,12 @@ function Install-Save {
         if (Test-Path -LiteralPath $savePreset -PathType Container) { Copy-Item -LiteralPath $savePreset (Join-Path $tmp 'in') -Recurse } else { Expand-Archive -LiteralPath $savePreset -DestinationPath $tmp }
         $dirs = @(Get-ChildItem -LiteralPath $tmp -Directory -Recurse | Where-Object Name -match '^(SARC\d+|Player)~')
         if (-not $dirs.Count) { throw "no save slots in $savePreset (SARC...~ or Player~ folders)" }
-        $slot = Join-Path $saves "0009000000000001\00000000-0000-0000-0000-0000$($TitleId.ToLower())"
         New-Item -ItemType Directory -Force $slot | Out-Null
-        foreach ($d in $dirs) { Copy-Item -LiteralPath $d.FullName (Join-Path $slot $d.Name) -Recurse }
+        foreach ($d in $dirs) {
+            $to = Join-Path $slot $d.Name
+            if (Test-Path -LiteralPath $to) { Remove-Item -LiteralPath $to -Recurse -Force }
+            Copy-Item -LiteralPath $d.FullName $to -Recurse
+        }
     } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
@@ -579,14 +618,20 @@ function Get-Now { [Math]::Round($clock.Elapsed.TotalSeconds, 1) }
 try {
     Add-Line "run label=$Label seconds=$nominal scenario=$($sc.Name)"
     if ($Exe) {
+        Copy-Item -LiteralPath $GameExe "$exeKeep.tmp" -Force
+        if ((Get-Sha256 "$exeKeep.tmp") -ne (Get-Sha256 $GameExe)) { throw "the copy of the install's build is not the build: nothing was changed" }
+        Move-Item -LiteralPath "$exeKeep.tmp" $exeKeep -Force
         $state.Exe = $true
-        Move-Item -LiteralPath $GameExe $exeKeep
-        Copy-Item -LiteralPath $Exe $GameExe
+        Copy-Item -LiteralPath $Exe $GameExe -Force
     }
     Install-Save
     New-Item -ItemType Directory -Force (Join-Path $runDir 'keep') | Out-Null
-    $state.GameSettings = @((Join-Path $dataDir 'settings.ini'), (Join-Path $dataDir 'launcher-wrote.ini'))
-    foreach ($f in $state.GameSettings) { if (Test-Path -LiteralPath $f) { Copy-Item -LiteralPath $f (Join-Path $runDir 'keep') -Force } }
+    foreach ($f in (Join-Path $dataDir 'settings.ini'), (Join-Path $dataDir 'launcher-wrote.ini')) {
+        # (Noted only once its copy is made: a file without a copy is never taken for one that was not there.)
+        $had = Test-Path -LiteralPath $f
+        if ($had) { Copy-Item -LiteralPath $f (Join-Path $runDir 'keep') -Force }
+        $state.GameSettings += [pscustomobject]@{ File = $f; Had = $had }
+    }
     if ($anyWorld) {
         $state.World = $true
         New-Item -ItemType Directory -Force (Split-Path $worldScript) | Out-Null
@@ -598,7 +643,7 @@ try {
     Add-Line "build input=$(if ($sc.Sha) { "scenario:$($sc.Sha)" } else { 'none' })"
     Add-Line "build save=$(Get-TreeSha256 $saves)"
     [IO.File]::WriteAllText($liveFile, '')
-    [IO.File]::WriteAllLines($overrides, [string[]]@($over.Keys | ForEach-Object { "$_=$($over[$_])" }))
+    [IO.File]::WriteAllLines($overrides, [string[]]@($over.Keys | ForEach-Object { "$_=$($over[$_])" }), (New-Object Text.UTF8Encoding $true))
     $crashLog = Join-Path $dataDir 'crashes.log'
     $crashFrom = if (Test-Path -LiteralPath $crashLog) { (Get-Item -LiteralPath $crashLog).Length } else { 0 }
 
@@ -613,7 +658,7 @@ try {
     }
     $proc = $null
     for ($i = 0; $i -lt 100 -and -not $proc; $i++) {
-        $proc = @(Get-Process jaxe -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -eq $GameExe -and $_.StartTime -ge $t0 } catch { $false } }) | Select-Object -First 1
+        $proc = @(Get-Process jaxe -ErrorAction SilentlyContinue | Where-Object { try { $_.StartTime -ge $t0 } catch { $false } }) | Select-Object -First 1
         if (-not $proc) { Start-Sleep -Milliseconds 200 }
     }
     $said = if (Test-Path -LiteralPath "$overrides.messages") { (Get-Content -LiteralPath "$overrides.messages") -join ' | ' } else { '' }
@@ -624,6 +669,7 @@ try {
     $errLog = @(Get-ChildItem -LiteralPath (Join-Path $Install 'logs') -Filter 'run-*.log.err' | Where-Object { $_.LastWriteTime -ge $t0.AddSeconds(-2) } | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
     if (-not $errLog) { throw 'the launcher wrote no logs\run-*.log.err' }
     Add-Line "started: jaxe $($proc.Id) at $(Get-Now) s; its log is $errLog"
+    $bootFrom = $clock.Elapsed.TotalSeconds
 
     $phase = 'boot'; $why = ''; $ended = $false; $quick = $false
     $firstFrame = $false; $run = 0; $nextPress = 0.0; $lastFrameAt = 0.0; $stallAt = $null
@@ -647,8 +693,9 @@ try {
         }
         if ($why) { break }
         if ($proc.HasExited) { $ended = $true; Add-Line "ended by itself at $(Get-Now) s, before the gate's stop"; break }
-        # A stall line and no frame line for 30 s after it: the title does not come back.
-        if ($stallAt -and -not $NoStallStop -and $now - $stallAt[0] -ge 30) {
+        # A stall line and no frame line for 30 s after it: the title does not come back. (In the world only: a
+        # start may go long without a frame, and has the boot timeout.)
+        if ($stallAt -and -not $NoStallStop -and $phase -ne 'boot' -and $now - $stallAt[0] -ge 30) {
             $why = 'stall stop'; $quick = $true; Add-Line "stall stop: the title stalled at $([Math]::Round($stallAt[0], 1)) s: $($stallAt[1]); no frame line in the 30 s after"; break
         }
         if ($now -ge $nextMem) {
@@ -663,8 +710,8 @@ try {
             if ($run -ge $PlayLines) {
                 Add-Line "play clock starts at $(Get-Now) s ($PlayLines frame lines in a row at $PlayDraws draws or more, less those dropped)"
                 $phase = 'warmup'; $phaseEnd = $now + $sc.Warmup
-            } elseif ($now -ge $BootTimeout) {
-                $why = "boot timeout: no world after $BootTimeout s"; break
+            } elseif ($now - $bootFrom -ge $BootTimeout) {
+                $why = "boot timeout: no world $BootTimeout s after the game's start"; break
             } elseif ($firstFrame -and $now -ge $nextPress) {
                 Send-Pad "press $($sc.MenuButton)"; $nextPress = $now + $sc.MenuPeriod
             }
@@ -684,7 +731,7 @@ try {
                     Add-Line "world step not confirmed: $($seg.Name): the mod menu (VISE, bin\vise_core.dll) is not there, so nothing makes it"
                     $phase = 'settle'; $phaseEnd = $now + $seg.Settle
                 }
-            } else { $phase = 'settle'; $phaseEnd = $now }
+            } else { $phase = 'settle'; $phaseEnd = $now + $seg.Settle }
         }
         if ($phase -eq 'world' -and $now -ge $nextWorldLook) {
             $nextWorldLook = $now + 0.5
@@ -770,15 +817,16 @@ try {
 } catch {
     $msg = $_.Exception.Message
     Write-Host "gate: $msg"
-    # (Only what the gate started itself is ended.)
-    if ($state.Proc -and -not $state.Proc.HasExited) { try { Stop-Process -Id $state.Proc.Id -Force; [void]$state.Proc.WaitForExit(10000) } catch { } }
     [IO.File]::WriteAllText((Join-Path $runDir 'report.txt'), "ERROR  $msg`r`n")
     [IO.File]::WriteAllText((Join-Path $runDir 'summary.json'), ([ordered]@{ schema = 'vicity-gate-summary/1'; verdict = 'ERROR'; reasons = @($msg) } | ConvertTo-Json -Depth 4))
     $code = 3
 } finally {
     # Whatever happened: the game is not left running on a save that is not the player's.
-    if ($state.Proc -and -not $state.Proc.HasExited) { try { Stop-Process -Id $state.Proc.Id -Force; [void]$state.Proc.WaitForExit(10000) } catch { } }
-    Restore-Install
+    # (No jaxe.exe ran when the run began, so one started since is this run's, found by the gate or not.)
+    foreach ($p in @(Get-Process jaxe -ErrorAction SilentlyContinue | Where-Object { try { $_.StartTime -ge $t0 } catch { $true } })) {
+        try { Stop-Process -Id $p.Id -Force; [void]$p.WaitForExit(10000) } catch { }
+    }
+    if (-not (Restore-Install)) { $code = 3 }
 }
 Write-Host "gate: $runDir"
 exit $code

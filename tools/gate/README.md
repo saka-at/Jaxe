@@ -29,10 +29,21 @@ The engine is not changed: the driver reads the layer's log as it grows and play
 ## What a run leaves alone
 
 The run's settings are the install's `jaxe.ini` with the run's own on top, given to the launcher in a file for
-this start only: `jaxe.ini` is not written. The player's save is set aside before the run and put back after it
-(`data\<title>\saves.gate-keep` while the run goes; a run that died leaves it there and the next run puts it back
-first). The launcher's rolling save backup is skipped for gate runs. With `-Exe`, the install's `bin\jaxe.exe` is
-set aside the same way. The game's settings file is copied and restored.
+this start only: `jaxe.ini` is not written. A copy of the player's save is set aside and checked before the run
+changes anything (`data\<title>\saves.gate-keep`), and put back over the run's save after it. With `-Exe`, the
+install's `bin\jaxe.exe` is kept the same way (`jaxe.exe.gate-keep`). The game's settings file is copied and
+restored. The launcher's rolling save backup is skipped for gate runs.
+
+A run that died (the PC stopped, the gate was killed) leaves its save in place and the copy beside it. The next
+run puts the copy back first and says so in capitals; what was in place, with anything played on it since, is
+kept as `saves.gate-left-<time>`. If the game is played before that next run, it is played on the run's save.
+
+A scenario with a `save` keeps the player's profile (the part of the save that remembers the accepted first-start
+screens) and replaces the story's slots with the preset's. An install that never ran the game has no profile: the
+game then opens with its warnings and boxes to tick, which the gate cannot answer. Start it by hand once.
+
+A run with world steps turns the mod menu on, and the launcher then puts VISE's files into `bin\`; they stay
+until the next start with the mod menu off.
 
 Everything of a run goes to its own folder under `%LOCALAPPDATA%\vicity\jaxe-gate` (`-Out`), never into a source tree:
 
@@ -44,7 +55,8 @@ Everything of a run goes to its own folder under `%LOCALAPPDATA%\vicity\jaxe-gat
 | `settings.txt` | every setting the launcher gave the run |
 | `gate-lines.txt` | the gate's lines, written as the run goes |
 
-The exit code is the verdict: 0 PASS, 2 FAIL, 3 ERROR.
+The exit code is the verdict: 0 PASS, 2 FAIL, 3 ERROR (3 also when something of the install could not be put
+back: the lines above it say what and where its copy is). 1: the gate itself failed.
 
 ## Scenarios
 
@@ -69,7 +81,7 @@ settle 10                   # seconds after the world step, before the segment's
 ```
 
 Pad steps are the layer's (`crates\jaxe-hle\src\modules\gameinput\script.rs`): `press <button> [<ms>]`,
-`down <button>`, `up <button>`, `stick <l|r> <x> <y>`, `trigger <l|r> <v>`. The pad is put back at rest when a
+`down <button>`, `up <button>`, `stick <l|r> <x> <y>`, `trigger <l|r> <v>`, in small letters. The pad is put back at rest when a
 segment ends. Without a `save`, the run plays a copy of the save in place. Without a scenario, the run is one
 segment of `-Seconds`.
 
@@ -92,7 +104,7 @@ coordinates. The natives' signatures are the ones VISE's own examples use for th
 
 ## The verdict
 
-FAIL when the run did not reach the world, did not get its seconds of play, stalled, lost the GPU device,
+FAIL when the run did not reach the world (the boot timeout, counted from the game's start), did not get its seconds of play, stalled, lost the GPU device,
 panicked or crashed, ran out of memory, ended by itself, exited with an error, drew nothing for longer than
 `--max-gap-s`, fell under `-MinP5Fps`, or a world step was not confirmed. ERROR when the run could not be started
 or judged. Otherwise PASS, with fps (median, the 5th percentile, the lowest line), frame time, draws, pacing
@@ -103,7 +115,7 @@ A log of a run made by hand can be judged too: `jaxe-gate report <logs\run-....l
 ## Comparing two builds
 
 Run each build several times, taking turns, so that what drifts (heat, the shader cache, background work) falls
-on both:
+on both. (Not seen in the game yet: `-Exe` and `compare` are tested on a made-up install and on unit tests.)
 
 ```powershell
 foreach ($i in 1..3) {
