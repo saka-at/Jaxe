@@ -71,8 +71,39 @@ extern "system" fn query(this: This, iid: *const Iid, out: *mut This) -> HRESULT
         out,
     )
 }
-extern "system" fn release(this: This) -> u32 {
+pub(crate) extern "system" fn release(this: This) -> u32 {
     object::release_boxed::<Fence>(this)
+}
+
+/// A reference of ours to a fence: what a queue holds back (a wait for the
+/// fence, a signal of it) and a signal behind the flights sent to the card
+/// (`crate::host::late_signal`) keep it, so the title may release the fence
+/// before they are done without our reading freed memory. Ported from vodka
+/// (LarpCity #3033, `FenceRef`, GPL-3.0-or-later), re-implemented here.
+pub(crate) struct FenceRef(usize);
+
+impl FenceRef {
+    /// Takes a reference to `this`, one of our fences.
+    pub(crate) fn retain(this: This) -> Self {
+        object::add_ref(this);
+        Self(this as usize)
+    }
+
+    pub(crate) fn this(&self) -> This {
+        self.0 as This
+    }
+
+    /// The fence's address (what the reports and wait counts name).
+    pub(crate) fn addr(&self) -> usize {
+        self.0
+    }
+}
+
+impl Drop for FenceRef {
+    fn drop(&mut self) {
+        // The last reference frees the fence.
+        release(self.this());
+    }
 }
 /// The title's call: the value.
 extern "system" fn completed(this: This) -> u64 {
