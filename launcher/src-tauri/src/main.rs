@@ -9,6 +9,7 @@ mod game;
 mod hardware;
 mod launch;
 mod reports;
+mod saves;
 mod settings;
 mod shaders;
 mod start;
@@ -36,6 +37,8 @@ struct App {
     compile: Mutex<Option<std::process::Child>>,
     /// Stop was pressed for the compile that runs.
     stop: AtomicBool,
+    /// One change of the saves at a time.
+    saves_io: Mutex<()>,
 }
 
 /// Clears `preparing` (or `compiling`) however Play (or the compile) ends.
@@ -383,7 +386,87 @@ async fn save_logs(app: State<'_, App>) -> Reply<String> {
     .map_err(err)?
 }
 
-/// Opens one of the install's folders: logs, mods, saves, install, game, cache.
+/// The install and the title its saves are kept under.
+fn save_place(app: &App) -> Reply<(PathBuf, String)> {
+    let root = app.install()?.to_path_buf();
+    let tid = saved(&root).1.ok_or(
+        "Pick the game folder first (the one with MicrosoftGame.Config and the game's .exe).",
+    )?;
+    Ok((root, tid))
+}
+
+/// Saves change only with the game closed (it writes them while it runs) and not while Play prepares (it backs
+/// them up).
+fn saves_free(app: &App) -> Reply<()> {
+    if app.preparing.load(Ordering::SeqCst) {
+        return Err("The game is starting. Change saves with the game closed.".into());
+    }
+    if game::running() && !app.compiling.load(Ordering::SeqCst) {
+        return Err("Close the game first: it writes the saves while it runs.".into());
+    }
+    Ok(())
+}
+
+/// Runs a save action off the window's thread.
+async fn with_saves<T: Send + 'static>(
+    handle: AppHandle,
+    change: bool,
+    f: impl FnOnce(&Path, &str) -> Reply<T> + Send + 'static,
+) -> Reply<T> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = handle.state::<App>();
+        if change {
+            saves_free(&app)?;
+        }
+        let (root, tid) = save_place(&app)?;
+        // One save change at a time (two windows, a double click).
+        let _lock = change.then(|| app.saves_io.lock());
+        f(&root, &tid)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// The story slots and every backup.
+#[tauri::command]
+async fn list_saves(handle: AppHandle) -> Reply<saves::Saves> {
+    with_saves(handle, false, |r, t| Ok(saves::list(r, t))).await
+}
+
+#[tauri::command]
+async fn backup_saves(handle: AppHandle) -> Reply<String> {
+    with_saves(handle, true, saves::make_backup).await
+}
+
+#[tauri::command]
+async fn restore_backup(handle: AppHandle, kind: String, id: String) -> Reply<Option<String>> {
+    with_saves(handle, true, move |r, t| saves::restore(r, t, &kind, &id)).await
+}
+
+#[tauri::command]
+async fn delete_backup(handle: AppHandle, id: String) -> Reply<()> {
+    with_saves(handle, false, move |r, t| saves::delete_backup(r, t, &id)).await
+}
+
+/// Imports a save zip or folder; the number of save folders taken.
+#[tauri::command]
+async fn import_saves(handle: AppHandle, path: String) -> Reply<usize> {
+    with_saves(handle, true, move |r, t| {
+        saves::import(r, t, Path::new(&path)).map(|(n, _)| n)
+    })
+    .await
+}
+
+/// Every save in a zip on the desktop; its path.
+#[tauri::command]
+async fn export_saves(handle: AppHandle) -> Reply<String> {
+    with_saves(handle, false, |r, t| {
+        saves::export(r, t).map(|p| p.display().to_string())
+    })
+    .await
+}
+
+/// Opens one of the install's folders: logs, mods, data, saves (the title's), install, game, cache.
 #[tauri::command]
 fn open_folder(app: State<'_, App>, which: String, extra: Option<String>) -> Reply<()> {
     let root = app.install()?;
@@ -392,6 +475,11 @@ fn open_folder(app: State<'_, App>, which: String, extra: Option<String>) -> Rep
         "logs" => root.join("logs"),
         "mods" => root.join("mods"),
         "data" => root.join("data"),
+        // The title's saves with their backups beside them.
+        "saves" => {
+            let (root, tid) = save_place(&app)?;
+            root.join("data").join(tid)
+        }
         "game" => PathBuf::from(
             extra
                 .filter(|d| !d.is_empty())
@@ -418,6 +506,7 @@ fn main() {
         compiling: AtomicBool::new(false),
         compile: Mutex::new(None),
         stop: AtomicBool::new(false),
+        saves_io: Mutex::new(()),
     };
     // `vicity.exe --info`: what the launcher sees (install, settings, PC, Auto), as JSON, for bug reports.
     if std::env::args().any(|a| a == "--info") {
@@ -489,6 +578,12 @@ fn main() {
             crash_check,
             send_report,
             save_logs,
+            list_saves,
+            backup_saves,
+            restore_backup,
+            delete_backup,
+            import_saves,
+            export_saves,
             open_folder,
             open_classic
         ])

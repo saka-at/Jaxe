@@ -569,8 +569,9 @@ pub fn result_text(r: &Sent) -> String {
 
 // ---------- save logs ----------
 
+/// The user's desktop folder (where Windows has it, also when moved to OneDrive).
 #[cfg(windows)]
-fn desktop() -> PathBuf {
+pub fn desktop() -> PathBuf {
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::{FOLDERID_Desktop, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
     // SAFETY: the returned string is read, then freed with CoTaskMemFree as the API asks.
@@ -587,7 +588,7 @@ fn desktop() -> PathBuf {
 }
 
 #[cfg(not(windows))]
-fn desktop() -> PathBuf {
+pub fn desktop() -> PathBuf {
     std::env::temp_dir()
 }
 

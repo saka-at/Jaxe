@@ -28,6 +28,32 @@ const demoBoot: Boot = {
   hardware: { gpu: "NVIDIA GeForce RTX 5050", family: "Other", vendor: "NVIDIA", rtx: true, vramGb: 8, ramGb: 16, threads: 12, cpu: "AMD Ryzen 5 7600 6-Core Processor", monitorWidth: 2560, monitorHeight: 1440 },
   auto: { profile: "Low end", upscaler: "DLSS Performance", why: ["8 GB graphics memory: Low end (High end needs 12 GB+)", "16 GB RAM: Low end (High end needs 24 GB+)", "GeForce RTX: DLSS upscaling (in place of FSR 3.1)"] },
 };
+/** Made-up saves, dated from now. */
+function demoSaves() {
+  const now = Math.floor(Date.now() / 1000);
+  const slot = (slot: string, index: number, title: string, percent: number, ago: number) =>
+    ({ slot, index, autosave: index === 15, title, percent, saved: now - ago });
+  const stamp = (ago: number) => {
+    const d = new Date((now - ago) * 1000);
+    const p = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  };
+  const slots = [
+    slot("SARC0015", 15, "(Autosave) Laying Pipe", 7.92, 1260),
+    slot("SARC0000", 0, "Gone Fishing", 2.97, 86400 + 7200),
+    slot("SARC0001", 1, "Imported save", 70.29, 4 * 86400),
+    slot("SARC0002", 2, "Night Shift", 41.5, 9 * 86400),
+  ];
+  return {
+    slots,
+    backups: [
+      { id: `save-${stamp(1300)}`, kind: "play", note: "", stamp: stamp(1300), slots: slots.slice(1) },
+      { id: stamp(3 * 3600), kind: "own", note: "Before restoring", stamp: stamp(3 * 3600), slots: slots.slice(0, 2) },
+      { id: `save-${stamp(86400)}`, kind: "play", note: "", stamp: stamp(86400), slots: slots.slice(1) },
+      { id: stamp(5 * 86400), kind: "own", note: "", stamp: stamp(5 * 86400), slots: slots.slice(2) },
+    ],
+  };
+}
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!demo) return invoke<T>(cmd, args);
   const fake: Record<string, unknown> = {
@@ -37,6 +63,8 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
     save_logs: "C:\\Users\\you\\Desktop\\jaxe-logs-20261210-101500.zip",
     cache_info: { path: "C:\\Users\\you\\AppData\\Local\\jaxe\\cache", bytes: 2.3e9, files: 41000, hasPipelines: true },
     check_game_dir: { exe: "game.exe", titleId: "1A2B3C4D" },
+    list_saves: demoSaves(), backup_saves: "20261210-101500", restore_backup: null, delete_backup: null, import_saves: 3,
+    export_saves: "C:\\Users\\you\\Desktop\\ViCity-saves-20261210-101500.zip",
   };
   return fake[cmd] as T;
 }
@@ -592,10 +620,10 @@ const TOOLS: { title: string; text: string; act: string; icon: string }[] = [
   { title: "Tester key", text: "Only for testers who got a key from the developers: more reports, each in full.", act: "tester", icon: ICON_KEY.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
   { title: "Logs", text: "Every run writes a log and the settings it used. Attach them to a bug report.", act: "open:logs", icon: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>' },
   { title: "Mods", text: "A mod's .dll or .asi goes here and loads at the next start.", act: "open:mods", icon: '<path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3z"/>' },
-  { title: "Saves", text: "Your saves and their automatic backups.", act: "open:data", icon: '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>' },
+  { title: "Saves", text: "Your saves, their backups, import and export.", act: "go:saves", icon: '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>' },
   { title: "Shader cache", text: "Compiled shaders, shared by every install.", act: "open:cache", icon: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>' },
   { title: "Install folder", text: "Where ViCity, jaxe.ps1 and bin live.", act: "open:install", icon: ICON_FOLDER.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
-  { title: "Classic launcher", text: "Save import, updates and the other tools.", act: "classic", icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>' },
+  { title: "Classic launcher", text: "Updates and the other tools of the classic launcher.", act: "classic", icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>' },
 ];
 const ARROW = '<svg viewBox="0 0 24 24"><path d="M7 17L17 7M8 7h9v9"/></svg>';
 
@@ -618,12 +646,261 @@ function toolsPage(): string {
   </div></section>`;
 }
 
+// ---- saves ------------------------------------------------------------------------
+
+/** One story slot as the game's load menu shows it (the files' unencrypted header). */
+interface Slot { slot: string; index: number; autosave: boolean; title: string; percent: number; saved: number }
+interface Backup { id: string; kind: "play" | "own"; note: string; stamp: string; slots: Slot[] }
+interface Saves { slots: Slot[]; backups: Backup[] }
+
+let saves: Saves | null = null;
+let savesErr = "";
+/** What a save action is doing ("" for none): the page's buttons wait meanwhile. */
+let savesWork = "";
+let savesGen = 0;
+
+const ICON_SHIELD = '<svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>';
+const ICON_IN = '<svg viewBox="0 0 24 24"><path d="M12 15V3M7.5 10.5L12 15l4.5-4.5"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>';
+const ICON_OUT = '<svg viewBox="0 0 24 24"><path d="M12 15V3M7.5 7.5L12 3l4.5 4.5"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>';
+const ICON_TRASH = '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
+const ICON_BACK = '<svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>';
+
+/** The mission, without the "(Autosave) " the game puts before an autosave's (in the game's language). */
+const mission = (s: Slot) => (s.autosave ? s.title.replace(/^\s*\([^)]*\)\s*/, "") : s.title).trim() || "Untitled";
+const pctText = (p: number) => `${(Math.round(p * 100) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })} %`;
+const slotName = (s: Slot) => (s.autosave ? "Autosave" : `Slot ${s.index + 1}`);
+const newest = (list: Slot[]) => list.reduce<Slot | null>((a, s) => (!a || s.saved > a.saved ? s : a), null);
+
+/** `when` (a Date) as "just now", "12 min ago", "today, 11:43", "yesterday, 11:43" or "8 Dec 2026, 11:43". */
+function ago(when: Date): string {
+  const secs = (Date.now() - when.getTime()) / 1000;
+  if (secs < 60 && secs > -60) return "just now";
+  if (secs > 0 && secs < 3600) return `${Math.floor(secs / 60)} min ago`;
+  const time = when.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((day(new Date()) - day(when)) / 86400000);
+  if (days === 0) return `today, ${time}`;
+  if (days === 1) return `yesterday, ${time}`;
+  return `${when.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}, ${time}`;
+}
+const savedAt = (s: Slot) => new Date(s.saved * 1000);
+/** A backup's `yyyyMMdd-HHmmss` (local time) as a date. */
+const stampAt = (st: string) => new Date(+st.slice(0, 4), +st.slice(4, 6) - 1, +st.slice(6, 8), +st.slice(9, 11), +st.slice(11, 13), +st.slice(13, 15));
+const fullDate = (d: Date) => d.toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" });
+
+/** Saves change only with the game closed: it writes them while it runs, and Play backs them up as it starts. */
+const savesLocked = () => running || starting();
+
+/** Reads the slots and backups again (they change while the game runs, and by the buttons here). */
+async function loadSaves() {
+  if (!ready()) { saves = null; savesErr = ""; return; }
+  const gen = ++savesGen;
+  let next: Saves | null = null;
+  let err = "";
+  try { next = await call<Saves>("list_saves"); } catch (e) { err = String(e); }
+  if (gen !== savesGen) return;
+  if (JSON.stringify(next) === JSON.stringify(saves) && err === savesErr) return;
+  saves = next;
+  savesErr = err;
+  if (page === "saves") render();
+}
+
+function slotRow(s: Slot, i: number): string {
+  const at = savedAt(s);
+  return `<div class="slot reveal" style="--i:${i}">
+    <span class="tag ${s.autosave ? "auto" : ""}">${slotName(s)}</span>
+    <div class="si"><b title="${esc(s.title)}">${esc(mission(s))}</b><small title="${esc(fullDate(at))}">${esc(ago(at))} · ${esc(s.slot)}</small></div>
+    <div class="meter"><span class="track"><i style="--p:${Math.min(100, Math.max(0, s.percent)).toFixed(2)}%"></i></span><span class="pv">${pctText(s.percent)}</span></div>
+  </div>`;
+}
+
+function backupRow(b: Backup): string {
+  const at = stampAt(b.stamp);
+  const top = newest(b.slots);
+  const furthest = b.slots.reduce((m, s) => Math.max(m, s.percent), 0);
+  const what = b.kind === "play" ? "Before Play" : b.note || "Your backup";
+  const line = b.slots.length
+    ? `${b.slots.length} save${b.slots.length === 1 ? "" : "s"} · newest: ${mission(top!)} · furthest ${pctText(furthest)}`
+    : "No story saves in it (another kind of save)";
+  const lock = savesLocked() || !!savesWork;
+  return `<div class="bk">
+    <span class="bi ${b.kind}">${b.kind === "play" ? ICON_PLAY : ICON_SHIELD}</span>
+    <div class="si"><b>${esc(what)} <em title="${esc(fullDate(at))}">${esc(ago(at))}</em></b><small title="${esc(line)}">${esc(line)}</small></div>
+    <div class="bb">
+      <button class="btn sm" data-restore="${b.kind}:${esc(b.id)}" ${lock ? "disabled" : ""}>${ICON_BACK}Restore</button>
+      ${b.kind === "own" ? `<button class="btn sm icon" data-delete="${esc(b.id)}" title="Delete this backup" aria-label="Delete this backup" ${savesWork ? "disabled" : ""}>${ICON_TRASH}</button>` : ""}
+    </div>
+  </div>`;
+}
+
+function savesPage(): string {
+  const head = `<section class="head reveal" style="--i:0"><h1>${words("Saves")}</h1><p>Your story saves as the game's load menu shows them, with their backups. Restore one, or bring saves in from another PC.</p></section>`;
+  if (!ready())
+    return `${head}<section class="card reveal" style="--i:1"><div class="ch"><div><h2>No game folder yet</h2><p class="desc">The saves are kept per game: pick its folder first.</p></div></div>
+      <div class="btns"><button class="btn acc" data-pick>${ICON_FOLDER}Pick folder</button></div></section>`;
+  if (!saves)
+    return `${head}<section class="card reveal" style="--i:1"><div class="ch"><div><h2>${savesErr ? "The saves could not be read" : "Reading the saves…"}</h2>
+      <p class="desc">${esc(savesErr)}</p></div></div></section>`;
+  const lock = savesLocked();
+  const busy = !!savesWork;
+  const top = newest(saves.slots);
+  const furthest = saves.slots.reduce((m, s) => Math.max(m, s.percent), 0);
+  const pct = top ? Math.min(100, Math.max(0, top.percent)) : 0;
+  const note = savesWork
+    ? `<span class="dot busy"></span>${esc(savesWork)}…`
+    : lock
+      ? `<span class="dot warn calm"></span>The game is running: backups, restore and import wait until it is closed.`
+      : "";
+  const overview = `<section class="card over reveal" style="--i:1">
+    <div class="ov">
+      <svg class="ring big" viewBox="0 0 52 52"><defs><linearGradient id="ringgrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--a1)"/><stop offset="1" style="stop-color:var(--a2)"/></linearGradient></defs>
+        <circle class="bg" cx="26" cy="26" r="22"/><circle class="fg" cx="26" cy="26" r="22" style="stroke-dashoffset:${(138.2 * (1 - pct / 100)).toFixed(1)}"/></svg>
+      <span class="rp">${top ? `${Math.floor(pct)}<small>%</small>` : "–"}</span>
+      <div class="om">
+        <span class="eyebrow">${top ? "Latest save" : "No saves yet"}</span>
+        <div class="mname">${top ? esc(mission(top)) : "Start the story"}</div>
+        <p class="desc">${top
+          ? `${esc(slotName(top))} · ${esc(ago(savedAt(top)))} · ${pctText(top.percent)} of the story`
+          : "The game saves here once you play. Or bring saves in from another PC with Import."}</p>
+      </div>
+      <div class="stats">
+        <div><b>${saves.slots.length}</b><span>Saves</span></div>
+        <div><b>${top ? pctText(furthest) : "–"}</b><span>Furthest</span></div>
+        <div><b>${saves.backups.length}</b><span>Backups</span></div>
+      </div>
+    </div>
+    <div class="btns">
+      <button class="btn acc" data-saves="backup" ${lock || busy || !top ? "disabled" : ""}>${ICON_SHIELD}Back up now</button>
+      <button class="btn" data-saves="import" ${lock || busy ? "disabled" : ""}>${ICON_IN}Import</button>
+      <button class="btn" data-saves="export" ${busy || !top ? "disabled" : ""}>${ICON_OUT}Export</button>
+      <button class="btn" data-open="saves">${ICON_OPEN}Open folder</button>
+      <span class="snote">${note}</span>
+    </div>
+  </section>`;
+  const slots = saves.slots.length
+    ? `<section class="card reveal" style="--i:2"><div class="ch"><div><h2>Slots</h2><p class="desc">Read from the saves themselves: what the load menu shows, how far into the story, and when.</p></div></div>
+      <div class="slots">${saves.slots.map((s, i) => slotRow(s, i)).join("")}</div></section>`
+    : "";
+  const own = saves.backups.filter((b) => b.kind === "own");
+  const play = saves.backups.filter((b) => b.kind === "play");
+  const group = (title: string, text: string, list: Backup[]) =>
+    list.length ? `<div class="bg-h"><b>${esc(title)}</b><span>${esc(text)}</span></div><div class="bks">${list.map(backupRow).join("")}</div>` : "";
+  const backups = `<section class="card reveal" style="--i:3"><div class="ch"><div><h2>Backups</h2><p class="desc">Restoring one keeps the saves you have now as a backup first, so it can be undone.</p></div></div>
+    ${saves.backups.length
+      ? group("Your backups", "Kept until you delete them. Restore and Import make one, too.", own) + group("Before Play", "Made each time Play starts the game; the newest 3 are kept.", play)
+      : `<p class="desc">None yet. Play makes one each time it starts the game, and Back up now makes one that stays.</p>`}
+  </section>`;
+  return `${head}${overview}${slots}${backups}`;
+}
+
+/** Runs a save action: its buttons wait meanwhile, the page is read again after. */
+async function savesDo<T>(say: string, f: () => Promise<T>): Promise<T> {
+  if (savesWork) throw new Error("Another save action is still running.");
+  savesWork = say;
+  render();
+  try {
+    return await f();
+  } finally {
+    savesWork = "";
+    await loadSaves();
+    render();
+  }
+}
+
+async function savesAct(a: string) {
+  if (savesWork || modalOpen) return;
+  if (a === "backup") {
+    if (savesLocked()) return;
+    await savesDo("Backing up", () => call<string>("backup_saves"))
+      .then(() => toast("Backup made. It stays until you delete it."), (e) => toast(String(e), true));
+  } else if (a === "export") {
+    await savesDo("Exporting", () => call<string>("export_saves"))
+      .then((p) => toast(`Saved to your desktop: ${p.split(/[\\/]/).pop()}. Import it on the other PC.`), (e) => toast(String(e), true));
+  } else if (a === "import") {
+    if (savesLocked()) return;
+    await importSaves();
+  }
+}
+
+async function importSaves() {
+  await modal({
+    icon: ICON_IN,
+    title: "Import saves",
+    body: `<p>Saves from another PC, an Export from here, or a save someone shared: a .zip, or a folder with the save folders (<b>SARC…~</b> or <b>Player~…</b>) in it.</p>
+      <p class="fine">They replace the saves you have now. Those are kept under Your backups first, so this can be undone.</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "folder", label: "A folder…", kind: "lead" }, { id: "cancel", label: "Cancel" }, { id: "zip", label: "A zip…", kind: "acc" }],
+    onAction: async (id, box) => {
+      if (id === "cancel") return;
+      const path = demo
+        ? "C:\\Users\\you\\Downloads\\saves.zip"
+        : await openDialog(id === "zip" ? { title: "Pick the save zip", filters: [{ name: "Save zip", extensions: ["zip"] }] } : { directory: true, title: "Pick the folder with the saves" });
+      if (typeof path !== "string") return false;
+      if (savesLocked()) { modalError(box, "The game is running. Close it, then import."); return false; }
+      modalError(box, "");
+      try {
+        const n = await savesDo("Importing", () => call<number>("import_saves", { path }));
+        toast(`${n} save folder${n === 1 ? "" : "s"} imported. The saves you had are under Your backups.`);
+      } catch (e) {
+        modalError(box, String(e));
+        return false;
+      }
+    },
+  });
+}
+
+async function restoreBackup(kind: string, id: string) {
+  const b = saves?.backups.find((x) => x.kind === kind && x.id === id);
+  if (!b || savesLocked() || savesWork) return;
+  const top = newest(b.slots);
+  const at = ago(stampAt(b.stamp));
+  await modal({
+    icon: ICON_BACK,
+    title: "Restore this backup?",
+    body: `<p>The saves from <b>${esc(at)}</b>${top ? ` (newest: <b>${esc(mission(top))}</b>, ${pctText(top.percent)})` : ""} take the place of the saves you have now.</p>
+      <p class="fine">The saves you have now are kept under Your backups first, so this can be undone.</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: "Cancel" }, { id: "restore", label: "Restore", kind: "acc" }],
+    onAction: async (a, box) => {
+      if (a !== "restore") return;
+      if (savesLocked()) { modalError(box, "The game is running. Close it, then restore."); return false; }
+      try {
+        await savesDo("Restoring", () => call<string | null>("restore_backup", { kind, id }));
+        toast(`The backup from ${at} is back in place.`);
+      } catch (e) {
+        modalError(box, String(e));
+        return false;
+      }
+    },
+  });
+}
+
+async function deleteBackup(id: string) {
+  const b = saves?.backups.find((x) => x.kind === "own" && x.id === id);
+  if (!b || savesWork) return;
+  await modal({
+    icon: ICON_TRASH,
+    title: "Delete this backup?",
+    body: `<p>The backup from <b>${esc(ago(stampAt(b.stamp)))}</b>${b.note ? ` (${esc(b.note)})` : ""} is gone for good. The saves you play with stay as they are.</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: "Cancel" }, { id: "delete", label: "Delete", kind: "acc" }],
+    onAction: async (a, box) => {
+      if (a !== "delete") return;
+      try {
+        await savesDo("Deleting", () => call("delete_backup", { id }));
+        toast("Backup deleted.");
+      } catch (e) {
+        modalError(box, String(e));
+        return false;
+      }
+    },
+  });
+}
+
 // ---- shell ------------------------------------------------------------------------
 
 const NAV = [
   { id: "play", name: "Home", icon: '<path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>' },
   { id: "graphics", name: "Graphics", icon: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>' },
   { id: "detail", name: "Detail", icon: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>' },
+  { id: "saves", name: "Saves", icon: '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>' },
   { id: "system", name: "System", icon: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/>' },
   { id: "tools", name: "Tools", icon: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/>' },
 ];
@@ -722,7 +999,7 @@ function render() {
     hideTip(true);
     entered = performance.now();
   }
-  const body = page === "play" ? playPage() : page === "tools" ? toolsPage() : settingsPage(page);
+  const body = page === "play" ? playPage() : page === "tools" ? toolsPage() : page === "saves" ? savesPage() : settingsPage(page);
   // The page-enter animation runs once; a render while it runs keeps the class so it is not cut short.
   const html = `<div class="page ${performance.now() - entered < 1600 ? "enter" : ""}">${body}</div>`;
   if (fresh) {
@@ -750,6 +1027,7 @@ function go(id: string) {
   if (id === page) return;
   page = id;
   render();
+  if (id === "saves") loadSaves();
 }
 
 function wire(m: HTMLElement) {
@@ -775,6 +1053,12 @@ function wire(m: HTMLElement) {
   m.querySelectorAll<HTMLButtonElement>("[data-stop-compile]").forEach((b) => (b.onclick = stopCompile));
   m.querySelectorAll<HTMLButtonElement>("[data-act]").forEach((b) => (b.onclick = () => act(b.dataset.act!)));
   m.querySelectorAll<HTMLButtonElement>("[data-pick]").forEach((b) => (b.onclick = pickFolder));
+  m.querySelectorAll<HTMLButtonElement>("[data-saves]").forEach((b) => (b.onclick = () => savesAct(b.dataset.saves!)));
+  m.querySelectorAll<HTMLButtonElement>("[data-restore]").forEach((b) => (b.onclick = () => {
+    const [kind, ...id] = b.dataset.restore!.split(":");
+    restoreBackup(kind, id.join(":"));
+  }));
+  m.querySelectorAll<HTMLButtonElement>("[data-delete]").forEach((b) => (b.onclick = () => deleteBackup(b.dataset.delete!)));
   // The info mark opens and closes its explanation on a click or a tap, too.
   m.querySelectorAll<HTMLButtonElement>(".info").forEach((b) => (b.onclick = () => {
     const t = b.closest<HTMLElement>("[data-tip]");
@@ -808,6 +1092,7 @@ async function openFolder(which: string) {
 
 async function act(a: string) {
   if (a.startsWith("open:")) return openFolder(a.slice(5));
+  if (a.startsWith("go:")) return go(a.slice(3));
   if (a === "feedback") return feedback();
   if (a === "savelogs") return saveLogs();
   if (a === "tester") return testerKey();
@@ -1059,8 +1344,13 @@ async function pickFolder() {
     const t = await call<Title>("check_game_dir", { dir });
     boot.title = t;
     set("GameDir", dir);
+    // The saves are kept per title: the new one's, once the settings name it.
+    saves = null;
+    savesErr = "";
     render();
     toast(`Game folder set: ${t.exe}`);
+    await flush();
+    loadSaves();
   } catch (e) { toast(String(e), true); }
 }
 
@@ -1180,7 +1470,11 @@ async function stopCompile() {
   await call("stop_compile").catch(() => {});
 }
 
+let polls = 0;
+
 async function poll() {
+  // The saves page follows the game's saves while it runs (it autosaves), every ten seconds.
+  if (page === "saves" && ++polls % 5 === 0 && !document.hidden) loadSaves();
   const gen = playGen;
   const cgen = compileGen;
   const s = await call<string>("status").catch(() => "idle");
@@ -1206,6 +1500,8 @@ async function poll() {
     preparing = prep;
     rest();
     if (shownPage) render();
+    // Play backs the saves up as it starts, and the game saves as it ends.
+    if (page === "saves") loadSaves();
     if (ended) setTimeout(crashCheck, 1500);
   }
 }
@@ -1229,6 +1525,7 @@ async function start() {
   refreshCache();
   // Whether the game runs (also one started elsewhere, or ended): every two seconds.
   setInterval(poll, 2000);
+  if (page === "saves") loadSaves();
   if (!demo) {
     await listen<string>("play-progress", (e) => {
       progress = e.payload;
