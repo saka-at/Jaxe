@@ -110,6 +110,7 @@ mod rt;
 mod nodof;
 mod sampler;
 pub mod screenshot;
+mod sessionwatch;
 pub mod shader_cache;
 pub mod shader_replace;
 pub mod sharpen;
