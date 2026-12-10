@@ -3967,6 +3967,9 @@ pub(crate) fn late() -> bool {
     *ON.get_or_init(|| std::env::var_os("JAXE_GPU_TIMING").is_none())
 }
 
+/// `JAXE_SEND_AS_PREPARED`: a call's lists sent in groups, each once prepared.
+pub(crate) mod sendprep;
+
 /// Told when something joins [`LINE`], for the thread that lands flights
 /// ([`late`]); [`LINE_MOVED`] stays the word for the thread that looks at
 /// what queues hold.
@@ -9562,7 +9565,7 @@ impl Host {
         // (The lists of landed flights are reset by the lander, which each
         // landing wakes: not here, on the thread the frame waits for, nor
         // on the relay, whose landings every settle waits for.)
-        drop(submitted);
+        sendprep::keep(submitted);
     }
 
     /// Runs `list`, a closed list of frame generation's
@@ -9683,7 +9686,9 @@ impl Host {
         let _phase = crate::vmcalls::enter(crate::vmcalls::Phase::Begin);
         // One submission at a time from preparation to copy-back: snapshots
         // and the ranges shaders write are per host copy, not per submission.
-        let mut submitted = self.submitted.lock().unwrap_or_else(|e| e.into_inner());
+        // (A call sent in groups hands it from one group to the next, [`sendprep`].)
+        let mut submitted =
+            sendprep::held(&self.submitted).unwrap_or_else(|| self.submitted.lock().unwrap_or_else(|e| e.into_inner()));
         #[cfg(feature = "diagnostics")]
         let locked = std::time::Instant::now();
         crate::submitzones::to(crate::submitzones::Place::Plan);
