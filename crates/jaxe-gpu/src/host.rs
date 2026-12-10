@@ -1798,6 +1798,12 @@ pub(crate) fn failing() -> bool {
     FAILING.load(Ordering::SeqCst)
 }
 
+/// Whether the host device, if it is made (this never makes it), is removed.
+pub(crate) fn device_gone() -> bool {
+    // SAFETY: a plain query.
+    HOST.get().and_then(Option::as_ref).is_some_and(|host| unsafe { host.device.GetDeviceRemovedReason() }.is_err())
+}
+
 /// Ends the run on a host GPU failure: what failed, the removal reason and
 /// the debug layer's first error, if any (`JAXE_D3D12_DEBUG=1` names
 /// the command, on a D3D12 that has the layer).
@@ -1896,8 +1902,10 @@ fn vkd3d_reports_faults() -> Option<String> {
 
 /// The host GPU, created on first use; `None` without one (a run then
 /// behaves as before: nothing executes).
+/// The host device ([`host`]), once made.
+static HOST: OnceLock<Option<Host>> = OnceLock::new();
+
 pub(crate) fn host() -> Option<&'static Host> {
-    static HOST: OnceLock<Option<Host>> = OnceLock::new();
     HOST.get_or_init(|| match create() {
         Ok(host) => Some(host),
         Err(e) => {

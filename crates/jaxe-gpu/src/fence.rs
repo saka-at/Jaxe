@@ -76,9 +76,13 @@ extern "system" fn query(this: This, iid: *const Iid, out: *mut This) -> HRESULT
 extern "system" fn release(this: This) -> u32 {
     object::release_boxed::<Fence>(this)
 }
-/// The title's call: the value.
+/// The title's call: the value (`UINT64_MAX` once the run's blocking
+/// waits have ended, as D3D12 has it for a removed device).
 extern "system" fn completed(this: This) -> u64 {
     let _zone = jaxe_tracy::zone_fine!("fence: completed value");
+    if ENDING.ended() {
+        return u64::MAX;
+    }
     fence(this).value.load(Ordering::Acquire)
 }
 /// The value, for the layer's own looks.
@@ -91,6 +95,11 @@ const DEVICE_REMOVED: HRESULT = 0x887A_0005_u32 as i32;
 
 /// How often a blocking wait looks whether the run has ended ([`run_ended`]).
 const LOOK_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// How long the run must look ended before the waits end: the host's own
+/// failure ([`crate::host::fail`]), which keeps them, usually starts first.
+const GONE_FOR: std::time::Duration =
+    std::time::Duration::from_millis(if cfg!(test) { 300 } else { 2000 });
 
 /// [`wait_end_on`], read at the first fence's creation.
 static WAIT_END: OnceLock<bool> = OnceLock::new();
@@ -121,10 +130,10 @@ fn process_ending() -> bool {
 /// failure that ends the process with its reports keeps the waits blocked
 /// until it is done).
 fn run_ended() -> Option<&'static str> {
-    if !wait_end_on() || crate::host::failing() {
+    if !wait_end_on() || crate::host::failing() || !crate::host::device_gone() {
         return None;
     }
-    crate::descriptor::host::device_removed().map(|_| "the host device is removed")
+    Some("the host device is removed")
 }
 
 /// The end of blocking waits: once `ended`, a blocking wait whose value has
@@ -162,7 +171,9 @@ impl Ending {
             drop(fence.waiters.lock().unwrap_or_else(|e| e.into_inner()));
             fence.changed.notify_all();
         }
-        tracing::warn!(why, blocked = blocked.len(), "fence: blocking waits end, no signal can come");
+        let count = blocked.len();
+        drop(blocked);
+        tracing::warn!(why, blocked = count, "fence: blocking waits end, no signal can come");
     }
 }
 
@@ -199,7 +210,8 @@ impl Fence {
     /// Blocks until `self.value` reaches at least `value` (`SetEventOnCompletion`
     /// with a null event handle), or `ending` ends the waits
     /// ([`DEVICE_REMOVED`]): a blocked waiter asks `gone` every [`LOOK_EVERY`]
-    /// whether the run has ended, and if so ends `ending`. Invokes `settle` once
+    /// whether the run has ended, and ends `ending` once it has said so for
+    /// [`GONE_FOR`]. Invokes `settle` once
     /// without holding `self.waiters` when `value` has not been reached yet, then
     /// waits on `self.changed` under `self.waiters` so signals from [`set`] cannot
     /// be lost. Nothing is held while blocked (`Condvar::wait` lets the lock
@@ -219,6 +231,7 @@ impl Fence {
         }
         settle();
         let _blocked = Blocked::enter(ending, self);
+        let mut gone_since = None;
         let reached = loop {
             let waiters = self.waiters.lock().unwrap_or_else(|e| e.into_inner());
             let (waiters, _) = self
@@ -232,8 +245,13 @@ impl Fence {
             if reached || ending.ended() {
                 break reached;
             }
-            if let Some(why) = gone() {
-                ending.end(why);
+            match gone() {
+                Some(why) => {
+                    if gone_since.get_or_insert_with(std::time::Instant::now).elapsed() >= GONE_FOR {
+                        ending.end(why);
+                    }
+                }
+                None => gone_since = None,
             }
         };
         if reached { S_OK } else { DEVICE_REMOVED }
@@ -530,7 +548,8 @@ mod tests {
             removed.store(true, Ordering::Release);
             assert_eq!(first.join().unwrap(), DEVICE_REMOVED);
             assert_eq!(second.join().unwrap(), DEVICE_REMOVED);
-            assert!(started.elapsed() < LOOK_EVERY * 10);
+            let took = started.elapsed();
+            assert!(took >= GONE_FOR && took < GONE_FOR + LOOK_EVERY * 20, "{took:?}");
         });
         assert!(ending.ended());
     }
