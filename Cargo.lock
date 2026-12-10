@@ -356,6 +356,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "jaxe-replay"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "jaxe-gpu",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "jaxe-shader"
 version = "0.1.0"
 dependencies = [

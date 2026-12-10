@@ -50,6 +50,9 @@ aftermath = []
 # (`JAXE_PERF_LOG`, which every build writes when asked). Off in the play build,
 # so it carries none of the marks.
 bench = []
+# The frame replayer (`replay::play`, the `jaxe-replay` tool); capture is in
+# every build and off unless `JAXE_FRAME_CAPTURE` is set.
+replay = []
 
 [lints]
 workspace = true
