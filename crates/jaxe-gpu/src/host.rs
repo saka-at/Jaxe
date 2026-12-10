@@ -13336,6 +13336,8 @@ struct Meter {
     /// The caption the window had, once read.
     caption: Option<Vec<u16>>,
     plots: Plots,
+    /// Frame generation's generated pictures presented, as counted at the last second ([`crate::fgrate`]).
+    generated: u64,
 }
 
 impl Meter {
@@ -13352,6 +13354,7 @@ impl Meter {
             intervals: Vec::new(),
             caption: None,
             plots: Plots::new(),
+            generated: crate::fgrate::generated_so_far(),
         }
     }
 
@@ -13423,6 +13426,19 @@ impl Meter {
         let ms = elapsed.as_secs_f64() * 1000.0 / frames;
         let draws = (drawn - self.drawn) as f64 / frames;
         (self.since, self.frames, self.drawn) = (std::time::Instant::now(), 0, drawn);
+        // `fps` is the title's own (rendered) rate: one count per present of its frames, on either path. Frame
+        // generation's pictures are counted apart, as presented ([`crate::fgrate`]).
+        if crate::fgrate::active() {
+            crate::fgrate::follow_refresh(hwnd);
+        }
+        let generated_so_far = crate::fgrate::generated_so_far();
+        let fg = crate::fgrate::Second {
+            generated: generated_so_far.saturating_sub(self.generated) as f64 / elapsed.as_secs_f64(),
+            multiplier: crate::fgrate::multiplier(),
+            refresh_hz: crate::fgrate::refresh_hz(),
+            held: crate::frame::held_for_frame_generation(),
+        };
+        self.generated = generated_so_far;
         // Of a frame, ms preparing submissions and ms waiting for the GPU.
         let [cpu, gpu] = [0, 1].map(|i| {
             SUBMISSION_US[i].swap(0, Ordering::Relaxed) as f64 / 1000.0 / frames
@@ -13597,6 +13613,17 @@ impl Meter {
             self.logged = std::time::Instant::now();
             self.intervals_line();
             crate::reflex::line();
+            if fg.on() {
+                tracing::info!(
+                    "frame generation: {fps:.1} frames a second of the title's, {:.1} presented with {:.1} generated ({}x); \
+                     display {}; the title's frames {}",
+                    fps + fg.generated,
+                    fg.generated,
+                    fg.multiplier,
+                    fg.refresh_hz.map_or("refresh not known".to_owned(), |hz| format!("{hz:.2} Hz")),
+                    if fg.held { "held to refresh / multiplier (JAXE_FG_REFRESH_CAP)" } else { "not held" },
+                );
+            }
             #[cfg(feature = "diagnostics")]
             crate::descriptor::makings_line();
             #[cfg(feature = "diagnostics")]
@@ -13840,7 +13867,7 @@ impl Meter {
             self.caption = Some(buffer);
         }
         let Some(caption) = &self.caption else { return };
-        let text = format!(" | jaxe {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
+        let text = crate::fgrate::caption(fps, ms, draws, &fg);
         let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
         text.push(0);
         // Setting the text waits for the window's thread (a title thread,
@@ -14364,8 +14391,9 @@ impl Host {
                 let _zone = jaxe_tracy::zone!("swap chain Present");
                 let called = std::time::Instant::now();
                 crate::xefg::before_present();
-                presented(p.swap_chain.Present(0, present_flags()));
-                crate::xefg::after_present();
+                let result = p.swap_chain.Present(0, present_flags());
+                presented(result);
+                crate::xefg::after_present(result.0 == 0);
                 if flown != 0 {
                     present_ahead(flown, air, called.elapsed());
                 }
