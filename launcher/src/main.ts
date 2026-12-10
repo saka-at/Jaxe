@@ -581,14 +581,12 @@ function morph(from: Node, to: Node) {
     if (from.nodeValue !== to.nodeValue) from.nodeValue = to.nodeValue;
     return;
   }
+  // The pointer's light and the Play button's lean are set live, not by the template: kept.
+  const style = (fe as HTMLElement).style;
+  const live = style ? LIVE.map((p) => [p, style.getPropertyValue(p)]).filter(([, v]) => v) : [];
   for (const a of [...fe.attributes]) if (!te.hasAttribute(a.name)) fe.removeAttribute(a.name);
-  for (const a of [...te.attributes]) {
-    if (fe.getAttribute(a.name) === a.value) continue;
-    // The pointer's light and the Play button's lean are set live, not by the template: kept.
-    const live = a.name === "style" ? LIVE.map((p) => [p, (fe as HTMLElement).style.getPropertyValue(p)]).filter(([, v]) => v) : [];
-    fe.setAttribute(a.name, a.value);
-    for (const [p, v] of live) (fe as HTMLElement).style.setProperty(p, v);
-  }
+  for (const a of [...te.attributes]) if (fe.getAttribute(a.name) !== a.value) fe.setAttribute(a.name, a.value);
+  for (const [p, v] of live) if (!style.getPropertyValue(p)) style.setProperty(p, v);
   // A text box being typed in keeps what is typed.
   if (fe instanceof HTMLInputElement && fe !== document.activeElement && fe.value !== (te as HTMLInputElement).value) fe.value = (te as HTMLInputElement).value;
   const a = [...from.childNodes];
@@ -759,7 +757,8 @@ async function doPlay() {
   let force = false;
   if (running) {
     asking = true;
-    const end = await ask(END_ASK, { title: "ViCity", kind: "warning" }).finally(() => (asking = false));
+    // A dialog that fails counts as "no" (Play must not stay dead).
+    const end = await ask(END_ASK, { title: "ViCity", kind: "warning" }).catch(() => false).finally(() => (asking = false));
     if (!end) {
       launching = false;
       render();
@@ -782,6 +781,8 @@ async function doPlay() {
       started = await call<Started>("play", { force, detailChoices: detailChoices() });
     } catch (e) {
       if (String(e) !== "running") throw e;
+      // The backend just found the game running: the page says so behind the question.
+      running = true;
       asking = true;
       render();
       const end = await ask(END_ASK, { title: "ViCity", kind: "warning" }).finally(() => (asking = false));
