@@ -382,9 +382,9 @@ function Get-Launch($hw, $s) {
     # takes the game's jittered frames). A '0' an earlier version wrote goes back to the default.
     $game['taa'] = 'default'
     # Frame generation needs an upscaler of ours (its inputs come from the upscale): FSR unless one is picked.
-    # The layer's own FSR 2x takes its inputs from DLSS as well as FSR (dlssfg.rs: either generator with either
+    # The layer's own FSR 2x and MV 2x take their inputs from DLSS as well as FSR (dlssfg.rs: each generator with each
     # upscaler); XeSS and OptiScaler frame generation want FSR or XeSS (OptiScaler hooks _nvngx.dll, DLSS's too).
-    $fgUps = if ($fgPick -eq 'FSR 2x') { 'dlss', 'fsr', 'xess' } else { 'fsr', 'xess' }
+    $fgUps = if ($fgPick -in 'FSR 2x', 'MV 2x (experimental)') { 'dlss', 'fsr', 'xess' } else { 'fsr', 'xess' }
     if ($fgPick -ne 'Off' -and $e.JAXE_UPSCALER -notin $fgUps) {
         # Frame generation takes its inputs from our upscaler. With the upscaler off it runs FSR at native size
         # (quality 1.0: no upscaling, only the frame generation's inputs).
@@ -401,6 +401,10 @@ function Get-Launch($hw, $s) {
         # FSR 4's (ML) frame generation runs on RX 9000 only; the driver may still offer it to an RX 7000 (7900 XTX:
         # no generated frames). Older cards and other vendors get FSR 3.1's.
         if ($hw.Gen -ne 'RDNA4') { $e.JAXE_FSR_FG_VERSION = '3.1' }
+    }
+    elseif ($fgPick -eq 'MV 2x (experimental)') {
+        # The engine's own frame generation from the game's motion vectors and depth, on any card (mvfg.rs); experimental, 2x only.
+        $e.JAXE_FRAME_GENERATION = '2x'; $e.JAXE_FRAME_GENERATOR = 'mv'; $game['frame_generation'] = '2x'; $game['frame_generator'] = 'mv'
     }
     elseif ($fgPick -match '^XeSS (\d)x \(OptiScaler\)$') {
         # jaxe's own XeSS FG (with XeLL) and OptiScaler's XeFG behind it for the count (Set-OptiScaler).
@@ -5334,7 +5338,7 @@ $help = @{
     UpscaleQuality = "Internal render resolution scale before DLSS, FSR or XeSS upscaling:`n- Native (1.0x): Full output resolution (anti-aliasing only $([char]0x2014) sharpest image, highest GPU cost)`n- Ultra Quality (0.77x / 1.3x scale): Near-native clarity with a modest FPS boost`n- Quality (0.67x / 1.5x scale): 2/3 per axis (1440p -> 960p, 4K -> 1440p) $([char]0x2014) best balance`n- Balanced (0.58x / 1.72x scale): Good middle ground for demanding scenes`n- Performance (0.50x / 2.0x scale): Half resolution per axis (1080p -> 540p, 4K -> 1080p)`n- Ultra Performance (0.33x / 3.0x scale): One-third per axis $([char]0x2014) maximum FPS, softest image`nOnly active when Upscaler is DLSS, FSR or XeSS (Native with DLSS is DLAA). Profile default: Native at 1080p, Quality above 1080p on High end; Performance on Low end."
     FsrVersion     = "Selects the AMD FidelityFX Super Resolution version used by FSR upscaling and FSR 2x frame generation.`nAuto: Uses FSR 4 on RX 9000 GPUs and FSR 3.1 on all other GPUs. Picking 3.1 on an RX 9000 forces the lighter analytical shader path if you want higher FPS over ML reconstruction."
     FrameRate      = "The frame-rate cap. The game runs at normal speed at any frame rate (its timers follow real time).`n60: default. Uncapped: as fast as the PC can. 30 game, 60 shown: the game at 30 and FSR frame generation to 60 (smoother on weak PCs).`nProfile: 60."
-    FrameGen       = "Extra generated frames between the game's own: smoother motion, not faster game speed or input. Use only from about 40 real fps up; below that it smears.`nFSR 2x / XeSS 2x: any card. XeSS 3x / 4x: Intel Arc only (other cards get 2x). XeSS 3x / 4x (OptiScaler): any card via OptiFG -> XeFG with XeLL low latency (Insert opens menu). ANR 2x / 3x / 4x (OptiScaler): Apex Neural Rendering FG, downloaded on demand, any card.`nTurns FSR on if the upscaler is Game. Turns Anti-Lag 2 off."
+    FrameGen       = "Extra generated frames between the game's own: smoother motion, not faster game speed or input. Use only from about 40 real fps up; below that it smears.`nFSR 2x / XeSS 2x: any card. XeSS 3x / 4x: Intel Arc only (other cards get 2x). XeSS 3x / 4x (OptiScaler): any card via OptiFG -> XeFG with XeLL low latency (Insert opens menu). ANR 2x / 3x / 4x (OptiScaler): Apex Neural Rendering FG, downloaded on demand, any card. MV 2x (experimental): the engine's own, from the game's motion vectors, any card; new, not yet tuned on this game.`nTurns FSR on if the upscaler is Game. Turns Anti-Lag 2 off."
     AntiLag        = "AMD Radeon Anti-Lag 2: less delay between your input and the picture.`nAMD cards with a 2024 or newer driver only (RX 6000 and up). Works with Frame generation Off or FSR 2x (for a steady 60 shown: frame rate '30 game, 60 shown' with Frame generation FSR 2x); not with XeSS, ANR or OptiScaler frame generation."
     CrashFix       = "Fix for AMD cards that crash with 'device removed' a few seconds into the world (RX 6000 mostly; also helped an RX 9000 at the gun shop).`nAuto: on for RX 6000. On: every AMD card: pick it if the game crashes at the gun shop, diving or the shooting range (it can make shadows flicker on RX 9000). The first start after a change rebuilds shaders. Off: only if it causes problems. No effect on NVIDIA or Intel."
     CompileThreads = "How many CPU threads build the shaders (at the first start and while playing). Auto: 3/4 of the CPU (half on small CPUs with Low end). Max: all of it (fastest first start). Fewer: half. Few: a quarter.`nFor a crash while the shaders are built (amdxc64 in the log): try Fewer."
@@ -6183,7 +6187,7 @@ Add-Choice $pGr 'FSR version' 'FsrVersion' @('Auto', '4.1 (FSR 4)', '4.0 (FSR 4)
 Add-Choice $pGr 'Upscale quality' 'UpscaleQuality' @('Profile', 'Native', 'Ultra Quality', 'Quality', 'Balanced', 'Performance', 'Ultra Performance')
 Add-Choice $pGr 'Ultrawide' 'Ultrawide' @('Off', 'Auto (this monitor)', '2560x1080 (21:9)', '3440x1440 (21:9)', '3840x1600 (21:9)', '5120x2160 (21:9)', '3840x1080 (32:9)', '5120x1440 (32:9)')
 Add-Choice $pGr 'Frame rate cap' 'FrameRate' @('Profile', '30', '40', '45', '50', '60', '75', '90', '120', 'Uncapped', '30 game, 60 shown')
-Add-Choice $pGr 'Frame generation' 'FrameGen' @('Off', 'FSR 2x', 'XeSS 2x', 'XeSS 3x', 'XeSS 4x', 'XeSS 3x (OptiScaler)', 'XeSS 4x (OptiScaler)', 'ANR 2x (OptiScaler)', 'ANR 3x (OptiScaler)', 'ANR 4x (OptiScaler)')
+Add-Choice $pGr 'Frame generation' 'FrameGen' @('Off', 'FSR 2x', 'MV 2x (experimental)', 'XeSS 2x', 'XeSS 3x', 'XeSS 4x', 'XeSS 3x (OptiScaler)', 'XeSS 4x (OptiScaler)', 'ANR 2x (OptiScaler)', 'ANR 3x (OptiScaler)', 'ANR 4x (OptiScaler)')
 Add-Choice $pGr 'Anti-Lag 2 (AMD)' 'AntiLag' @('Off', 'On')
 Add-Choice $pGr 'HDR' 'Hdr' @('Off', 'On')
 Add-Choice $pGr 'Streaming memory' 'StreamBudget' (@('Auto') + (16..60 | ForEach-Object { "$($_ * 100) MB" }) + @("Game's own (6236 MB)"))
@@ -6608,7 +6612,7 @@ function Show-SwitchesGuide {
         ,@('JAXE_UPSCALER_SCALE', '0.6667', 'Render scale: 1.0 native, 0.77 Ultra Quality, 0.6667 Quality, 0.58 Balanced, 0.5 Performance, 0.3333 Ultra Performance. Lower = faster, softer.')
         ,@('JAXE_FSR_VERSION', '3.1', 'Forces the FSR version (upscaler and frame generation). Unset = the newest the driver offers.')
         ,@('JAXE_FRAME_GENERATION', '2x', 'Frame generation multiplier, used with JAXE_FRAME_GENERATOR. Smoother motion, not faster game speed; use from about 40 real fps.')
-        ,@('JAXE_FRAME_GENERATOR', 'fsr', 'Which frame generator: fsr or dlss (Apex ANR FG goes through dlss).')
+        ,@('JAXE_FRAME_GENERATOR', 'fsr', 'Which frame generator: fsr or dlss (Apex ANR FG goes through dlss), or mv (the engine''s own, any card; experimental, 2x).')
         ,@('JAXE_FSR_FG_VERSION', '3.1', 'FSR frame-generation version; 3.1 is used on cards other than the RX 9000 series.')
         ,@('JAXE_XESS_FG', '2', 'XeSS frame generation count (2, 3 or 4).')
         ,@('JAXE_ANTILAG2', '1', 'AMD Anti-Lag 2: less input lag. Works with FSR 2x frame generation or none; not with XeSS or OptiScaler frame generation.')
