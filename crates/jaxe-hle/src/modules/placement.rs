@@ -50,6 +50,22 @@
 //!   traces.) A host that cannot give each console processor
 //!   a core of its own gets no placement.
 //! - `free`: nothing is bound and no mask is passed on.
+//!
+//! Three settings of the threads besides where they run, said in one line
+//! at [`start`] (ported from DropItLikeItsHot's `larp-hle` `placement.rs`
+//! and `recordside.rs`, there from GIMZZY's larp fork v3.0.0, and from
+//! vodka's `placement.rs`, all GPL-3.0-or-later; re-implemented here):
+//! - `JAXE_DENORMALS` ([`console_float_mode`]): the title's threads flush
+//!   denormal floats to zero (`flush`, the default) or keep the host's mode
+//!   (`keep`). Only threads that run title code; the layer's own workers
+//!   keep the host's mode.
+//! - `JAXE_PRIORITY_BOOST` ([`SetProcessPriorityBoost`]): the title's call
+//!   that turns the host's wake-up boost off for the whole process is
+//!   answered done and not passed on (`keep`, the default), passed on and
+//!   said (`report`), or passed on as before (`off`).
+//! - `JAXE_RECORD_PRIORITY` (above, [`recording_priority`]): with it on, a
+//!   recording thread it raised is also held there when the title later
+//!   asks a lower level for it ([`SetThreadPriority`]).
 #![allow(non_snake_case)]
 // Title code calls this through its import table, passing pointers the real
 // API would trust.
@@ -278,6 +294,11 @@ fn mode() -> Mode {
 /// bound to, and has the layer's frame threads bound and optionally raised
 /// as they start ([`frame_thread`]). Called once, before any title code runs.
 pub fn start() {
+    said_thread_settings();
+    if flush_denormals() {
+        // (Its threads are the title's, not Rust's, though they start in our exe.)
+        jaxe_loader::title_thread_start(title_start_address() as usize);
+    }
     if bound_to().is_some() || recording_on() {
         jaxe_gpu::on_frame_thread(frame_thread);
     }
@@ -359,9 +380,120 @@ fn current_thread() -> *mut c_void {
 }
 
 /// Binds the calling thread, one that runs title code, where the title's
-/// threads run (the module's text). Called first by such a thread.
+/// threads run (the module's text), and sets its float mode
+/// ([`console_float_mode`]). Called first by such a thread.
 pub fn title_thread() {
+    console_float_mode();
     bind(current_thread(), Side::Title);
+}
+
+/// Which threads a thread setting is for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Kind {
+    /// A thread that runs title code: the main thread, those a title image
+    /// creates, the layer's threads that run title code ([`title_thread`]).
+    Title,
+    /// One of the layer's frame threads (`jaxe_gpu::on_frame_thread`).
+    Frame,
+    /// Any other thread of the layer's (pipeline workers, writers, storage,
+    /// XMA), or of the host libraries. (Nothing asks for a worker's settings:
+    /// they get none; named for the tests.)
+    #[cfg_attr(not(test), allow(dead_code))]
+    Worker,
+}
+
+/// Whether a thread of `kind` flushes denormal floats, when `flush` is asked
+/// (`JAXE_DENORMALS`): the title's threads only. That changes the title's
+/// float results, which the source projects take to be the console's mode;
+/// the layer's own threads keep the host's.
+fn flushes(kind: Kind, flush: bool) -> bool {
+    flush && kind == Kind::Title
+}
+
+/// MXCSR's flush-to-zero (results, bit 15) and denormals-are-zero (inputs,
+/// bit 6) bits.
+const FTZ_DAZ: u32 = 0x8000 | 0x0040;
+
+/// `JAXE_DENORMALS` unset: flush. The source projects turn it on by default
+/// (DropItLikeItsHot since larp-dilih 1.2.3, vodka) for the title's audio:
+/// a Windows thread starts with both bits off, and reverb tails, filters and
+/// voices fading out decay into denormal floats, which the processor handles
+/// 10 to 100 times slower, until the mixer misses its 5 ms blocks and the
+/// sound crackles (after 20 to 30 minutes of play). DropItLikeItsHot measured
+/// it together with the wake boost kept and its recording-side priority: two
+/// 5-minute pans each, frames over 50 ms 20.6 and 15.5 a minute before, 0.4
+/// and 2.6 after (not measured alone, nor here).
+const DENORMALS_FLUSH_DEFAULT: bool = true;
+
+/// What `JAXE_DENORMALS` asks for: `Ok(true)` flush, `Ok(false)` keep the
+/// host's mode, `Err` neither (the value, for the warning).
+fn denormals_from(value: Option<&str>) -> Result<bool, &str> {
+    match value.map(str::trim) {
+        None | Some("") => Ok(DENORMALS_FLUSH_DEFAULT),
+        Some(v) if ["flush", "1", "on"].iter().any(|w| v.eq_ignore_ascii_case(w)) => Ok(true),
+        Some(v) if ["keep", "0", "off"].iter().any(|w| v.eq_ignore_ascii_case(w)) => Ok(false),
+        Some(other) => Err(other),
+    }
+}
+
+/// Whether the title's threads flush denormals (`JAXE_DENORMALS`), read once.
+fn flush_denormals() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let value = std::env::var("JAXE_DENORMALS").ok();
+        denormals_from(value.as_deref()).unwrap_or_else(|other| {
+            tracing::warn!(
+                "thread settings: JAXE_DENORMALS={other} is none of flush and keep; {} is used",
+                if DENORMALS_FLUSH_DEFAULT { "flush" } else { "keep" }
+            );
+            DENORMALS_FLUSH_DEFAULT
+        })
+    })
+}
+
+/// Sets flush-to-zero and denormals-are-zero on the calling thread, one that
+/// runs title code, when `JAXE_DENORMALS` asks for it ([`DENORMALS_FLUSH_DEFAULT`]).
+pub(crate) fn console_float_mode() {
+    if flushes(Kind::Title, flush_denormals()) {
+        set_ftz_daz();
+    }
+}
+
+/// [`FTZ_DAZ`] on for the calling thread; the other bits as they are.
+fn set_ftz_daz() {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut csr = 0u32;
+        // SAFETY: reads and writes this thread's SSE control word; only the
+        // two denormal bits change.
+        unsafe {
+            std::arch::asm!("stmxcsr [{}]", in(reg) &raw mut csr, options(nostack, preserves_flags));
+            csr |= FTZ_DAZ;
+            std::arch::asm!("ldmxcsr [{}]", in(reg) &raw const csr, options(nostack, preserves_flags));
+        }
+    }
+}
+
+/// A title thread's start routine and its parameter, for [`title_start`].
+struct Start {
+    start: extern "system" fn(*mut c_void) -> u32,
+    parameter: *mut c_void,
+}
+
+/// [`title_start`]'s address, as the title's threads are made with it and
+/// the loader is told it.
+fn title_start_address() -> *const c_void {
+    title_start as *const c_void
+}
+
+/// Where a title image's new thread starts when its threads flush
+/// denormals: the float mode first, then the title's own routine.
+extern "system" fn title_start(start: *mut c_void) -> u32 {
+    // SAFETY: made by `CreateThread` with `Box::into_raw`, for this thread
+    // alone.
+    let Start { start, parameter } = *unsafe { Box::from_raw(start.cast::<Start>()) };
+    console_float_mode();
+    start(parameter)
 }
 
 /// [`title_thread`] for a thread of the layer's that does a frame's work
@@ -377,7 +509,7 @@ fn frame_thread() {
 /// `THREAD_PRIORITY_HIGHEST` when `JAXE_RECORD_PRIORITY=1` is enabled, so
 /// the title's task workers do not preempt the render-to-present chain.
 fn raise_frame_thread() {
-    if !recording_on() {
+    if !raised(Kind::Frame, None, recording_on()) {
         return;
     }
     let set = host!("kernel32.dll", "SetThreadPriority": extern "system" fn(*mut c_void, i32) -> i32);
@@ -431,10 +563,29 @@ pub extern "system" fn CreateThread(
     id: *mut u32,
 ) -> *mut c_void {
     let create = host!("kernel32.dll", "CreateThread": extern "system" fn(*const c_void, usize, *const c_void, *mut c_void, u32, *mut u32) -> *mut c_void);
+    // (`JAXE_DENORMALS`: the title's routine behind ours, which sets the
+    // float mode first, [`title_start`].)
+    let (start, parameter, wrapped) = if !start.is_null() && flushes(Kind::Title, flush_denormals()) {
+        // SAFETY: the title passes a thread start routine.
+        let routine = unsafe { std::mem::transmute::<*const c_void, extern "system" fn(*mut c_void) -> u32>(start) };
+        let wrapped = Box::into_raw(Box::new(Start { start: routine, parameter }));
+        (title_start_address(), wrapped.cast::<c_void>(), Some(wrapped))
+    } else {
+        (start, parameter, None)
+    };
+    let created = |thread: *mut c_void| {
+        if thread.is_null()
+            && let Some(wrapped) = wrapped
+        {
+            // SAFETY: no thread was made to take it.
+            drop(unsafe { Box::from_raw(wrapped) });
+        }
+        thread
+    };
     if bound_to().is_none() {
-        return create(attributes, stack, start, parameter, flags, id);
+        return created(create(attributes, stack, start, parameter, flags, id));
     }
-    let thread = create(attributes, stack, start, parameter, flags | CREATE_SUSPENDED, id);
+    let thread = created(create(attributes, stack, start, parameter, flags | CREATE_SUSPENDED, id));
     if thread.is_null() {
         return thread;
     }
@@ -552,15 +703,26 @@ const PRIORITY_HIGHEST: i32 = 2;
 /// layer frame threads.
 static RAISED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
+/// `JAXE_RECORD_PRIORITY` unset: off. The source project's measured gain
+/// (the module's text, [`DENORMALS_FLUSH_DEFAULT`]) was for its render and
+/// recording threads raised; this switch also raises the layer's frame
+/// threads and not the render thread, which that gain does not cover.
+const RECORD_PRIORITY_DEFAULT: bool = false;
+
+/// What `JAXE_RECORD_PRIORITY` asks for: on for `1`, `on`, `true`.
+fn record_priority_from(value: Option<&str>) -> bool {
+    match value.map(str::trim) {
+        None => RECORD_PRIORITY_DEFAULT,
+        Some(v) => matches!(v, "1" | "on" | "ON" | "true" | "TRUE"),
+    }
+}
+
 /// Opt-in priority boost for recording threads and layer frame threads
 /// (`JAXE_RECORD_PRIORITY=1`, off by default).
 fn recording_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = matches!(
-            std::env::var("JAXE_RECORD_PRIORITY").ok().as_deref().map(str::trim),
-            Some("1" | "on" | "ON" | "true" | "TRUE")
-        );
+        let on = record_priority_from(std::env::var("JAXE_RECORD_PRIORITY").ok().as_deref());
         if on {
             tracing::info!(
                 "recording and frame threads: JAXE_RECORD_PRIORITY=1; raising to task workers' priority (highest)"
@@ -576,9 +738,15 @@ fn recording_on() -> bool {
 /// their Windows priorities never collide; on a PC they share cores and
 /// highest-priority task workers preempt normal-priority recording threads.
 fn recording_priority(thread: *mut c_void, mask: u64) {
-    if !recording_on() || mask == 0 || mask & !RECORDING_PROCESSORS != 0 {
+    if !raised(Kind::Title, Some(mask), recording_on()) {
+        if recording_on() {
+            // (Placed elsewhere: no longer held.)
+            hold(thread, false);
+        }
         return;
     }
+    // (Held first: a call of the title's on it from now on keeps it raised.)
+    hold(thread, true);
     let set = host!("kernel32.dll", "SetThreadPriority": extern "system" fn(*mut c_void, i32) -> i32);
     if set(thread, PRIORITY_HIGHEST) == 0 {
         if RAISED[1].fetch_add(1, Relaxed) == 0 {
@@ -595,6 +763,95 @@ fn recording_priority(thread: *mut c_void, mask: u64) {
             "recording threads: raised to the task workers' priority (highest) (JAXE_RECORD_PRIORITY)"
         );
     }
+}
+
+/// Whether `JAXE_RECORD_PRIORITY` (`on`) raises a thread of `kind`: the
+/// layer's frame threads as each starts, and a title thread the title places
+/// strictly on the console's recording processors (`mask`, 8 to 12).
+fn raised(kind: Kind, mask: Option<u64>, on: bool) -> bool {
+    on && match kind {
+        Kind::Frame => true,
+        Kind::Title => mask.is_some_and(|mask| mask != 0 && mask & !RECORDING_PROCESSORS == 0),
+        Kind::Worker => false,
+    }
+}
+
+/// The title threads [`recording_priority`] raised, which
+/// [`SetThreadPriority`] holds there: each one's id, with a handle of ours
+/// to it that keeps the id from going to another thread while it is listed.
+static HELD: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
+
+/// Lists `thread` in [`HELD`] (`on`) or takes it off; threads that ended
+/// are let go.
+fn hold(thread: *mut c_void, on: bool) {
+    /// `DUPLICATE_SAME_ACCESS`.
+    const SAME_ACCESS: u32 = 2;
+    /// `STILL_ACTIVE`.
+    const RUNNING: u32 = 259;
+    let close = host!("kernel32.dll", "CloseHandle": extern "system" fn(*mut c_void) -> i32);
+    let exit_code = host!("kernel32.dll", "GetExitCodeThread": extern "system" fn(*mut c_void, *mut u32) -> i32);
+    let id = thread_id(thread);
+    if id == 0 {
+        return;
+    }
+    let mut own: *mut c_void = std::ptr::null_mut();
+    if on {
+        let duplicate = host!("kernel32.dll", "DuplicateHandle": extern "system" fn(*mut c_void, *mut c_void, *mut c_void, *mut *mut c_void, u32, i32, u32) -> i32);
+        let process = host!("kernel32.dll", "GetCurrentProcess": extern "system" fn() -> *mut c_void)();
+        if duplicate(process, thread, process, &mut own, 0, 0, SAME_ACCESS) == 0 {
+            // (Without a handle its id could go to another thread: not held.)
+            return;
+        }
+    }
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    held.retain(|&(listed, handle)| {
+        let mut code = 0u32;
+        let keep = listed != id && exit_code(handle as *mut c_void, &mut code) != 0 && code == RUNNING;
+        if !keep {
+            close(handle as *mut c_void);
+        }
+        keep
+    });
+    if on {
+        held.push((id, own as usize));
+    }
+}
+
+fn thread_id(thread: *mut c_void) -> u32 {
+    host!("kernel32.dll", "GetThreadId": extern "system" fn(*mut c_void) -> u32)(thread)
+}
+
+/// The level a thread gets when the title asks `asked` for it, `held` when
+/// [`recording_priority`] raised it: at least highest. A higher level
+/// (time critical) and the background mode's begin and end (0x10000,
+/// 0x20000, no level) go as asked.
+fn held_priority(asked: i32, held: bool) -> i32 {
+    if held && asked < PRIORITY_HIGHEST { PRIORITY_HIGHEST } else { asked }
+}
+
+/// Lower levels the title asked for a held thread, given highest instead.
+static HELD_CALLS: AtomicU64 = AtomicU64::new(0);
+
+/// A title image's priority for a thread: the host's call as it is, but for
+/// a recording thread `JAXE_RECORD_PRIORITY` raised, which stays at least at
+/// highest ([`held_priority`]). The source project holds its raised threads
+/// the same way against the title's later calls (`recordside.rs`
+/// `title_priority`), so that they do not depend on whether the title sets a
+/// thread's priority before or after placing it.
+pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32 {
+    let set = host!("kernel32.dll", "SetThreadPriority": extern "system" fn(*mut c_void, i32) -> i32);
+    let held = recording_on() && {
+        let id = thread_id(thread);
+        id != 0 && HELD.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|&(listed, _)| listed == id)
+    };
+    let given = held_priority(priority, held);
+    if given != priority && HELD_CALLS.fetch_add(1, Relaxed) == 0 {
+        tracing::info!(
+            asked = priority,
+            "recording threads: the title asks a lower priority for a raised one; held at highest (JAXE_RECORD_PRIORITY)"
+        );
+    }
+    set(thread, given)
 }
 
 /// The title's placement of a thread: not passed on, or translated from the
@@ -634,6 +891,131 @@ pub extern "system" fn SetThreadGroupAffinity(
     }
 }
 
+/// What `JAXE_PRIORITY_BOOST` asks for about the title's
+/// `SetProcessPriorityBoost`. The title turns the host's wake-up boost off
+/// for the whole process at its start (title+0x21b5cf7, the source
+/// project's reading), so the layer's threads lose it too: a thread woken
+/// from a wait (a frame thread its event wakes) then waits its turn behind
+/// the title's busy ones at the same level.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Boost {
+    /// A call asking the boost off is answered done and not passed on, so it
+    /// stays on as for any Windows process; a call asking it on is passed on.
+    Keep,
+    /// Every call passed on as asked, and said.
+    Report,
+    /// Every call passed on as asked (as before the switch).
+    Off,
+}
+
+/// `JAXE_PRIORITY_BOOST` unset: keep. The source projects keep the boost by
+/// default (DropItLikeItsHot since larp-dilih 1.2.3, vodka); measured
+/// together with the denormals flushed, [`DENORMALS_FLUSH_DEFAULT`].
+const PRIORITY_BOOST_DEFAULT: Boost = Boost::Keep;
+
+/// What `JAXE_PRIORITY_BOOST` asks for; `Err` none of its values.
+fn boost_from(value: Option<&str>) -> Result<Boost, &str> {
+    match value.map(str::trim) {
+        None | Some("") => Ok(PRIORITY_BOOST_DEFAULT),
+        Some(v) if ["keep", "1", "on"].iter().any(|w| v.eq_ignore_ascii_case(w)) => Ok(Boost::Keep),
+        Some(v) if v.eq_ignore_ascii_case("report") => Ok(Boost::Report),
+        Some(v) if ["off", "0", "pass"].iter().any(|w| v.eq_ignore_ascii_case(w)) => Ok(Boost::Off),
+        Some(other) => Err(other),
+    }
+}
+
+/// `JAXE_PRIORITY_BOOST`, read once.
+fn boost_mode() -> Boost {
+    static MODE: OnceLock<Boost> = OnceLock::new();
+    *MODE.get_or_init(|| {
+        let value = std::env::var("JAXE_PRIORITY_BOOST").ok();
+        boost_from(value.as_deref()).unwrap_or_else(|other| {
+            tracing::warn!(
+                "thread settings: JAXE_PRIORITY_BOOST={other} is none of keep, report and off; {} is used",
+                boost_text(PRIORITY_BOOST_DEFAULT)
+            );
+            PRIORITY_BOOST_DEFAULT
+        })
+    })
+}
+
+fn boost_text(boost: Boost) -> &'static str {
+    match boost {
+        Boost::Keep => "keep",
+        Boost::Report => "report",
+        Boost::Off => "off",
+    }
+}
+
+/// Whether a call asking `disable` is passed on to the host under `boost`.
+fn boost_passed_on(boost: Boost, disable: bool) -> bool {
+    !(boost == Boost::Keep && disable)
+}
+
+/// Whether this process's wake boost is on now (`None`: not told).
+fn boost_on_now() -> Option<bool> {
+    let process = host!("kernel32.dll", "GetCurrentProcess": extern "system" fn() -> *mut c_void)();
+    let get = host!("kernel32.dll", "GetProcessPriorityBoost": extern "system" fn(*mut c_void, *mut i32) -> i32);
+    let mut disabled = 0i32;
+    (get(process, &mut disabled) != 0).then_some(disabled == 0)
+}
+
+fn boost_now_text() -> &'static str {
+    match boost_on_now() {
+        Some(true) => "on",
+        Some(false) => "off",
+        None => "not told",
+    }
+}
+
+/// The title's `SetProcessPriorityBoost`, by `JAXE_PRIORITY_BOOST` ([`Boost`]).
+pub extern "system" fn SetProcessPriorityBoost(process: *mut c_void, disable: i32) -> i32 {
+    let set = host!("kernel32.dll", "SetProcessPriorityBoost": extern "system" fn(*mut c_void, i32) -> i32);
+    let boost = boost_mode();
+    if boost == Boost::Off {
+        return set(process, disable);
+    }
+    if !boost_passed_on(boost, disable != 0) {
+        tracing::info!(
+            "thread settings: the title asks the process's wake-up boost off; answered done, not passed on \
+             (JAXE_PRIORITY_BOOST=keep); the boost is {} now",
+            boost_now_text()
+        );
+        return 1;
+    }
+    let done = set(process, disable);
+    tracing::info!(
+        disable,
+        done,
+        "thread settings: the title's SetProcessPriorityBoost, passed on as asked (JAXE_PRIORITY_BOOST={}); the boost \
+         is {} now",
+        boost_text(boost),
+        boost_now_text()
+    );
+    done
+}
+
+/// Says once which thread settings are in effect (the module's text).
+fn said_thread_settings() {
+    let flush = flush_denormals();
+    let boost = boost_mode();
+    tracing::info!(
+        denormals = if flush { "flush" } else { "keep" },
+        priority_boost = boost_text(boost),
+        record_priority = recording_on(),
+        "thread settings: the title's threads {} (JAXE_DENORMALS); the title's call turning the wake-up boost off \
+         {} (JAXE_PRIORITY_BOOST), the boost is {} now; recording and frame threads {} (JAXE_RECORD_PRIORITY)",
+        if flush { "flush denormal floats to zero, the layer's own keep the host's mode" } else { "keep the host's float mode" },
+        match boost {
+            Boost::Keep => "is answered done and not passed on",
+            Boost::Report => "is passed on and said",
+            Boost::Off => "is passed on",
+        },
+        boost_now_text(),
+        if recording_on() { "raised to highest, recording threads held there" } else { "as the title and the layer set them" }
+    );
+}
+
 pub(crate) fn module() -> HleModule {
     HleModule {
         name: "placement",
@@ -643,7 +1025,13 @@ pub(crate) fn module() -> HleModule {
             "api-ms-win-core-processtopology-*",
             "api-ms-win-core-processthreads-*",
         ],
-        exports: vec![hle_export!(SetThreadGroupAffinity), hle_export!(SetThreadAffinityMask), hle_export!(CreateThread)],
+        exports: vec![
+            hle_export!(SetThreadGroupAffinity),
+            hle_export!(SetThreadAffinityMask),
+            hle_export!(CreateThread),
+            hle_export!(SetThreadPriority),
+            hle_export!(SetProcessPriorityBoost),
+        ],
     }
 }
 
@@ -680,5 +1068,193 @@ mod tests {
             largest_cache_mask(&[(32, second_thirteen), (32, thirteen)], thirteen | second_thirteen, true),
             thirteen | second_thirteen
         );
+    }
+}
+
+#[cfg(test)]
+mod thread_settings_tests {
+    use super::*;
+
+    #[test]
+    fn denormals_switch_parses() {
+        assert_eq!(denormals_from(None), Ok(DENORMALS_FLUSH_DEFAULT));
+        assert_eq!(denormals_from(Some(" ")), Ok(DENORMALS_FLUSH_DEFAULT));
+        for flush in ["flush", " FLUSH ", "1", "on"] {
+            assert_eq!(denormals_from(Some(flush)), Ok(true), "{flush:?}");
+        }
+        for keep in ["keep", "Keep", "0", "off"] {
+            assert_eq!(denormals_from(Some(keep)), Ok(false), "{keep:?}");
+        }
+        assert_eq!(denormals_from(Some("maybe")), Err("maybe"));
+    }
+
+    #[test]
+    fn priority_boost_switch_parses() {
+        assert_eq!(boost_from(None), Ok(PRIORITY_BOOST_DEFAULT));
+        assert_eq!(boost_from(Some("")), Ok(PRIORITY_BOOST_DEFAULT));
+        for keep in ["keep", "KEEP", "1", "on"] {
+            assert_eq!(boost_from(Some(keep)), Ok(Boost::Keep), "{keep:?}");
+        }
+        assert_eq!(boost_from(Some(" report ")), Ok(Boost::Report));
+        for off in ["off", "0", "pass"] {
+            assert_eq!(boost_from(Some(off)), Ok(Boost::Off), "{off:?}");
+        }
+        assert_eq!(boost_from(Some("allow")), Err("allow"));
+    }
+
+    #[test]
+    fn record_priority_switch_parses() {
+        assert_eq!(record_priority_from(None), RECORD_PRIORITY_DEFAULT);
+        for on in ["1", " on ", "ON", "true", "TRUE"] {
+            assert!(record_priority_from(Some(on)), "{on:?}");
+        }
+        for off in ["", "0", "off", "yes"] {
+            assert!(!record_priority_from(Some(off)), "{off:?}");
+        }
+    }
+
+    /// Denormals: the title's threads only, and only when asked.
+    #[test]
+    fn only_title_threads_flush() {
+        assert!(flushes(Kind::Title, true));
+        assert!(!flushes(Kind::Frame, true));
+        assert!(!flushes(Kind::Worker, true));
+        for kind in [Kind::Title, Kind::Frame, Kind::Worker] {
+            assert!(!flushes(kind, false), "{kind:?}");
+        }
+    }
+
+    /// Priority: the layer's frame threads and the title's threads placed on
+    /// the recording processors alone, under the switch only.
+    #[test]
+    fn raised_threads() {
+        assert!(raised(Kind::Frame, None, true));
+        assert!(raised(Kind::Title, Some(RECORDING_PROCESSORS), true));
+        assert!(raised(Kind::Title, Some(1 << 8), true));
+        assert!(raised(Kind::Title, Some(1 << 12), true));
+        // Also on a task worker's processor, none, or none given: not raised.
+        assert!(!raised(Kind::Title, Some(RECORDING_PROCESSORS | 1), true));
+        assert!(!raised(Kind::Title, Some(1 << 13), true));
+        assert!(!raised(Kind::Title, Some(0), true));
+        assert!(!raised(Kind::Title, None, true));
+        assert!(!raised(Kind::Worker, Some(RECORDING_PROCESSORS), true));
+        for kind in [Kind::Title, Kind::Frame, Kind::Worker] {
+            assert!(!raised(kind, Some(RECORDING_PROCESSORS), false), "{kind:?}");
+        }
+    }
+
+    /// A held thread stays at highest at least; others get what is asked.
+    #[test]
+    fn held_threads_keep_highest() {
+        // idle, lowest, normal, above normal: highest.
+        for asked in [-15, -2, 0, 1] {
+            assert_eq!(held_priority(asked, true), PRIORITY_HIGHEST, "{asked}");
+            assert_eq!(held_priority(asked, false), asked, "{asked}");
+        }
+        assert_eq!(held_priority(PRIORITY_HIGHEST, true), PRIORITY_HIGHEST);
+        // Time critical, and the background mode's begin and end: as asked.
+        for asked in [15, 0x10000, 0x20000] {
+            assert_eq!(held_priority(asked, true), asked, "{asked:#x}");
+        }
+    }
+
+    /// A held thread is listed by id while it runs, taken off when asked,
+    /// and let go once it has ended.
+    #[test]
+    fn held_threads_listed_while_they_run() {
+        use std::os::windows::io::AsRawHandle;
+        let listed = |id: u32| HELD.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|&(held, _)| held == id);
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let worker = std::thread::spawn(move || wait.recv().ok());
+        let handle = worker.as_raw_handle();
+        let id = thread_id(handle);
+        assert_ne!(id, 0);
+        hold(handle, true);
+        assert!(listed(id));
+        hold(handle, false);
+        assert!(!listed(id));
+        hold(handle, true);
+        go.send(()).unwrap();
+        worker.join().unwrap();
+        // (Any other thread's call lets the ended one go.)
+        hold(current_thread(), false);
+        assert!(!listed(id));
+    }
+
+    #[test]
+    fn boost_kept_only_when_asked_off_under_keep() {
+        assert!(!boost_passed_on(Boost::Keep, true));
+        assert!(boost_passed_on(Boost::Keep, false));
+        for boost in [Boost::Report, Boost::Off] {
+            assert!(boost_passed_on(boost, true), "{boost:?}");
+            assert!(boost_passed_on(boost, false), "{boost:?}");
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    fn mxcsr() -> u32 {
+        let mut csr = 0u32;
+        // SAFETY: reads this thread's SSE control word.
+        unsafe { std::arch::asm!("stmxcsr [{}]", in(reg) &raw mut csr, options(nostack, preserves_flags)) };
+        csr
+    }
+
+    /// The smallest denormal times one: itself with the bits off, zero with
+    /// them on.
+    #[cfg(target_arch = "x86_64")]
+    fn denormal_kept() -> bool {
+        let tiny = std::hint::black_box(f32::from_bits(1));
+        (tiny * std::hint::black_box(1.0f32)).to_bits() != 0
+    }
+
+    /// Sets the bits on a scratch thread and reads them back: on, the other
+    /// bits as they were, a denormal flushed; a new thread starts without.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn ftz_daz_set_and_read_back_on_a_scratch_thread() {
+        let (before, kept_before, after, kept_after) = std::thread::spawn(|| {
+            let (before, kept_before) = (mxcsr(), denormal_kept());
+            set_ftz_daz();
+            (before, kept_before, mxcsr(), denormal_kept())
+        })
+        .join()
+        .unwrap();
+        assert_eq!(before & FTZ_DAZ, 0, "a new thread's mxcsr {before:#x}");
+        assert!(kept_before);
+        // (Control bits: the low six are sticky status flags, the denormal
+        // one set by the probe's multiply.)
+        const STATUS: u32 = 0x3f;
+        assert_eq!(after & !STATUS, (before | FTZ_DAZ) & !STATUS, "mxcsr {before:#x} -> {after:#x}");
+        assert!(!kept_after, "the denormal was kept");
+        // (This thread's own is untouched.)
+        let fresh = std::thread::spawn(mxcsr).join().unwrap();
+        assert_eq!(fresh & FTZ_DAZ, 0, "mxcsr {fresh:#x}");
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    extern "system" fn report(out: *mut c_void) -> u32 {
+        // SAFETY: the test passes a `[u32; 2]` that outlives the thread.
+        unsafe { out.cast::<[u32; 2]>().write([mxcsr(), u32::from(denormal_kept())]) };
+        7
+    }
+
+    /// A title image's thread gets its parameter and gives its exit code,
+    /// wrapped or not, and flushes as the switch says.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn title_threads_start_as_asked() {
+        let mut seen = [0u32; 2];
+        let thread = CreateThread(std::ptr::null(), 0, report as *const c_void, (&raw mut seen).cast(), 0, std::ptr::null_mut());
+        assert!(!thread.is_null());
+        let wait = host!("kernel32.dll", "WaitForSingleObject": extern "system" fn(*mut c_void, u32) -> u32);
+        let code = host!("kernel32.dll", "GetExitCodeThread": extern "system" fn(*mut c_void, *mut u32) -> i32);
+        assert_eq!(wait(thread, 10_000), 0);
+        let mut exit = 0;
+        assert!(code(thread, &mut exit) != 0);
+        assert_eq!(exit, 7);
+        let flush = flush_denormals();
+        assert_eq!(seen[0] & FTZ_DAZ, if flush { FTZ_DAZ } else { 0 }, "mxcsr {:#x}", seen[0]);
+        assert_eq!(seen[1], u32::from(!flush));
+        host!("kernel32.dll", "CloseHandle": extern "system" fn(*mut c_void) -> i32)(thread);
     }
 }

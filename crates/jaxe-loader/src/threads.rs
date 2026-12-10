@@ -6,7 +6,7 @@
 //! callbacks, then a DLL's `DllMain`.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -230,6 +230,16 @@ pub fn disable_thread_calls(base: usize) -> Option<bool> {
     Some(true)
 }
 
+/// A start routine of ours that the threads a title image creates may start
+/// through (`jaxe_hle` placement's `title_start`, which sets their float mode
+/// first): in our exe, but its threads are not Rust's ([`started_by_rust`]).
+static TITLE_START: AtomicUsize = AtomicUsize::new(0);
+
+/// Names [`TITLE_START`].
+pub fn title_thread_start(start: usize) {
+    TITLE_START.store(start, Ordering::Relaxed);
+}
+
 /// Windows calls every pointer between the CRT's markers `.CRT$XLA` and
 /// `.CRT$XLZ`; `XLAV` sorts ahead of the usual `XLB`, so ours runs before
 /// any other callback linked into the exe.
@@ -331,20 +341,15 @@ impl OwnTls {
 /// title callbacks.
 fn started_by_rust() -> bool {
     // SAFETY: the calling thread's pseudo handle.
-    starts_in(unsafe { windows_sys::Win32::System::Threading::GetCurrentThread() }, c"")
+    let thread = unsafe { windows_sys::Win32::System::Threading::GetCurrentThread() };
+    starts_in(thread, c"") && win32_start(thread) != Some(TITLE_START.load(Ordering::Relaxed))
 }
 
-/// Whether `thread`'s start routine lies in the module named `module`
-/// (empty: our exe).
-fn starts_in(thread: windows_sys::Win32::Foundation::HANDLE, module: &std::ffi::CStr) -> bool {
+/// `thread`'s start routine, as Windows has it; `None` if not told.
+fn win32_start(thread: windows_sys::Win32::Foundation::HANDLE) -> Option<usize> {
     use windows_sys::Wdk::System::Threading::{
         NtQueryInformationThread, ThreadQuerySetWin32StartAddress,
     };
-    use windows_sys::Win32::System::LibraryLoader::{
-        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-        GetModuleHandleA, GetModuleHandleExW,
-    };
-
     let mut start = 0usize;
     // SAFETY: writes one pointer-sized start address.
     let status = unsafe {
@@ -356,6 +361,20 @@ fn starts_in(thread: windows_sys::Win32::Foundation::HANDLE, module: &std::ffi::
             std::ptr::null_mut(),
         )
     };
+    (status == 0).then_some(start)
+}
+
+/// Whether `thread`'s start routine lies in the module named `module`
+/// (empty: our exe).
+fn starts_in(thread: windows_sys::Win32::Foundation::HANDLE, module: &std::ffi::CStr) -> bool {
+    use windows_sys::Win32::System::LibraryLoader::{
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        GetModuleHandleA, GetModuleHandleExW,
+    };
+
+    let Some(start) = win32_start(thread) else {
+        return false;
+    };
     let mut found = std::ptr::null_mut();
     let name = if module.is_empty() {
         std::ptr::null()
@@ -363,14 +382,56 @@ fn starts_in(thread: windows_sys::Win32::Foundation::HANDLE, module: &std::ffi::
         module.as_ptr().cast()
     };
     // SAFETY: looks up the module containing an address, taking no reference.
-    status == 0
-        && unsafe {
-            GetModuleHandleExW(
-                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                start as *const u16,
-                &mut found,
-            )
-        } != 0
-        // SAFETY: a module handle by name (or our exe's); no reference taken.
-        && found == unsafe { GetModuleHandleA(name) }
+    let in_one = unsafe {
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            start as *const u16,
+            &mut found,
+        )
+    } != 0;
+    // SAFETY: a module handle by name (or our exe's); no reference taken.
+    in_one && found == unsafe { GetModuleHandleA(name) }
+}
+
+#[cfg(test)]
+mod title_start_tests {
+    use super::*;
+
+    unsafe extern "system" fn report(out: *mut c_void) -> u32 {
+        // SAFETY: the test passes a `bool` that outlives the thread.
+        unsafe { out.cast::<bool>().write(started_by_rust()) };
+        0
+    }
+
+    fn started_through_report() -> bool {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{CreateThread, INFINITE, WaitForSingleObject};
+        let mut seen = false;
+        // SAFETY: `report` writes `seen`, which outlives the thread waited for.
+        unsafe {
+            let thread = CreateThread(
+                std::ptr::null(),
+                0,
+                Some(report),
+                (&raw mut seen).cast(),
+                0,
+                std::ptr::null_mut(),
+            );
+            assert!(!thread.is_null());
+            WaitForSingleObject(thread, INFINITE);
+            CloseHandle(thread);
+        }
+        seen
+    }
+
+    /// A thread starting in our exe is Rust's unless it starts at the
+    /// routine named as the title threads' start.
+    #[test]
+    fn title_start_is_not_rust() {
+        assert!(started_through_report());
+        title_thread_start(report as *const () as usize);
+        let named = started_through_report();
+        title_thread_start(0);
+        assert!(!named);
+    }
 }
