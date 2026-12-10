@@ -412,7 +412,7 @@ $unknown = @($over.Keys | Where-Object { -not $iniSet.Contains($_) })
 Write-Host "gate: install $Install (title $TitleId), scenario $($sc.Name), $($sc.Segments.Count) segment(s), $nominal s measured; the run goes to $runDir"
 if ($DryRun) {
     Write-Host "  build      $(if ($Exe) { $Exe } else { "$GameExe (the install's)" })"
-    Write-Host "  save       $(if ($savePreset) { $savePreset } else { "a copy of the one in place ($saves)" })"
+    Write-Host "  save       $(if ($savePreset) { $savePreset } else { "the one in place ($saves; a copy is set aside and put back)" })"
     Write-Host "  menus      press $($sc.MenuButton) every $($sc.MenuPeriod) s until the world is drawn ($PlayLines frame lines in a row at $PlayDraws+ draws), then $($sc.Warmup) s of warm-up"
     foreach ($k in $over.Keys) { Write-Host "  setting    $k=$($over[$k])" }
     if ($unknown.Count) { Write-Host "  WARNING    not in $Ini, so the launcher will not take them: $($unknown -join ', ')" }
@@ -482,9 +482,12 @@ function Save-Keep {
 # The copy set aside back over the save, and gone only once the save is the copy by content.
 function Restore-Save {
     New-Item -ItemType Directory -Force $saves | Out-Null
-    & robocopy $savesKeep $saves /MIR /R:3 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    & robocopy $savesKeep $saves /MIR /IS /IT /R:3 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
     if ((Get-TreeSha256 $saves) -ne (Get-TreeSha256 $savesKeep)) { throw "the save is not yet the one set aside (robocopy said $LASTEXITCODE)" }
-    Remove-Item -LiteralPath $savesKeep -Recurse -Force
+    # (Under another name first: a copy only partly removed is never taken for the player's save by a later run.)
+    Remove-Item -LiteralPath "$savesKeep.done" -Recurse -Force -ErrorAction SilentlyContinue
+    Rename-Item -LiteralPath $savesKeep (Split-Path "$savesKeep.done" -Leaf)
+    Remove-Item -LiteralPath "$savesKeep.done" -Recurse -Force -ErrorAction SilentlyContinue
 }
 function Restore-Exe {
     Copy-Item -LiteralPath $exeKeep $GameExe -Force
@@ -495,7 +498,7 @@ function Restore-Exe {
 # in place now is kept beside it, in case somebody played on since.
 function Restore-Leftovers {
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    Remove-Item -LiteralPath "$savesKeep.tmp" -Recurse -Force -ErrorAction SilentlyContinue
+    foreach ($part in "$savesKeep.tmp", "$savesKeep.done") { Remove-Item -LiteralPath $part -Recurse -Force -ErrorAction SilentlyContinue }
     if (Test-Path -LiteralPath $savesKeep) {
         $left = Join-Path $dataDir "saves.gate-left-$stamp"
         if ((Test-Path -LiteralPath $saves) -and (Get-TreeSha256 $saves) -ne (Get-TreeSha256 $savesKeep)) { Copy-Item -LiteralPath $saves $left -Recurse }
@@ -550,13 +553,14 @@ function Install-Save {
     if (-not $savePreset) { return }
     # The story's slots are the preset's alone, so that the one the game continues is the preset's.
     Get-ChildItem -LiteralPath $slot -Directory -ErrorAction SilentlyContinue | Where-Object Name -match '^SARC\d+~' | Remove-Item -Recurse -Force
-    # As the launcher's Import-SaveFrom: the zip's (or folder's) SARC...~ and Player~ folders into the title's slot.
+    # The zip's (or folder's) SARC...~ folders into the title's slot (not a Player~ of the preset's: the profile is
+    # the player's).
     $tmp = Join-Path $runDir 'save-tmp'
     New-Item -ItemType Directory -Force $tmp | Out-Null
     try {
         if (Test-Path -LiteralPath $savePreset -PathType Container) { Copy-Item -LiteralPath $savePreset (Join-Path $tmp 'in') -Recurse } else { Expand-Archive -LiteralPath $savePreset -DestinationPath $tmp }
-        $dirs = @(Get-ChildItem -LiteralPath $tmp -Directory -Recurse | Where-Object Name -match '^(SARC\d+|Player)~')
-        if (-not $dirs.Count) { throw "no save slots in $savePreset (SARC...~ or Player~ folders)" }
+        $dirs = @(Get-ChildItem -LiteralPath $tmp -Directory -Recurse | Where-Object Name -match '^SARC\d+~')
+        if (-not $dirs.Count) { throw "no save slots in $savePreset (SARC...~ folders)" }
         New-Item -ItemType Directory -Force $slot | Out-Null
         foreach ($d in $dirs) {
             $to = Join-Path $slot $d.Name
@@ -617,6 +621,8 @@ $clock = [Diagnostics.Stopwatch]::StartNew()
 function Get-Now { [Math]::Round($clock.Elapsed.TotalSeconds, 1) }
 try {
     Add-Line "run label=$Label seconds=$nominal scenario=$($sc.Name)"
+    # (Again, right before the install is touched: the checks above may be minutes old.)
+    if (Get-Process jaxe -ErrorAction SilentlyContinue) { throw 'a jaxe.exe runs: one run at a time (close the game first)' }
     if ($Exe) {
         Copy-Item -LiteralPath $GameExe "$exeKeep.tmp" -Force
         if ((Get-Sha256 "$exeKeep.tmp") -ne (Get-Sha256 $GameExe)) { throw "the copy of the install's build is not the build: nothing was changed" }
@@ -823,7 +829,9 @@ try {
 } finally {
     # Whatever happened: the game is not left running on a save that is not the player's.
     # (No jaxe.exe ran when the run began, so one started since is this run's, found by the gate or not.)
-    foreach ($p in @(Get-Process jaxe -ErrorAction SilentlyContinue | Where-Object { try { $_.StartTime -ge $t0 } catch { $true } })) {
+    # Another install's game, started by somebody meanwhile, is not this run's: the same build by content only.
+    $mine = Get-Sha256 $GameExe
+    foreach ($p in @(Get-Process jaxe -ErrorAction SilentlyContinue | Where-Object { try { $_.StartTime -ge $t0 -and (Get-Sha256 $_.Path) -eq $mine } catch { $false } })) {
         try { Stop-Process -Id $p.Id -Force; [void]$p.WaitForExit(10000) } catch { }
     }
     if (-not (Restore-Install)) { $code = 3 }

@@ -82,7 +82,7 @@ settle 10                   # seconds after the world step, before the segment's
 
 Pad steps are the layer's (`crates\jaxe-hle\src\modules\gameinput\script.rs`): `press <button> [<ms>]`,
 `down <button>`, `up <button>`, `stick <l|r> <x> <y>`, `trigger <l|r> <v>`, in small letters. The pad is put back at rest when a
-segment ends. Without a `save`, the run plays a copy of the save in place. Without a scenario, the run is one
+segment ends. Without a `save`, the run plays the save in place (a copy is set aside first and put back after). Without a scenario, the run is one
 segment of `-Seconds`.
 
 The run goes: menus (the menu button every few seconds) until the world is drawn, which is two frame lines in a
