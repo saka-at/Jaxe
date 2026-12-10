@@ -22,6 +22,7 @@
 //! room nothing changes but one call at each heap's or resource's making.
 //! A placed resource has no priority of its own; its heap's counts.
 //! On by default; `JAXE_RESIDENCY_PRIORITY=0` (or off/false/no) turns it off.
+//! The shared alias pool's heaps ([`alias_pool`]) have a switch of their own.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -73,6 +74,42 @@ fn enabled() -> bool {
         tracing::info!(on, "residency: card memory priorities by kind (JAXE_RESIDENCY_PRIORITY)");
         on
     })
+}
+
+/// Whether the heaps the title's alias pool's host copies share
+/// (`crate::poolheap`, on cards with a budget under
+/// `crate::cardmem::SHARE_UNDER`) are [`Priority::Critical`], as the
+/// committed render targets and depth buffers they stand for are
+/// (`JAXE_RESIDENCY_ALIAS_POOL`, on unless 0; needs
+/// `JAXE_RESIDENCY_PRIORITY` on).
+///
+/// At the default priority that heap (about 0.5 GiB of every pass's
+/// targets) ranks under the card heaps of placed buffers, and is what the
+/// system moves to the PC's memory when a new heap needs room. Figures of
+/// the fork this is ported from, on a card of 8 GB (budget under 10 GiB):
+/// a kernel trace showed a 512 MiB heap of the pool at the default
+/// priority moved off the card for two new 128 MiB heaps of the high one,
+/// then the wait for the card at 90 to 128 ms a frame; side by side,
+/// without this 25.9 fps fell to 7.7 with the wait at 98 ms, with it
+/// 26.5 fps fell only to 18 to 20 with the wait at 3 to 15 ms. Cards of
+/// 12 to 16 GB, which share the pool here and not there, are unmeasured.
+/// Ported from a fork of this layer (GPL-3.0-or-later, its issues #3789
+/// and #4650).
+pub(crate) fn alias_pool() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = alias_pool_on(enabled(), std::env::var("JAXE_RESIDENCY_ALIAS_POOL").ok().as_deref());
+        tracing::info!(
+            on,
+            "residency: the shared alias pool's heaps at the render targets' priority (JAXE_RESIDENCY_ALIAS_POOL)"
+        );
+        on
+    })
+}
+
+/// [`alias_pool`]'s rule: the priorities on, and its own switch not off.
+fn alias_pool_on(priorities: bool, value: Option<&str>) -> bool {
+    priorities && flag_on(value)
 }
 
 /// The tier of a committed texture by its `D3D12_RESOURCE_FLAGS`, `None` to
@@ -139,7 +176,7 @@ fn set_pageable(device: &ID3D12Device, pageable: &ID3D12Pageable, priority: Prio
 
 #[cfg(test)]
 mod tests {
-    use super::{Priority, flag_on, for_texture_flags};
+    use super::{Priority, alias_pool_on, flag_on, for_texture_flags};
     use windows::Win32::Graphics::Direct3D12::{
         D3D12_RESIDENCY_PRIORITY_MAXIMUM, D3D12_RESIDENCY_PRIORITY_MINIMUM, D3D12_RESIDENCY_PRIORITY_NORMAL,
     };
@@ -152,6 +189,17 @@ mod tests {
         for off in ["0", "off", "OFF", "false", "no", " 0 ", "off\r\n"] {
             assert!(!flag_on(Some(off)), "{off:?}");
         }
+    }
+
+    #[test]
+    fn alias_pool_on_by_default_and_under_the_priorities_switch() {
+        assert!(alias_pool_on(true, None));
+        assert!(alias_pool_on(true, Some("1")));
+        assert!(!alias_pool_on(true, Some("0")));
+        assert!(!alias_pool_on(true, Some("off")));
+        // JAXE_RESIDENCY_PRIORITY=0 turns it off whatever its own switch says.
+        assert!(!alias_pool_on(false, None));
+        assert!(!alias_pool_on(false, Some("1")));
     }
 
     #[test]

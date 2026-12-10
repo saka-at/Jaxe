@@ -114,13 +114,37 @@ mod ui_pool_tests {
     }
 }
 
+#[cfg(test)]
+mod alias_pool_tests {
+    use super::ALIAS_PAGES;
+
+    #[test]
+    fn alias_pool_count_survives_the_titles_32_bit_shift() {
+        // The page allocation shifts the count left by 16 in 32 bits, then
+        // asks for `(bytes + 0xFFFF) >> 16` pages: the count must come back.
+        let bytes = ALIAS_PAGES.checked_mul(1 << 16).expect("the bytes fit the title's 32 bits");
+        let rounded = bytes.checked_add(0xFFFF).expect("the rounding fits the title's 32 bits");
+        assert_eq!(rounded >> 16, ALIAS_PAGES);
+        // The most bytes of aliased resources alive at one step seen on
+        // Series X at 3840x2160 with every quality option at ultra.
+        assert!(u64::from(ALIAS_PAGES) << 16 >= 0x975D_0000);
+    }
+}
+
 /// The write-combined heap's size given to the title in place of the
 /// console's: the most its allocator's u32 offsets hold, on the heap's
 /// 2 MiB pages.
 const WC_HEAP: u64 = 0xF000_0000;
-/// The alias pool's pages given to the title in place of the console's
-/// (2 GiB): the title turns the count into bytes in 32 bits.
-const ALIAS_PAGES: u32 = 0x8000;
+/// The alias pool's pages given to the title in place of the console's:
+/// the most the title's count holds, since its page allocation turns the
+/// count into bytes with a 32-bit `shl 16` (4 GiB less one page). The
+/// pages are a reserved section never committed
+/// (`jaxe_hle::alias_pool_pages`), so the count costs addresses, not
+/// memory. 2 GiB (0x8000) was not enough for Series X at 3840x2160 with
+/// every quality option at ultra: the placer wanted 0x975D0000 bytes and
+/// broke on every start. Ported from a fork of this layer
+/// (GPL-3.0-or-later, its issue #4585).
+const ALIAS_PAGES: u32 = 0xFFFF;
 
 /// `xmem_extheap_alloc_vfn` and `xmem_extheap_free_vfn` as they were.
 static WC_HEAP_ALLOC: AtomicUsize = AtomicUsize::new(0);
