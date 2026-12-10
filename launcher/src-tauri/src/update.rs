@@ -1,0 +1,1280 @@
+//! Updates of the install from the project's releases ([`REPO`] on GitHub, the
+//! one release source): the newest release and its notes ([`check`]); on the
+//! user's click its package, checked against the SHA-256 published with the
+//! release before anything is unpacked, put in place over the install with
+//! every file it replaces kept aside ([`install`]); the previous version back
+//! when the new launcher does not start or the user asks ([`rollback`]).
+//!
+//! Ported from a GPL-3.0-or-later project (its launcher's self-update with a
+//! SHA-256 check), re-implemented for this install's layout.
+//!
+//! - Nothing is downloaded without a click, and nothing is installed without
+//!   a matching checksum: the release's `SHA256SUMS.txt` names the package's
+//!   SHA-256 (and GitHub's own digest of the file, when it gives one, must
+//!   agree). The size must be the one the release lists, too.
+//! - HTTPS only, to GitHub's hosts only, redirects included (each is checked
+//!   before it is followed). The request says `vicity-launcher` and nothing
+//!   about the PC or its user.
+//! - Kept: `jaxe.ini`, `data` (saves), `mods`, `cache`, `logs` and the
+//!   ultrawide mod (as `jaxe.ps1`'s Install-Update keeps them), and every file
+//!   the package does not have.
+//! - Every file the package replaces is moved to `.vicity-update\previous`
+//!   first; a journal lists them and the files it adds. The new launcher says
+//!   it started (`mark_started`); until the game has started once with the new
+//!   version (`game_started`) the previous one stays and Tools can go back to
+//!   it. An install cut short (the PC went off) is undone at the next start.
+
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::fetch::R;
+
+/// Where releases are published: the project's repository on GitHub.
+pub const REPO: &str = "saka-at/vicity";
+/// The package of a release: `jaxe-v<version>.zip` (the name `jaxe.ps1`'s
+/// Check Updates looks for, too).
+const PACKAGE_PREFIX: &str = "jaxe-v";
+const PACKAGE_SUFFIX: &str = ".zip";
+/// The checksums published with a release: `<sha256>  <file>` lines.
+const SUMS: &str = "SHA256SUMS.txt";
+/// Hosts the release's API answer, its pages and its files come from.
+const HOSTS: &[&str] = &[
+    "api.github.com",
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+];
+const MAX_PACKAGE: u64 = 4 << 30;
+const MAX_UNPACKED: u64 = 16 << 30;
+const MAX_ENTRIES: usize = 200_000;
+const MAX_SUMS: u64 = 64 << 10;
+/// Top-level names kept when the install has them: the player's settings, saves, mods, caches and logs.
+const KEEP: &[&str] = &["jaxe.ini", "data", "mods", "cache", "logs", "ultrawide"];
+/// The updater's own folder in the install: download, unpacked package, previous files, journal.
+pub const WORK: &str = ".vicity-update";
+const JOURNAL: &str = "journal.json";
+/// The launcher's file name in an install.
+pub const LAUNCHER: &str = "vicity.exe";
+
+fn latest_url() -> String {
+    format!("https://api.github.com/repos/{REPO}/releases/latest")
+}
+
+fn releases_page() -> String {
+    format!("https://github.com/{REPO}/releases")
+}
+
+// ---------- versions ----------
+
+/// `2026.12.09.2` (a `v` before it allowed) as numbers: two to four of them at
+/// the start (as `jaxe.ps1`'s ConvertTo-Version), what follows them ignored.
+pub fn parse_version(s: &str) -> Option<Vec<u64>> {
+    let s = s.trim();
+    let s = s.strip_prefix(['v', 'V']).unwrap_or(s);
+    let mut parts = Vec::new();
+    for p in s.split('.') {
+        let digits: String = p.chars().take_while(char::is_ascii_digit).collect();
+        if digits.is_empty() || digits.len() > 9 {
+            break;
+        }
+        parts.push(digits.parse().ok()?);
+        if digits.len() != p.len() || parts.len() == 4 {
+            break;
+        }
+    }
+    (parts.len() >= 2).then_some(parts)
+}
+
+/// Whether `latest` is newer than `current`. An install whose version cannot be read takes any readable release
+/// (as the classic launcher does); a release whose version cannot be read is never newer.
+pub fn newer(current: &str, latest: &str) -> bool {
+    let Some(l) = parse_version(latest) else {
+        return false;
+    };
+    let Some(c) = parse_version(current) else {
+        return true;
+    };
+    let n = l.len().max(c.len());
+    let pad = |v: &[u64]| {
+        (0..n)
+            .map(|i| v.get(i).copied().unwrap_or(0))
+            .collect::<Vec<_>>()
+    };
+    pad(&l) > pad(&c)
+}
+
+/// The version in a package's name, `jaxe-v<version>.zip`.
+fn package_version(name: &str) -> Option<&str> {
+    let lower = name.to_ascii_lowercase();
+    if !lower.starts_with(PACKAGE_PREFIX) || !lower.ends_with(PACKAGE_SUFFIX) {
+        return None;
+    }
+    let v = &name[PACKAGE_PREFIX.len()..name.len() - PACKAGE_SUFFIX.len()];
+    parse_version(v).map(|_| v)
+}
+
+// ---------- the release ----------
+
+/// The newest release as the API gives it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Release {
+    pub version: String,
+    pub name: String,
+    pub notes: String,
+    pub page: String,
+    pub published: String,
+    pub package: String,
+    pub package_url: String,
+    pub size: u64,
+    pub sums_url: Option<String>,
+    /// GitHub's own SHA-256 of the package, when it gives one.
+    pub digest: Option<String>,
+}
+
+/// The release in the API's answer (`/releases/latest`).
+pub fn release_from_json(v: &serde_json::Value) -> R<Release> {
+    let s = |k: &str| v[k].as_str().unwrap_or_default().trim().to_owned();
+    let assets = v["assets"].as_array().cloned().unwrap_or_default();
+    let asset = assets
+        .iter()
+        .find(|a| package_version(a["name"].as_str().unwrap_or_default()).is_some())
+        .ok_or("The newest release has no package for this build (jaxe-v<version>.zip).")?;
+    let package = asset["name"].as_str().unwrap_or_default().to_owned();
+    let version = package_version(&package).unwrap_or_default().to_owned();
+    let sums_url = assets
+        .iter()
+        .find(|a| {
+            a["name"]
+                .as_str()
+                .is_some_and(|n| n.eq_ignore_ascii_case(SUMS))
+        })
+        .and_then(|a| a["browser_download_url"].as_str())
+        .map(str::to_owned);
+    let digest = asset["digest"]
+        .as_str()
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .filter(|h| is_sha256(h))
+        .map(str::to_ascii_lowercase);
+    let page = s("html_url");
+    let page = if page.starts_with(&format!("https://github.com/{REPO}/")) {
+        page
+    } else {
+        releases_page()
+    };
+    let name = s("name");
+    Ok(Release {
+        name: if name.is_empty() { s("tag_name") } else { name },
+        notes: v["body"].as_str().unwrap_or_default().to_owned(),
+        published: s("published_at").chars().take(10).collect(),
+        package_url: asset["browser_download_url"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        size: asset["size"].as_u64().unwrap_or(0),
+        version,
+        package,
+        page,
+        sums_url,
+        digest,
+    })
+}
+
+fn is_sha256(h: &str) -> bool {
+    h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The SHA-256 the checksums file gives `file` (lower case): `<hash>  <name>` or `<hash> *<name>` lines, the name
+/// maybe with a folder before it. None when it names the file with two different hashes, or not at all.
+pub fn parse_sums(text: &str, file: &str) -> Option<String> {
+    let mut found: Option<String> = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((hash, name)) = line.split_once(char::is_whitespace) else {
+            continue;
+        };
+        let name = name.trim().trim_start_matches('*');
+        let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+        if !is_sha256(hash) || !base.eq_ignore_ascii_case(file) {
+            continue;
+        }
+        let hash = hash.to_ascii_lowercase();
+        match &found {
+            Some(h) if *h != hash => return None,
+            _ => found = Some(hash),
+        }
+    }
+    found
+}
+
+/// What the window shows about updates.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Info {
+    pub current: String,
+    pub latest: String,
+    pub newer: bool,
+    pub name: String,
+    pub notes: String,
+    pub page: String,
+    pub published: String,
+    pub size: u64,
+    /// The release publishes a checksum file (without one it is not installed from here).
+    pub checksum: bool,
+}
+
+pub fn info(current: &str, r: &Release) -> Info {
+    Info {
+        current: current.to_owned(),
+        latest: r.version.clone(),
+        newer: newer(current, &r.version),
+        name: r.name.clone(),
+        notes: r.notes.clone(),
+        page: r.page.clone(),
+        published: r.published.clone(),
+        size: r.size,
+        checksum: r.sums_url.is_some(),
+    }
+}
+
+// ---------- HTTPS ----------
+
+/// An address the updater may ask: HTTPS on the default port, one of [`HOSTS`], no user or password in it.
+pub fn allowed(url: &str) -> bool {
+    let Ok(uri) = url.parse::<ureq::http::Uri>() else {
+        return false;
+    };
+    let Some(auth) = uri.authority() else {
+        return false;
+    };
+    uri.scheme_str() == Some("https")
+        && !auth.as_str().contains('@')
+        && auth.port_u16().is_none_or(|p| p == 443)
+        && HOSTS.iter().any(|h| auth.host().eq_ignore_ascii_case(h))
+}
+
+fn agent() -> ureq::Agent {
+    use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+    ureq::Agent::config_builder()
+        .tls_config(
+            TlsConfig::builder()
+                .provider(TlsProvider::NativeTls)
+                .root_certs(RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .https_only(true)
+        // Redirects are followed here, each address checked first.
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_connect(Some(Duration::from_secs(30)))
+        .timeout_recv_response(Some(Duration::from_secs(60)))
+        .timeout_per_read(Some(Duration::from_secs(120)))
+        .user_agent("vicity-launcher")
+        .build()
+        .new_agent()
+}
+
+/// GET `url`, following up to five redirects to allowed addresses; the answer of a 200.
+fn get(url: &str, accept: &str) -> R<ureq::http::Response<ureq::Body>> {
+    let agent = agent();
+    let mut url = url.to_owned();
+    for _ in 0..6 {
+        if !allowed(&url) {
+            return Err(format!(
+                "Refused to download from {url}: not one of the release's addresses."
+            ));
+        }
+        let resp = agent
+            .get(&url)
+            .header("Accept", accept)
+            .call()
+            .map_err(|e| format!("{url}: {e}"))?;
+        let status = resp.status().as_u16();
+        if (300..400).contains(&status) {
+            let to = resp
+                .headers()
+                .get("location")
+                .and_then(|l| l.to_str().ok())
+                .ok_or_else(|| format!("{url}: a redirect without an address"))?;
+            url = to.to_owned();
+            continue;
+        }
+        if status != 200 {
+            return Err(format!("{url}: the server answered {status}"));
+        }
+        return Ok(resp);
+    }
+    Err(format!("{url}: too many redirects"))
+}
+
+/// The newest release.
+pub fn check() -> R<Release> {
+    let mut resp = get(&latest_url(), "application/vnd.github+json").map_err(|e| {
+        if e.ends_with("answered 404") {
+            format!("No release is published yet ({}).", releases_page())
+        } else {
+            e
+        }
+    })?;
+    let text = resp
+        .body_mut()
+        .with_config()
+        .limit(4 << 20)
+        .read_to_string()
+        .map_err(|e| format!("The release could not be read: {e}"))?;
+    let v: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("The release could not be read: {e}"))?;
+    release_from_json(&v)
+}
+
+/// The SHA-256 the release publishes for its package, checked against GitHub's digest when it gives one.
+fn expected_sha(r: &Release) -> R<String> {
+    let url = r.sums_url.as_deref().ok_or(
+        "This release publishes no checksum (SHA256SUMS.txt), so it is not installed from here. Its page opens instead.",
+    )?;
+    let mut resp = get(url, "application/octet-stream")?;
+    let text = resp
+        .body_mut()
+        .with_config()
+        .limit(MAX_SUMS)
+        .read_to_string()
+        .map_err(|e| format!("{SUMS} could not be read: {e}"))?;
+    let sha = parse_sums(&text, &r.package).ok_or_else(|| {
+        format!(
+            "{SUMS} of this release gives no single SHA-256 for {}.",
+            r.package
+        )
+    })?;
+    if let Some(d) = &r.digest
+        && *d != sha
+    {
+        return Err(format!(
+            "The checksums of {} disagree ({SUMS}: {sha}, GitHub: {d}). Nothing was installed.",
+            r.package
+        ));
+    }
+    Ok(sha)
+}
+
+/// Copies `from` into `to` (created; a `.part` beside it until it is checked) and checks it is `len` bytes with
+/// SHA-256 `sha`. A short, long or different file is deleted and is an error.
+pub fn save_checked(
+    from: &mut dyn Read,
+    to: &Path,
+    len: u64,
+    sha: &str,
+    step: &dyn Fn(u64),
+) -> R<()> {
+    let part = to.with_extension("part");
+    let r = (|| -> R<()> {
+        let mut f = fs::File::create(&part).map_err(|e| e.to_string())?;
+        let mut h = Sha256::new();
+        let mut buf = vec![0u8; 1 << 16];
+        let mut got = 0u64;
+        let mut last = 0u64;
+        loop {
+            let n = from
+                .read(&mut buf)
+                .map_err(|e| format!("The download stopped: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            got += n as u64;
+            if got > len {
+                return Err(format!(
+                    "The download is larger than the release says ({len} bytes)."
+                ));
+            }
+            h.update(&buf[..n]);
+            f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            if got - last >= 4 << 20 {
+                last = got;
+                step(got);
+            }
+        }
+        f.sync_all().map_err(|e| e.to_string())?;
+        drop(f);
+        if got != len {
+            return Err(format!(
+                "The download stopped early ({got} of {len} bytes). Nothing was installed."
+            ));
+        }
+        let have: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        if !have.eq_ignore_ascii_case(sha) {
+            return Err(format!(
+                "The download is not the published file (SHA-256 {have}, published {sha}). Nothing was installed."
+            ));
+        }
+        fs::rename(&part, to).map_err(|e| e.to_string())
+    })();
+    if r.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    r
+}
+
+// ---------- the package ----------
+
+/// A zip entry's path inside the package, or why it is refused: relative, no `..`, no drive, no stream (`:`), no
+/// names Windows treats as devices or trims (a trailing dot or space).
+pub fn entry_path(name: &str) -> R<PathBuf> {
+    let bad = || {
+        Err(format!(
+            "The package has an entry that is not allowed: {name:?}"
+        ))
+    };
+    let trimmed = name.trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() || trimmed.starts_with(['/', '\\']) {
+        return bad();
+    }
+    let mut out = PathBuf::new();
+    for part in trimmed.split(['/', '\\']) {
+        let stem = part
+            .split('.')
+            .next()
+            .unwrap_or(part)
+            .trim_end()
+            .to_ascii_uppercase();
+        let device = matches!(
+            stem.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        ) || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && stem.as_bytes()[3].is_ascii_digit());
+        if part.is_empty()
+            || part == "."
+            || part == ".."
+            || part.ends_with(['.', ' '])
+            || part
+                .chars()
+                .any(|c| c.is_control() || "<>:\"|?*".contains(c))
+            || device
+        {
+            return bad();
+        }
+        out.push(part);
+    }
+    if out.components().all(|c| matches!(c, Component::Normal(_))) {
+        Ok(out)
+    } else {
+        bad()
+    }
+}
+
+/// Unpacks the package into the empty folder `to`. Any entry that is not allowed (see [`entry_path`]), a link, a
+/// name twice, or more than 16 GB refuses the whole package.
+pub fn unpack(zip: &Path, to: &Path) -> R<()> {
+    let f = fs::File::open(zip).map_err(|e| e.to_string())?;
+    let mut a = zip::ZipArchive::new(f).map_err(|e| format!("The package is no zip: {e}"))?;
+    if a.len() > MAX_ENTRIES {
+        return Err("The package has too many files.".into());
+    }
+    fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    let mut total = 0u64;
+    for i in 0..a.len() {
+        let mut e = a
+            .by_index(i)
+            .map_err(|e| format!("The package is damaged: {e}"))?;
+        let rel = entry_path(e.name())?;
+        if e.enclosed_name().is_none() || e.is_symlink() {
+            return Err(format!(
+                "The package has an entry that is not allowed: {:?}",
+                e.name()
+            ));
+        }
+        let dest = to.join(&rel);
+        if e.is_dir() {
+            fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+            continue;
+        }
+        if let Some(p) = dest.parent() {
+            fs::create_dir_all(p).map_err(|e| e.to_string())?;
+        }
+        let mut out = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&dest)
+            .map_err(|err| format!("{}: {err}", rel.display()))?;
+        let left = MAX_UNPACKED - total;
+        let n = io::copy(&mut (&mut e).take(left + 1), &mut out)
+            .map_err(|err| format!("The package is damaged ({}): {err}", rel.display()))?;
+        total += n;
+        if total > MAX_UNPACKED {
+            return Err("The package unpacks to more than 16 GB.".into());
+        }
+    }
+    Ok(())
+}
+
+/// The unpacked package's own folder: the one with `jaxe.ps1`, at its top or one folder down.
+fn package_root(dir: &Path) -> R<PathBuf> {
+    if dir.join("jaxe.ps1").is_file() {
+        return Ok(dir.to_path_buf());
+    }
+    let subs: Vec<PathBuf> = fs::read_dir(dir)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+        .filter(|d| d.join("jaxe.ps1").is_file())
+        .collect();
+    match subs.as_slice() {
+        [one] => Ok(one.clone()),
+        _ => Err("The package is not a release of this build (no jaxe.ps1 in it).".into()),
+    }
+}
+
+// ---------- putting it in place ----------
+
+/// What an install changes, written before it changes anything (so it can be undone after a cut).
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+pub struct Journal {
+    /// `installing`, `waiting` (in place, the new launcher not started yet) or `started`.
+    pub state: String,
+    pub from: String,
+    pub to: String,
+    /// Files the package replaced: the old ones are in `.vicity-update\previous`.
+    pub replaced: Vec<String>,
+    /// Files the package added.
+    pub added: Vec<String>,
+    /// Folders the package made, outermost first.
+    pub dirs: Vec<String>,
+}
+
+fn work(root: &Path) -> PathBuf {
+    root.join(WORK)
+}
+
+pub fn read_journal(root: &Path) -> Option<Journal> {
+    let text = fs::read_to_string(work(root).join(JOURNAL)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn write_journal(root: &Path, j: &Journal) -> R<()> {
+    let path = work(root).join(JOURNAL);
+    let tmp = path.with_extension("tmp");
+    let text = serde_json::to_string_pretty(j).map_err(|e| e.to_string())?;
+    (|| -> io::Result<()> {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp, &path)
+    })()
+    .map_err(|e| format!("The update's journal could not be written: {e}"))
+}
+
+fn kept(first: &str, root: &Path) -> bool {
+    first.eq_ignore_ascii_case(WORK)
+        || (KEEP.iter().any(|k| k.eq_ignore_ascii_case(first)) && root.join(first).exists())
+}
+
+/// What putting `pkg` over `root` changes. A file where the install has a folder (or the other way round) refuses
+/// the package.
+pub fn plan(pkg: &Path, root: &Path, from: &str, to: &str) -> R<Journal> {
+    let mut j = Journal {
+        state: "installing".into(),
+        from: from.into(),
+        to: to.into(),
+        ..Default::default()
+    };
+    fn walk(dir: &Path, rel: &Path, root: &Path, j: &mut Journal) -> R<()> {
+        let mut items: Vec<_> = fs::read_dir(dir)
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .collect();
+        items.sort_by_key(|e| e.file_name());
+        for e in items {
+            let name = e.file_name();
+            let r = rel.join(&name);
+            if rel.as_os_str().is_empty() && kept(&name.to_string_lossy(), root) {
+                continue;
+            }
+            let ft = e.file_type().map_err(|e| e.to_string())?;
+            let target = root.join(&r);
+            let meta = fs::symlink_metadata(&target).ok();
+            let key = r.to_string_lossy().into_owned();
+            if ft.is_dir() {
+                match &meta {
+                    Some(m) if !m.is_dir() => {
+                        return Err(format!(
+                            "The package has a folder {key} where the install has a file."
+                        ));
+                    }
+                    Some(_) => {}
+                    None => j.dirs.push(key),
+                }
+                walk(&e.path(), &r, root, j)?;
+            } else if ft.is_file() {
+                match &meta {
+                    Some(m) if m.is_dir() => {
+                        return Err(format!(
+                            "The package has a file {key} where the install has a folder."
+                        ));
+                    }
+                    Some(_) => j.replaced.push(key),
+                    None => j.added.push(key),
+                }
+            }
+        }
+        Ok(())
+    }
+    walk(pkg, Path::new(""), root, &mut j)?;
+    if j.replaced.is_empty() && j.added.is_empty() {
+        return Err("The package has nothing to install.".into());
+    }
+    Ok(j)
+}
+
+/// Moves `from` to `to` (its folder made); a copy where a move cannot be done.
+fn move_file(from: &Path, to: &Path) -> io::Result<()> {
+    if let Some(p) = to.parent() {
+        fs::create_dir_all(p)?;
+    }
+    if fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    fs::copy(from, to)?;
+    fs::remove_file(from)
+}
+
+/// Out of the way: deleted, or (a program that still runs) moved into `.vicity-update\rejected`.
+fn discard(root: &Path, rel: &str) -> io::Result<()> {
+    let p = root.join(rel);
+    if fs::symlink_metadata(&p).is_err() || fs::remove_file(&p).is_ok() {
+        return Ok(());
+    }
+    let n = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let to = work(root).join("rejected").join(n.to_string()).join(rel);
+    if let Some(d) = to.parent() {
+        fs::create_dir_all(d)?;
+    }
+    fs::rename(&p, &to)
+}
+
+/// Puts the package's files in place as `j` plans: each replaced file moved aside first. Undone when anything
+/// fails. The journal ends `waiting`.
+pub fn apply(root: &Path, pkg: &Path, j: &mut Journal) -> R<()> {
+    fs::create_dir_all(work(root)).map_err(|e| e.to_string())?;
+    j.state = "installing".into();
+    write_journal(root, j)?;
+    let prev = work(root).join("previous");
+    let r = (|| -> R<()> {
+        for d in &j.dirs {
+            fs::create_dir_all(root.join(d)).map_err(|e| format!("{d}: {e}"))?;
+        }
+        for rel in &j.replaced {
+            move_file(&root.join(rel), &prev.join(rel)).map_err(|e| {
+                format!("{rel} could not be replaced ({e}). Close every program that uses it, then try again.")
+            })?;
+            move_file(&pkg.join(rel), &root.join(rel)).map_err(|e| format!("{rel}: {e}"))?;
+        }
+        for rel in &j.added {
+            move_file(&pkg.join(rel), &root.join(rel)).map_err(|e| format!("{rel}: {e}"))?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = r {
+        return Err(match rollback(root) {
+            Ok(()) => format!("{e}\nThe install is as it was."),
+            Err(r) => format!("{e}\nUndoing it failed too: {r}"),
+        });
+    }
+    j.state = "waiting".into();
+    write_journal(root, j)
+}
+
+/// Puts the previous version back from the journal: the added files go, the replaced ones come back. Safe to run
+/// again after a cut (a file not moved yet is where it was). The journal and the previous files go when all came
+/// back; otherwise they stay for another try.
+pub fn rollback(root: &Path) -> R<()> {
+    let Some(j) = read_journal(root) else {
+        return Err("There is no previous version to go back to.".into());
+    };
+    let prev = work(root).join("previous");
+    let mut failed = Vec::new();
+    for rel in &j.added {
+        if let Err(e) = discard(root, rel) {
+            failed.push(format!("{rel}: {e}"));
+        }
+    }
+    for rel in &j.replaced {
+        let old = prev.join(rel);
+        if !old.is_file() {
+            continue;
+        }
+        let r = discard(root, rel).and_then(|()| move_file(&old, &root.join(rel)));
+        if let Err(e) = r {
+            failed.push(format!("{rel}: {e}"));
+        }
+    }
+    for d in j.dirs.iter().rev() {
+        let _ = fs::remove_dir(root.join(d));
+    }
+    if !failed.is_empty() {
+        return Err(format!(
+            "Some files could not be put back ({}). Close every program that uses them and try again.",
+            failed.join("; ")
+        ));
+    }
+    let _ = fs::remove_dir_all(&prev);
+    let _ = fs::remove_file(work(root).join(JOURNAL));
+    Ok(())
+}
+
+/// The new launcher's window has come up: the update is in place for good, the previous version kept until the
+/// game has started once.
+pub fn mark_started(root: &Path) {
+    if let Some(mut j) = read_journal(root)
+        && j.state == "waiting"
+    {
+        j.state = "started".into();
+        let _ = write_journal(root, &j);
+    }
+}
+
+/// The game started with the new version: the previous one is not needed any more.
+pub fn game_started(root: &Path) {
+    if read_journal(root).is_some_and(|j| j.state == "started") {
+        let _ = fs::remove_dir_all(work(root).join("previous"));
+        let _ = fs::remove_file(work(root).join(JOURNAL));
+    }
+}
+
+/// At the launcher's start: an install cut short is undone, and what an update left behind goes (unless another
+/// launcher is installing right now).
+pub fn tidy(root: &Path) {
+    let w = work(root);
+    if !w.is_dir() {
+        return;
+    }
+    let Some(_lock) = Lock::take(root) else {
+        return;
+    };
+    if read_journal(root).is_some_and(|j| j.state == "installing") {
+        let _ = rollback(root);
+    }
+    for d in ["download", "new", "rejected"] {
+        let _ = fs::remove_dir_all(w.join(d));
+    }
+}
+
+/// One update at a time: `.vicity-update\lock`, held open with no sharing while an update or a tidy-up runs.
+struct Lock(#[allow(dead_code)] fs::File);
+
+impl Lock {
+    fn take(root: &Path) -> Option<Lock> {
+        let w = work(root);
+        fs::create_dir_all(&w).ok()?;
+        let mut o = fs::OpenOptions::new();
+        o.write(true).create(true).truncate(false);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            o.share_mode(0);
+        }
+        o.open(w.join("lock")).ok().map(Lock)
+    }
+}
+
+/// Free bytes for the caller on the drive of `path` (its nearest existing folder).
+#[cfg(windows)]
+pub fn free_bytes(path: &Path) -> Option<u64> {
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    use windows::core::HSTRING;
+    let mut p = path;
+    while !p.exists() {
+        p = p.parent()?;
+    }
+    let mut free = 0u64;
+    // SAFETY: a path string and one out value.
+    unsafe { GetDiskFreeSpaceExW(&HSTRING::from(p.as_os_str()), Some(&mut free), None, None) }
+        .ok()?;
+    Some(free)
+}
+
+#[cfg(not(windows))]
+pub fn free_bytes(_path: &Path) -> Option<u64> {
+    None
+}
+
+/// How far an install is (`update-progress`).
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Step {
+    pub say: String,
+    pub done: u64,
+    pub total: u64,
+}
+
+/// Downloads release `r`, checks it, unpacks it and puts it over `root` (see the module's notes). The journal is
+/// `waiting` after it: the caller starts the new launcher.
+pub fn install(root: &Path, current: &str, r: &Release, step: &dyn Fn(Step)) -> R<Journal> {
+    let say = |s: &str, done: u64, total: u64| {
+        step(Step {
+            say: s.to_owned(),
+            done,
+            total,
+        })
+    };
+    let _lock = Lock::take(root).ok_or("Another update is running.")?;
+    match read_journal(root) {
+        // The version before is not needed once its successor has started: a new update replaces it.
+        Some(j) if j.state == "started" => game_started_force(root),
+        Some(_) => {
+            return Err("An update is still being finished. Start the launcher again first.".into());
+        }
+        None => {}
+    }
+    if r.size == 0 || r.size > MAX_PACKAGE {
+        return Err(format!(
+            "The package's size ({} bytes) is not plausible.",
+            r.size
+        ));
+    }
+    if let Some(free) = free_bytes(root)
+        && free < r.size.saturating_mul(4) + (1 << 30)
+    {
+        return Err(format!(
+            "Not enough free space on the install's drive: {} MB free, about {} MB needed.",
+            free >> 20,
+            (r.size.saturating_mul(4) + (1 << 30)) >> 20
+        ));
+    }
+    say("Reading the published checksum", 0, r.size);
+    let sha = expected_sha(r)?;
+    let w = work(root);
+    for d in ["download", "new"] {
+        let _ = fs::remove_dir_all(w.join(d));
+    }
+    let dl = w.join("download");
+    fs::create_dir_all(&dl).map_err(|e| e.to_string())?;
+    let zip = dl.join(&r.package);
+    say(&format!("Downloading {}", r.package), 0, r.size);
+    let mut resp = get(&r.package_url, "application/octet-stream")?;
+    let mut body = resp.body_mut().with_config().limit(MAX_PACKAGE).reader();
+    save_checked(&mut body, &zip, r.size, &sha, &|n| {
+        say(&format!("Downloading {}", r.package), n, r.size)
+    })?;
+    drop(body);
+    say("Checksum matches. Unpacking", r.size, r.size);
+    let new = w.join("new");
+    let unpacked = unpack(&zip, &new).and_then(|()| package_root(&new));
+    let _ = fs::remove_dir_all(&dl);
+    let pkg = unpacked.inspect_err(|_| {
+        let _ = fs::remove_dir_all(&new);
+    })?;
+    say("Putting the new version in place", r.size, r.size);
+    let mut j = plan(&pkg, root, current, &r.version)?;
+    let applied = apply(root, &pkg, &mut j);
+    let _ = fs::remove_dir_all(&new);
+    applied?;
+    Ok(j)
+}
+
+/// Drops a previous version that has served (its successor started).
+fn game_started_force(root: &Path) {
+    let _ = fs::remove_dir_all(work(root).join("previous"));
+    let _ = fs::remove_file(work(root).join(JOURNAL));
+}
+
+/// Whether the journal's change touched the launcher itself (then the new one starts from the install).
+pub fn replaced_launcher(j: &Journal) -> bool {
+    j.replaced
+        .iter()
+        .chain(&j.added)
+        .any(|f| f.eq_ignore_ascii_case(LAUNCHER))
+}
+
+/// The previous version kept, for the window.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Kept {
+    pub from: String,
+    pub to: String,
+    pub state: String,
+}
+
+pub fn kept_version(root: &Path) -> Option<Kept> {
+    read_journal(root).map(|j| Kept {
+        from: j.from,
+        to: j.to,
+        state: j.state,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fetch::TempDir;
+    use zip::write::SimpleFileOptions;
+
+    #[test]
+    fn versions() {
+        assert!(newer("2026.12.09.2", "2026.12.10.1"));
+        assert!(newer("2026.12.09.2", "v2026.12.09.10"));
+        assert!(newer("2026.12.9", "2026.12.9.1"));
+        assert!(!newer("2026.12.09.2", "2026.12.09.2"));
+        assert!(!newer("2026.12.09.2", "2026.12.9.2"));
+        assert!(!newer("2026.12.10.1", "2026.12.09.9"));
+        assert!(!newer("2026.12.09.2", "not a version"));
+        assert!(!newer("2026.12.09.2", "7"));
+        // An install that cannot say its version takes the release (as the classic launcher does).
+        assert!(newer("", "2026.12.10.1"));
+        assert_eq!(parse_version("v1.2.3.4.5"), Some(vec![1, 2, 3, 4]));
+        assert_eq!(
+            parse_version("2026.12.10.1-amd"),
+            Some(vec![2026, 12, 10, 1])
+        );
+        assert_eq!(
+            package_version("jaxe-v2026.12.10.1.zip"),
+            Some("2026.12.10.1")
+        );
+        assert_eq!(
+            package_version("JAXE-V2026.12.10.1.ZIP"),
+            Some("2026.12.10.1")
+        );
+        assert_eq!(package_version("jaxe-vlatest.zip"), None);
+        assert_eq!(package_version("other-v1.2.zip"), None);
+    }
+
+    const HASH: &str = "6d8e088e9e26c112fccf49f4655b974637f537947412da59fe8942ec71a720ae";
+
+    #[test]
+    fn checksum_files() {
+        let pkg = "jaxe-v2026.12.10.1.zip";
+        assert_eq!(
+            parse_sums(&format!("# sums\n{HASH}  {pkg}\n"), pkg).as_deref(),
+            Some(HASH)
+        );
+        let star = format!("{} *dist/{pkg}\r\n", HASH.to_uppercase());
+        assert_eq!(parse_sums(&star, pkg).as_deref(), Some(HASH));
+        assert_eq!(parse_sums(&format!("{HASH}  other.zip"), pkg), None);
+        assert_eq!(parse_sums(&format!("abc  {pkg}"), pkg), None);
+        // The same file with two hashes is no answer.
+        let two = format!("{HASH}  {pkg}\n{}  {pkg}\n", "0".repeat(64));
+        assert_eq!(parse_sums(&two, pkg), None);
+        assert_eq!(
+            parse_sums(&format!("{HASH}  {pkg}\n{HASH}  {pkg}\n"), pkg).as_deref(),
+            Some(HASH)
+        );
+    }
+
+    #[test]
+    fn release_answer() {
+        let v = serde_json::json!({
+            "tag_name": "v2026.12.10.1", "name": "", "body": "Notes **here**",
+            "html_url": "https://github.com/saka-at/vicity/releases/tag/v2026.12.10.1",
+            "published_at": "2026-12-10T10:00:00Z",
+            "assets": [
+                { "name": "SHA256SUMS.txt", "size": 90, "browser_download_url": "https://github.com/saka-at/vicity/releases/download/v2026.12.10.1/SHA256SUMS.txt" },
+                { "name": "jaxe-v2026.12.10.1.zip", "size": 1234, "digest": format!("sha256:{HASH}"),
+                  "browser_download_url": "https://github.com/saka-at/vicity/releases/download/v2026.12.10.1/jaxe-v2026.12.10.1.zip" }
+            ]
+        });
+        let r = release_from_json(&v).unwrap();
+        assert_eq!(r.version, "2026.12.10.1");
+        assert_eq!(r.name, "v2026.12.10.1");
+        assert_eq!(r.size, 1234);
+        assert_eq!(r.published, "2026-12-10");
+        assert_eq!(r.digest.as_deref(), Some(HASH));
+        assert!(r.sums_url.is_some());
+        let i = info("2026.12.09.2", &r);
+        assert!(i.newer && i.checksum);
+        // A page elsewhere is not linked; no package is an error.
+        let mut v2 = v.clone();
+        v2["html_url"] = "https://evil.example/x".into();
+        assert_eq!(
+            release_from_json(&v2).unwrap().page,
+            "https://github.com/saka-at/vicity/releases"
+        );
+        v2["assets"] = serde_json::json!([]);
+        assert!(release_from_json(&v2).is_err());
+    }
+
+    #[test]
+    fn addresses() {
+        assert!(allowed(
+            "https://api.github.com/repos/saka-at/vicity/releases/latest"
+        ));
+        assert!(allowed(
+            "https://github.com/saka-at/vicity/releases/download/v1.2/jaxe-v1.2.zip"
+        ));
+        assert!(allowed(
+            "https://release-assets.githubusercontent.com/github-production-release-asset/1?x=y"
+        ));
+        assert!(allowed("https://objects.githubusercontent.com:443/a"));
+        assert!(!allowed("http://github.com/saka-at/vicity"));
+        assert!(!allowed("https://github.com.evil.example/x.zip"));
+        assert!(!allowed("https://evil.example/github.com"));
+        assert!(!allowed("https://user@github.com/x"));
+        assert!(!allowed("https://github.com:8443/x"));
+        assert!(!allowed("/relative/path"));
+        assert!(!allowed("file:///C:/x.zip"));
+    }
+
+    fn sha_of(b: &[u8]) -> String {
+        Sha256::digest(b)
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect()
+    }
+
+    #[test]
+    fn downloads_are_checked() {
+        let t = TempDir::new("updtest-dl").unwrap();
+        let data = b"the package bytes".repeat(1000);
+        let sha = sha_of(&data);
+        let to = t.join("p.zip");
+        let n = data.len() as u64;
+        save_checked(&mut &data[..], &to, n, &sha, &|_| {}).unwrap();
+        assert_eq!(fs::read(&to).unwrap(), data);
+        fs::remove_file(&to).unwrap();
+        // Truncated: fewer bytes than the release lists.
+        let e = save_checked(&mut &data[..data.len() - 10], &to, n, &sha, &|_| {}).unwrap_err();
+        assert!(e.contains("stopped early"), "{e}");
+        assert!(!to.exists() && !to.with_extension("part").exists());
+        // The same size, other bytes.
+        let mut other = data.clone();
+        other[5] ^= 1;
+        let e = save_checked(&mut &other[..], &to, n, &sha, &|_| {}).unwrap_err();
+        assert!(e.contains("not the published file"), "{e}");
+        assert!(!to.exists() && !to.with_extension("part").exists());
+        // More bytes than listed.
+        let e = save_checked(&mut &data[..], &to, n - 1, &sha, &|_| {}).unwrap_err();
+        assert!(e.contains("larger"), "{e}");
+        assert!(!to.exists());
+    }
+
+    #[test]
+    fn entry_names() {
+        assert_eq!(
+            entry_path("bin/jaxe.exe").unwrap(),
+            Path::new("bin").join("jaxe.exe")
+        );
+        assert_eq!(
+            entry_path("ViCity\\jaxe.ps1").unwrap(),
+            Path::new("ViCity").join("jaxe.ps1")
+        );
+        assert!(entry_path("bin/").is_ok());
+        for bad in [
+            "../x",
+            "a/../../x",
+            "/abs",
+            "\\abs",
+            "C:/x",
+            "C:x",
+            "a/b:stream",
+            "a/./b",
+            "a//b",
+            "CON",
+            "nul.txt",
+            "com1.dll",
+            "a/LPT9",
+            "trail.",
+            "trail ",
+            "",
+            "a/\u{1}b",
+        ] {
+            assert!(entry_path(bad).is_err(), "{bad:?} allowed");
+        }
+        assert!(entry_path("console.txt").is_ok());
+        assert!(entry_path("com10.txt").is_ok());
+    }
+
+    fn make_zip(path: &Path, files: &[(&str, &[u8])]) {
+        let f = fs::File::create(path).unwrap();
+        let mut z = zip::ZipWriter::new(f);
+        for (name, data) in files {
+            if name.ends_with('/') {
+                z.add_directory(*name, SimpleFileOptions::default())
+                    .unwrap();
+            } else {
+                z.start_file(*name, SimpleFileOptions::default()).unwrap();
+                z.write_all(data).unwrap();
+            }
+        }
+        z.finish().unwrap();
+    }
+
+    #[test]
+    fn unpacking_refuses_bad_packages() {
+        let t = TempDir::new("updtest-zip").unwrap();
+        let ok = t.join("ok.zip");
+        make_zip(
+            &ok,
+            &[
+                ("ViCity/", b""),
+                ("ViCity/jaxe.ps1", b"ps"),
+                ("ViCity/bin/jaxe.exe", b"exe"),
+            ],
+        );
+        unpack(&ok, &t.join("ok")).unwrap();
+        assert_eq!(
+            package_root(&t.join("ok")).unwrap(),
+            t.join("ok").join("ViCity")
+        );
+        let bad = t.join("bad.zip");
+        make_zip(&bad, &[("jaxe.ps1", b"ps"), ("../escape.txt", b"no")]);
+        assert!(unpack(&bad, &t.join("bad")).is_err());
+        assert!(!t.join("escape.txt").exists());
+        let stream = t.join("stream.zip");
+        make_zip(&stream, &[("jaxe.ps1:evil", b"x")]);
+        assert!(unpack(&stream, &t.join("stream")).is_err());
+        let twice = t.join("twice.zip");
+        make_zip(&twice, &[("A.txt", b"1"), ("a.TXT", b"2")]);
+        // Windows' names ignore case: the second is the first again.
+        if cfg!(windows) {
+            assert!(unpack(&twice, &t.join("twice")).is_err());
+        }
+        let none = t.join("none.zip");
+        make_zip(&none, &[("readme.txt", b"x")]);
+        unpack(&none, &t.join("none")).unwrap();
+        assert!(package_root(&t.join("none")).is_err());
+    }
+
+    /// An install, a package over it, the previous version back.
+    #[test]
+    fn install_keeps_the_players_files_and_goes_back() {
+        let t = TempDir::new("updtest-apply").unwrap();
+        let root = t.join("install");
+        let w = |p: &str, s: &str| {
+            let p = root.join(p);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, s).unwrap();
+        };
+        w("jaxe.ps1", "old ps");
+        w("bin/jaxe.exe", "old exe");
+        w("version.txt", "2026.12.09.2");
+        w("jaxe.ini", "Profile=Ultra");
+        w("data/1A2B3C4D/saves/slot", "save");
+        w("mods/my.asi", "mod");
+        w("cache/x.bin", "cache");
+        w("extra.txt", "mine");
+        let pkg = t.join("pkg");
+        let p = |p: &str, s: &str| {
+            let p = pkg.join(p);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, s).unwrap();
+        };
+        p("jaxe.ps1", "new ps");
+        p("bin/jaxe.exe", "new exe");
+        p("bin/new.dll", "dll");
+        p("version.txt", "2026.12.10.1");
+        p("jaxe.ini", "Profile=Auto");
+        p("data/1A2B3C4D/saves/slot", "empty");
+        p("mods/readme.txt", "x");
+        p("shaders/pack.bin", "pack");
+        p(".vicity-update/journal.json", "{}");
+        let mut j = plan(&pkg, &root, "2026.12.09.2", "2026.12.10.1").unwrap();
+        assert_eq!(
+            j.replaced,
+            vec![
+                "bin\\jaxe.exe".replace('\\', std::path::MAIN_SEPARATOR_STR),
+                "jaxe.ps1".into(),
+                "version.txt".into()
+            ]
+        );
+        assert_eq!(j.dirs, vec!["shaders".to_owned()]);
+        assert_eq!(j.added.len(), 2);
+        apply(&root, &pkg, &mut j).unwrap();
+        let r = |p: &str| fs::read_to_string(root.join(p)).unwrap();
+        assert_eq!(r("jaxe.ps1"), "new ps");
+        assert_eq!(r("bin/jaxe.exe"), "new exe");
+        assert_eq!(r("bin/new.dll"), "dll");
+        assert_eq!(r("jaxe.ini"), "Profile=Ultra");
+        assert_eq!(r("data/1A2B3C4D/saves/slot"), "save");
+        assert_eq!(r("mods/my.asi"), "mod");
+        assert!(!root.join("mods/readme.txt").exists());
+        assert_eq!(r("cache/x.bin"), "cache");
+        assert_eq!(r("extra.txt"), "mine");
+        assert_eq!(read_journal(&root).unwrap().state, "waiting");
+        assert_eq!(kept_version(&root).unwrap().from, "2026.12.09.2");
+        // The new launcher came up; then going back puts every old file back and takes the new ones away.
+        mark_started(&root);
+        assert_eq!(read_journal(&root).unwrap().state, "started");
+        rollback(&root).unwrap();
+        assert_eq!(r("jaxe.ps1"), "old ps");
+        assert_eq!(r("bin/jaxe.exe"), "old exe");
+        assert_eq!(r("version.txt"), "2026.12.09.2");
+        assert!(!root.join("bin/new.dll").exists());
+        assert!(!root.join("shaders").exists());
+        assert_eq!(r("jaxe.ini"), "Profile=Ultra");
+        assert!(read_journal(&root).is_none());
+        assert!(rollback(&root).is_err());
+    }
+
+    #[test]
+    fn a_cut_install_is_undone_and_a_started_one_settles() {
+        let t = TempDir::new("updtest-cut").unwrap();
+        let root = t.join("install");
+        fs::create_dir_all(root.join("bin")).unwrap();
+        fs::write(root.join("jaxe.ps1"), "old").unwrap();
+        fs::write(root.join("bin/jaxe.exe"), "old exe").unwrap();
+        let pkg = t.join("pkg");
+        fs::create_dir_all(pkg.join("bin")).unwrap();
+        fs::write(pkg.join("jaxe.ps1"), "new").unwrap();
+        fs::write(pkg.join("bin/jaxe.exe"), "new exe").unwrap();
+        fs::write(pkg.join("vicity.exe"), "launcher").unwrap();
+        let j = plan(&pkg, &root, "1.0", "1.1").unwrap();
+        assert!(replaced_launcher(&j));
+        // Cut after the first file moved aside and its new one put in place.
+        fs::create_dir_all(work(&root)).unwrap();
+        write_journal(&root, &j).unwrap();
+        let first = &j.replaced[0];
+        move_file(&root.join(first), &work(&root).join("previous").join(first)).unwrap();
+        move_file(&pkg.join(first), &root.join(first)).unwrap();
+        tidy(&root);
+        assert_eq!(
+            fs::read_to_string(root.join("bin/jaxe.exe")).unwrap(),
+            "old exe"
+        );
+        assert_eq!(fs::read_to_string(root.join("jaxe.ps1")).unwrap(), "old");
+        assert!(!root.join("vicity.exe").exists());
+        assert!(read_journal(&root).is_none());
+        // Installed, started, then the game started: the previous version goes.
+        let mut j = plan(&pkg, &root, "1.0", "1.1").unwrap();
+        apply(&root, &pkg, &mut j).unwrap();
+        game_started(&root);
+        assert!(
+            read_journal(&root).is_some(),
+            "kept until the new launcher has started"
+        );
+        mark_started(&root);
+        game_started(&root);
+        assert!(read_journal(&root).is_none());
+        assert!(!work(&root).join("previous").exists());
+        assert_eq!(fs::read_to_string(root.join("jaxe.ps1")).unwrap(), "new");
+    }
+
+    /// The release source answers (network; reads the newest release, downloads nothing):
+    /// `cargo test release_source -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn release_source() {
+        match check() {
+            Ok(r) => println!("{r:#?}"),
+            Err(e) => println!("no release: {e}"),
+        }
+    }
+
+    #[test]
+    fn a_file_in_place_of_a_folder_is_refused() {
+        let t = TempDir::new("updtest-shape").unwrap();
+        let root = t.join("install");
+        fs::create_dir_all(root.join("bin")).unwrap();
+        let pkg = t.join("pkg");
+        fs::create_dir_all(&pkg).unwrap();
+        fs::write(pkg.join("bin"), "file").unwrap();
+        assert!(plan(&pkg, &root, "1", "2").is_err());
+    }
+}
