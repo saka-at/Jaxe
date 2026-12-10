@@ -48,6 +48,10 @@ pub struct Thresholds {
     pub min_p5_fps: Option<f64>,
     pub skip_s: f64,
     pub max_gap_s: f64,
+    /// Seconds of the performance log that drew fewer a frame are menus or
+    /// loading screens: the leaderboard figures leave them out
+    /// (`--min-draws`; [`crate::board`]).
+    pub min_draws: f64,
     /// FAIL a run whose end the gate did not ask for.
     pub require_gate_stop: bool,
     /// FAIL a run the gate's memory stop ended.
@@ -64,6 +68,7 @@ impl Default for Thresholds {
             min_p5_fps: None,
             skip_s: 0.0,
             max_gap_s: MAX_FRAME_GAP_S,
+            min_draws: SUSTAINED_DRAWS,
             require_gate_stop: true,
             fail_on_memory_stop: true,
             fail_on_unconfirmed_world: true,
@@ -1109,6 +1114,52 @@ impl Summary {
             .collect()
     }
 
+    /// What the leaderboard figures measure: the gate's segments that
+    /// ended (the menus, the warm-up, the world steps and their settling
+    /// left out), else gameplay after the skip. Their name for a report.
+    fn measured(&self) -> (Vec<(f64, f64)>, String) {
+        if !self.gate.segments.is_empty() {
+            let ended: Vec<&Segment> = self.gate.segments.iter().filter(|g| g.end.is_some()).collect();
+            let names = ended.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join(", ");
+            return (ended.iter().filter_map(|g| Some((g.start, g.end?))).collect(), format!("segments {names}"));
+        }
+        match (self.play_start, self.play_end) {
+            (Some(a), Some(b)) => (vec![(a + self.thresholds.skip_s, b)], "gameplay".to_owned()),
+            _ => (Vec::new(), "gameplay".to_owned()),
+        }
+    }
+
+    /// The leaderboard figures of what was measured ([`Summary::measured`]).
+    pub fn board_measured(&self) -> Option<crate::board::Board> {
+        let (stretches, _) = self.measured();
+        crate::board::board(&crate::board::inside(&self.perf, &stretches), self.thresholds.min_draws)
+    }
+
+    /// The leaderboard figures of each segment that ended.
+    pub fn board_segments(&self) -> Vec<(&str, crate::board::Board)> {
+        self.gate
+            .segments
+            .iter()
+            .filter_map(|g| {
+                let rows = crate::board::inside(&self.perf, &[(g.start, g.end?)]);
+                Some((g.name.as_str(), crate::board::board(&rows, self.thresholds.min_draws)?))
+            })
+            .collect()
+    }
+
+    fn board_json(&self) -> Json {
+        if self.perf.is_empty() {
+            return Json::Null;
+        }
+        let (_, what) = self.measured();
+        let segments = self.board_segments().into_iter().map(|(name, b)| b.json().with("name", name)).collect();
+        Json::obj()
+            .with("measured", what.as_str())
+            .with("min_draws", self.thresholds.min_draws)
+            .with("figures", self.board_measured().map_or(Json::Null, |b| b.json()))
+            .with("segments", Json::Arr(segments))
+    }
+
     fn per_second_json(&self) -> Json {
         if self.perf.is_empty() {
             return Json::Null;
@@ -1198,6 +1249,7 @@ impl Summary {
                     .with("min_p5_fps", th.min_p5_fps)
                     .with("skip_s", th.skip_s)
                     .with("max_gap_s", th.max_gap_s)
+                    .with("min_draws", th.min_draws)
                     .with("require_gate_stop", th.require_gate_stop)
                     .with("fail_on_memory_stop", th.fail_on_memory_stop)
                     .with("fail_on_unconfirmed_world", th.fail_on_unconfirmed_world)
@@ -1276,6 +1328,7 @@ impl Summary {
             .with("errors_by_module", map(&self.errors))
             .with("messages_left_out", self.messages_left_out)
             .with("per_second", self.per_second_json())
+            .with("board", self.board_json())
             .with("person_input", self.gate.person_input.as_deref())
             .with(
                 "messages",
@@ -1439,6 +1492,23 @@ impl Summary {
         }
         for (name, st) in self.per_second_segments() {
             let _ = writeln!(o, "per second   {name}, {}", st.text());
+        }
+        // The leaderboards' figures (frames, not seconds), when the report has the performance log.
+        if !self.perf.is_empty() {
+            let min = self.thresholds.min_draws;
+            match self.board_measured() {
+                Some(b) => {
+                    let _ = writeln!(o, "board        {}, {}", self.measured().1, b.text(min));
+                }
+                None => {
+                    let _ = writeln!(o, "board        {}: no frames of the performance log in it", self.measured().1);
+                }
+            }
+            if self.gate.segments.len() > 1 {
+                for (name, b) in self.board_segments() {
+                    let _ = writeln!(o, "board        {name}, {}", b.text(min));
+                }
+            }
         }
         let _ = writeln!(
             o,
@@ -1715,6 +1785,60 @@ mod tests {
         assert!(s.text().contains("per second   downtown, 60 s: fps median 45"), "{}", s.text());
         assert!(matches!(s.to_json().at(&["per_second", "segments"]), Some(Json::Arr(a)) if a.len() == 1));
         assert!(s.notes.iter().any(|n| n.contains("a person used the pad during the run: 12 steps")));
+    }
+
+    #[test]
+    fn the_leaderboard_figures_measure_the_segments_only() {
+        let mut log = gate_run(60.0, 420.0, 40.0);
+        log += &gate(60.0, "play clock starts at 60 s");
+        log += &gate(100.0, "segment coast starts");
+        log += &gate(160.0, "segment coast ends");
+        log += &gate(175.0, "world step confirmed: night time 23:00");
+        log += &gate(190.0, "segment night starts");
+        log += &gate(250.0, "segment night ends");
+        // Every second 50 frames of 20 ms; in the menus (to 60 s) a loading screen's 900 ms frame each
+        // second, and between the segments (the world step, its settling) one of 300 ms.
+        let rows: String = (0..400)
+            .map(|i| {
+                let long = match i {
+                    0..60 => 900_000,
+                    161..190 => 300_000,
+                    _ => 20_000,
+                };
+                let us: Vec<String> = (0..50).map(|k| if k == 0 { long } else { 20_000 }).map(|u: u32| u.to_string()).collect();
+                format!("{},50,20,20,{},{},{}
+", ((T0 + i as f64) * 1000.0) as u64, f64::from(long) / 1000.0, if i < 60 { 12 } else { 3000 }, us.join(" "))
+            })
+            .collect();
+        let mut s = summarise("x.log", &log, &Thresholds::default());
+        s.perf = crate::perf::parse(&format!("unix_ms,fps,present_p50_ms,present_p99_ms,present_max_ms,draws,presents_us
+{rows}")).unwrap();
+        let b = s.board_measured().unwrap();
+        // The rows written from a second after each segment's start to its end: 60 + 60 of 50 frames of 20 ms.
+        assert!(b.per_frame);
+        assert_eq!((b.rows, b.frames, b.longest_ms, b.over_50), (120, 120 * 50, 20.0, 0), "{b:?}");
+        assert_eq!((b.fps_average, b.low_1pct, b.low_01pct), (50.0, 50.0, 50.0));
+        assert!((b.ms_per_1000_draws.unwrap() - 20.0 / 3.0).abs() < 1e-9);
+        let segs = s.board_segments();
+        assert_eq!(segs.iter().map(|(n, b)| (*n, b.rows)).collect::<Vec<_>>(), [("coast", 60), ("night", 60)]);
+        let text = s.text();
+        assert!(text.contains("board        segments coast, night, 120 s, 6000 frames (per frame): fps average 50.0"), "{text}");
+        assert!(text.contains("board        night, 60 s"), "{text}");
+        let j = Json::parse(&s.to_json().pretty()).unwrap();
+        assert_eq!(j.at(&["board", "figures", "fps", "low_1pct"]).and_then(Json::num), Some(50.0));
+        assert_eq!(j.at(&["board", "measured"]).and_then(Json::str), Some("segments coast, night"));
+        assert_eq!(j.at(&["thresholds", "min_draws"]).and_then(Json::num), Some(SUSTAINED_DRAWS));
+        // A log of a run by hand: gameplay after the skip, the world step's long frames in it.
+        s.gate.segments.clear();
+        let th = Thresholds { skip_s: 10.0, ..Thresholds::default() };
+        s.thresholds = th;
+        let b = s.board_measured().unwrap();
+        assert_eq!(b.longest_ms, 300.0);
+        assert!(s.text().contains("board        gameplay, "), "{}", s.text());
+        // Without the performance log, no figures and no line.
+        s.perf.clear();
+        assert_eq!(s.to_json().get("board"), Some(&Json::Null));
+        assert!(!s.text().contains("board "));
     }
 
     #[test]

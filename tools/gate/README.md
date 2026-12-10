@@ -111,6 +111,41 @@ and the memory once a second, which a game started by hand does not do; what tha
 `JAXE_PERF_LOG` is among the settings `compare` checks. A run from before the gate turned it on compared with one
 from after differs in it as well as in what is being compared: give `--intended` both (`build,JAXE_PERF_LOG`).
 
+## The leaderboards' figures
+
+Benchmark leaderboards report frames, not seconds. From the performance log the report gives them too (`board`
+lines, `board` in `summary.json`), defined as the benchmark the leaderboards take its numbers from (VIctory-xmem's
+`bench_stats.txt`; `tools\jaxe-gate\src\board.rs`):
+
+| Figure | |
+| --- | --- |
+| average fps | the frames over the seconds they took |
+| median fps | 1000 over the median frame time |
+| 1% low, 0.1% low | 1000 over the 99th and the 99.9th percentile frame time |
+| p95, p99 | the 95th and 99th percentile frame time, ms |
+| longest | the longest frame, ms |
+| frames over 50 / 100 ms | longer than that; also how many a minute |
+| VRAM, RAM growth | the card's memory in use and the process's private memory: the mean of the last minute less the mean of the first (half the measurement each, when it is under two minutes); a reading of 0 (a query that failed) is none |
+| ms per 1,000 draws | the frame time a frame per 1,000 of its draws: the time over the draws, so that a scene with more to draw is not taken for a slower build |
+
+A frame's time is the time between two presents; a percentile is a frame's own time (nearest rank, the one at
+`floor(n * q)` of the `n` times sorted). What is measured: the segments that ended (each from its second second,
+as above), so the menus, the warm-up, the world steps and their settling are left out; a log without segments
+measures gameplay after the skip. Inside that, a second that drew under 1000 draws a frame (`--min-draws`; menus
+and loading screens draw tens) is left out, and so is the second after it, which the loading's last frame reaches
+into. The report says how many seconds that left out.
+
+The layer writes every frame's time in the performance log (`presents_us`) from this tree on. A log of an older
+build has only each second's median, 95th and 99th percentile and longest: the frames are then made up from those
+(each frame from the median on at the time of the known one at or below it; the frames below the median, of which
+the row says nothing, at no time, and at the median for the median), the report says `estimated from the seconds'
+percentiles`, and the lows are a ceiling and the counts over 50 and 100 ms a floor of the true ones. The average,
+the longest frame, the memory and the frame time per draw are the same either way. `compare` compares the
+figures only when every run had its frames the same way.
+
+A performance log of a run by hand gives them alone: `jaxe-gate perf <logs\perf-....csv>` takes the whole log,
+`--mark 1` the rows between the first Ctrl+F3 and the second (`--json <out>` writes them as JSON).
+
 ## Recording a route
 
 The layer writes down what a person does on the pad during a run (`JAXE_INPUT_RECORD`, set by the gate):
@@ -153,6 +188,9 @@ settle 10                   # seconds after the world step, before the segment's
 30 stick r -0.6 0
 ```
 
+A `time` or `weather` before the first segment holds for every segment that names none of its own, so that
+every segment of a scenario is measured in the same light.
+
 Pad steps are the layer's (`crates\jaxe-hle\src\modules\gameinput\script.rs`): `press <button> [<ms>]`,
 `down <button>`, `up <button>`, `stick <l|r> <x> <y>`, `trigger <l|r> <v>`, in small letters. The pad is put back at rest when a
 segment ends. Without a `save`, the run plays the save in place (a copy is set aside first and put back after). Without a scenario, the run is one
@@ -175,6 +213,55 @@ and the run's pictures show the first place at noon in clear weather and the sec
 means that every native the step needs was called without an error, so look at the pictures of a new scenario.
 The second place of `city.scenario` turned out to be inside a building under construction: the night shows, the
 rain does not. The natives' signatures are the ones VISE's own examples use for this title version.
+
+A `time` stops the game's clock where it is set; a `weather` without a `time` stops it where it is. The layer's
+weather fix lets a held weather go after two minutes of the clock running in free roam
+(`apps\jaxe\src\weather.rs`), so a weather held with the clock running would be gone in the third minute of a
+long segment. The script says whether it saw the clock stopped (`world step confirmed: ... (clock held)`). Not seen
+in the game yet: the stopping for a weather alone, and that answer.
+
+### A route
+
+A route is a path flown at a steady speed from the segment's start, the same in every run: where the player is
+at each moment of the segment is the route's alone, not traffic's or physics'.
+
+```
+segment lap 330
+route 30                    # metres a second
+point -2600 -1000 45        # x y z: the first is where the world step puts the player, facing the second
+point -200 -1000 45
+point -200 1400 45
+point -2600 1400 45         # and back to the first, round and round
+```
+
+The world step puts the player (or the vehicle the player is in) at the first point and holds it there: no
+physics, no harm, no police. When the segment's clock starts, the gate writes a second script that moves the
+player along the points every frame, on the script's own clock (every frame's time as it came, so a slow frame
+does not hold the route back), and shows the route through a camera of its own a little above it, looking along
+it. It answers `route started` once it has put the player at the start (`route started: <segment>, seen N s after
+its start` in the log); no answer, or a refusal, fails the run as an unconfirmed world step. When the segment ends
+the view goes back to the game's camera. The height of each point is the scenario's: put the points above the
+roofs. A segment after a route needs a `teleport` or a route of its own (the route leaves the player in the air),
+and a route has no `teleport` of its own. At the route's end the player can be harmed again and the police come
+back (up to six stars, as VISE's own scripts set it back); the route's camera is not destroyed, only no longer shown
+(a camera a route segment). Pad steps still play during a route; what they do to a held player
+under the route's camera is not known.
+
+Not seen in the game yet: nothing of the route has run. The natives are those the world step already uses and
+those of VISE's own scripts for this title (`ENTITY::SET_ENTITY_INVINCIBLE`, `PLAYER::SET_MAX_WANTED_LEVEL`, the
+`CAMERA::` ones of its `vise_helpers.luau`); if the camera cannot be made, the answer says `camera: the game's`
+and the game's camera follows the player. The route starts when the mod menu has loaded its script, a moment after
+the segment's clock: that moment differs from run to run (by about the gate's half-second look at the log), and
+by that much where the route is at a given second of the segment. No route is in `scenarios\` yet: the points of
+one have to be chosen in the game.
+
+### One option against another in one run
+
+Not possible with this layer: its `JAXE_*` switches are read once, when the game starts or when what they shape is
+made (most are kept in a `OnceLock` or `LazyLock` at their first use; others decide how a device, a heap or a
+pipeline is made), and nothing changes them while the game runs. A switch that took effect between two phases of
+one run would need its every use made to read it anew, and what it made already (pipelines, heaps) made again.
+Compare builds or settings in A/B pairs of runs instead (`compare`, below).
 
 ## The verdict
 
@@ -209,7 +296,9 @@ tools\jaxe-gate\target\release\jaxe-gate.exe compare `
 The summaries are given in pairs: a, b, a, b. `compare` refuses when the runs differ in anything but what
 `--intended` names (the build, a setting by name), by content: the title, the launcher, the scenario, the save,
 every setting, the adapter. It refuses runs that failed. Then it gives the difference of each pair and whether
-the pairs agree in direction, for the whole run and per segment.
+the pairs agree in direction, for the whole run and per segment, and the same for each of the leaderboards'
+figures every run has (`leaderboard figures`, `board` in its JSON): only when every run measured the same
+stretches, left out the same seconds and had its frame times the same way.
 
 ## Limits
 

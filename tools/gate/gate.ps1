@@ -107,7 +107,7 @@ function Test-PadStep([string[]]$w) {
 
 function Read-Scenario($file) {
     $sc = [ordered]@{ Name = [IO.Path]::GetFileNameWithoutExtension($file); Save = ''; Set = [ordered]@{}; Env = [ordered]@{}
-        MenuButton = 'A'; MenuPeriod = 3.0; Warmup = 10.0; Segments = @(); Sha = '' }
+        MenuButton = 'A'; MenuPeriod = 3.0; Warmup = 10.0; Segments = @(); Sha = ''; Time = $null; Weather = '' }
     $seg = $null; $n = 0; $kept = @()
     foreach ($raw in [IO.File]::ReadAllLines($file)) {
         $n++
@@ -140,7 +140,7 @@ function Read-Scenario($file) {
                 'segment' {
                     if ($w.Count -ne 3 -or $w[1] -notmatch '^[\w.-]+$') { throw 'segment <name> <seconds> (a name of letters, digits, _ . -)' }
                     if (@($sc.Segments | Where-Object { $_.Name -eq $w[1] }).Count) { throw "two segments named $($w[1])" }
-                    $seg = [pscustomobject]@{ Name = $w[1]; Seconds = (ConvertTo-Number $w[2] 5 3600 'segment'); Settle = -1.0; Teleport = $null; Time = $null; Weather = ''; Steps = @() }
+                    $seg = [pscustomobject]@{ Name = $w[1]; Seconds = (ConvertTo-Number $w[2] 5 3600 'segment'); Settle = -1.0; Teleport = $null; Time = $null; Weather = ''; Route = $null; Steps = @() }
                     $sc.Segments += $seg
                 }
                 'teleport' {
@@ -149,24 +149,53 @@ function Read-Scenario($file) {
                     $seg.Teleport = @(1..3 | ForEach-Object { ConvertTo-Number $w[$_] -100000 100000 'teleport' })
                     $seg.Teleport += if ($w.Count -eq 5) { ConvertTo-Number $w[4] -360 360 'heading' } else { 0.0 }
                 }
+                # Before the first segment: every segment's that names none of its own.
                 'time' {
-                    if (-not $seg) { throw 'time outside a segment' }
                     if ($w.Count -ne 3) { throw 'time <hour> <minute>' }
-                    $seg.Time = @([int](ConvertTo-Number $w[1] 0 23 'hour'), [int](ConvertTo-Number $w[2] 0 59 'minute'))
+                    $hm = @([int](ConvertTo-Number $w[1] 0 23 'hour'), [int](ConvertTo-Number $w[2] 0 59 'minute'))
+                    if ($seg) { $seg.Time = $hm } else { $sc.Time = $hm }
                 }
                 'weather' {
-                    if (-not $seg) { throw 'weather outside a segment' }
                     if ($Weathers -notcontains $rest.ToUpper()) { throw "weather is one of $($Weathers -join ', ')" }
-                    $seg.Weather = $rest.ToUpper()
+                    if ($seg) { $seg.Weather = $rest.ToUpper() } else { $sc.Weather = $rest.ToUpper() }
+                }
+                'route' {
+                    if (-not $seg) { throw 'route outside a segment' }
+                    if ($w.Count -ne 2) { throw 'route <metres a second>' }
+                    if ($seg.Route) { throw 'a second route in one segment' }
+                    $seg.Route = [pscustomobject]@{ Speed = (ConvertTo-Number $w[1] 1 200 'route'); Points = @() }
+                }
+                'point' {
+                    if (-not $seg -or -not $seg.Route) { throw 'a point outside a route (route <metres a second> first)' }
+                    if ($w.Count -ne 4) { throw 'point <x> <y> <z>' }
+                    $p = @(1..3 | ForEach-Object { ConvertTo-Number $w[$_] -100000 100000 'point' })
+                    $before = if ($seg.Route.Points.Count) { $seg.Route.Points[-1] } else { $null }
+                    if ($before -and $before[0] -eq $p[0] -and $before[1] -eq $p[1] -and $before[2] -eq $p[2]) { throw 'the same point twice in a row' }
+                    $seg.Route.Points += , $p
                 }
                 'settle' { if (-not $seg) { throw 'settle outside a segment' }; $seg.Settle = ConvertTo-Number $rest 0 120 'settle' }
                 default { throw "``$($w[0])`` is no scenario word" }
             }
         } catch { throw "$file line $n ``$line``: $($_.Exception.Message)" }
     }
+    $before = $null
     foreach ($g in $sc.Segments) {
         $g.Steps = @($g.Steps | Sort-Object T, N)
+        if (-not $g.Time -and $sc.Time) { $g.Time = $sc.Time }
+        if (-not $g.Weather -and $sc.Weather) { $g.Weather = $sc.Weather }
+        if ($g.Route) {
+            $pts = @($g.Route.Points)
+            if ($pts.Count -lt 2) { throw "$file segment $($g.Name): a route needs two points or more" }
+            if ($g.Teleport) { throw "$file segment $($g.Name): a route starts at its first point, so it has no teleport" }
+            $a = $pts[-1]; $b = $pts[0]
+            if ($a[0] -eq $b[0] -and $a[1] -eq $b[1] -and $a[2] -eq $b[2]) { throw "$file segment $($g.Name): the route's last point is its first (the route goes back to it by itself)" }
+            # Its world step: the first point, facing the second.
+            $g.Teleport = @($pts[0][0], $pts[0][1], $pts[0][2], (Get-Heading $pts[0] $pts[1]))
+        }
+        # A route leaves the player held in the air where it was: the next segment puts the player somewhere.
+        if ($before -and $before.Route -and -not $g.Teleport) { throw "$file segment $($g.Name): after a route a segment needs a teleport or a route of its own" }
         if ($g.Settle -lt 0) { $g.Settle = if ($g.Teleport -or $g.Time -or $g.Weather) { 8.0 } else { 0.0 } }
+        $before = $g
     }
     # The scenario by content: its lines without comments and spacing, so that a note changed is no other scenario.
     $sc.Sha = Get-TextSha256 ($kept -join "`n")
@@ -178,23 +207,36 @@ function Get-WorldText($g) {
     if ($g.Teleport) { $p += "teleport $(($g.Teleport | ForEach-Object { $_.ToString('0.###', $Inv) }) -join ' ')" }
     if ($g.Time) { $p += ('time {0}:{1:00}' -f $g.Time[0], $g.Time[1]) }
     if ($g.Weather) { $p += "weather $($g.Weather)" }
+    if ($g.Route) { $p += "then a route of $(@($g.Route.Points).Count) points at $($g.Route.Speed.ToString('0.###', $Inv)) m/s, flown from the segment's start" }
     $p -join ', '
 }
 
 # The script a world step is made by: VISE's Luau host (the mod menu) loads it anew each time it is written
 # (bin\scripts, enable_luau_watch). Natives and their signatures as VISE's own examples call them
-# (scripts\examples\leonida_tour.luau, world_director.luau). It says `vicity-gate <id> done` or `failed: ...` in
-# VISE's log, which the gate waits for.
+# (scripts\examples\leonida_tour.luau, world_director.luau; the camera's as VISE's scripts\lib\vise_helpers.luau
+# calls them). It says `vicity-gate <id> done` or `failed: ...` in VISE's log, which the gate waits for.
+# MODE: `step` makes a segment's world step; `fly` flies a segment's route from its start (README: A route);
+# `release` gives the view back to the game's camera after a route.
 $WorldLua = @'
 -- vicity_gate.luau: written by tools\gate\gate.ps1 for one step of a gate run, and removed after the run.
 local ID = "@ID@"
+local MODE = "@MODE@"
 local TP = @TP@
 local TIME = @TIME@
 local WEATHER = @WEATHER@
+-- A route: { speed = metres a second, points = { { x, y, z }, ... } }, flown round and round, the last point
+-- back to the first. A world step of a route's segment leaves the player held at the first point.
+local ROUTE = @ROUTE@
+-- A route ran before this step: its camera may still be the one shown.
+local AFTER_ROUTE = @AFTER_ROUTE@
 local STREAM_TIMEOUT_S = 20.0
 local STREAM_MIN_WAIT_S = 0.5
 local READY_SAMPLES = 3
 local SETTLE_S = 0.5
+-- The route's camera: this far over the route, looking down this much (radians), along it.
+local CAM_UP = 1.5
+local CAM_PITCH = -0.15
+local CAM_HASH = 0x397ED48C -- DEFAULT_ANIMATED_CAMERA (vise_helpers.luau)
 
 local function say(what)
     vise.log("vicity-gate " .. ID .. " " .. what)
@@ -220,6 +262,46 @@ local function try(name, sig, ...)
     return pcall(vise.native.call, name, sig, ...)
 end
 
+-- The route's legs: from each point to the next, the last back to the first.
+local LEGS = {}
+local ROUTE_LENGTH = 0.0
+if ROUTE ~= nil then
+    local pts = ROUTE.points
+    for i = 1, #pts do
+        local a = pts[i]
+        local b = pts[(i % #pts) + 1]
+        local dx, dy, dz = b[1] - a[1], b[2] - a[2], b[3] - a[3]
+        local len = math.sqrt(dx * dx + dy * dy + dz * dz)
+        -- The game's heading: 0 north, counter-clockwise (radians, as the teleport's).
+        table.insert(LEGS, { a = a, b = b, len = len, heading = math.atan2(-dx, dy) })
+        ROUTE_LENGTH += len
+    end
+end
+
+-- Where the route is `t` seconds after it started: x, y, z and the heading. Nothing of it is the game's: neither
+-- traffic nor physics moves it.
+local function route_at(t)
+    local d = (t * ROUTE.speed) % ROUTE_LENGTH
+    for i, leg in ipairs(LEGS) do
+        if d <= leg.len or i == #LEGS then
+            local f = if leg.len > 0.0 then math.min(d / leg.len, 1.0) else 0.0
+            return leg.a[1] + (leg.b[1] - leg.a[1]) * f, leg.a[2] + (leg.b[2] - leg.a[2]) * f, leg.a[3] + (leg.b[3] - leg.a[3]) * f, leg.heading
+        end
+        d -= leg.len
+    end
+    return LEGS[1].a[1], LEGS[1].a[2], LEGS[1].a[3], LEGS[1].heading
+end
+
+-- Held for a route: no physics, no harm, no police (a chase would make every run another).
+local function hold(e)
+    try("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", e, true)
+    try("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", e, true)
+    try("PLAYER::SET_MAX_WANTED_LEVEL", "i32->", 0)
+end
+local function show_game_camera()
+    try("CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", false, false, 0, true, false, 0)
+end
+
 local phase = "start"
 local elapsed = 0.0
 local settled = 0.0
@@ -227,6 +309,58 @@ local ready = 0
 local target = nil
 local in_vehicle = false
 local load_scene = false
+local clock_note = ""
+local cam = nil
+local flown = 0.0
+
+-- The route, from the moment this script runs (the segment's clock started as the gate wrote it).
+local function fly(dt, step)
+    if phase == "start" then
+        local ok, ped = call("PLAYER::GET_PLAYER_PED", "i32->h", 0)
+        if not ok or not vise.native.handle_valid(ped) or ROUTE == nil or ROUTE_LENGTH <= 0.0 then
+            phase = "over"
+            say("failed: " .. (failed or (if ROUTE == nil or ROUTE_LENGTH <= 0.0 then "no route" else "no player ped")))
+            return
+        end
+        target = ped
+        local ok_v, veh = try("PED::GET_VEHICLE_PED_IS_USING", "h,b->h", ped, false)
+        if ok_v and vise.native.handle_valid(veh) then
+            local ok_ex, exists = try("ENTITY::DOES_ENTITY_EXIST", "h->b", veh)
+            if ok_ex and exists then
+                target = veh
+            end
+        end
+        hold(target)
+        local x, y, z, h = route_at(0.0)
+        call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", target, x, y, z, false, false, false, 0.0)
+        if failed ~= nil then
+            phase = "over"
+            say("failed: " .. failed)
+            return
+        end
+        local ok_c, c = try("CAMERA::CREATE_CAMERA", "u32,b->i32", CAM_HASH, true)
+        if ok_c and type(c) == "number" and c ~= 0 then
+            local ok_r = try("CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", true, false, 0, true, false, 0)
+            if ok_r then
+                cam = c
+            end
+        end
+        phase = "flying"
+        say("route started (" .. #LEGS .. " legs, " .. math.floor(ROUTE_LENGTH + 0.5) .. " m a lap; camera: " .. (if cam ~= nil then "the route's" else "the game's") .. ")")
+    elseif type(dt) == "number" and dt > 0.0 then
+        -- The route's clock takes every frame's time as it came (a slow frame does not hold the route back).
+        flown += math.min(dt, 10.0)
+    else
+        flown += step
+    end
+    local x, y, z, h = route_at(flown)
+    try("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", target, x, y, z, false, false, false, 0.0)
+    try("ENTITY::SET_ENTITY_HEADING", "h,f32->", target, h)
+    if cam ~= nil then
+        try("CAMERA::SET_CAM_COORD", "i32,v3,b->", cam, x, y, z + CAM_UP, true)
+        try("CAMERA::SET_CAM_ROT", "i32,v3,i32,b->", cam, CAM_PITCH, 0.0, h, 2, true)
+    end
+end
 
 vise.on_tick(function(dt)
     if phase == "over" then
@@ -236,7 +370,31 @@ vise.on_tick(function(dt)
     if type(dt) == "number" and dt > 0.0 then
         step = math.clamp(dt, 0.001, 0.25)
     end
+    if MODE == "release" then
+        show_game_camera()
+        -- What the route held goes back (6 stars as VISE's ped_companions.luau sets it back); the next segment's
+        -- world step places the player and lets the position go.
+        local ok, ped = try("PLAYER::GET_PLAYER_PED", "i32->h", 0)
+        if ok and vise.native.handle_valid(ped) then
+            try("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", ped, false)
+            local ok_v, veh = try("PED::GET_VEHICLE_PED_IS_USING", "h,b->h", ped, false)
+            if ok_v and vise.native.handle_valid(veh) then
+                try("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", veh, false)
+            end
+        end
+        try("PLAYER::SET_MAX_WANTED_LEVEL", "i32->", 6)
+        phase = "over"
+        say("done")
+        return
+    end
+    if MODE == "fly" then
+        fly(dt, step)
+        return
+    end
     if phase == "start" then
+        if AFTER_ROUTE then
+            show_game_camera()
+        end
         if TIME ~= nil then
             call("CLOCK::SET_CLOCK_TIME", "i32,i32,i32,b->", TIME[1], TIME[2], 0, false)
             -- The time stands still for the run: the same light in every run.
@@ -245,6 +403,15 @@ vise.on_tick(function(dt)
         if WEATHER ~= nil then
             call("MISC::SET_WEATHER_TYPE", "u32,b,b,b,f32,b,b->", vise.joaat(WEATHER), true, true, false, 0.0, false, false)
             try("MISC::_SET_WEATHER_TYPE_FROZEN", "b->", true)
+            if TIME == nil then
+                -- The layer's weather fix lets a held weather go after two minutes of the game's clock running in
+                -- free roam (apps\jaxe\src\weather.rs): the clock stands still where it is, as with a time.
+                try("CLOCK::PAUSE_CLOCK", "b->", true)
+            end
+        end
+        if TIME ~= nil or WEATHER ~= nil then
+            local ok_p, paused = try("CLOCK::_IS_CLOCK_PAUSED", "->b")
+            clock_note = if ok_p and paused == true then " (clock held)" else " (clock not seen held: a held weather may go after 120 s)"
         end
         if TP == nil then
             phase = "finish"
@@ -286,15 +453,20 @@ vise.on_tick(function(dt)
             ready = 0
         end
         if (ready >= READY_SAMPLES and elapsed >= STREAM_MIN_WAIT_S) or elapsed >= STREAM_TIMEOUT_S then
-            local z = TP[3] + (if in_vehicle then 0.8 else 0.4)
+            -- (A route's first point is in the air: the player is held there, at its height.)
+            local z = TP[3] + (if ROUTE ~= nil then 0.0 elseif in_vehicle then 0.8 else 0.4)
             call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", target, TP[1], TP[2], z, false, false, false, 0.0)
             try("ENTITY::SET_ENTITY_HEADING", "h,f32->", target, TP[4])
-            if in_vehicle then
-                try("VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", "h,b,i32,b->b", target, true, 0, true)
+            if ROUTE ~= nil then
+                hold(target)
             else
-                try("ENTITY::PLACE_ENTITY_ON_GROUND_PROPERLY", "h,b->b", target, false)
+                if in_vehicle then
+                    try("VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", "h,b,i32,b->b", target, true, 0, true)
+                else
+                    try("ENTITY::PLACE_ENTITY_ON_GROUND_PROPERLY", "h,b->b", target, false)
+                end
+                try("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", target, false)
             end
-            try("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", target, false)
             phase = "settling"
         end
     elseif phase == "settling" then
@@ -312,18 +484,24 @@ vise.on_tick(function(dt)
         if failed ~= nil then
             say("failed: " .. failed)
         else
-            say("done")
+            say("done" .. clock_note)
         end
     end
 end)
 '@
-function Get-WorldLua([string]$id, $g) {
+function Get-WorldLua([string]$id, $g, [string]$mode = 'step', [bool]$afterRoute = $false) {
     $num = { param($v) ([double]$v).ToString('0.0###', $Inv) }
     $tp = if ($g -and $g.Teleport) { '{ ' + ((0..2 | ForEach-Object { & $num $g.Teleport[$_] }) -join ', ') + ', ' + (& $num ($g.Teleport[3] * [Math]::PI / 180)) + ' }' } else { 'nil' }
     $time = if ($g -and $g.Time) { "{ $($g.Time[0]), $($g.Time[1]) }" } else { 'nil' }
     $weather = if ($g -and $g.Weather) { "`"$($g.Weather)`"" } else { 'nil' }
-    $WorldLua.Replace('@ID@', $id).Replace('@TP@', $tp).Replace('@TIME@', $time).Replace('@WEATHER@', $weather)
+    $route = if ($g -and $g.Route) {
+        $points = @($g.Route.Points | ForEach-Object { $p = $_; '{ ' + ((0..2 | ForEach-Object { & $num $p[$_] }) -join ', ') + ' }' })
+        "{ speed = $(& $num $g.Route.Speed), points = { $($points -join ', ') } }"
+    } else { 'nil' }
+    $WorldLua.Replace('@ID@', $id).Replace('@MODE@', $mode).Replace('@TP@', $tp).Replace('@TIME@', $time).Replace('@WEATHER@', $weather).Replace('@ROUTE@', $route).Replace('@AFTER_ROUTE@', $(if ($afterRoute) { 'true' } else { 'false' }))
 }
+# The heading (degrees; 0 north, counter-clockwise, as the game's) from one point to another.
+function Get-Heading($a, $b) { [Math]::Atan2(-($b[0] - $a[0]), $b[1] - $a[1]) * 180 / [Math]::PI }
 
 # ---- before the run --------------------------------------------------------------------------------------------
 
@@ -372,7 +550,7 @@ if ($Scenario) {
     $sc = [ordered]@{ Name = 'none'; Save = ''; Set = [ordered]@{}; Env = [ordered]@{}; MenuButton = 'A'; MenuPeriod = 3.0; Warmup = 10.0; Segments = @(); Sha = '' }
 }
 if (-not $sc.Segments.Count) {
-    $sc.Segments = @([pscustomobject]@{ Name = 'play'; Seconds = [double]$Seconds; Settle = 0.0; Teleport = $null; Time = $null; Weather = ''; Steps = @() })
+    $sc.Segments = @([pscustomobject]@{ Name = 'play'; Seconds = [double]$Seconds; Settle = 0.0; Teleport = $null; Time = $null; Weather = ''; Route = $null; Steps = @() })
 }
 $nominal = [double](($sc.Segments | Measure-Object Seconds -Sum).Sum)
 $anyWorld = [bool]@($sc.Segments | Where-Object { Test-World $_ }).Count
@@ -737,6 +915,8 @@ try {
     $phase = 'boot'; $why = ''; $ended = $false; $quick = $false
     $firstFrame = $false; $run = 0; $nextPress = 0.0; $lastFrameAt = 0.0; $stallAt = $null
     $phaseEnd = 0.0; $segIndex = -1; $seg = $null; $segStart = 0.0; $stepIndex = 0; $worldId = ''; $held = @{}
+    # A route's script: its id while its answer is awaited, when to give up on it, and whether a route ran yet.
+    $routeId = ''; $routeUntil = 0.0; $nextRouteLook = 0.0; $routeRan = $false
     $memLow = $null; $memLowAt = 0.0; $nextMem = 0.0; $nextWorldLook = 0.0
     while ($true) {
         Start-Sleep -Milliseconds 100
@@ -809,7 +989,7 @@ try {
             if (Test-World $seg) {
                 if (Test-Path -LiteralPath (Join-Path $Bin 'vise_core.dll')) {
                     $worldId = "$Label-$segIndex-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
-                    [IO.File]::WriteAllText($worldScript, (Get-WorldLua $worldId $seg))
+                    [IO.File]::WriteAllText($worldScript, (Get-WorldLua $worldId $seg 'step' $routeRan))
                     $phase = 'world'; $phaseEnd = $now + $WorldTimeout; $nextWorldLook = $now + 0.5
                 } else {
                     Add-Line "world step not confirmed: $($seg.Name): the mod menu (VISE, bin\vise_core.dll) is not there, so nothing makes it"
@@ -821,7 +1001,7 @@ try {
             $nextWorldLook = $now + 0.5
             $answer = Find-InViseLog "vicity-gate $worldId "
             if ($answer -and $answer -match "vicity-gate $([regex]::Escape($worldId)) done") {
-                Add-Line "world step confirmed: $($seg.Name) $(Get-WorldText $seg)"
+                Add-Line "world step confirmed: $($seg.Name) $(Get-WorldText $seg)$(($answer -replace '^.*?vicity-gate \S+ done', '').TrimEnd())"
                 $phase = 'settle'; $phaseEnd = $now + $seg.Settle; if (-not $NoPictures) { $pictureAt = [Math]::Max($now, $phaseEnd - 1.5) }
             } elseif ($answer) {
                 Add-Line "world step not confirmed: $($seg.Name): the script said: $(($answer -replace '^.*?vicity-gate \S+ ', ''))"
@@ -834,8 +1014,30 @@ try {
         if ($phase -eq 'settle' -and $now -ge $phaseEnd) {
             Add-Line "segment $($seg.Name) starts"
             $phase = 'segment'; $segStart = $now
+            # A route is flown from the segment's start, by a script of its own: on the script's clock, from when
+            # the mod menu has loaded it (a moment after this).
+            if ($seg.Route -and (Test-Path -LiteralPath (Join-Path $Bin 'vise_core.dll'))) {
+                $routeId = "$Label-$segIndex-route-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
+                [IO.File]::WriteAllText($worldScript, (Get-WorldLua $routeId $seg 'fly' $true))
+                $routeRan = $true; $routeUntil = $now + $WorldTimeout; $nextRouteLook = $now + 0.5
+            }
         }
         if ($phase -eq 'segment') {
+            # The route's script answers once, when it has put the player at the route's start.
+            if ($routeId -and $now -ge $nextRouteLook) {
+                $nextRouteLook = $now + 0.5
+                $answer = Find-InViseLog "vicity-gate $routeId "
+                if ($answer -and $answer -match "vicity-gate $([regex]::Escape($routeId)) route started") {
+                    Add-Line "route started: $($seg.Name), seen $([Math]::Round($now - $segStart, 1)) s after its start$(($answer -replace '^.*?route started', '').TrimEnd())"
+                    $routeId = ''
+                } elseif ($answer) {
+                    Add-Line "world step not confirmed: $($seg.Name): its route's script said: $(($answer -replace '^.*?vicity-gate \S+ ', ''))"
+                    $routeId = ''
+                } elseif ($now -ge $routeUntil) {
+                    Add-Line "world step not confirmed: $($seg.Name): no answer from its route's script in $WorldTimeout s"
+                    $routeId = ''
+                }
+            }
             while ($stepIndex -lt $seg.Steps.Count -and $now - $segStart -ge $seg.Steps[$stepIndex].T) {
                 $text = $seg.Steps[$stepIndex].Text; $stepIndex++
                 Send-Pad $text
@@ -844,6 +1046,13 @@ try {
             }
             if ($now - $segStart -ge $seg.Seconds) {
                 Add-Line "segment $($seg.Name) ends"
+                # The view back to the game's camera (the next segment's world step does it too, in case this
+                # script is written over before the mod menu loads it).
+                if ($seg.Route -and $routeRan) {
+                    if ($routeId) { Add-Line "world step not confirmed: $($seg.Name): no answer from its route's script before the segment ended" }
+                    $routeId = ''
+                    [IO.File]::WriteAllText($worldScript, (Get-WorldLua "$Label-$segIndex-release-$([Guid]::NewGuid().ToString('N').Substring(0, 8))" $seg 'release' $true))
+                }
                 $ran.Add([pscustomobject]@{ Name = $seg.Name; From = $segStart; To = $now; Seconds = $seg.Seconds })
                 # The pad back at rest: what a segment holds does not reach into the next.
                 foreach ($b in @($held.Keys)) { Send-Pad "up $b" }; $held = @{}
