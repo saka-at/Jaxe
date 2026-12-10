@@ -24,10 +24,15 @@ use super::xasync::{E_INVALIDARG, E_NOTIMPL};
 use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleExport, HleModule};
 
+#[cfg(windows)]
+mod haptics;
 pub mod mnk;
 pub mod mouse;
 mod native_mouse;
 mod playstation;
+#[cfg(windows)]
+mod ps5_rumble;
+mod ps5_trigger;
 mod record;
 mod script;
 mod sdl;
@@ -38,9 +43,25 @@ pub fn playstation_pad_present() -> bool {
     playstation::present()
 }
 
-/// Installs the DualSense adaptive-trigger hook when `JAXE_DS_TRIGGERS=1` is set.
+/// Places the DualSense hooks (adaptive triggers and the PS5 rumble curve,
+/// `JAXE_DS_TRIGGERS`; audio haptics, `JAXE_DS_HAPTICS`), active while a
+/// PlayStation pad is connected unless switched otherwise. Before the title
+/// runs.
 pub fn install_dualsense_triggers() {
     playstation::install_hook();
+    #[cfg(windows)]
+    haptics::install();
+}
+
+/// The game is ending: stops the haptics player, and stops the motors and
+/// releases both adaptive triggers of every open PlayStation pad (waiting
+/// a quarter of a second at most). Safe from any exit path, more than once.
+pub fn shutdown() {
+    #[cfg(windows)]
+    {
+        haptics::stop();
+        playstation::stop_rumble();
+    }
 }
 
 pub use mnk::{printed_letters, prompt_keys, prompt_keys_driving, want_key_prompts};
@@ -491,7 +512,8 @@ impl Device {
             id,
             root_id: id,
             supported_input: kind(index),
-            // Low and high frequency.
+            // Low and high frequency; the trigger motors too while a
+            // PlayStation pad's adaptive triggers take them.
             rumble_motors: if index < PADS {
                 if playstation::enabled() { 0xF } else { 0x3 }
             } else {
@@ -1356,7 +1378,7 @@ extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
         // SAFETY: checked non-null; four motor levels.
         unsafe { *params }
     };
-    if playstation::enabled() {
+    if playstation::hooks_enabled() {
         playstation::set_levels(left_trigger, right_trigger);
     }
     let speed = |level: f32| (level.clamp(0.0, 1.0) * f32::from(u16::MAX)) as u16;

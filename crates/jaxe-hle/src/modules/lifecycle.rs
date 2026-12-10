@@ -555,6 +555,8 @@ pub fn wait_for_previous() {
 
 fn end() {
     super::xgamesave::written();
+    // Pads left rumbling, or with stiff triggers, run on after the process.
+    super::gameinput::shutdown();
     // Compiled host pipelines kept for the next run.
     jaxe_gpu::pipeline::save_pipeline_cache();
     // SAFETY: ends this process, as the console ends a suspended title.
