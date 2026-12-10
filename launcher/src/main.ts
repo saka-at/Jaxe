@@ -47,6 +47,7 @@ interface VerifyProgress { done: number; total: number; filesDone: number; files
 // link set (no Support button).
 const demo = !isTauri();
 const demoState = demo ? (new URLSearchParams(location.search).get("demo") ?? "") : "";
+// i18n-ignore-start
 const demoBoot: Boot = {
   root: "D:\\Games\\ViCity", rootOk: true, rootProblem: null, version: "2026.12.09.3", launcherVersion: "0.1.0",
   settings: { GameDir: demoState === "nofolder" ? "" : "D:\\Games\\Title" }, title: demoState === "nofolder" ? null : { exe: "game.exe", titleId: "1A2B3C4D" },
@@ -185,6 +186,7 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   };
   return fake[cmd] as T;
 }
+// i18n-ignore-end
 
 // ---- state ------------------------------------------------------------------
 
@@ -195,7 +197,7 @@ let running = false;
 /** Play prepares the game (downloads, settings) and has not started jaxe.exe yet. */
 let preparing = false;
 /** The step Play is at, while it prepares. */
-let progress = demoState === "preparing" ? "Downloading the mod menu (VISE)" : "";
+let progress = demoState === "preparing" ? "Downloading the mod menu (VISE)" : ""; // i18n-ignore
 /** Changes when Play starts and ends: a status poll begun before is stale and dropped. */
 let playGen = 0;
 /** Between the click and the backend's answer (a poll then must not re-enable Play). */
@@ -206,7 +208,7 @@ const starting = () => preparing || launching;
 const ready = () => boot.rootOk && !!boot.title;
 let cache: CacheInfo | null = null;
 /** Shaders are being compiled (ahead of play): its progress so far. */
-let compiling: (Step & { fresh: boolean }) | null = demoState === "compiling" ? { say: "", done: 1830, total: 4120, secs: 96, fresh: false } : null;
+let compiling: (Step & { fresh: boolean }) | null = demoState === "compiling" ? { say: "", done: 1830, total: 4120, secs: 96, fresh: false } : null; // i18n-ignore
 /** This window asked for the compile and waits for its answer (else the status poll ends it). */
 let compileCall = false;
 /** Changes when a compile starts and ends: a status poll begun before is stale and dropped. */
@@ -230,7 +232,7 @@ let checks: SetupCheck[] | null = null;
 let gcheck: GameCheck | null | undefined;
 let gcheckGen = 0;
 /** The full check's progress while it runs. */
-let fullCheck: VerifyProgress | null = demoState === "fullcheck" ? { done: 61e9, total: 225e9, filesDone: 23, files: 108, current: "data/world.pak" } : null;
+let fullCheck: VerifyProgress | null = demoState === "fullcheck" ? { done: 61e9, total: 225e9, filesDone: 23, files: 108, current: "data/world.pak" } : null; // i18n-ignore
 let fullStopping = false;
 let checksBusy = false;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -245,7 +247,7 @@ function set(key: string, value: string) {
   pending[key] = value;
   if (lang) void changeLanguage(value);
   // The classic launcher drops an Ultra PC pick unless its "Show Ultra PC pill" is on.
-  if (key === "Console" && unstar(value) === "Ultra PC") { values.ShowUltraPill = "On"; pending.ShowUltraPill = "On"; }
+  if (key === "Console" && unstar(value) === "Ultra PC") { values.ShowUltraPill = "On"; pending.ShowUltraPill = "On"; } // i18n-ignore
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(flush, 250);
 }
@@ -275,12 +277,12 @@ function toast(text: string, bad = false) {
 // ---- looks (this launcher's colours; the game's menus have their own Theme setting) ----
 
 const LOOKS = [
-  { id: "sunset", name: "Sunset", a1: "#ff4d7e", a2: "#ff9a3c" },
-  { id: "midnight", name: "Midnight", a1: "#38bdf8", a2: "#818cf8" },
-  { id: "neon", name: "Neon", a1: "#f0479b", a2: "#8b5cf6" },
-  { id: "mint", name: "Mint", a1: "#34d399", a2: "#22d3ee" },
-  { id: "gold", name: "Gold", a1: "#f59e0b", a2: "#fde047" },
-  { id: "mono", name: "Mono", a1: "#fafafa", a2: "#a1a1aa" },
+  { id: "sunset", name: () => t("ui.look.sunset"), a1: "#ff4d7e", a2: "#ff9a3c" },
+  { id: "midnight", name: () => t("ui.look.midnight"), a1: "#38bdf8", a2: "#818cf8" },
+  { id: "neon", name: () => t("ui.look.neon"), a1: "#f0479b", a2: "#8b5cf6" },
+  { id: "mint", name: () => t("ui.look.mint"), a1: "#34d399", a2: "#22d3ee" },
+  { id: "gold", name: () => t("ui.look.gold"), a1: "#f59e0b", a2: "#fde047" },
+  { id: "mono", name: () => t("ui.look.mono"), a1: "#fafafa", a2: "#a1a1aa" },
 ];
 // Kept by the launcher's web view: jaxe.ini is shared with the classic launcher, which drops keys it does not know.
 let look = (() => { try { return localStorage.getItem("vicity.look") ?? "sunset"; } catch { return "sunset"; } })();
@@ -326,7 +328,7 @@ function qualityNow(): string {
   const q = values.UpscaleQuality;
   if (q !== "Profile") return q;
   const p = profileNow();
-  return p === "Low end" ? "Performance" : p === "Ultra" ? "Ultra Quality" : "Quality";
+  return p === "Low end" ? "Performance" : p === "Ultra" ? "Ultra Quality" : "Quality"; // i18n-ignore
 }
 function shown(key: string, v: string): string {
   if (v !== "Profile") return v;
@@ -355,14 +357,14 @@ function recCard(i: number): string {
   const rows = r.picks.map((p) => {
     const cur = values[p.key] ?? DEFAULTS[p.key] ?? "";
     const label = labelOf(p.key);
-    const now = same(cur, p.value) ? `<em>${esc(p.value)}, as set</em>` : `${esc(shown(p.key, unstar(cur)))} → <b>${esc(p.value)}</b>`;
+    const now = same(cur, p.value) ? `<em>${esc(t("ui.rec.as_set", { value: p.value }))}</em>` : `${esc(shown(p.key, unstar(cur)))} → <b>${esc(p.value)}</b>`;
     return `<div class="rec-row ${same(cur, p.value) ? "kept" : ""}"><span class="rk">${esc(label)}</span><span class="rv">${now}</span><small>${esc(p.why)}</small></div>`;
   }).join("");
   const notes = r.notes.map((n) => `<p class="rec-note">${esc(n)}</p>`).join("");
   return `<section class="card reveal" style="--i:${i}">
-    <div class="ch"><div><h2>Recommended for this PC</h2><p class="desc">From its graphics memory, RAM, processor and card. Nothing changes unless you take it. Taken, these rows are set as shown and a profile card no longer changes them; each stays yours to change.</p></div></div>
+    <div class="ch"><div><h2>${esc(t("ui.rec.title"))}</h2><p class="desc">${esc(t("ui.rec.desc"))}</p></div></div>
     <div class="rec">${rows}</div>${notes}
-    <div class="btns"><button class="btn acc" data-rec="apply">Use these</button><button class="btn" data-rec="hide">Hide</button></div>
+    <div class="btns"><button class="btn acc" data-rec="apply">${esc(t("ui.rec.use"))}</button><button class="btn" data-rec="hide">${esc(t("ui.rec.hide"))}</button></div>
   </section>`;
 }
 
@@ -371,7 +373,7 @@ function recAct(what: string) {
   if (what === "apply") {
     const diff = recDiff();
     for (const p of diff) set(p.key, p.value);
-    toast(`${diff.length} recommended setting${diff.length === 1 ? "" : "s"} taken`);
+    toast(tn("ui.rec.taken", diff.length));
   }
   if (what === "show") {
     recOpen = true;
@@ -395,7 +397,7 @@ function optLabel(s: Setting, c: string): string {
 function control(s: Setting): string {
   const v = values[s.key] ?? "";
   const cur = unstar(v);
-  if (s.text) return `<input class="text" data-key="${s.key}" value="${esc(v)}" placeholder="KEY=value; KEY=value" spellcheck="false">`;
+  if (s.text) return `<input class="text" data-key="${s.key}" value="${esc(v)}" placeholder="KEY=value; KEY=value" spellcheck="false">`; // i18n-ignore
   const choices = s.choices ?? [];
   if (s.slider) {
     const i = Math.max(0, choices.indexOf(cur));
@@ -530,12 +532,10 @@ const para = (text: string) => text.split("\n").filter((l) => l.trim()).map((l) 
 
 /** Title and HTML body of an explanation: a setting key, or one of the launcher's own (@...). */
 function tipContent(id: string): [string, string] | null {
-  if (id === "@auto") return ["Auto", `<p>Picks the profile for this PC:</p><ul>${boot.auto.why.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`];
-  if (id === "@play") return ["Play", para("Prepares the game with these settings and starts it.\nF5 starts it from anywhere in the launcher.")];
-  if (id === "@cache") return ["Shader cache", para("The game's shaders, compiled for your graphics card and shared by every install. The first start lists and compiles them; later starts are quick.\n\nCompile: builds every shader the game has met now, on every CPU core, so the game starts smooth after an update or a new driver.\nRebuild: sets the compiled shaders aside and builds them all again, for a broken picture or a crash while loading. Both need the game closed.")];
-  if (id === "@fullcheck") return ["Full check", para(`Compares every file of the game folder with the known files of the game version ViCity is made for (${gcheck?.build ?? ""}), byte for byte: a few minutes for the whole game. Each start already checks that every file is there with the right size and checks the executable and the small files.
-
-Files not changed since they were last checked are not read again. Nothing is uploaded and nothing in the game folder is changed.`)];
+  if (id === "@auto") return [t("profile.auto.name"), `<p>${esc(t("ui.tip.auto.text"))}</p><ul>${boot.auto.why.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`];
+  if (id === "@play") return [t("ui.tip.play.title"), para(t("ui.tip.play.text"))];
+  if (id === "@cache") return [t("ui.cache.title"), para(t("ui.tip.cache.text"))];
+  if (id === "@fullcheck") return [t("ui.tip.fullcheck.title"), para(t("ui.tip.fullcheck.text", { build: gcheck?.build ?? "" }))];
   const s = findSetting(id);
   return s ? [labelOf(s.key), para(helpOf(s.key))] : null;
 }
@@ -659,7 +659,7 @@ const ICON_HEART = '<svg viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-9.2-9.4C1.
 /** The upscaler as it will run, in a few words. */
 function upscaleLine(): string {
   const up = shown("Upscaler", values.Upscaler).replace("Profile · ", "");
-  return up === "Off" ? "No upscaling" : `${up} ${qualityNow()}`;
+  return up === "Off" ? t("ui.play.no_upscaling") : `${up} ${qualityNow()}`;
 }
 
 const num = (n: number) => n.toLocaleString("en-US");
@@ -668,25 +668,25 @@ const compPct = () => (compiling && compiling.total ? Math.min(100, Math.floor((
 /** How long the compile still takes, from its pace so far. */
 function compLeft(): string {
   const c = compiling;
-  if (!c || !c.total || c.done <= 0 || c.secs < 6) return "estimating";
+  if (!c || !c.total || c.done <= 0 || c.secs < 6) return t("ui.play.left.estimating");
   const left = ((c.total - c.done) * c.secs) / c.done;
-  if (left < 60) return "< 1 min left";
+  if (left < 60) return t("ui.play.left.under_min");
   const m = Math.round(left / 60);
-  return m < 60 ? `${m} min left` : `${Math.floor(m / 60)} h ${m % 60} min left`;
+  return m < 60 ? tn("ui.play.left.min", m) : t("ui.play.left.hours", { h: Math.floor(m / 60), m: m % 60 });
 }
 function minutes(secs: number): string {
-  return secs < 60 ? `${secs} s` : `${Math.round(secs / 60)} min`;
+  return secs < 60 ? tn("ui.common.secs", secs) : tn("ui.common.mins", Math.round(secs / 60));
 }
 
 /** Above Play: the community's buttons (each opens one fixed page in the browser, see `pcsetup::link_target`) and this
  * build's version with a way to the update check. A short window shows them in one row. */
 function side(): string {
   const link = (id: string, icon: string, head: string, line: string, where: string) =>
-    `<button class="clink ${id}" data-link="${id}" title="${where} in your browser" aria-label="${head}: ${line}"><span class="ico">${icon}</span><span class="t"><b>${head}</b><small>${line}</small></span></button>`;
-  const v = boot.version || "unknown";
+    `<button class="clink ${id}" data-link="${id}" title="${esc(where)}" aria-label="${esc(t("ui.rail.link_aria", { head, line }))}"><span class="ico">${icon}</span><span class="t"><b>${esc(head)}</b><small>${esc(line)}</small></span></button>`;
+  const v = boot.version || t("ui.common.unknown");
   return `<div class="side">
-    <div class="clinks">${link("fluxer", ICON_PEOPLE, "Join Fluxer", "ViCity community", "Opens Fluxer")}${boot.support ? link("support", ICON_HEART, "Support ViCity", "Donate with PayPal", "Opens PayPal") : ""}</div>
-    <div class="ver"><span title="Build ${esc(v)}">${esc(v)}</span><button data-rail-upd title="Check updates (Tools)" aria-label="Check updates" ${updChecking || updStep ? "disabled" : ""}>${ICON_RESTART}<span>Check updates</span></button></div>
+    <div class="clinks">${link("fluxer", ICON_PEOPLE, t("ui.rail.fluxer.head"), t("ui.rail.fluxer.line"), t("ui.common.opens_fluxer"))}${boot.support ? link("support", ICON_HEART, t("ui.rail.support.head"), t("ui.rail.support.line"), t("ui.rail.support.where")) : ""}</div>
+    <div class="ver"><span title="${esc(t("ui.rail.build", { version: v }))}">${esc(v)}</span><button data-rail-upd title="${esc(t("ui.rail.check.title"))}" aria-label="${esc(t("ui.rail.check"))}" ${updChecking || updStep ? "disabled" : ""}>${ICON_RESTART}<span>${esc(t("ui.rail.check"))}</span></button></div>
   </div>`;
 }
 
@@ -705,24 +705,24 @@ function launch(): string {
   let line: string;
   let btn: string;
   if (!boot.rootOk) {
-    [tone, line] = ["bad", "Install not found"];
-    btn = `<button class="play quiet" id="play" disabled><span class="halo"></span><span class="fill"></span><span class="in">${ICON_PLAY}<span>PLAY</span></span></button>`;
+    [tone, line] = ["bad", t("ui.play.no_install")];
+    btn = `<button class="play quiet" id="play" disabled><span class="halo"></span><span class="fill"></span><span class="in">${ICON_PLAY}<span>${esc(t("ui.play.btn.play"))}</span></span></button>`;
   } else if (needDir) {
-    [tone, line] = ["warn", "Pick your game folder first"];
-    btn = `<button class="play icon-line" id="play" data-pick><span class="halo"></span><span class="fill"></span><span class="in">${ICON_FOLDER}<span>PICK FOLDER</span></span></button>`;
+    [tone, line] = ["warn", t("ui.play.pick_first")];
+    btn = `<button class="play icon-line" id="play" data-pick><span class="halo"></span><span class="fill"></span><span class="in">${ICON_FOLDER}<span>${esc(t("ui.play.btn.pick"))}</span></span></button>`;
   } else if (compiling) {
     const pct = compPct();
-    [tone, line] = ["busy", compiling.say ? `${compiling.say}…` : compiling.total ? `Shaders ${pct}% · ${compLeft()}` : "Compiling shaders…"];
-    btn = `<button class="play quiet busy" id="play" disabled><span class="halo"></span><span class="fill"></span><span class="in"><span class="spinner"></span><span>COMPILING</span></span><span class="bar-prog${compiling.total ? " det" : ""}" style="--p:${(pct / 100).toFixed(3)}"></span></button>`;
+    [tone, line] = ["busy", compiling.say ? t("ui.common.step", { step: compiling.say }) : compiling.total ? t("ui.play.shaders_pct", { pct, left: compLeft() }) : t("ui.play.compiling")];
+    btn = `<button class="play quiet busy" id="play" disabled><span class="halo"></span><span class="fill"></span><span class="in"><span class="spinner"></span><span>${esc(t("ui.play.btn.compiling"))}</span></span><span class="bar-prog${compiling.total ? " det" : ""}" style="--p:${(pct / 100).toFixed(3)}"></span></button>`;
   } else if (busy) {
-    [tone, line] = ["busy", progress ? `${progress}…` : "Preparing…"];
-    btn = `<button class="play quiet busy" id="play" disabled><span class="halo"></span><span class="fill"></span><span class="in"><span class="spinner"></span><span>PREPARING</span></span><span class="bar-prog"></span></button>`;
+    [tone, line] = ["busy", progress ? t("ui.common.step", { step: progress }) : t("ui.play.preparing")];
+    btn = `<button class="play quiet busy" id="play" disabled><span class="halo"></span><span class="fill"></span><span class="in"><span class="spinner"></span><span>${esc(t("ui.play.btn.preparing"))}</span></span><span class="bar-prog"></span></button>`;
   } else if (running) {
-    [tone, line] = ["", "Game running"];
-    btn = `<button class="play quiet restart icon-line" id="play" title="End the game and start it again"><span class="halo"></span><span class="fill"></span><span class="in">${ICON_RESTART}<span>RESTART</span></span></button>`;
+    [tone, line] = ["", t("ui.play.running")];
+    btn = `<button class="play quiet restart icon-line" id="play" title="${esc(t("ui.play.restart.title"))}"><span class="halo"></span><span class="fill"></span><span class="in">${ICON_RESTART}<span>${esc(t("ui.play.btn.restart"))}</span></span></button>`;
   } else {
     [tone, line] = ["calm", `${profileNow()} · ${upscaleLine()}`];
-    btn = `<button class="play" id="play" data-tip="@play"><span class="halo"></span><span class="fill"></span><span class="in">${ICON_PLAY}<span>PLAY</span></span></button>`;
+    btn = `<button class="play" id="play" data-tip="@play"><span class="halo"></span><span class="fill"></span><span class="in">${ICON_PLAY}<span>${esc(t("ui.play.btn.play"))}</span></span></button>`;
   }
   return `<div class="launch">${side()}<div class="cap" title="${esc(line)}"><span class="dot ${tone}"></span><span>${esc(line)}</span></div>${btn}</div>`;
 }
@@ -730,16 +730,16 @@ function launch(): string {
 function hero(): string {
   const busy = preparing || (launching && !asking);
   const [headline, lede] = !boot.rootOk
-    ? ["Install not found", boot.rootProblem ?? ""]
+    ? [t("ui.play.no_install"), boot.rootProblem ?? ""]
     : !boot.title
-      ? ["Find your game", "Pick the folder with the game's .exe; ViCity remembers it."]
+      ? [t("ui.home.find.head"), t("ui.home.find.lede")]
       : compiling
-        ? [compiling.fresh ? "Rebuilding shaders" : "Compiling shaders", "Built now, so play starts smooth. Stop any time; what is done is kept."]
+        ? [compiling.fresh ? t("ui.home.rebuilding.head") : t("ui.home.compiling.head"), t("ui.home.compiling.lede")]
         : busy
-        ? ["Getting ready", "Settings, mods and downloads; then the game starts."]
+        ? [t("ui.home.preparing.head"), t("ui.home.preparing.lede")]
         : running
-          ? ["Game on", "Restart ends it and starts it again with these settings."]
-          : ["Ready to play", [`${profileNow()} profile`, upscaleLine(), values.FrameGen !== "Off" ? `${values.FrameGen} frame generation` : ""].filter(Boolean).join(" · ")];
+          ? [t("ui.home.running.head"), t("ui.home.running.lede")]
+          : [t("ui.home.ready.head"), [t("ui.home.ready.profile", { profile: profileNow() }), upscaleLine(), values.FrameGen !== "Off" ? t("ui.home.ready.framegen", { mode: values.FrameGen }) : ""].filter(Boolean).join(" · ")];
   return `
   <section class="hero reveal" style="--i:0">
     <div class="stars"></div><div class="sun-glow"></div><div class="floor"></div><div class="sun"></div>${SKYLINE}
@@ -748,7 +748,7 @@ function hero(): string {
   </section>`;
 }
 
-const LEVEL: Record<string, number> = { "Low end": 2, "High end": 3, Ultra: 4 };
+const LEVEL: Record<string, number> = { "Low end": 2, "High end": 3, Ultra: 4 }; // i18n-ignore
 /** A profile's name in the picked language (the value saved stays "Low end", "High end", "Ultra"). */
 const profileName = (key: string) => {
   const p = PROFILES.find((x) => x.key === key);
@@ -768,40 +768,41 @@ function playPage(): string {
   const quick = QUICK.map((k) => findSetting(k)).filter((s): s is Setting => !!s).map(row).join("");
   const pct = compiling ? compPct() : cache ? (cache.hasPipelines ? 100 : Math.min(95, Math.round((cache.bytes / 2.2e9) * 100))) : 0;
   const cacheLine = compiling
-    ? compiling.say ? `${compiling.say}…` : compiling.total ? `${num(compiling.done)} of ${num(compiling.total)} · ${compLeft()}` : "Starting…"
-    : cache ? `${gb(cache.bytes)} · ${cache.hasPipelines ? "ready to compile" : "builds at the first start"}` : "Looking…";
+    ? compiling.say ? t("ui.common.step", { step: compiling.say }) : compiling.total ? t("ui.cache.progress", { done: num(compiling.done), total: num(compiling.total), left: compLeft() }) : t("ui.cache.starting")
+    : cache ? (cache.hasPipelines ? t("ui.cache.ready", { size: gb(cache.bytes) }) : t("ui.cache.first_start", { size: gb(cache.bytes) })) : t("ui.cache.looking");
   // Only with the game closed, and once a run has listed the game's shaders.
   const canCompile = ready() && !running && !starting() && !!cache?.hasPipelines;
   const cacheBtns = compiling
-    ? `<button class="btn" data-stop-compile ${compiling.say === "Stopping" ? "disabled" : ""}>${ICON_STOP}Stop</button>`
-    : `<button class="btn" data-compile="0" ${canCompile ? "" : "disabled"}>${ICON_BOLT}Compile</button><button class="btn" data-compile="1" ${canCompile ? "" : "disabled"}>${ICON_RESTART}Rebuild</button>`;
+    ? `<button class="btn" data-stop-compile ${compiling.say === "Stopping" ? "disabled" : ""}>${ICON_STOP}${esc(t("ui.common.stop"))}</button>`
+    : `<button class="btn" data-compile="0" ${canCompile ? "" : "disabled"}>${ICON_BOLT}${esc(t("ui.cache.compile"))}</button><button class="btn" data-compile="1" ${canCompile ? "" : "disabled"}>${ICON_RESTART}${esc(t("ui.cache.rebuild"))}</button>`;
   const dir = values.GameDir;
   const folder = dir ? (dir.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? dir) : "";
-  const gpu = hw.gpu ? `your ${hw.gpu}` : "this PC";
+  const auto = `<b>${esc(boot.auto.profile)}</b>`;
+  const profileDesc = hw.gpu ? th("ui.play.profile.desc_gpu", { profile: auto, gpu: esc(hw.gpu) }) : th("ui.play.profile.desc", { profile: auto });
   return `${hero()}
   <section class="card reveal" style="--i:1">
-    <div class="ch"><div><h2>Profile</h2><p class="desc">The base for every setting. Auto picks <b>${esc(boot.auto.profile)}</b> for ${esc(gpu)}.</p></div>${recHidden() && recDiff().length ? `<button class="btn" data-rec="show">Recommended</button>` : ""}</div>
+    <div class="ch"><div><h2>${esc(t("ui.play.profile.title"))}</h2><p class="desc">${profileDesc}</p></div>${recHidden() && recDiff().length ? `<button class="btn" data-rec="show">${esc(t("ui.rec.show"))}</button>` : ""}</div>
     <div class="pcards"><span class="hl" style="--i:${pi}"></span>${profiles}</div>
     ${slotsRow()}
   </section>
   ${recCard(1)}
   <section class="grid">
     <div class="card s7 reveal" style="--i:2">
-      <div class="ch"><div><h2>Quick settings</h2><p class="desc">The rest is under Graphics, Detail and System.</p></div></div>
+      <div class="ch"><div><h2>${esc(t("ui.play.quick.title"))}</h2><p class="desc">${esc(t("ui.play.quick.desc"))}</p></div></div>
       <div class="rows">${quick}</div>
     </div>
     <div class="stack s5">
       <div class="card game reveal" style="--i:3">
-        <div class="ch"><h2>Game</h2></div>
+        <div class="ch"><h2>${esc(t("ui.play.game.title"))}</h2></div>
         ${dir
           ? `<div class="name" title="${esc(dir)}">${esc(folder)}</div><div class="path" title="${esc(dir)}">‎${esc(dir)}‎</div>`
-          : `<div class="name">No folder yet</div><div class="path">The folder with the game's .exe</div>`}
+          : `<div class="name">${esc(t("ui.play.game.none"))}</div><div class="path">${esc(t("ui.play.game.none_line"))}</div>`}
         <div class="btns">
-          <button class="btn ${boot.title ? "" : "acc"}" data-pick>${ICON_FOLDER}${boot.title ? "Change" : "Pick folder"}</button>
-          ${dir ? `<button class="btn" data-open="game">${ICON_OPEN}Open</button>` : ""}
+          <button class="btn ${boot.title ? "" : "acc"}" data-pick>${ICON_FOLDER}${esc(boot.title ? t("ui.play.game.change") : t("ui.play.game.pick"))}</button>
+          ${dir ? `<button class="btn" data-open="game">${ICON_OPEN}${esc(t("ui.common.open"))}</button>` : ""}
           ${fullCheck
-            ? `<button class="btn" data-files="stop" ${fullStopping ? "disabled" : ""}>${ICON_STOP}Stop</button>`
-            : dir && gcheck?.build ? `<button class="btn" data-files="full" ${running || starting() ? "disabled" : ""} data-tip="@fullcheck">${ICON_SHIELD}Full check</button>` : ""}
+            ? `<button class="btn" data-files="stop" ${fullStopping ? "disabled" : ""}>${ICON_STOP}${esc(t("ui.common.stop"))}</button>`
+            : dir && gcheck?.build ? `<button class="btn" data-files="full" ${running || starting() ? "disabled" : ""} data-tip="@fullcheck">${ICON_SHIELD}${esc(t("ui.tip.fullcheck.title"))}</button>` : ""}
         </div>
         ${dir ? filesLine() : ""}
       </div>
@@ -809,7 +810,7 @@ function playPage(): string {
         <div class="cache">
           <svg class="ring" viewBox="0 0 52 52"><defs><linearGradient id="ringgrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--a1)"/><stop offset="1" style="stop-color:var(--a2)"/></linearGradient></defs>
             <circle class="bg" cx="26" cy="26" r="22"/><circle class="fg" cx="26" cy="26" r="22" style="stroke-dashoffset:${(138.2 * (1 - pct / 100)).toFixed(1)}"/></svg>
-          <div class="rl" data-tip="@cache"><div><div class="big">Shader cache</div><div class="desc">${esc(cacheLine)}</div></div></div>
+          <div class="rl" data-tip="@cache"><div><div class="big">${esc(t("ui.cache.title"))}</div><div class="desc">${esc(cacheLine)}</div></div></div>
         </div>
         <div class="btns">${cacheBtns}</div>
       </div>
@@ -828,26 +829,26 @@ function settingsPage(id: string): string {
       return rows.length ? `<section class="card reveal" style="--i:${i++}"><div class="ch"><h2>${esc(t(`group.${g.id}`))}</h2></div><div class="rows">${rows.map(row).join("")}</div></section>` : "";
     })
     .join("")}
-  <div class="pagefoot reveal" style="--i:${i}">${id === "system" ? `<button class="btn" data-act="switches">${svg(ICON_SLIDERS)}Switches guide</button><button class="btn" data-act="controls">${svg(ICON_PAD)}Controls guide</button>` : ""}<button class="btn" id="reset-page">${ICON_RESTART}Reset this page</button></div>`;
+  <div class="pagefoot reveal" style="--i:${i}">${id === "system" ? `<button class="btn" data-act="switches">${svg(ICON_SLIDERS)}${esc(t("ui.tools.switches.title"))}</button><button class="btn" data-act="controls">${svg(ICON_PAD)}${esc(t("ui.tools.controls.title"))}</button>` : ""}<button class="btn" id="reset-page">${ICON_RESTART}${esc(t("ui.common.reset_page"))}</button></div>`;
 }
 
-const TOOLS: { title: string; text: string; act: string; icon: string }[] = [
-  { title: "Send feedback", text: "Write to the developers: a problem, a wish, what works well. Logs can go with it.", act: "feedback", icon: ICON_CHAT.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
-  { title: "Save logs", text: "The newest logs and settings in one zip on your desktop, for a bug report.", act: "savelogs", icon: ICON_SAVE.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
-  { title: "Tester key", text: "Only for testers who got a key from the developers: more reports, each in full.", act: "tester", icon: ICON_KEY.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
-  { title: "Logs", text: "Every run writes a log and the settings it used. Attach them to a bug report.", act: "open:logs", icon: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>' },
-  { title: "Mods", text: "The mods the game loads: turn them on and off, add or remove them.", act: "go:mods", icon: '<path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3z"/>' },
-  { title: "Saves", text: "Your saves, their backups, import and export.", act: "go:saves", icon: '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>' },
-  { title: "Shader cache", text: "Compiled shaders, shared by every install.", act: "open:cache", icon: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>' },
-  { title: "Install folder", text: "Where ViCity, jaxe.ps1 and bin live.", act: "open:install", icon: ICON_FOLDER.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
-  { title: "Copy launch info", text: "Your PC and the settings Play passes to the game, on the clipboard: paste it into a bug report or a forum post.", act: "launchinfo", icon: '<path d="M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1z"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>' },
-  { title: "Switches guide", text: "Every Advanced switch: what it does, its stock value and the one Play passes now. Adds one in a click.", act: "switches", icon: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>' },
-  { title: "Controls guide", text: "The keyboard and mouse controls, the jaxe hotkeys and this launcher's keys.", act: "controls", icon: '<rect x="2.5" y="7" width="19" height="11" rx="5.5"/><path d="M7 10.5v4M5 12.5h4M15.5 11.5h.01M17.5 13.5h.01"/>' },
-  { title: "Changelog", text: "What changed: the official release notes, and what this launcher does.", act: "changelog", icon: '<path d="M5 4h11a2 2 0 0 1 2 2v13a1 1 0 0 0 2 0V9"/><path d="M5 4a1 1 0 0 0-1 1v13a2 2 0 0 0 2 2h14"/><path d="M8 8h6M8 12h6M8 16h4"/>' },
-  { title: "VISE scripts", text: "The mod menu's script folder (bin\\scripts): put .luau scripts here.", act: "open:scripts", icon: '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14"/>' },
+const TOOLS: { title: () => string; text: () => string; act: string; icon: string }[] = [
+  { title: () => t("ui.tools.feedback.title"), text: () => t("ui.tools.feedback.text"), act: "feedback", icon: ICON_CHAT.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
+  { title: () => t("ui.tools.savelogs.title"), text: () => t("ui.tools.savelogs.text"), act: "savelogs", icon: ICON_SAVE.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
+  { title: () => t("ui.tools.tester.title"), text: () => t("ui.tools.tester.text"), act: "tester", icon: ICON_KEY.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
+  { title: () => t("ui.tools.logs.title"), text: () => t("ui.tools.logs.text"), act: "open:logs", icon: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>' },
+  { title: () => t("ui.tools.mods.title"), text: () => t("ui.tools.mods.text"), act: "go:mods", icon: '<path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3z"/>' },
+  { title: () => t("ui.tools.saves.title"), text: () => t("ui.tools.saves.text"), act: "go:saves", icon: '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>' },
+  { title: () => t("ui.tools.cache.title"), text: () => t("ui.tools.cache.text"), act: "open:cache", icon: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>' },
+  { title: () => t("ui.tools.install.title"), text: () => t("ui.tools.install.text"), act: "open:install", icon: ICON_FOLDER.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
+  { title: () => t("ui.tools.launchinfo.title"), text: () => t("ui.tools.launchinfo.text"), act: "launchinfo", icon: '<path d="M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1z"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>' },
+  { title: () => t("ui.tools.switches.title"), text: () => t("ui.tools.switches.text"), act: "switches", icon: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>' },
+  { title: () => t("ui.tools.controls.title"), text: () => t("ui.tools.controls.text"), act: "controls", icon: '<rect x="2.5" y="7" width="19" height="11" rx="5.5"/><path d="M7 10.5v4M5 12.5h4M15.5 11.5h.01M17.5 13.5h.01"/>' },
+  { title: () => t("ui.tools.changelog.title"), text: () => t("ui.tools.changelog.text"), act: "changelog", icon: '<path d="M5 4h11a2 2 0 0 1 2 2v13a1 1 0 0 0 2 0V9"/><path d="M5 4a1 1 0 0 0-1 1v13a2 2 0 0 0 2 2h14"/><path d="M8 8h6M8 12h6M8 16h4"/>' },
+  { title: () => t("ui.tools.scripts.title"), text: () => t("ui.tools.scripts.text"), act: "open:scripts", icon: '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14"/>' },
 ];
 /** AMD Fluid Motion Frames: only with an AMD card (the classic launcher's "Fluid Motion" note). */
-const AMD_TOOL = { title: "AMD Fluid Motion Frames", text: "Optional extra frames from the driver, on top of the game's own. Turn on AFMF in AMD Software › Gaming › Graphics; it works with the game in exclusive full screen. Opens AMD Software.", act: "amd", icon: '<rect x="3" y="6" width="12" height="12" rx="2"/><path d="M18 8v8M21 9.5v5"/>' };
+const AMD_TOOL = { title: () => t("ui.tools.amd.title"), text: () => t("ui.tools.amd.text"), act: "amd", icon: '<rect x="3" y="6" width="12" height="12" rx="2"/><path d="M18 8v8M21 9.5v5"/>' };
 const ARROW = '<svg viewBox="0 0 24 24"><path d="M7 17L17 7M8 7h9v9"/></svg>';
 
 const ICON_DOWN = '<svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M5 20h14"/></svg>';
@@ -855,40 +856,42 @@ const ICON_DOWN = '<svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5
 const mb = (bytes: number) => `${Math.max(1, Math.round(bytes / 1e6))} MB`;
 
 function updatesCard(i: number): string {
-  const have = boot.version || "unknown";
+  const have = boot.version || t("ui.common.unknown");
   const busy = !!updStep;
   const line = updStep
-    ? `<span class="dot busy"></span>${esc(updStep.say)}${updStep.total && updStep.done && updStep.done < updStep.total ? ` · ${mb(updStep.done)} of ${mb(updStep.total)}` : ""}…`
+    ? `<span class="dot busy"></span>${esc(updStep.total && updStep.done && updStep.done < updStep.total ? t("ui.upd.step_of", { step: updStep.say, done: mb(updStep.done), total: mb(updStep.total) }) : t("ui.common.step", { step: updStep.say }))}`
     : updChecking
-      ? `<span class="spinner"></span>Looking for a newer version…`
+      ? `<span class="spinner"></span>${esc(t("ui.upd.looking"))}`
       : updErr
         ? `<span class="dot warn calm"></span>${esc(updErr)}`
         : upd?.newer
-          ? `<span class="dot"></span>ViCity ${esc(upd.latest)} is out. You have ${esc(have)}.`
+          ? `<span class="dot"></span>${esc(t("ui.upd.newer", { latest: upd.latest, current: have }))}`
           : upd
-            ? `<span class="dot calm"></span>You have the newest version (${esc(have)}).`
-            : `Installed: ${esc(have)}.`;
+            ? `<span class="dot calm"></span>${esc(t("ui.upd.newest", { current: have }))}`
+            : esc(t("ui.upd.installed", { current: have }));
   const pct = updStep && updStep.total ? Math.min(100, (updStep.done / updStep.total) * 100) : 0;
   const news = upd?.newer
     ? `<div class="bg-h"><b>${esc(upd.name || upd.latest)}</b><span>${esc([upd.published, mb(upd.size)].filter(Boolean).join(" · "))}</span></div>
-      <div class="notes">${upd.notes.trim() ? para(upd.notes) : "<p>This release has no notes.</p>"}</div>
-      ${upd.checksum ? "" : `<p class="desc warnline">This release publishes no checksum (SHA256SUMS.txt), so it is not installed from here: download it from its page.</p>`}
+      <div class="notes">${upd.notes.trim() ? para(upd.notes) : `<p>${esc(t("ui.upd.no_notes"))}</p>`}</div>
+      ${upd.checksum ? "" : `<p class="desc warnline">${esc(t("ui.upd.no_checksum"))}</p>`}
       <div class="btns">
-        <button class="btn acc" data-upd="install" ${busy || !upd.checksum || running || starting() || !!compiling ? "disabled" : ""}>${ICON_DOWN}Install ${esc(upd.latest)}</button>
-        <button class="btn" data-upd="page">${ICON_OPEN}Release page</button>
+        <button class="btn acc" data-upd="install" ${busy || !upd.checksum || running || starting() || !!compiling ? "disabled" : ""}>${ICON_DOWN}${esc(t("ui.upd.install", { version: upd.latest }))}</button>
+        <button class="btn" data-upd="page">${ICON_OPEN}${esc(t("ui.upd.page"))}</button>
       </div>
       ${busy ? `<div class="track upd-track"><i style="--p:${pct.toFixed(1)}%"></i></div>` : ""}`
     : "";
   const retry = kept?.state === "rolling-back";
   const back = kept && (kept.state === "started" || retry)
     ? `<div class="kept"><p class="desc">${retry
-        ? `Going back to ${esc(kept.from || "the previous version")} did not finish: close every program that uses the install's files and try again.`
-        : `The previous version${kept.from ? ` (${esc(kept.from)})` : ""} is kept until the game is started with ${esc(kept.to || "the new one")}.`}</p>
-      <button class="btn sm" data-upd="back" ${busy || running || starting() || !!compiling ? "disabled" : ""}>${ICON_BACK}${retry ? "Try again" : "Go back to it"}</button></div>`
+        ? esc(kept.from ? t("ui.upd.back_failed", { from: kept.from }) : t("ui.upd.back_failed.none"))
+        : esc(kept.from
+          ? kept.to ? t("ui.upd.kept.from_to", { from: kept.from, to: kept.to }) : t("ui.upd.kept.from", { from: kept.from })
+          : kept.to ? t("ui.upd.kept.to", { to: kept.to }) : t("ui.upd.kept.none"))}</p>
+      <button class="btn sm" data-upd="back" ${busy || running || starting() || !!compiling ? "disabled" : ""}>${ICON_BACK}${esc(retry ? t("ui.upd.try_again") : t("ui.upd.go_back"))}</button></div>`
     : "";
   return `<section class="card upd reveal" style="--i:${i}">
-    <div class="ch"><div><h2>Updates</h2><p class="desc">New versions from the project's releases on GitHub. The launcher looks once when it starts; nothing is downloaded until you press Install, and only a download whose SHA-256 matches the one published with the release is installed.</p></div>
-      <button class="btn sm" data-upd="check" ${updChecking || busy ? "disabled" : ""}>${ICON_RESTART}Check now</button></div>
+    <div class="ch"><div><h2>${esc(t("ui.upd.title"))}</h2><p class="desc">${esc(t("ui.upd.desc"))}</p></div>
+      <button class="btn sm" data-upd="check" ${updChecking || busy ? "disabled" : ""}>${ICON_RESTART}${esc(t("ui.upd.check"))}</button></div>
     <div class="snote first">${line}</div>
     ${news}${back}
   </section>`;
@@ -896,25 +899,25 @@ function updatesCard(i: number): string {
 
 function toolsPage(): string {
   const tiles = boot.hardware.vendor === "AMD" ? [...TOOLS, AMD_TOOL] : TOOLS;
-  return `<section class="head reveal" style="--i:0"><h1>${words("Tools")}</h1><p>Updates, settings and downloads, feedback and logs, guides, this launcher's look and its folders.</p></section>
+  return `<section class="head reveal" style="--i:0"><h1>${words(t("ui.tools.title"))}</h1><p>${esc(t("ui.tools.sub"))}</p></section>
   ${updatesCard(1)}
   ${settingsCard(2)}
   ${cacheCard(2)}
   ${boot.rootOk ? downloadsCard(2) : ""}
   <section class="card reveal" style="--i:2">
-    <div class="ch"><div><h2>Look</h2><p class="desc">This launcher's colours. The game's menus have their own theme under System.</p></div></div>
-    <div class="looks">${LOOKS.map((l) => `<button class="look ${l.id === look ? "on" : ""}" data-look="${l.id}" style="--s1:${l.a1};--s2:${l.a2}"><i></i>${l.name}</button>`).join("")}</div>
+    <div class="ch"><div><h2>${esc(t("ui.look.title"))}</h2><p class="desc">${esc(t("ui.look.desc"))}</p></div></div>
+    <div class="looks">${LOOKS.map((l) => `<button class="look ${l.id === look ? "on" : ""}" data-look="${l.id}" style="--s1:${l.a1};--s2:${l.a2}"><i></i>${esc(l.name())}</button>`).join("")}</div>
   </section>
   <section class="tools">${tiles.map(
-    (t, i) => `<button class="tool reveal" style="--i:${i + 3}" data-act="${t.act}"><span class="ico"><svg viewBox="0 0 24 24">${t.icon}</svg></span><b>${esc(t.title)}${ARROW}</b><small>${esc(t.text)}</small></button>`,
+    (x, i) => `<button class="tool reveal" style="--i:${i + 3}" data-act="${x.act}"><span class="ico"><svg viewBox="0 0 24 24">${x.icon}</svg></span><b>${esc(x.title())}${ARROW}</b><small>${esc(x.text())}</small></button>`,
   ).join("")}</section>
   <section class="card about reveal" style="--i:${tiles.length + 3}">${logo("about")}<div style="min-width:0">
     <div class="name">ViCity</div>
     <div class="kv">
-      <b>Launcher</b><span>${esc(boot.launcherVersion)}</span>
-      <b>Build</b><span>${esc(boot.version || "unknown")}</span>
-      <b>Install</b><span title="${esc(boot.root)}">${esc(boot.root)}</span>
-      <b>Community</b><span><button class="kvlink" data-setup-link="fluxer" title="Opens Fluxer in your browser">ViCity on Fluxer</button></span>
+      <b>${esc(t("ui.tools.about.launcher"))}</b><span>${esc(boot.launcherVersion)}</span>
+      <b>${esc(t("ui.tools.about.build"))}</b><span>${esc(boot.version || t("ui.common.unknown"))}</span>
+      <b>${esc(t("ui.tools.about.install"))}</b><span title="${esc(boot.root)}">${esc(boot.root)}</span>
+      <b>${esc(t("ui.tools.about.community"))}</b><span><button class="kvlink" data-setup-link="fluxer" title="${esc(t("ui.common.opens_fluxer"))}">${esc(t("ui.tools.about.fluxer"))}</button></span>
     </div>
   </div></section>`;
 }
