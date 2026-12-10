@@ -15,9 +15,11 @@ interface CacheInfo { path: string; bytes: number; files: number; hasPipelines: 
 /** The shader compile's progress (`compile-progress`): a step before it runs, then the count. */
 interface Step { say: string; done: number; total: number; secs: number }
 interface Compiled { total: number; left: number; secs: number; stopped: boolean; log: string }
+/** A crash of the game the launcher has not asked about yet. */
+interface Crash { deviceRemoved: boolean }
 
 // Outside Tauri (a plain browser on the dev server) the page runs on made-up data, to work on the look.
-// ?demo=running, ?demo=preparing, ?demo=compiling and ?demo=nofolder show those states.
+// ?demo=running, ?demo=preparing, ?demo=compiling, ?demo=crash and ?demo=nofolder show those states.
 const demo = !isTauri();
 const demoState = demo ? (new URLSearchParams(location.search).get("demo") ?? "") : "";
 const demoBoot: Boot = {
@@ -31,6 +33,8 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   const fake: Record<string, unknown> = {
     boot: demoBoot, status: ["running", "preparing", "compiling"].includes(demoState) ? demoState : "idle", save_settings: null, play: null, open_folder: null, open_classic: null,
     compile_shaders: null, stop_compile: null,
+    crash_check: demoState === "crash" ? { deviceRemoved: false } : null, send_report: "Sent. Thank you!",
+    save_logs: "C:\\Users\\you\\Desktop\\jaxe-logs-20261210-101500.zip",
     cache_info: { path: "C:\\Users\\you\\AppData\\Local\\jaxe\\cache", bytes: 2.3e9, files: 41000, hasPipelines: true },
     check_game_dir: { exe: "game.exe", titleId: "1A2B3C4D" },
   };
@@ -429,6 +433,10 @@ const SKYLINE = (() => {
 const ICON_PLAY = '<svg viewBox="0 0 24 24"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.4-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>';
 const ICON_FOLDER = '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
 const ICON_RESTART = '<svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 3v5h5"/></svg>';
+const ICON_CHAT = '<svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1 1 21 12z"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01"/></svg>';
+const ICON_SAVE = '<svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>';
+const ICON_KEY = '<svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l8.5-8.5M16 7l2.5 2.5M18.5 4.5L21 7"/></svg>';
+const ICON_CRASH = '<svg viewBox="0 0 24 24"><path d="M10.3 4.2L2.6 17.5A2 2 0 0 0 4.3 20.5h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z"/><path d="M12 9.5v4M12 17h.01"/></svg>';
 const ICON_BOLT = '<svg viewBox="0 0 24 24"><path d="M13 3L5 13.5h6L10 21l8-10.5h-6z"/></svg>';
 const ICON_STOP = '<svg viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/></svg>';
 const ICON_OPEN = '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>';
@@ -579,17 +587,20 @@ function settingsPage(id: string): string {
 }
 
 const TOOLS: { title: string; text: string; act: string; icon: string }[] = [
+  { title: "Send feedback", text: "Write to the developers: a problem, a wish, what works well. Logs can go with it.", act: "feedback", icon: ICON_CHAT.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
+  { title: "Save logs", text: "The newest logs and settings in one zip on your desktop, for a bug report.", act: "savelogs", icon: ICON_SAVE.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
+  { title: "Tester key", text: "Only for testers who got a key from the developers: more reports, each in full.", act: "tester", icon: ICON_KEY.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
   { title: "Logs", text: "Every run writes a log and the settings it used. Attach them to a bug report.", act: "open:logs", icon: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>' },
   { title: "Mods", text: "A mod's .dll or .asi goes here and loads at the next start.", act: "open:mods", icon: '<path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3z"/>' },
   { title: "Saves", text: "Your saves and their automatic backups.", act: "open:data", icon: '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>' },
   { title: "Shader cache", text: "Compiled shaders, shared by every install.", act: "open:cache", icon: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>' },
   { title: "Install folder", text: "Where ViCity, jaxe.ps1 and bin live.", act: "open:install", icon: ICON_FOLDER.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
-  { title: "Classic launcher", text: "Save import, updates, feedback and the other tools.", act: "classic", icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>' },
+  { title: "Classic launcher", text: "Save import, updates and the other tools.", act: "classic", icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>' },
 ];
 const ARROW = '<svg viewBox="0 0 24 24"><path d="M7 17L17 7M8 7h9v9"/></svg>';
 
 function toolsPage(): string {
-  return `<section class="head reveal" style="--i:0"><h1>${words("Tools")}</h1><p>The look of this launcher, its folders, and the classic launcher.</p></section>
+  return `<section class="head reveal" style="--i:0"><h1>${words("Tools")}</h1><p>Feedback and logs, this launcher's look, its folders, and the classic launcher.</p></section>
   <section class="card reveal" style="--i:1">
     <div class="ch"><div><h2>Look</h2><p class="desc">This launcher's colours. The game's menus have their own theme under System.</p></div></div>
     <div class="looks">${LOOKS.map((l) => `<button class="look ${l.id === look ? "on" : ""}" data-look="${l.id}" style="--s1:${l.a1};--s2:${l.a2}"><i></i>${l.name}</button>`).join("")}</div>
@@ -597,7 +608,7 @@ function toolsPage(): string {
   <section class="tools">${TOOLS.map(
     (t, i) => `<button class="tool reveal" style="--i:${i + 2}" data-act="${t.act}"><span class="ico"><svg viewBox="0 0 24 24">${t.icon}</svg></span><b>${esc(t.title)}${ARROW}</b><small>${esc(t.text)}</small></button>`,
   ).join("")}</section>
-  <section class="card about reveal" style="--i:8">${logo("about")}<div style="min-width:0">
+  <section class="card about reveal" style="--i:${TOOLS.length + 2}">${logo("about")}<div style="min-width:0">
     <div class="name">ViCity</div>
     <div class="kv">
       <b>Launcher</b><span>${esc(boot.launcherVersion)}</span>
@@ -797,9 +808,235 @@ async function openFolder(which: string) {
 
 async function act(a: string) {
   if (a.startsWith("open:")) return openFolder(a.slice(5));
+  if (a === "feedback") return feedback();
+  if (a === "savelogs") return saveLogs();
+  if (a === "tester") return testerKey();
   if (a === "classic") {
     await flush();
     try { await call("open_classic"); toast("Opening the classic launcher\u2026"); } catch (e) { toast(String(e), true); }
+  }
+}
+
+// ---- dialogs ------------------------------------------------------------------
+
+interface ModalButton { id: string; label: string; kind?: "acc" | "lead" }
+interface ModalOpts {
+  icon?: string;
+  title: string;
+  /** HTML (texts in it escaped by the caller). */
+  body: string;
+  buttons: ModalButton[];
+  /** Wires the body's fields once it is shown. */
+  onOpen?: (box: HTMLElement) => void;
+  /** A button pressed: false keeps the dialog open (a check failed, a send went wrong). */
+  onAction?: (id: string, box: HTMLElement) => Promise<boolean | void> | boolean | void;
+}
+let modalOpen = false;
+
+/** A dialog in the launcher's own look. The pressed button's id, or null (Esc, a click beside it). */
+function modal(o: ModalOpts): Promise<string | null> {
+  return new Promise((resolve) => {
+    const before = document.activeElement as HTMLElement | null;
+    hideTip(true);
+    closeMenu();
+    const wrap = document.createElement("div");
+    wrap.className = "modal-wrap";
+    wrap.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="m-title">
+      ${o.icon ? `<div class="mi">${o.icon}</div>` : ""}<h2 id="m-title">${esc(o.title)}</h2>${o.body}
+      <div class="actions">${o.buttons.map((b) => `<button class="btn ${b.kind ?? ""}" data-m="${b.id}">${esc(b.label)}</button>`).join("")}</div></div>`;
+    document.body.append(wrap);
+    modalOpen = true;
+    const box = wrap.querySelector<HTMLElement>(".modal")!;
+    // A click on its text keeps the focus in the dialog (else it goes to the page behind, and its keys with it).
+    box.tabIndex = -1;
+    let busy = false;
+    const done = (v: string | null) => {
+      document.removeEventListener("keydown", key, true);
+      wrap.classList.add("out");
+      setTimeout(() => wrap.remove(), reduced ? 0 : 160);
+      modalOpen = false;
+      before?.focus?.();
+      resolve(v);
+    };
+    // Keys stay in the dialog (F5, the page's digits): Esc closes it, Tab goes round its own fields. Keys on its
+    // fields reach them first (Enter in the key field) and stop at the dialog; keys from outside it stop at once.
+    const handle = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); if (!busy) done(null); return; }
+      if (e.key !== "Tab") return;
+      const f = [...box.querySelectorAll<HTMLElement>("button:not(:disabled), textarea, input")];
+      if (!f.length) return;
+      const i = f.indexOf(document.activeElement as HTMLElement);
+      const next = e.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : (i === f.length - 1 ? 0 : i + 1);
+      e.preventDefault();
+      f[next].focus();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (wrap.contains(e.target as Node)) return;
+      e.stopPropagation();
+      handle(e);
+    };
+    document.addEventListener("keydown", key, true);
+    wrap.addEventListener("keydown", (e) => { e.stopPropagation(); handle(e); });
+    wrap.addEventListener("pointerdown", (e) => { if (e.target === wrap && !busy) done(null); });
+    box.querySelectorAll<HTMLButtonElement>("[data-m]").forEach((b) => (b.onclick = async () => {
+      if (busy) return;
+      if (o.onAction) {
+        busy = true;
+        box.classList.add("busy");
+        let keep: boolean | void;
+        try { keep = await o.onAction(b.dataset.m!, box); } finally { busy = false; box.classList.remove("busy"); }
+        if (keep === false) return;
+      }
+      done(b.dataset.m!);
+    }));
+    o.onOpen?.(box);
+    (box.querySelector<HTMLElement>("textarea, input.text") ?? box.querySelector<HTMLElement>(".btn.acc") ?? box.querySelector<HTMLElement>(".btn"))?.focus();
+  });
+}
+
+/** Shows `text` as the dialog's error line (or clears it). */
+function modalError(box: HTMLElement, text: string) {
+  const e = box.querySelector<HTMLElement>(".err");
+  if (e) { e.textContent = text; e.classList.toggle("on", !!text); }
+}
+
+const PRIVACY = "Your user name, the PC's name and network addresses are taken out.";
+
+async function feedback() {
+  await flush();
+  await modal({
+    icon: ICON_CHAT,
+    title: "Send feedback",
+    body: `<p>What happened, or what would you like? English if you can. It goes to the developers with jaxe's version and this PC's graphics card, processor and memory.</p>
+      <p class="fine">Nothing private, please: there is no reply.</p>
+      <textarea id="fb-text" maxlength="1500" placeholder="The game crashes when\u2026 / I'd like\u2026 / Works great on\u2026"></textarea>
+      <div class="under"><label class="check"><input type="checkbox" id="fb-logs" checked><i></i><span>Attach the newest logs and settings</span></label><span class="count" id="fb-count">0 / 1500</span></div>
+      <p class="fine">${esc(PRIVACY)}</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: "Cancel" }, { id: "send", label: "Send", kind: "acc" }],
+    onOpen: (box) => {
+      const t = box.querySelector<HTMLTextAreaElement>("#fb-text")!;
+      const c = box.querySelector<HTMLElement>("#fb-count")!;
+      t.oninput = () => { c.textContent = `${t.value.length} / 1500`; modalError(box, ""); };
+    },
+    onAction: async (id, box) => {
+      if (id !== "send") return;
+      const words = box.querySelector<HTMLTextAreaElement>("#fb-text")!.value.trim();
+      if (words.length < 10) { modalError(box, "Write a few words first."); box.querySelector<HTMLElement>("#fb-text")!.focus(); return false; }
+      const btn = box.querySelector<HTMLButtonElement>('[data-m="send"]')!;
+      btn.textContent = "Sending\u2026";
+      try {
+        toast(await call<string>("send_report", { kind: "feedback", message: words, withLogs: box.querySelector<HTMLInputElement>("#fb-logs")!.checked }));
+      } catch (e) {
+        btn.textContent = "Try again";
+        modalError(box, String(e));
+        return false;
+      }
+    },
+  });
+}
+
+async function saveLogs() {
+  try {
+    const path = await call<string>("save_logs");
+    toast(`Logs saved to your desktop: ${path.split(/[\\/]/).pop()}. Attach that zip to your report.`);
+  } catch (e) {
+    toast(String(e), true);
+  }
+}
+
+async function testerKey() {
+  await flush();
+  const has = !!(values.TesterKey ?? "").trim();
+  await modal({
+    icon: ICON_KEY,
+    title: "Tester key",
+    body: `<p>Only if the developers gave you one: paste your tester key (it starts with jxt_). Reports from this PC then go with it, in full and with your tester name.</p>
+      <p class="fine">${has ? "A tester key is set on this PC." : "No tester key is set on this PC."}</p>
+      <input class="text wide" id="tk" spellcheck="false" autocomplete="off" placeholder="jxt_\u2026" value="${esc(values.TesterKey ?? "")}"><div class="err" role="alert"></div>`,
+    buttons: [...(has ? [{ id: "remove", label: "Remove", kind: "lead" as const }] : []), { id: "cancel", label: "Cancel" }, { id: "save", label: "Save", kind: "acc" }],
+    onOpen: (box) => {
+      const i = box.querySelector<HTMLInputElement>("#tk")!;
+      i.oninput = () => modalError(box, "");
+      i.onkeydown = (e) => { if (e.key === "Enter") box.querySelector<HTMLButtonElement>('[data-m="save"]')!.click(); };
+    },
+    onAction: (id, box) => {
+      if (id === "save") {
+        const v = box.querySelector<HTMLInputElement>("#tk")!.value.trim();
+        if (!/^jxt_[A-Za-z0-9_-]{16,100}$/.test(v)) { modalError(box, "That is no tester key: it starts with jxt_."); return false; }
+        set("TesterKey", v);
+        toast("Tester key saved. Reports from this PC now go with it.");
+      } else if (id === "remove") {
+        set("TesterKey", "");
+        toast("Tester key removed.");
+      }
+    },
+  });
+}
+
+let crashAsking = false;
+
+/** After a crash (asked about once): a report, the logs on the desktop, or nothing, as System > Crash reports says;
+ *  then, for a driver stop on an AMD card, the AMD crash fix. */
+async function crashCheck() {
+  if (!ready() || running || starting() || compiling || modalOpen || crashAsking) return;
+  crashAsking = true;
+  try {
+    const c = await call<Crash | null>("crash_check").catch(() => null);
+    if (!c) return;
+    const mode = values.CrashReports ?? "Ask";
+    if (mode === "Always") {
+      // Chosen by the user: sent without a question; only a report that arrived is mentioned.
+      call<string>("send_report", { kind: "crash", message: "", withLogs: true })
+        .then(() => toast("The game crashed last time: a crash report went to the developers (System > Crash reports)."))
+        .catch(() => {});
+    } else if (mode !== "Never") {
+      const a = await modal({
+        icon: ICON_CRASH,
+        title: "The game crashed last time",
+        body: `<p>Send a crash report to the developers of this jaxe build?</p>
+          <p class="fine">It holds the newest logs and settings: what you were doing (mission, place), why it crashed, and this PC's graphics card, processor and memory. ${esc(PRIVACY)}</p>
+          <p class="fine">System › Crash reports: Always sends without asking, Never does not send.</p><div class="err" role="alert"></div>`,
+        buttons: [{ id: "save", label: "Save logs instead", kind: "lead" }, { id: "skip", label: "Not now" }, { id: "send", label: "Send report", kind: "acc" }],
+        onAction: async (id, box) => {
+          if (id !== "send") return;
+          const btn = box.querySelector<HTMLButtonElement>('[data-m="send"]')!;
+          btn.textContent = "Sending\u2026";
+          try {
+            toast(await call<string>("send_report", { kind: "crash", message: "", withLogs: true }));
+          } catch (e) {
+            btn.textContent = "Try again";
+            modalError(box, String(e));
+            return false;
+          }
+        },
+      });
+      if (a === "save") await saveLogs();
+    } else {
+      const a = await modal({
+        icon: ICON_CRASH,
+        title: "The game crashed last time",
+        body: `<p>Save the logs to your desktop for a bug report? They show what you were doing (mission, place) and why it crashed.</p>`,
+        buttons: [{ id: "skip", label: "Not now" }, { id: "save", label: "Save logs", kind: "acc" }],
+      });
+      if (a === "save") await saveLogs();
+    }
+    // A driver stop ('device removed') on an AMD card with the crash fix on Auto and not on by itself (RX 6000).
+    if (c.deviceRemoved && (values.CrashFix ?? "Auto") === "Auto" && boot.hardware.vendor === "AMD" && boot.hardware.family !== "RDNA2") {
+      const a = await modal({
+        icon: ICON_CRASH,
+        title: "Turn on the AMD crash fix?",
+        body: `<p>The crash was the graphics driver stopping the game (device removed). The AMD crash fix often stops these.</p>
+          <p class="fine">It can make some shadows flicker, and the next start builds the shaders again once (a few minutes). Graphics › AMD crash fix: set it back to Auto to undo.</p>`,
+        buttons: [{ id: "no", label: "Not now" }, { id: "yes", label: "Turn it on", kind: "acc" }],
+      });
+      if (a === "yes") {
+        set("CrashFix", "On (all AMD cards)");
+        render();
+        toast("AMD crash fix on. The next start builds the shaders again once.");
+      }
+    }
+  } finally {
+    crashAsking = false;
   }
 }
 
@@ -950,12 +1187,14 @@ async function poll() {
     changed = true;
   }
   if (now !== running || prep !== preparing || changed) {
-    // The game ended: its run may have listed shaders (Compile turns on).
-    if (running && !now) refreshCache();
+    // The game ended: its run may have listed shaders (Compile turns on), or it crashed (asked about once).
+    const ended = running && !now;
+    if (ended) refreshCache();
     running = now;
     preparing = prep;
     rest();
     if (shownPage) render();
+    if (ended) setTimeout(crashCheck, 1500);
   }
 }
 
@@ -1012,8 +1251,13 @@ async function start() {
     if (!e.ctrlKey && !(e.target instanceof HTMLInputElement) && n >= 1 && n <= NAV.length) go(NAV[n - 1].id);
   });
   window.addEventListener("beforeunload", () => void flush());
+  // A crash since the last start: asked about once the page has come in.
+  setTimeout(crashCheck, 900);
   // Headless Edge (screenshots of the dev preview) focuses a button at load and scrolls to it.
   if (demo) setTimeout(() => ($("#main").scrollTop = 0), 600);
+  // ?open=feedback (or tester): a Tools dialog opened, to work on its look.
+  const open = demo ? new URLSearchParams(location.search).get("open") : null;
+  if (open) setTimeout(() => act(open), 700);
 }
 
 start().catch((e) => {

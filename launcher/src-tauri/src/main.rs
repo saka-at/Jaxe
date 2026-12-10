@@ -8,6 +8,7 @@ mod fetch;
 mod game;
 mod hardware;
 mod launch;
+mod reports;
 mod settings;
 mod shaders;
 mod start;
@@ -298,6 +299,81 @@ async fn cache_info(dir: String) -> game::CacheInfo {
         })
 }
 
+/// The saved settings with their defaults, and the game's title id (from the saved or found game folder).
+fn saved(root: &Path) -> (launch::Settings, Option<String>) {
+    let s =
+        launch::Settings::from_entries(&settings::load(&root.join("jaxe.ini")).unwrap_or_default());
+    let dir = if s.get("GameDir").trim().is_empty() {
+        game::guess_game_dir(root)
+    } else {
+        Some(PathBuf::from(s.get("GameDir")))
+    };
+    let tid = dir.and_then(|d| game::read_title(&d)).map(|t| t.title_id);
+    (s, tid)
+}
+
+/// A crash of the game the launcher has not asked about yet (see `reports::check`); remembered as asked about.
+#[tauri::command]
+fn crash_check(app: State<'_, App>) -> Option<reports::Crash> {
+    let root = app.install().ok()?;
+    let (s, tid) = saved(root);
+    let ini = root.join("jaxe.ini");
+    reports::check(root, &tid?, s.get("CrashSeen"), &|stamp| {
+        if let Ok(_lock) = app.io.lock() {
+            let _ = settings::save(
+                &ini,
+                &BTreeMap::from([("CrashSeen".to_owned(), stamp.to_owned())]),
+            );
+        }
+    })
+}
+
+/// Sends a crash report or feedback to the developers (`reports::send`). The answer is the text to show: Ok when
+/// it was sent, Err when not.
+#[tauri::command]
+async fn send_report(
+    handle: AppHandle,
+    kind: String,
+    message: String,
+    with_logs: bool,
+) -> Reply<String> {
+    if kind != "crash" && kind != "feedback" {
+        return Err(format!("unknown report {kind}"));
+    }
+    let root = handle.state::<App>().install()?.to_path_buf();
+    let h = handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = h.state::<App>();
+        let (s, title_id) = saved(&root);
+        let ctx = reports::Ctx {
+            root: &root,
+            title_id,
+            version: game::version(&root),
+            hw: &app.hardware,
+            profile: s.get("Profile").to_owned(),
+            lang: s.get("Language").to_owned(),
+            tester_key: s.get("TesterKey").to_owned(),
+        };
+        let r = reports::send(&ctx, &kind, &message, with_logs);
+        let text = reports::result_text(&r);
+        if r.ok { Ok(text) } else { Err(text) }
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Puts the logs zip on the desktop; its path.
+#[tauri::command]
+async fn save_logs(app: State<'_, App>) -> Reply<String> {
+    let root = app.install()?.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (_, tid) = saved(&root);
+        reports::save_logs(&root, tid.as_deref()).map(|p| p.display().to_string())
+    })
+    .await
+    .map_err(err)?
+}
+
 /// Opens one of the install's folders: logs, mods, saves, install, game, cache.
 #[tauri::command]
 fn open_folder(app: State<'_, App>, which: String, extra: Option<String>) -> Reply<()> {
@@ -401,6 +477,9 @@ fn main() {
             cache_info,
             compile_shaders,
             stop_compile,
+            crash_check,
+            send_report,
+            save_logs,
             open_folder,
             open_classic
         ])
