@@ -2322,6 +2322,71 @@ pub fn coherent_views() -> bool {
     amd_fix(AmdFix::CoherentViews, "JAXE_COHERENT_VIEWS", COHERENT_VIEWS_HOSTS)
 }
 
+/// [`mad64_carry_dwords`]'s default on an AMD host ([`set_host_amd`]); off on every other host.
+/// On: AMD's compiler answered the 64-bit compare wrong on a Radeon (see there).
+const MAD64_CARRY_DWORDS_ON_AMD: bool = true;
+
+/// [`i64_compare_dwords`]'s default on an AMD host ([`set_host_amd`]); off on every other host.
+/// On: AMD's compiler ordered 64-bit integers wrong on three Radeons (see there).
+const I64_COMPARE_DWORDS_ON_AMD: bool = true;
+
+#[cfg(test)]
+thread_local! {
+    /// [`mad64_carry_dwords`] and [`i64_compare_dwords`] for one test's thread alone.
+    pub(super) static DWORDS_HERE: std::cell::Cell<Option<(bool, bool)>> = const { std::cell::Cell::new(None) };
+}
+
+/// A switch of the 64-bit compares on dwords: `1` on, `0` off (`asked` keeps what the variable
+/// `name` says), else `on_amd` on an AMD host and off on others.
+fn dwords_switch(asked: &std::sync::OnceLock<Option<bool>>, name: &str, on_amd: bool) -> bool {
+    let asked = *asked.get_or_init(|| match std::env::var(name).ok().as_deref().map(str::trim) {
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        _ => None,
+    });
+    asked.unwrap_or(on_amd && HOST_IS_AMD.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// `JAXE_MAD64_CARRY_DWORDS`: the carry out of `v_mad_u64_u32` (`r < c` unsigned, `r` the low 64
+/// bits of `a * b + c`) is compared on the dwords, the high ones first ([`super::dwords`]), not
+/// as one 64-bit compare. Why: as one 64-bit compare AMD's D3D12 shader compiler answered it
+/// wrong where the addend shares a register with the second factor (124 of 324 cases on an
+/// RX 7900 XT in the build this is ported from; WARP right either way). Exact on every host: a
+/// few 32-bit compares instead of one 64-bit compare. `1` on, `0` off, else
+/// [`MAD64_CARRY_DWORDS_ON_AMD`] on an AMD host and off on others. Part of the translation: the
+/// shader cache keys on its value as this host takes it (`jaxe-gpu` `shader_cache`), so a change
+/// of it changes the generated shaders and they are all translated again once. Ported from
+/// DropItLikeItsHot (GPL-3.0-or-later; `LARP_MAD64_CARRY_DWORDS`, after DILIH 79c0c93f9),
+/// re-implemented here.
+pub fn mad64_carry_dwords() -> bool {
+    #[cfg(test)]
+    if let Some((on, _)) = DWORDS_HERE.get() {
+        return on;
+    }
+    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    dwords_switch(&ASKED, "JAXE_MAD64_CARRY_DWORDS", MAD64_CARRY_DWORDS_ON_AMD)
+}
+
+/// `JAXE_I64_COMPARE_DWORDS`: every `v_cmp_*_u64`/`_i64` (and `v_cmpx_`) is compared on the
+/// dwords ([`super::dwords::compare`]): the high dwords decide, signed for `_i64`; equal ones
+/// leave it to the low dwords, unsigned. Why: AMD's D3D12 shader compiler orders 64-bit
+/// integers as if their dwords were swapped when the operands share a dword (an RX 9070, a
+/// gfx1036 iGPU and an R9700 in the builds this is ported from; WARP and NVIDIA right). Exact on
+/// every host, and the compare needs no 64-bit integers then. `1` on, `0` off, else
+/// [`I64_COMPARE_DWORDS_ON_AMD`] on an AMD host and off on others. Part of the translation: the
+/// shader cache keys on its value as this host takes it (`jaxe-gpu` `shader_cache`), so a change
+/// of it changes the generated shaders and they are all translated again once. Ported from
+/// DropItLikeItsHot (GPL-3.0-or-later; `LARP_I64_COMPARE_DWORDS`, after tomasoft/larp 1c7f13e89 by
+/// Tom Stefanou), re-implemented here.
+pub fn i64_compare_dwords() -> bool {
+    #[cfg(test)]
+    if let Some((_, on)) = DWORDS_HERE.get() {
+        return on;
+    }
+    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    dwords_switch(&ASKED, "JAXE_I64_COMPARE_DWORDS", I64_COMPARE_DWORDS_ON_AMD)
+}
+
 /// Programs whose every non-constant heap index is marked non-uniform (`NonUniformResourceIndex`)
 /// in [`super::shader::Shader::heap_handle`], by the 16-hex-digit hash the log names them by.
 ///
@@ -10391,19 +10456,14 @@ impl<'a> Lower<'a> {
             "v_mad_u64_u32" => {
                 // a * b + c, c and the result 64 bits wide; the carry out
                 // of the sum is this lane's bit of the mask it names.
+                // (The carry on dwords where `JAXE_MAD64_CARRY_DWORDS` says, `mad64_carry_dwords`.)
                 let (a, b) = (s(self, 0)?, s(self, 1)?);
                 let x = self.src64(inst, 2)?;
-                let i64t = self.s.m.int(64);
                 self.s.flags |= flags::INT64;
-                let a = self.s.m.cast(c, Cast::ZExt, a, i64t);
-                let b = self.s.m.cast(c, Cast::ZExt, b, i64t);
-                let product = self.s.m.bin(c, Bin::Mul, a, b);
-                let r = self.s.m.bin(c, Bin::Add, product, x);
-                let carry = self.s.m.cmp(c, pred::IULT, r, x);
+                let (lo, hi, carry) = super::dwords::mad_u64_u32(&mut self.s.m, c, a, b, x, mad64_carry_dwords());
                 let Some(Operand::Vector { reg, .. }) = v.dst else {
                     return Err("a 64-bit result");
                 };
-                let (lo, hi) = self.split64(r);
                 self.write(inst, Reg::V(reg), lo, guard);
                 self.write(inst, Reg::V(reg + 1), hi, guard);
                 if let Some(Operand::Scalar { code, .. }) = v.carry
@@ -11312,6 +11372,38 @@ impl<'a> Lower<'a> {
                 // Literals and the null register: zero-extended.
                 let x = self.operand(inst, &op)?;
                 Ok(self.s.m.cast(c, Cast::ZExt, x, i64t))
+            }
+        }
+    }
+
+    /// A 64-bit source as [`Self::src64`] reads it, as its low and high dwords (`i32`): no
+    /// 64-bit value is made.
+    fn src64_dwords(&mut self, inst: &Inst, k: usize) -> Result<(V, V), Why> {
+        let Fields::Valu(v) = &inst.fields else {
+            unreachable!()
+        };
+        if v.abs >> k & 1 != 0 || v.neg >> k & 1 != 0 || v.sdwa.is_some() || v.dpp.is_some() {
+            return Err("64-bit operand modifiers");
+        }
+        let op = *v.src.get(k).ok_or("a missing operand")?;
+        let pair = |l: &mut Self, r: Reg, r1: Reg| -> Result<(V, V), Why> {
+            let lo = l.i32_of(inst.read(r).ok_or("an unread operand")?)?;
+            let hi = l.i32_of(inst.read(r1).ok_or("an unread operand")?)?;
+            Ok((lo, hi))
+        };
+        match op {
+            Operand::Vector { reg, .. } => pair(self, Reg::V(reg), Reg::V(reg + 1)),
+            Operand::Scalar { code, .. } if code != NULL => pair(self, Reg::S(code), Reg::S(code + 1)),
+            Operand::Const(k @ 128..=208) => {
+                // Inline constants: sign-extended.
+                let x = crate::resource::inline(k).ok_or("a special operand")?;
+                let hi = if (x as i32) < 0 { u32::MAX } else { 0 };
+                Ok((self.s.m.i32(x), self.s.m.i32(hi)))
+            }
+            _ => {
+                // Literals and the null register: zero-extended.
+                let x = self.operand(inst, &op)?;
+                Ok((x, self.s.m.i32(0)))
             }
         }
     }
@@ -12626,6 +12718,11 @@ impl<'a> Lower<'a> {
                     };
                     self.s.m.cmp(c, p, a, b)
                 }
+            }
+            "u64" | "i64" if i64_compare_dwords() => {
+                // On the dwords (`JAXE_I64_COMPARE_DWORDS`, `i64_compare_dwords`).
+                let (a, b) = (self.src64_dwords(inst, 0)?, self.src64_dwords(inst, 1)?);
+                super::dwords::compare(&mut self.s.m, c, op, ty == "i64", a, b).ok_or("a 64-bit compare")?
             }
             "u64" | "i64" => {
                 let (a, b) = (self.src64(inst, 0)?, self.src64(inst, 1)?);
