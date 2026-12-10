@@ -11,7 +11,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::sync::{Mutex, OnceLock};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::object::{HRESULT, S_FALSE, S_OK, This};
@@ -63,6 +63,49 @@ struct Clock {
     interval: Duration,
     /// The tick number at `start` (ticks go on across interval changes).
     first: u64,
+    /// The interval asked for (the title's, under the player's cap): `interval` is it or frame generation's cap
+    /// ([`follow`]).
+    asked: Duration,
+}
+
+/// The clock's interval is frame generation's cap ([`crate::fgrate::cap`]), longer than the one asked for.
+static HELD: AtomicBool = AtomicBool::new(false);
+
+/// The title's frames are held to the display's refresh for frame generation now.
+pub(crate) fn held_for_frame_generation() -> bool {
+    HELD.load(Ordering::Relaxed)
+}
+
+/// The interval for `asked` under frame generation's cap `cap`: the cap where it is longer by more than a 500th
+/// (a title's 33,333 us under 2/60 s, a cap of 30 under 59.94 Hz's 29.97 are not held: one picture in many seconds).
+fn under_cap(asked: Duration, cap: Option<Duration>) -> Duration {
+    match cap {
+        Some(cap) if cap.as_nanos() * 500 > asked.as_nanos() * 501 => cap,
+        _ => asked,
+    }
+}
+
+/// The last tick handed out for any event kind: a clock started anew goes on after it.
+fn last_tick() -> u64 {
+    LAST.iter().map(|t| t.load(Ordering::Relaxed)).max().unwrap_or(0)
+}
+
+/// Frame generation's cap came, went or changed (its multiplier, the display's refresh): the clock starts anew from
+/// now at the new interval, after the last tick handed out, as at a new interval of the title's.
+fn follow(c: &mut Clock) {
+    let interval = under_cap(c.asked, crate::fgrate::cap());
+    if interval == c.interval {
+        return;
+    }
+    let held = interval > c.asked;
+    HELD.store(held, Ordering::Relaxed);
+    tracing::info!(
+        asked = ?c.asked,
+        ?interval,
+        held,
+        "frame interval: frame generation's cap for the display's refresh (JAXE_FG_REFRESH_CAP=0 turns it off)"
+    );
+    *c = Clock { start: Instant::now(), interval, first: last_tick(), asked: c.asked };
 }
 
 static CLOCK: Mutex<Option<Clock>> = Mutex::new(None);
@@ -88,18 +131,17 @@ pub(crate) extern "system" fn set_interval(
     };
     // The title makes its interval a whole fraction of the display (60 / 40 rounds to 1: a 40 cap ran at 60, only
     // 30 worked). The cap asked for (JAXE_FRAME_RATE) is the shortest a frame may take; 0 (no cap) leaves it alone.
-    let interval = cap_interval().map_or(asked, |cap| asked.max(cap));
+    let capped = cap_interval().map_or(asked, |cap| asked.max(cap));
+    // Frame generation's cap for the display's refresh on top ([`follow`]).
+    let interval = under_cap(capped, crate::fgrate::cap());
+    HELD.store(interval > capped, Ordering::Relaxed);
     tracing::info!(?asked, ?interval, "frame interval: asked by the title");
     // A new interval starts from now, after the last tick handed out.
-    let first = LAST
-        .iter()
-        .map(|t| t.load(Ordering::Relaxed))
-        .max()
-        .unwrap_or(0);
     *clock() = Some(Clock {
         start: Instant::now(),
         interval,
-        first,
+        first: last_tick(),
+        asked: capped,
     });
     S_OK
 }
@@ -131,11 +173,37 @@ mod cap_tests {
         let thirty = cap_from(Some("30")).unwrap();
         assert!(thirty.as_micros() == 33_333 && Duration::from_micros(33_333).max(thirty) == thirty);
     }
+
+    #[test]
+    fn frame_generation_cap_only_lengthens() {
+        let sixtieth = Duration::from_micros(16_667);
+        // 2x on 60 Hz: the title's 60 is held to 30.
+        let cap = crate::fgrate::cap_for(60_000, 2);
+        assert_eq!(under_cap(sixtieth, cap), cap.unwrap());
+        // A player's cap of 20 is longer than the display needs: kept.
+        let twentieth = Duration::from_millis(50);
+        assert_eq!(under_cap(twentieth, cap), twentieth);
+        // No cap (off, nothing generated, refresh not known): the interval asked for.
+        assert_eq!(under_cap(sixtieth, None), sixtieth);
+        // 2x on 144 Hz: 72, so a title at 60 is not held.
+        assert_eq!(under_cap(sixtieth, crate::fgrate::cap_for(144_000, 2)), sixtieth);
+        // A thirtieth under 2x at 60 Hz or 59.94 Hz: not held for a difference of a microsecond or a 1000th.
+        let thirtieth = Duration::from_micros(33_333);
+        assert_eq!(under_cap(thirtieth, crate::fgrate::cap_for(60_000, 2)), thirtieth);
+        assert_eq!(under_cap(thirtieth, crate::fgrate::cap_for(59_941, 2)), thirtieth);
+    }
 }
 
-/// The clock's interval now (a sixtieth before the title set one).
+/// The clock's interval now (a sixtieth before the title set one), frame generation's cap followed.
 fn clock_interval() -> Duration {
-    clock().as_ref().map_or(SIXTIETH, |c| c.interval)
+    let mut clock = clock();
+    match clock.as_mut() {
+        Some(c) => {
+            follow(c);
+            c.interval
+        }
+        None => SIXTIETH,
+    }
 }
 
 /// Device method: events are scheduled at every tick.
@@ -171,7 +239,9 @@ fn next_tick(kind: u32) -> (u64, Duration) {
         start: Instant::now(),
         interval: SIXTIETH,
         first: 0,
+        asked: SIXTIETH,
     });
+    follow(c);
     let elapsed = c.start.elapsed().as_nanos();
     let interval = c.interval.as_nanos().max(1);
     let tick =

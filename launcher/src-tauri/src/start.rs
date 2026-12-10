@@ -453,6 +453,7 @@ pub(crate) fn ctx(root: &Path, hw: &Hardware) -> Ctx {
     Ctx {
         monitor_width: hw.monitor_width,
         monitor_height: hw.monitor_height,
+        monitor_hz: hw.monitor_hz,
         release: fs::read_to_string(root.join("version.txt")).unwrap_or_default(),
         ultrawide_dll: addons::ultrawide_dll(root).display().to_string(),
     }

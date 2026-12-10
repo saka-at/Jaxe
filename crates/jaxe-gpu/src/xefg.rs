@@ -162,6 +162,11 @@ static CHAIN_PRESENTS: AtomicBool = AtomicBool::new(false);
 static SHOWN_EACH: AtomicU32 = AtomicU32::new(0);
 static GENERATED: AtomicU64 = AtomicU64::new(0);
 
+/// The pictures each of the title's frames is shown as while XeSS FG generates (0: not generating).
+pub(crate) fn shown_each() -> u32 {
+    SHOWN_EACH.load(Relaxed)
+}
+
 /// For the overlay: XeSS FG's version and the multiplier while it generates.
 pub(crate) fn status() -> Option<(String, u32)> {
     let each = SHOWN_EACH.load(Relaxed);
@@ -504,8 +509,8 @@ pub(crate) fn before_present() {
     }
 }
 
-/// Right after the present call: what the present showed.
-pub(crate) fn after_present() {
+/// Right after the present call: what the present showed. `shown`: the call returned S_OK (not occluded).
+pub(crate) fn after_present(shown: bool) {
     let mut running = held();
     let (Some(r), Some(api)) = (running.as_mut(), api()) else { return };
     let mut status = PresentStatus::default();
@@ -534,6 +539,10 @@ pub(crate) fn after_present() {
     if status.frames_presented > 1 {
         // The overlay's count of pictures shown: the generated ones too.
         crate::overlay::perf::presented_besides(status.frames_presented - 1);
+        // The caption's and the cap's count ([`crate::fgrate`]): what XeSS FG says this present showed.
+        if shown {
+            crate::fgrate::generated(status.frames_presented - 1, status.frames_presented);
+        }
         if GENERATED.fetch_add(u64::from(status.frames_presented - 1), Relaxed) == 0 {
             tracing::info!(shown = status.frames_presented, "XeSS frame generation: generating");
         }
