@@ -605,11 +605,15 @@ pub fn differs_by_diagnostics(container: &[u8]) -> bool {
 /// quad ([`structure::live_quad_sources`]) and does not translate so is translated with every
 /// lane going on past the kill ([`lower::with_kills_going_on`]), and only if that does not
 /// translate either with them leaving at the kill ([`structure::without_live_quads`]). With
-/// [`lower::no_live_quads`] every pixel program is translated in that last form at once.
+/// [`lower::no_live_quads`] every pixel program is translated in that last form first, and
+/// only one that does not translate so goes through the others, as every program did before.
 fn translate_built(c: &Container, native: &NativeProgram, p: &ir::Program) -> Result<HostShader, ShaderError> {
     FELL_BACK.with(|f| f.set(None));
     if leaves_at_kills(native.stage) {
-        return structure::without_live_quads(|| translate_structured(c, native, p));
+        let r = structure::without_live_quads(|| translate_structured(c, native, p));
+        if r.is_ok() || native.stage != HwStage::Ps {
+            return r;
+        }
     }
     match translate_structured(c, native, p) {
         Err(e) if !structure::live_quad_sources(p).is_empty() => {

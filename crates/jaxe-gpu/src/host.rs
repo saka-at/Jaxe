@@ -2033,7 +2033,7 @@ fn create() -> windows::core::Result<Host> {
         };
         jaxe_shader::emit::set_host_rdna2(rdna2);
         // Under Wine the AMD workarounds for AMD's Windows driver alone stay off
-        // (`jaxe_shader::emit::no_live_quads`).
+        // (`jaxe_shader::emit::no_live_quads`, `coherent_views`).
         jaxe_shader::emit::set_host_wine(on_wine());
         if is_amd {
             tracing::info!(

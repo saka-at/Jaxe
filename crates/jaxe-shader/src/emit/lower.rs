@@ -2156,7 +2156,7 @@ static HOST_WINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 
 /// Tells the translator whether the process runs under Wine (`jaxe-gpu`'s `host::on_wine`):
 /// there the programs go to vkd3d-proton and Mesa's driver, not AMD's Windows driver
-/// (amdxc64), whose faults [`NO_LIVE_QUADS_HOSTS`] avoids.
+/// (amdxc64), whose faults and caches [`NO_LIVE_QUADS_HOSTS`] and [`COHERENT_VIEWS_HOSTS`] meet.
 pub fn set_host_wine(on: bool) {
     HOST_WINE.store(on, std::sync::atomic::Ordering::Relaxed);
 }
@@ -2291,14 +2291,17 @@ pub fn no_live_quads() -> bool {
     amd_fix(AmdFix::NoLiveQuads, "JAXE_NO_LIVE_QUADS", NO_LIVE_QUADS_HOSTS)
 }
 
-/// Where [`coherent_views`] is on by default: every AMD card.
+/// Where [`coherent_views`] is on by default: every AMD card outside Wine.
 ///
 /// larp-amd (GPL-3.0-or-later, `LARP_COHERENT_VIEWS`, its issue #1119; ported there from
-/// CNF-Larp-linux-amd) has it on every AMD card, under Wine too: on RDNA a thread group runs on
-/// a WGP, two CUs with a vector cache each, where the console runs it on one CU, so a read
-/// after the group barrier can see bytes the other CU rewrote as they were (NPC mouths torn in
-/// compute program 0aa7934094794dbf). NVIDIA's SM has no such split and would pay for nothing.
-pub(crate) const COHERENT_VIEWS_HOSTS: OnHosts = OnHosts::Amd;
+/// CNF-Larp-linux-amd) has it on every AMD card: on RDNA a thread group runs on a WGP, two CUs
+/// with a vector cache each, where the console runs it on one CU, so a read after the group
+/// barrier can see bytes the other CU rewrote as they were (NPC mouths torn in compute program
+/// 0aa7934094794dbf). NVIDIA's SM has no such split and would pay for nothing. Off under Wine
+/// here: there dxil-spirv marks a heap UAV handle that is only read `NonWritable` and RADV
+/// keeps its loads in the CU's cache whatever the mark, which larp-amd meets with a store that
+/// writes nothing on each such handle (`written_too`), not ported here.
+pub(crate) const COHERENT_VIEWS_HOSTS: OnHosts = OnHosts::AmdOutsideWine;
 
 /// Whether a compute program that hands data between its threads through views across its
 /// group barriers (it writes views, reads views and has an `s_barrier`) has every UAV heap

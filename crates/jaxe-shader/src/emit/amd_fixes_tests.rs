@@ -2,7 +2,6 @@
 //! each by default, and what the translation emits with each one's switch on and off.
 
 use super::bitcode::{Attr, Term};
-use super::container::SigElement;
 use super::lower::{
     self, AmdFix, COHERENT_VIEWS_HOSTS, HEAP_FIRST_LANE_HOSTS, NO_LIVE_QUADS_HOSTS, OnHosts,
     with_amd_fix,
@@ -51,18 +50,18 @@ fn every_amd_card_takes_the_workarounds_by_default_and_nvidia_none() {
         assert!(takes(hosts, RDNA2), "{hosts:?}");
         assert!(takes(hosts, RDNA3_OR_4), "{hosts:?}");
     }
-    // Under Wine: the heap index and the coherent views as before (an RDNA 2 card had the
-    // first), the kill's form not (Mesa's compiler runs the other form; this one gave
-    // rainbow glass there).
+    // Under Wine: the heap index as before (an RDNA 2 card had it); not the kill's form (Mesa's
+    // compiler runs the other form, and this one gave rainbow glass there) nor the coherent
+    // views (RADV needs more than the mark there, which is not ported).
     assert!(
         takes(HEAP_FIRST_LANE_HOSTS, RDNA2_WINE) && takes(HEAP_FIRST_LANE_HOSTS, RDNA3_OR_4_WINE)
     );
-    assert!(
-        takes(COHERENT_VIEWS_HOSTS, RDNA2_WINE) && takes(COHERENT_VIEWS_HOSTS, RDNA3_OR_4_WINE)
-    );
-    assert!(
-        !takes(NO_LIVE_QUADS_HOSTS, RDNA2_WINE) && !takes(NO_LIVE_QUADS_HOSTS, RDNA3_OR_4_WINE)
-    );
+    for hosts in [NO_LIVE_QUADS_HOSTS, COHERENT_VIEWS_HOSTS] {
+        assert!(
+            !takes(hosts, RDNA2_WINE) && !takes(hosts, RDNA3_OR_4_WINE),
+            "{hosts:?}"
+        );
+    }
 }
 
 /// A program (pixel when `pixel`) that makes a view handle from the heap with an index read
@@ -132,6 +131,10 @@ const fn sopp(op: u8, simm16: u16) -> u32 {
     0xBF80_0000 | (op as u32) << 16 | simm16 as u32
 }
 
+const fn vop1(op: u8, vdst: u8, src0: u16) -> u32 {
+    0x7E00_0000 | (vdst as u32) << 17 | (op as u32) << 9 | (src0 as u32 & 0x1FF)
+}
+
 const fn vopc(op: u8, src0: u16, vsrc1: u8) -> u32 {
     0x7C00_0000 | (op as u32) << 17 | (vsrc1 as u32) << 9 | (src0 as u32 & 0x1FF)
 }
@@ -154,7 +157,7 @@ const fn mubuf(op: u8, vdata: u8, srsrc: u8, byte_off: u16) -> [u32; 2] {
 
 /// The program of `native` lowered, its structure made as [`super::translate_built`] makes it
 /// first ([`super::leaves_at_kills`]): the `dx.op` calls and handle properties it emitted.
-fn lowered(native: &NativeProgram, inputs: Vec<SigElement>) -> (Vec<String>, Vec<(u32, u32)>) {
+fn lowered(native: &NativeProgram) -> (Vec<String>, Vec<(u32, u32)>) {
     let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
     let lower = || {
         let st = structure::structure(&p).expect("structure");
@@ -167,7 +170,7 @@ fn lowered(native: &NativeProgram, inputs: Vec<SigElement>) -> (Vec<String>, Vec
             st: &st,
             io: &io,
             res: &res,
-            inputs,
+            inputs: Vec::new(),
             outputs: Vec::new(),
             prims: Vec::new(),
             mesh_stride: 0,
@@ -184,11 +187,13 @@ fn lowered(native: &NativeProgram, inputs: Vec<SigElement>) -> (Vec<String>, Vec
 }
 
 /// A pixel program with a kill whose live lanes go on in whole-quad mode, as the console's
-/// compiler writes it: the live mask cleared where the position's x is past 0, a branch out
-/// when no lane is left (SCC of that clear), then `s_wqm` of the mask into EXEC.
+/// compiler writes it: the live mask cleared where a compare holds (1.0 past 0, so every lane
+/// is killed; the program reads no input, so it needs no signature), a branch out when no lane
+/// is left (SCC of that clear), then `s_wqm` of the mask into EXEC.
 fn killing_pixel_program() -> NativeProgram {
     let code = [
         sop1(0x03, 0, EXEC_LO),          // s_mov_b32 s0, exec_lo
+        vop1(0x01, 0, 242),              // v_mov_b32 v0, 1.0
         vopc(0x01, 128, 0),              // v_cmp_lt_f32 vcc, 0, v0
         sop2(0x14, 0, 0, VCC_LO),        // s_andn2_b32 s0, s0, vcc_lo
         sopp(0x04, 2),                   // s_cbranch_scc0 (past the next two)
@@ -202,10 +207,10 @@ fn killing_pixel_program() -> NativeProgram {
         vgprs: 4,
         layout: Vec::new(),
         used: Vec::new(),
-        // (the position's x in v0; kills on)
+        // (kills on)
         io: StageIo::Ps {
             inputs: Vec::new(),
-            input_addr: 1 << 8,
+            input_addr: 0,
             db_shader_control: 1 << 6,
             patches: Vec::new(),
         },
@@ -213,24 +218,42 @@ fn killing_pixel_program() -> NativeProgram {
     }
 }
 
-fn position() -> SigElement {
-    SigElement {
-        name: "SV_Position".into(),
-        index: 0,
-        kind: 3,
-        comp: 9,
-        interp: 4,
-        row: Some(0),
-        col: 0,
-        cols: 4,
-        usage: 1,
-        half: false,
-    }
-}
-
 /// Whether the lowering asked the quad for its live lanes at the kill (`Lower::quad_live`).
 fn asks_the_quad(names: &[String]) -> bool {
     names.iter().any(|n| n == "isHelperLane.i1") && names.iter().any(|n| n == "quadReadLaneAt.i32")
+}
+
+/// The `dx.op` calls [`super::translate_built`] emitted for `native`, in the container of no
+/// parts (no rules by hash apply to it); `None` when it did not translate.
+fn translated(native: &NativeProgram) -> Option<Vec<String>> {
+    let mut header = b"DXBC".to_vec();
+    header.extend([0; 16]);
+    header.extend([1, 0, 0, 0]);
+    header.extend(32u32.to_le_bytes());
+    header.extend(0u32.to_le_bytes());
+    let c = crate::Container::parse(&header).expect("container");
+    let p = crate::spill::build(native).expect("spill::build");
+    shader::take_emitted();
+    let r = super::translate_built(&c, native, &p);
+    assert_eq!(super::live_quads_fell_back(), None);
+    let names = shader::take_emitted().0;
+    r.ok().map(|_| names)
+}
+
+#[test]
+fn translate_built_takes_the_form_no_live_quads_says() {
+    let native = killing_pixel_program();
+    let off = with_amd_fix(AmdFix::NoLiveQuads, false, || translated(&native));
+    let on = with_amd_fix(AmdFix::NoLiveQuads, true, || translated(&native));
+    let (Some(off), Some(on)) = (off, on) else {
+        panic!("the program did not translate")
+    };
+    assert!(asks_the_quad(&off), "{off:?}");
+    assert!(
+        !on.iter()
+            .any(|n| n == "isHelperLane.i1" || n == "quadReadLaneAt.i32"),
+        "{on:?}"
+    );
 }
 
 #[test]
@@ -243,18 +266,14 @@ fn the_program_has_a_kill_that_goes_on_with_its_quad() {
 #[test]
 fn no_live_quads_off_asks_the_quad_at_the_kill() {
     let native = killing_pixel_program();
-    let (names, _) = with_amd_fix(AmdFix::NoLiveQuads, false, || {
-        lowered(&native, vec![position()])
-    });
+    let (names, _) = with_amd_fix(AmdFix::NoLiveQuads, false, || lowered(&native));
     assert!(asks_the_quad(&names), "{names:?}");
 }
 
 #[test]
 fn no_live_quads_on_has_killed_lanes_leave_at_the_kill() {
     let native = killing_pixel_program();
-    let (names, _) = with_amd_fix(AmdFix::NoLiveQuads, true, || {
-        lowered(&native, vec![position()])
-    });
+    let (names, _) = with_amd_fix(AmdFix::NoLiveQuads, true, || lowered(&native));
     assert!(
         !names
             .iter()
@@ -318,17 +337,15 @@ fn coherent_uavs(props: &[(u32, u32)]) -> bool {
 #[test]
 fn coherent_views_on_makes_the_uavs_of_a_program_sharing_across_a_barrier_globally_coherent() {
     let native = sharing_compute_program(true);
-    let (_, props) = with_amd_fix(AmdFix::CoherentViews, true, || lowered(&native, Vec::new()));
+    let (_, props) = with_amd_fix(AmdFix::CoherentViews, true, || lowered(&native));
     assert!(coherent_uavs(&props));
-    let (_, props) = with_amd_fix(AmdFix::CoherentViews, false, || {
-        lowered(&native, Vec::new())
-    });
+    let (_, props) = with_amd_fix(AmdFix::CoherentViews, false, || lowered(&native));
     assert!(!coherent_uavs(&props));
 }
 
 #[test]
 fn coherent_views_leaves_a_program_without_a_barrier_as_it_is() {
     let native = sharing_compute_program(false);
-    let (_, props) = with_amd_fix(AmdFix::CoherentViews, true, || lowered(&native, Vec::new()));
+    let (_, props) = with_amd_fix(AmdFix::CoherentViews, true, || lowered(&native));
     assert!(!coherent_uavs(&props));
 }
