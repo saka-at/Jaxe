@@ -610,6 +610,13 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
         e.set("JAXE_HDR", "1");
         e.set("JAXE_HDR_PAPER_WHITE", "200");
     }
+    // Ray tracing Off (experimental, not yet seen on screen): no host ray tracing, and the layer's ambient estimate
+    // in place of the ray-traced indirect light. Only this exact pick: an older "Off" does nothing.
+    let rt_off = is(s.get("RayTracing"), "Off (experimental)");
+    if rt_off {
+        e.set("JAXE_RT", "off");
+        e.set("JAXE_AMBIENT", "0.8");
+    }
     if low && hw.threads < 12 {
         e.set("JAXE_PRELOAD_THREADS", "medium");
     }
@@ -689,6 +696,9 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     } else if is(s.get("AntiLag"), "On") {
         sum.push_str(", Anti-Lag 2 OFF (it works with frame gen Off or FSR 2x only)");
     }
+    if rt_off {
+        sum.push_str(", ray tracing off (experimental)");
+    }
     Plan {
         profile: prof,
         env: e,
@@ -741,6 +751,32 @@ mod tests {
         assert_eq!(p.cmd, ["--console", "series-x"]);
         assert_eq!(p.game["motion_blur"], "off");
         assert_eq!(p.game["lod_scale"], "default");
+    }
+
+    #[test]
+    fn ray_tracing_off_only_when_picked() {
+        let amd = hw("AMD Radeon RX 9070 XT", "RDNA4", false, 16, 32, 16);
+        for (pick, off) in [
+            ("Profile", false),
+            ("Off", false),
+            ("Off (experimental)", true),
+        ] {
+            let p = plan(&amd, &settings(&[("RayTracing", pick)]), &Ctx::default());
+            assert_eq!(p.env.get("JAXE_RT"), off.then_some("off"), "{pick}");
+            assert_eq!(p.env.get("JAXE_AMBIENT"), off.then_some("0.8"), "{pick}");
+            assert_eq!(p.summary.contains("ray tracing off"), off, "{pick}");
+            assert_eq!(p.cmd, ["--console", "series-x"], "{pick}");
+        }
+        // Extra still has the last word.
+        let p = plan(
+            &amd,
+            &settings(&[
+                ("RayTracing", "Off (experimental)"),
+                ("Extra", "JAXE_AMBIENT=0.5"),
+            ]),
+            &Ctx::default(),
+        );
+        assert_eq!(p.env.get("JAXE_AMBIENT"), Some("0.5"));
     }
 
     #[test]
