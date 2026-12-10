@@ -40,7 +40,9 @@ of [Jaxe](https://github.com/JaxeMaster/Jaxe) with its own launcher, tuned and t
 | **One launcher** | Reads your PC, picks a profile, and explains each setting in plain words. |
 | **PC setup check** | Driver, pagefile, GPU scheduling, free disk space and more, each with what to do about it. |
 | **Safe updates** | A new build is checked against its SHA-256 before it is installed, and the files it replaces are kept until the game has started once. |
-| **Extras** | HDR10, ultrawide, DualSense haptics (over USB) and adaptive triggers, a mod menu, a mods folder, save backups. |
+| **Mods, with care** | A Mods page lists every mod with its SHA-256 and turns it off, on or out. Adding one shows a warning first. |
+| **Game files checked** | Your game folder is compared with the known files of the supported build. If something differs, Play names it and waits for your "I understand the risk". |
+| **Extras** | HDR10, ultrawide, DualSense haptics (over USB) and adaptive triggers, a mod menu, save backups. |
 | **Honest window title** | The game window names the console profile, ray tracing and upscaler, and shows the real frame rate with the generated one beside it. |
 
 ## Screenshots
@@ -119,16 +121,17 @@ for this PC**; nothing changes until you take it.
 
 | Page | What it is for |
 |---|---|
-| **Home** | Your PC, the profile cards, quick settings, the game folder, and Play. |
+| **Home** | Your PC, the profile cards, quick settings, the game folder with its file check, and Play. |
 | **Graphics** | Console profile, ray tracing, resolution, ultrawide, HDR, upscaler and its quality, FSR version, frame rate cap, frame generation, Anti-Lag 2, streaming memory, the AMD crash fix. |
 | **Detail** | The Detail preset and every single detail setting: textures, shadows, reflections, particles, motion blur, field of view, HDR brightness. |
 | **Saves** | Your saves, the backups made before each Play, and bringing a save in from or out to another PC. |
+| **Mods** | Every mod in the game's mods folders, on or off, with size, date, version and SHA-256. Turn one off or on, add a `.dll`, `.asi` or `.zip`, or remove one to the recycle bin. |
 | **System** | Window mode, controls and button icons, intro videos, the mod menu, mods, multiplayer, shader compiling, crash reports, and a field for advanced switches. |
 | **PC setup** | Checks of the driver, GPU scheduling, Game Mode, pagefile, free space, GPU timeout, long paths and Controlled folder access. One button sets the pagefile to Windows-managed, after asking. |
 | **Tools** | Updates (and going back to the version before, until the game has started once), feedback, saving the logs as one zip, the shader cache, and the install's folders. |
 
 Point at a row to read what it does. A dot marks a setting you changed from its default, and changes save by
-themselves. Keys: **F5** or **Ctrl+Enter** plays, **1** to **7** switch pages.
+themselves. Keys: **F5** or **Ctrl+Enter** plays, **1** to **8** switch pages.
 
 Above Play, on every page, are **Join Fluxer**, **Support ViCity**, and the build's version with **Check updates**.
 
@@ -155,9 +158,21 @@ says so when your display holds it back.
 
 ### Mods
 
-Put `.dll` or `.asi` mods into the `mods` folder of the install; they load at the next start. **System › Mods**
-turns them all off without deleting anything, to find out whether a mod causes a problem. Only use mods from people
-you trust: a mod is a program and can do anything on your PC.
+The launcher's **Mods** page shows every `.dll` and `.asi` mod in the game's mods folders, on or off, and adds new
+ones: pick or drop a `.dll`, `.asi` or `.zip`. It shows what it would add, each mod's SHA-256 and a warning first,
+and adds nothing without a tick and a click. Turning a mod off moves it into a `disabled` folder beside it; turning it on moves it back. Remove puts it in
+the recycle bin, after asking. **System › Mods** is the switch for all of them at once.
+
+Only use mods from people you trust: a mod is a program and can do anything on your PC.
+
+### Game files
+
+At its start and before every Play, the launcher compares your game folder with the known files of the build ViCity
+supports: every file there with the right size, and the game's program and the smaller files by SHA-256. **Full
+check** on Home hashes every file: a few minutes on a fast SSD, longer on a hard disk. Files that have not changed
+since are not read again. If files are missing or different, Play names them and starts only after you tick
+**I understand the risk**. Your answer is kept for exactly those files; if one changes again, Play asks again.
+Nothing is uploaded, and none of the game's files is changed.
 
 ## When something goes wrong
 
