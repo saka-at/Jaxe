@@ -523,6 +523,10 @@ struct Lower<'a> {
     /// Loop headers' iteration counters (see [`LOOP_LIMIT`]): the phi by
     /// IR block, and its incoming (value, DXIL block) pairs.
     counters: HashMap<usize, (V, Vec<(V, usize)>)>,
+    /// `JAXE_LOOP_EXIT` ([`super::loop_exit`]): latches (IR blocks that only jump back to a
+    /// counted header) whose one predecessor counted the iteration and folded the limit into
+    /// its own exit branch ([`Self::folded_latch`]), with the count they carry back.
+    latch_next: HashMap<usize, V>,
     /// The block a loop stopped by [`LOOP_LIMIT`] leaves the program from.
     abort: Option<usize>,
     /// What is overridden for this one program ([`super::by_hash`]).
@@ -2131,6 +2135,11 @@ pub fn set_host_amd(on: bool) {
     HOST_IS_AMD.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Whether the host GPU is AMD's ([`set_host_amd`]).
+pub(super) fn host_amd() -> bool {
+    HOST_IS_AMD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Whether BVH builder (`is_spilled`) atomic instructions emit a UAV device
 /// memory fence (`dx.op.barrier(2)`): on by default on AMD GPUs (port of
 /// ported from GPL-3.0 code), off by default
@@ -2152,9 +2161,107 @@ pub fn set_host_rdna2(on: bool) {
     HOST_RDNA2.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+static HOST_WINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Tells the translator whether the process runs under Wine (`jaxe-gpu`'s `host::on_wine`):
+/// there the programs go to vkd3d-proton and Mesa's driver, not AMD's Windows driver
+/// (amdxc64), whose faults and caches [`NO_LIVE_QUADS_HOSTS`] and [`COHERENT_VIEWS_HOSTS`] meet.
+pub fn set_host_wine(on: bool) {
+    HOST_WINE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The hosts an AMD workaround of the translation is on for when its switch is not set: each
+/// workaround's default is one constant of this type ([`HEAP_FIRST_LANE_HOSTS`],
+/// [`NO_LIVE_QUADS_HOSTS`], [`COHERENT_VIEWS_HOSTS`]), so that it is changed in one place.
+/// A change of one changes the translations of the hosts it adds or drops: the shader cache
+/// keys on the switches' values, so those hosts translate their shaders again once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code, reason = "the defaults a constant can be moved to"))]
+pub(crate) enum OnHosts {
+    /// No host: on only where its switch is `1`.
+    NoHost,
+    /// AMD RDNA 2 hosts ([`set_host_rdna2`]).
+    Rdna2,
+    /// Every AMD host ([`set_host_amd`]).
+    Amd,
+    /// Every AMD host not under Wine ([`set_host_wine`]): AMD's Windows driver.
+    AmdOutsideWine,
+}
+
+impl OnHosts {
+    /// Whether a host that is AMD's (`amd`), RDNA 2 (`rdna2`) and under Wine (`wine`) is one.
+    pub(crate) fn takes(self, amd: bool, rdna2: bool, wine: bool) -> bool {
+        match self {
+            OnHosts::NoHost => false,
+            OnHosts::Rdna2 => amd && rdna2,
+            OnHosts::Amd => amd,
+            OnHosts::AmdOutsideWine => amd && !wine,
+        }
+    }
+
+    /// Whether this host is one.
+    fn here(self) -> bool {
+        let load = |b: &std::sync::atomic::AtomicBool| b.load(std::sync::atomic::Ordering::Relaxed);
+        self.takes(load(&HOST_IS_AMD), load(&HOST_RDNA2), load(&HOST_WINE))
+    }
+}
+
+/// The AMD workarounds with an [`OnHosts`] default, by their place in [`AMD_FIXES_HERE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AmdFix {
+    HeapFirstLane,
+    NoLiveQuads,
+    CoherentViews,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Each [`AmdFix`] as one test's thread has it ([`with_amd_fix`]), whatever the host and
+    /// the environment say.
+    static AMD_FIXES_HERE: std::cell::Cell<[Option<bool>; 3]> = const { std::cell::Cell::new([None; 3]) };
+}
+
+/// `f` with `fix` on or off on this thread alone.
+#[cfg(test)]
+pub(crate) fn with_amd_fix<R>(fix: AmdFix, on: bool, f: impl FnOnce() -> R) -> R {
+    let was = AMD_FIXES_HERE.get();
+    let mut now = was;
+    now[fix as usize] = Some(on);
+    AMD_FIXES_HERE.set(now);
+    let r = f();
+    AMD_FIXES_HERE.set(was);
+    r
+}
+
+/// An AMD workaround's value: its variable `name` (`1` on, `0` off), else its default
+/// `hosts` on this host.
+fn amd_fix(fix: AmdFix, name: &str, hosts: OnHosts) -> bool {
+    #[cfg(test)]
+    if let Some(on) = AMD_FIXES_HERE.get()[fix as usize] {
+        return on;
+    }
+    let _ = fix;
+    match std::env::var(name).ok().as_deref().map(str::trim) {
+        Some("1") => true,
+        Some("0") => false,
+        _ => hosts.here(),
+    }
+}
+
+/// Where [`heap_first_lane`] is on by default: every AMD card.
+///
+/// Before, RDNA 2 only (as measured here, below). larp-amd (GPL-3.0-or-later,
+/// `LARP_HEAP_FIRST_LANE`) has it on every AMD card under Windows: its testers' view heap page
+/// faults (`0x887A0006`) in pixel programs were on RDNA 2, 3 and 4 (its issues #151 and #636);
+/// Darner lists it in its AMD build too (`DARNER_HEAP_FIRST_LANE`). Kept on under Wine as before,
+/// where an RDNA 2 card had it: no harm is reported there, and the index it reads is the same
+/// in every lane by D3D12's rules.
+pub(crate) const HEAP_FIRST_LANE_HOSTS: OnHosts = OnHosts::Amd;
+
 /// Whether a heap index that is not marked non-uniform is read as one value for the wave
 /// (`WaveReadLaneFirst`) before its handle is made ([`super::shader::Shader::heap_handle`]):
-/// on by default on [`set_host_rdna2`] hosts, else off; `JAXE_HEAP_FIRST_LANE=0|1` overrides.
+/// on by default where [`HEAP_FIRST_LANE_HOSTS`] says, else off; `JAXE_HEAP_FIRST_LANE=0|1`
+/// overrides.
 ///
 /// Why: AMD's Windows driver for RDNA 2 (amdxc64, GFX10.3) makes a wrong address from
 /// `createHandleFromHeap` with an index loaded per lane inside a pixel program's divergent
@@ -2165,14 +2272,119 @@ pub fn set_host_rdna2(on: bool) {
 /// An index without the non-uniform mark is the same in every lane by D3D12's rules, so this
 /// changes no result where the rules hold.
 pub fn heap_first_lane() -> bool {
-    match std::env::var("JAXE_HEAP_FIRST_LANE").ok().as_deref().map(str::trim) {
-        Some("1") => true,
-        Some("0") => false,
-        _ => {
-            HOST_IS_AMD.load(std::sync::atomic::Ordering::Relaxed)
-                && HOST_RDNA2.load(std::sync::atomic::Ordering::Relaxed)
-        }
+    amd_fix(AmdFix::HeapFirstLane, "JAXE_HEAP_FIRST_LANE", HEAP_FIRST_LANE_HOSTS)
+}
+
+/// Where [`no_live_quads`] is on by default: every AMD card outside Wine.
+///
+/// Before, no card (the form did not exist here). larp-amd (GPL-3.0-or-later,
+/// `LARP_NO_LIVE_QUADS`, its issues #353 and #430) has it on every AMD card under Windows:
+/// pixel programs of the other form removed the device seconds into the world (`0x887A0006`,
+/// a page fault at an address inside no allocation) on an RX 6800 XT, RX 6950 XT, RX 6600
+/// and RX 9070 XT (driver 32.0.21045.29003), each such program alone; with every one in this
+/// form the world ran on (88 minutes on the RX 6950 XT). Why the driver faults is not known.
+/// Darner lists it in its AMD build (`DARNER_NO_LIVE_QUADS`). Off under Wine, as there: Mesa's
+/// compiler runs the other form, and this one gave rainbow glass and lamps on an RX 9070 XT
+/// under Proton (larp-amd #1087).
+pub(crate) const NO_LIVE_QUADS_HOSTS: OnHosts = OnHosts::AmdOutsideWine;
+
+/// Whether every pixel program is translated with its killed lanes leaving at the kill
+/// (`structure::without_live_quads`), not going on with their quad as the console's
+/// whole-quad mode has them (the quad's four lanes asked for its live bits, `isHelperLane`
+/// and four `QuadReadLaneAt`, `Lower::quad_live`): on by default where [`NO_LIVE_QUADS_HOSTS`]
+/// says, else off; `JAXE_NO_LIVE_QUADS=0|1` overrides. It is the form such a program falls
+/// back to when the other does not translate. Its cost: a killed lane is no quad partner past
+/// the kill, so derivatives (texture detail) at the edge of an alpha-tested surface can differ.
+/// Ported from larp-amd (GPL-3.0-or-later; `emit::NoLiveQuads`), re-implemented here.
+pub fn no_live_quads() -> bool {
+    amd_fix(AmdFix::NoLiveQuads, "JAXE_NO_LIVE_QUADS", NO_LIVE_QUADS_HOSTS)
+}
+
+/// Where [`coherent_views`] is on by default: every AMD card outside Wine.
+///
+/// larp-amd (GPL-3.0-or-later, `LARP_COHERENT_VIEWS`, its issue #1119; ported there from
+/// CNF-Larp-linux-amd) has it on every AMD card: on RDNA a thread group runs on a WGP, two CUs
+/// with a vector cache each, where the console runs it on one CU, so a read after the group
+/// barrier can see bytes the other CU rewrote as they were (NPC mouths torn in compute program
+/// 0aa7934094794dbf). NVIDIA's SM has no such split and would pay for nothing. Off under Wine
+/// here: there dxil-spirv marks a heap UAV handle that is only read `NonWritable` and RADV
+/// keeps its loads in the CU's cache whatever the mark, which larp-amd meets with a store that
+/// writes nothing on each such handle (`written_too`), not ported here.
+pub(crate) const COHERENT_VIEWS_HOSTS: OnHosts = OnHosts::AmdOutsideWine;
+
+/// Whether a compute program that hands data between its threads through views across its
+/// group barriers (it writes views, reads views and has an `s_barrier`) has every UAV heap
+/// handle globally coherent (`globallycoherent`, [`super::shader::Shader::coherent_views`]):
+/// on by default where [`COHERENT_VIEWS_HOSTS`] says, else off; `JAXE_COHERENT_VIEWS=0|1`
+/// overrides. Its cost: those views' reads and writes bypass the CU's own cache. Ported from
+/// larp-amd (GPL-3.0-or-later; `emit::coherent_views_enabled`), re-implemented here.
+pub fn coherent_views() -> bool {
+    amd_fix(AmdFix::CoherentViews, "JAXE_COHERENT_VIEWS", COHERENT_VIEWS_HOSTS)
+}
+
+/// [`mad64_carry_dwords`]'s default on an AMD host ([`set_host_amd`]); off on every other host.
+/// On: AMD's compiler answered the 64-bit compare wrong on a Radeon (see there).
+const MAD64_CARRY_DWORDS_ON_AMD: bool = true;
+
+/// [`i64_compare_dwords`]'s default on an AMD host ([`set_host_amd`]); off on every other host.
+/// On: AMD's compiler ordered 64-bit integers wrong on three Radeons (see there).
+const I64_COMPARE_DWORDS_ON_AMD: bool = true;
+
+#[cfg(test)]
+thread_local! {
+    /// [`mad64_carry_dwords`] and [`i64_compare_dwords`] for one test's thread alone.
+    pub(super) static DWORDS_HERE: std::cell::Cell<Option<(bool, bool)>> = const { std::cell::Cell::new(None) };
+}
+
+/// A switch of the 64-bit compares on dwords: `1` on, `0` off (`asked` keeps what the variable
+/// `name` says), else `on_amd` on an AMD host and off on others.
+fn dwords_switch(asked: &std::sync::OnceLock<Option<bool>>, name: &str, on_amd: bool) -> bool {
+    let asked = *asked.get_or_init(|| match std::env::var(name).ok().as_deref().map(str::trim) {
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        _ => None,
+    });
+    asked.unwrap_or(on_amd && HOST_IS_AMD.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// `JAXE_MAD64_CARRY_DWORDS`: the carry out of `v_mad_u64_u32` (`r < c` unsigned, `r` the low 64
+/// bits of `a * b + c`) is compared on the dwords, the high ones first ([`super::dwords`]), not
+/// as one 64-bit compare. Why: as one 64-bit compare AMD's D3D12 shader compiler answered it
+/// wrong where the addend shares a register with the second factor (124 of 324 cases on an
+/// RX 7900 XT in the build this is ported from; WARP right either way). Exact on every host: a
+/// few 32-bit compares instead of one 64-bit compare. `1` on, `0` off, else
+/// [`MAD64_CARRY_DWORDS_ON_AMD`] on an AMD host and off on others. Part of the translation: the
+/// shader cache keys on its value as this host takes it (`jaxe-gpu` `shader_cache`), so a change
+/// of it changes the generated shaders and they are all translated again once. Ported from
+/// DropItLikeItsHot (GPL-3.0-or-later; `LARP_MAD64_CARRY_DWORDS`, after DILIH 79c0c93f9),
+/// re-implemented here.
+pub fn mad64_carry_dwords() -> bool {
+    #[cfg(test)]
+    if let Some((on, _)) = DWORDS_HERE.get() {
+        return on;
     }
+    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    dwords_switch(&ASKED, "JAXE_MAD64_CARRY_DWORDS", MAD64_CARRY_DWORDS_ON_AMD)
+}
+
+/// `JAXE_I64_COMPARE_DWORDS`: every `v_cmp_*_u64`/`_i64` (and `v_cmpx_`) is compared on the
+/// dwords ([`super::dwords::compare`]): the high dwords decide, signed for `_i64`; equal ones
+/// leave it to the low dwords, unsigned. Why: AMD's D3D12 shader compiler orders 64-bit
+/// integers as if their dwords were swapped when the operands share a dword (an RX 9070, a
+/// gfx1036 iGPU and an R9700 in the builds this is ported from; WARP and NVIDIA right). Exact on
+/// every host, and the compare needs no 64-bit integers then. `1` on, `0` off, else
+/// [`I64_COMPARE_DWORDS_ON_AMD`] on an AMD host and off on others. Part of the translation: the
+/// shader cache keys on its value as this host takes it (`jaxe-gpu` `shader_cache`), so a change
+/// of it changes the generated shaders and they are all translated again once. Ported from
+/// DropItLikeItsHot (GPL-3.0-or-later; `LARP_I64_COMPARE_DWORDS`, after tomasoft/larp 1c7f13e89 by
+/// Tom Stefanou), re-implemented here.
+pub fn i64_compare_dwords() -> bool {
+    #[cfg(test)]
+    if let Some((_, on)) = DWORDS_HERE.get() {
+        return on;
+    }
+    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    dwords_switch(&ASKED, "JAXE_I64_COMPARE_DWORDS", I64_COMPARE_DWORDS_ON_AMD)
 }
 
 /// Programs whose every non-constant heap index is marked non-uniform (`NonUniformResourceIndex`)
@@ -2776,6 +2988,16 @@ impl<'a> Lower<'a> {
             matches!(i.fields, Fields::Image { .. } | Fields::Buffer { .. })
                 && (i.name().contains("store") || i.name().contains("atomic"))
         });
+        // A compute program whose threads hand each other data through views across its group
+        // barriers (writes and reads of views, `s_barrier`): its UAVs globally coherent on the
+        // hosts of [`coherent_views`], where a group runs on two CUs with a cache each.
+        s.coherent_views = x.native.stage == HwStage::Cs
+            && writes_uavs
+            && insts().any(|i| i.name() == "s_barrier")
+            && insts().any(|i| {
+                matches!(i.fields, Fields::Image { .. } | Fields::Buffer { .. }) && i.name().contains("load")
+            })
+            && coherent_views();
         let mut console_lanes = false;
         // LDS accesses get a group barrier each (a console wave split in two host waves)
         let mut split_lds = false;
@@ -3200,6 +3422,7 @@ impl<'a> Lower<'a> {
             section_out: HashSet::new(),
             code_table: None,
             counters: HashMap::new(),
+            latch_next: HashMap::new(),
             abort: None,
             rules: super::by_hash::current(),
             meets: Vec::new(),
@@ -5088,6 +5311,97 @@ impl<'a> Lower<'a> {
             46,
             &[a, b, c],
         )
+    }
+
+    fn rcp_quantized(&self, inst: &Inst) -> bool {
+        let p = self.x.p;
+        let r = &self.readers;
+        let mut best: HashMap<Value, u32> = HashMap::new();
+        let mut work: Vec<(Value, u32)> =
+            inst.writes.iter().filter(|w| matches!(w.0, Reg::V(_))).map(|w| (w.1, 0)).collect();
+        while let Some((val, depth)) = work.pop() {
+            if best.get(&val).is_some_and(|&d| d <= depth) {
+                continue;
+            }
+            best.insert(val, depth);
+            for &phi in r.phis.get(&val).into_iter().flatten() {
+                work.push((phi, depth));
+            }
+            for &(b, i) in r.insts.get(&val).into_iter().flatten() {
+                let u = &p.blocks[b].insts[i];
+                let operands = crate::ir::operand_reads(p, u);
+                let regs: Vec<Reg> = u
+                    .reads
+                    .iter()
+                    .filter(|rd| rd.1 == val && operands.contains(&rd.0))
+                    .map(|rd| rd.0)
+                    .collect();
+                if regs.is_empty() {
+                    continue;
+                }
+                if RCP_QUANTIZERS.contains(&u.name()) {
+                    return true;
+                }
+                let next = if is_type_neutral_passthrough(u, &regs) {
+                    depth
+                } else if RCP_CARRIERS.contains(&u.name()) && depth < RCP_QUANT_DEPTH {
+                    depth + 1
+                } else {
+                    continue;
+                };
+                for &(wr, w) in &u.writes {
+                    if matches!(wr, Reg::V(_) | Reg::S(_)) {
+                        work.push((w, next));
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn rcp_rounded(&mut self, a: V, r: V) -> V {
+        let c = self.cur;
+        let k = |l: &mut Self, v: u32| l.s.m.i32(v);
+        let ab = self.as_int(a);
+        let r0 = self.as_int(r);
+        let (frac, hidden) = (k(self, 0x7F_FFFF), k(self, 0x80_0000));
+        let (zero, one, k23, k255) = (k(self, 0), k(self, 1), k(self, 23), k(self, 255));
+        let ma = self.s.m.bin(c, Bin::And, ab, frac);
+        let ma = self.s.m.bin(c, Bin::Or, ma, hidden);
+        let e = self.s.m.bin(c, Bin::LShr, ab, k23);
+        let e = self.s.m.bin(c, Bin::And, e, k255);
+        let e1 = self.s.m.bin(c, Bin::Sub, e, one);
+        let top = k(self, RCP_EXP_MAX - 1);
+        let normal = self.s.m.cmp(c, pred::IULE, e1, top);
+        let mr = self.s.m.bin(c, Bin::And, r0, frac);
+        let mr = self.s.m.bin(c, Bin::Or, mr, hidden);
+        let d = self.s.m.bin(c, Bin::Mul, ma, mr);
+        let (abs, exp) = (k(self, 0x7FFF_FFFF), k(self, 0x7F80_0000));
+        let inv = self.s.m.bin(c, Bin::And, r0, abs);
+        let inv = self.as_float(inv);
+        let scale = self.s.m.bin(c, Bin::And, ab, exp);
+        let scale = self.as_float(scale);
+        let inv = self.s.m.bin(c, Bin::Mul, inv, scale);
+        let ulp = self.s.m.f32(0x3400_0000);
+        let inv = self.s.m.bin(c, Bin::Mul, inv, ulp);
+        let df = self.s.m.cast(c, Cast::SiToFp, d, self.s.t.f32);
+        let off = self.s.m.bin(c, Bin::Mul, df, inv);
+        let off = self.unary(26, off);
+        let off = self.s.m.cast(c, Cast::FpToSi, off, self.s.t.i32);
+        let rb = self.s.m.bin(c, Bin::Sub, r0, off);
+        let mr = self.s.m.bin(c, Bin::And, rb, frac);
+        let mr = self.s.m.bin(c, Bin::Or, mr, hidden);
+        let d = self.s.m.bin(c, Bin::Mul, ma, mr);
+        let d2 = self.s.m.bin(c, Bin::Shl, d, one);
+        let nma = self.s.m.bin(c, Bin::Sub, zero, ma);
+        let high = self.s.m.cmp(c, pred::SGT, d2, ma);
+        let down = self.s.m.select(c, high, one, zero);
+        let rb = self.s.m.bin(c, Bin::Sub, rb, down);
+        let low = self.s.m.cmp(c, pred::SLT, d2, nma);
+        let up = self.s.m.select(c, low, one, zero);
+        let rb = self.s.m.bin(c, Bin::Add, rb, up);
+        let rb = self.s.m.select(c, normal, rb, r0);
+        self.as_float(rb)
     }
 
     /// `f` narrowed to an f16 in the low bits as the console's 16-bit float results are:
@@ -10233,19 +10547,14 @@ impl<'a> Lower<'a> {
             "v_mad_u64_u32" => {
                 // a * b + c, c and the result 64 bits wide; the carry out
                 // of the sum is this lane's bit of the mask it names.
+                // (The carry on dwords where `JAXE_MAD64_CARRY_DWORDS` says, `mad64_carry_dwords`.)
                 let (a, b) = (s(self, 0)?, s(self, 1)?);
                 let x = self.src64(inst, 2)?;
-                let i64t = self.s.m.int(64);
                 self.s.flags |= flags::INT64;
-                let a = self.s.m.cast(c, Cast::ZExt, a, i64t);
-                let b = self.s.m.cast(c, Cast::ZExt, b, i64t);
-                let product = self.s.m.bin(c, Bin::Mul, a, b);
-                let r = self.s.m.bin(c, Bin::Add, product, x);
-                let carry = self.s.m.cmp(c, pred::IULT, r, x);
+                let (lo, hi, carry) = super::dwords::mad_u64_u32(&mut self.s.m, c, a, b, x, mad64_carry_dwords());
                 let Some(Operand::Vector { reg, .. }) = v.dst else {
                     return Err("a 64-bit result");
                 };
-                let (lo, hi) = self.split64(r);
                 self.write(inst, Reg::V(reg), lo, guard);
                 self.write(inst, Reg::V(reg + 1), hi, guard);
                 if let Some(Operand::Scalar { code, .. }) = v.carry
@@ -10639,10 +10948,14 @@ impl<'a> Lower<'a> {
                 float(self, r)
             }
             "v_rcp_f32" | "v_rcp_iflag_f32" => {
-                // shortcut: the hardware reciprocal is approximate (1 ULP); this divides.
                 let a = f(self, 0)?;
                 let one = self.s.m.f32(1.0f32.to_bits());
                 let r = self.s.m.bin(c, Bin::SDiv, one, a);
+                let r = if inst.name() == "v_rcp_f32" && self.rcp_quantized(inst) {
+                    self.rcp_rounded(a, r)
+                } else {
+                    r
+                };
                 float(self, r)
             }
             "v_rsq_f32" | "v_sqrt_f32" | "v_log_f32" | "v_exp_f32" | "v_fract_f32"
@@ -11154,6 +11467,38 @@ impl<'a> Lower<'a> {
                 // Literals and the null register: zero-extended.
                 let x = self.operand(inst, &op)?;
                 Ok(self.s.m.cast(c, Cast::ZExt, x, i64t))
+            }
+        }
+    }
+
+    /// A 64-bit source as [`Self::src64`] reads it, as its low and high dwords (`i32`): no
+    /// 64-bit value is made.
+    fn src64_dwords(&mut self, inst: &Inst, k: usize) -> Result<(V, V), Why> {
+        let Fields::Valu(v) = &inst.fields else {
+            unreachable!()
+        };
+        if v.abs >> k & 1 != 0 || v.neg >> k & 1 != 0 || v.sdwa.is_some() || v.dpp.is_some() {
+            return Err("64-bit operand modifiers");
+        }
+        let op = *v.src.get(k).ok_or("a missing operand")?;
+        let pair = |l: &mut Self, r: Reg, r1: Reg| -> Result<(V, V), Why> {
+            let lo = l.i32_of(inst.read(r).ok_or("an unread operand")?)?;
+            let hi = l.i32_of(inst.read(r1).ok_or("an unread operand")?)?;
+            Ok((lo, hi))
+        };
+        match op {
+            Operand::Vector { reg, .. } => pair(self, Reg::V(reg), Reg::V(reg + 1)),
+            Operand::Scalar { code, .. } if code != NULL => pair(self, Reg::S(code), Reg::S(code + 1)),
+            Operand::Const(k @ 128..=208) => {
+                // Inline constants: sign-extended.
+                let x = crate::resource::inline(k).ok_or("a special operand")?;
+                let hi = if (x as i32) < 0 { u32::MAX } else { 0 };
+                Ok((self.s.m.i32(x), self.s.m.i32(hi)))
+            }
+            _ => {
+                // Literals and the null register: zero-extended.
+                let x = self.operand(inst, &op)?;
+                Ok((x, self.s.m.i32(0)))
             }
         }
     }
@@ -12309,13 +12654,17 @@ impl<'a> Lower<'a> {
                 let (a, b) = (s(self, 0)?, s(self, 1)?);
                 // Mesh lanes are the console's by construction; pixel and
                 // vertex lanes are the host's, as their masks are.
+                let mut every_lane = false;
                 if self.mask_data == MaskData::Host {
                     // Host lanes: the mask must be one (a ballot) or all lanes.
                     let Fields::Valu(v) = &inst.fields else {
                         unreachable!()
                     };
                     let host = match v.src.first() {
-                        Some(&Operand::Const(193)) => true,
+                        Some(&Operand::Const(193)) => {
+                            every_lane = true;
+                            true
+                        }
                         Some(&Operand::Scalar { code, .. }) => {
                             inst.read(Reg::S(code)).is_some_and(|m| {
                                 self.x.st.masks.contains_key(&m) || self.x.st.highs.contains_key(&m)
@@ -12330,7 +12679,10 @@ impl<'a> Lower<'a> {
                 } else if self.s.mesh.is_none() {
                     self.cross_lane(false)?;
                 }
-                let lane = self.console_lane();
+                let mut lane = self.console_lane();
+                if every_lane && !self.x.native.wave64 {
+                    lane = m31(self, lane);
+                }
                 let below = if name == "v_mbcnt_lo_u32_b32" {
                     lane
                 } else {
@@ -12468,6 +12820,11 @@ impl<'a> Lower<'a> {
                     };
                     self.s.m.cmp(c, p, a, b)
                 }
+            }
+            "u64" | "i64" if i64_compare_dwords() => {
+                // On the dwords (`JAXE_I64_COMPARE_DWORDS`, `i64_compare_dwords`).
+                let (a, b) = (self.src64_dwords(inst, 0)?, self.src64_dwords(inst, 1)?);
+                super::dwords::compare(&mut self.s.m, c, op, ty == "i64", a, b).ok_or("a 64-bit compare")?
             }
             "u64" | "i64" => {
                 let (a, b) = (self.src64(inst, 0)?, self.src64(inst, 1)?);
@@ -14627,6 +14984,13 @@ impl<'a> Lower<'a> {
             .last()
             .map_or(self.x.p.blocks[b].offset, |i| i.machine.offset);
         let term = match self.x.st.exits[b] {
+            LaneExit::Jump(t) if self.latch_next.contains_key(&b) => {
+                // (`JAXE_LOOP_EXIT`: counted and limited by the branch that led here)
+                let next = self.latch_next[&b];
+                let c = self.cur;
+                self.counters.get_mut(&t).expect("header").1.push((next, c));
+                Term::Br(self.block[t].expect("reachable"))
+            }
             LaneExit::Jump(t) if self.counters.contains_key(&t) && self.rpo[t] <= self.rpo[b] => {
                 let ok = self.count_iteration(t, pred::IULT);
                 let abort = self.abort_block();
@@ -14727,7 +15091,29 @@ impl<'a> Lower<'a> {
                     |l: &Self, to: usize| l.counters.contains_key(&to) && l.rpo[to] <= l.rpo[b];
                 // (No `xor` of a compare: a loop exit testing one hung the
                 // AMD driver.)
-                let cond = if back(self, taken) {
+                // (`JAXE_LOOP_EXIT`: a latch of its own behind this branch is counted here,
+                // and the limit leaves through the branch's other side, the loop's exit)
+                let cond = if let Some(h) = self.folded_latch(b, taken, not_taken) {
+                    let (ok, next) = self.count_ahead(h, pred::IULT);
+                    if super::loop_report() {
+                        // (the lanes the limit stops: those the branch sends to the latch)
+                        let over = self.over_limit(next);
+                        let no = self.s.m.bool(false);
+                        let stop = self.s.m.select(self.cur, cond, over, no);
+                        self.report_limit(h, stop);
+                    }
+                    self.latch_next.insert(taken, next);
+                    self.s.m.bin(self.cur, Bin::And, cond, ok)
+                } else if let Some(h) = self.folded_latch(b, not_taken, taken) {
+                    let (stop, next) = self.count_ahead(h, pred::IUGE);
+                    if super::loop_report() {
+                        let no = self.s.m.bool(false);
+                        let stopped = self.s.m.select(self.cur, cond, no, stop);
+                        self.report_limit(h, stopped);
+                    }
+                    self.latch_next.insert(not_taken, next);
+                    self.s.m.bin(self.cur, Bin::Or, cond, stop)
+                } else if back(self, taken) {
                     let ok = self.count_iteration(taken, pred::IULT);
                     self.s.m.bin(self.cur, Bin::And, cond, ok)
                 } else if back(self, not_taken) {
@@ -14785,10 +15171,107 @@ impl<'a> Lower<'a> {
     /// critical-edge block): the count goes up; the result compares it with
     /// [`LOOP_LIMIT`] by `p` (below: go on; at or above: stop).
     fn count_iteration(&mut self, to: usize, p: u8) -> V {
+        let (over, next) = self.count_ahead(to, p);
+        if super::loop_report() {
+            // The loop report: the lanes the limit stops here say which
+            // program and loop, in a block only they run. The back edge
+            // then leaves from the block after it (`self.cur`).
+            let stop = if p == pred::IUGE {
+                over
+            } else {
+                self.over_limit(next)
+            };
+            self.report_limit(to, stop);
+        }
+        self.counters
+            .get_mut(&to)
+            .expect("header")
+            .1
+            .push((next, self.cur));
+        over
+    }
+
+    /// `JAXE_LOOP_EXIT` ([`super::loop_exit`]): the loop header `latch` jumps back to, when IR
+    /// block `latch` is a latch whose only predecessor is `from` (branching to it or to
+    /// `other`) and `other` lies outside the natural loop of the back edge `latch` -> header.
+    /// (A header with another latch may hold `other` in its loop: a lane the limit stops here
+    /// then runs on to that latch and is stopped there, as one stopped at a branch straight
+    /// back to a header is. A lane that leaves a loop nested in a counted one comes back to it
+    /// with a count of 0, so there the limits multiply, as they do for straight branches.)
+    /// `from` then counts the iteration and leaves
+    /// through `other` at the limit, as a branch straight back to a header does: the loop keeps
+    /// its one exit, where the latch's own count would add a second one, a return from the
+    /// program ([`Self::abort_block`]). That second exit (a return inside each loop) is what
+    /// made AMD's compiler keep the values of the whole program live through its loops
+    /// (CS_Gather_Classified_19 256 VGPRs and spills -> 144, measured by CNF-Larp on an RX
+    /// 7900 XT). Ported from larp-amd (GPL-3.0-or-later; `Lower::folded_latch`).
+    fn folded_latch(&self, from: usize, latch: usize, other: usize) -> Option<usize> {
+        // (Not where the other side is itself a back edge, "continue" of an outer loop: that
+        // edge must keep its own count, `count_iteration`, which the fold would skip.)
+        if !super::loop_exit() || latch == from || self.rpo[other] <= self.rpo[from] {
+            return None;
+        }
+        let LaneExit::Jump(h) = self.x.st.exits[latch] else {
+            return None;
+        };
+        if !self.counters.contains_key(&h) || self.rpo[h] > self.rpo[latch] || h == latch {
+            return None;
+        }
+        let preds = |n: usize| {
+            self.x.p.blocks[n]
+                .preds
+                .iter()
+                .copied()
+                .filter(|&q| self.block[q].is_some())
+        };
+        if preds(latch).any(|q| q != from) {
+            return None;
+        }
+        // The natural loop of the back edge latch -> h (`h` starts inside, so the walk never
+        // goes past it).
+        let mut inside: HashSet<usize> = [h, latch].into_iter().collect();
+        let mut work = vec![latch];
+        while let Some(n) = work.pop() {
+            for q in preds(n) {
+                if inside.insert(q) {
+                    work.push(q);
+                }
+            }
+        }
+        (!inside.contains(&other)).then_some(h)
+    }
+
+    /// The loop report ([`super::loop_report`]): the lanes where `stop` holds (stopped by the
+    /// limit of loop `to`) say which program and loop, in a block only they run. The code
+    /// after it goes on in the block after that block (`self.cur`).
+    fn report_limit(&mut self, to: usize, stop: V) {
+        let at = self.begin_guarded(Some(stop));
+        let offset = self.x.p.blocks[to].offset as u32;
+        self.s
+            .report_loop(self.cur, super::by_hash::current_hash(), offset);
+        self.end_guarded(at, &[]);
+    }
+
+    /// Whether count `next` is at or above the iteration limit, in the current block.
+    fn over_limit(&mut self, next: V) -> V {
+        let limit = self.iteration_limit();
+        self.s.m.cmp(self.cur, pred::IUGE, next, limit)
+    }
+
+    /// The count of loop `to`'s next iteration and its comparison with the limit by `p`, made
+    /// in the current block; the caller hands the count to the header's phi.
+    fn count_ahead(&mut self, to: usize, p: u8) -> (V, V) {
         let c = self.cur;
         let (phi, _) = self.counters[&to];
         let one = self.s.m.i32(1);
         let next = self.s.m.bin(c, Bin::Add, phi, one);
+        let limit = self.iteration_limit();
+        let over = self.s.m.cmp(c, p, next, limit);
+        (over, next)
+    }
+
+    /// The iteration limit of this program's loops, as a constant.
+    fn iteration_limit(&mut self) -> V {
         // Per stage unless the switch names one: a loop that never meets its
         // exit (a count read from a buffer the host has not got yet, say)
         // runs to the limit in every lane. A million iterations a pixel
@@ -14806,24 +15289,7 @@ impl<'a> Lower<'a> {
             LOOP_LIMIT => 1 << 12,
             named => named,
         };
-        let limit = self.s.m.i32(limit);
-        let over = self.s.m.cmp(c, p, next, limit);
-        if super::loop_report() {
-            // The loop report: the lanes the limit stops here say which
-            // program and loop, in a block only they run. The back edge
-            // then leaves from the block after it (`self.cur`).
-            let stop = if p == pred::IUGE { over } else { self.s.m.cmp(c, pred::IUGE, next, limit) };
-            let at = self.begin_guarded(Some(stop));
-            let offset = self.x.p.blocks[to].offset as u32;
-            self.s.report_loop(self.cur, super::by_hash::current_hash(), offset);
-            self.end_guarded(at, &[]);
-        }
-        self.counters
-            .get_mut(&to)
-            .expect("header")
-            .1
-            .push((next, self.cur));
-        over
+        self.s.m.i32(limit)
     }
 
     /// The block a lane stopped by [`LOOP_LIMIT`] leaves through.
@@ -14866,7 +15332,9 @@ impl<'a> Lower<'a> {
     /// a lane can take on its way there: each step back adds the branch a lane took on that
     /// edge, and a contradiction (a lane that skipped an arm is not one that ran it) leaves
     /// the edge dead. A back edge forgets the branches (the loop redefines their
-    /// conditions); so does a loop's exit, taken at the iteration limit too. A branch the
+    /// conditions); so does a loop's exit, taken at the iteration limit too (also a forward
+    /// branch into a latch of its own that `JAXE_LOOP_EXIT` counts, [`Self::folded_latch`]:
+    /// its other side, the loop's exit, takes the lanes the limit stops). A branch the
     /// whole wave takes together (`wide`), and the way out a wave with no lane left takes
     /// behind a branch a stripped form left out ([`Self::exit`]), say nothing of the lane's
     /// own condition. Fewer conditions are weaker, so keeping only the last few stays sound.
@@ -14874,22 +15342,34 @@ impl<'a> Lower<'a> {
     /// of a loop holding the first join, whose value dominates that edge, so a condition
     /// names the same values on both edges; the control flow is reducible.) An edge the
     /// program's own rules name for the join's register (`by_hash::Unread`) is dead.
+    ///
+    /// The walk passes over a join reached with conditions that one reached before
+    /// [`known_covers`]: those say less of the lane now and after every step back, so nothing
+    /// new is live. Then what is live does not depend on the order of the walk, which starts
+    /// from the read joins in order and goes breadth first, so that a join is reached with its
+    /// fewest conditions first. (It started from them in the order of a `HashSet`, which
+    /// changes from run to run, deepest first, and passed over a join reached with more
+    /// conditions than before in any order of them: one pixel program, cbe258e224519eac, took
+    /// 1 to 70 s from run to run, nearly all of it here, for the same translation.)
     fn live_edges(&self) -> HashSet<(Value, usize)> {
-        const MAX_KNOWN: usize = 4;
         let (p, st) = (self.x.p, self.x.st);
-        let mut work: Vec<(Value, Vec<(Bool, bool)>)> =
-            self.read_phis.iter().map(|&v| (v, Vec::new())).collect();
+        let mut read: Vec<Value> = self.read_phis.iter().copied().collect();
+        read.sort_unstable();
+        let mut work: std::collections::VecDeque<(Value, Vec<(Bool, bool)>)> =
+            read.into_iter().map(|v| (v, Vec::new())).collect();
         let mut live = HashSet::new();
         let mut seen = HashMap::<Value, Vec<Vec<(Bool, bool)>>>::new();
-        while let Some((v, known)) = work.pop() {
+        while let Some((v, known)) = work.pop_front() {
             let Some(&(b, i)) = self.phi_at.get(&v) else {
                 continue;
             };
             let done = seen.entry(v).or_default();
-            // Known of fewer lanes than before: nothing new is live.
-            if done.iter().any(|d| d.iter().all(|c| known.contains(c))) {
+            // Known of fewer lanes than before, now and after every step back: nothing new is live.
+            if done.iter().any(|d| known_covers(&known, d)) {
                 continue;
             }
+            // (those this one covers in turn say nothing more)
+            done.retain(|d| !known_covers(d, &known));
             done.push(known.clone());
             for (n, &q) in p.blocks[b].preds.iter().enumerate() {
                 if self.tail[q].is_none() {
@@ -14918,10 +15398,14 @@ impl<'a> Lower<'a> {
                     && self.rpo[not_taken] > self.rpo[q]
                     && !st.wide.contains(&q)
                     && !way
+                    // (`JAXE_LOOP_EXIT`: a branch that counts its loop's latch also leaves
+                    // the loop at the limit, whatever its condition says)
+                    && !self.latch_next.contains_key(&taken)
+                    && !self.latch_next.contains_key(&not_taken)
                 {
                     k.clone_from(&known);
                     k.push((when, taken == b));
-                    k.drain(..k.len().saturating_sub(MAX_KNOWN));
+                    k.drain(..k.len().saturating_sub(MAX_KNOWN_EDGE_CONDITIONS));
                     if !st.bools.meet(&k) {
                         continue;
                     }
@@ -14931,7 +15415,7 @@ impl<'a> Lower<'a> {
                 live.insert((v, n));
                 let arg = p.blocks[b].phis[i].args[n];
                 if self.phi_at.contains_key(&arg) {
-                    work.push((arg, k));
+                    work.push_back((arg, k));
                 }
             }
         }
@@ -15337,6 +15821,107 @@ fn is_int_only_consumer(u: &Inst, regs: &[Reg]) -> bool {
     }
 }
 
+/// The branch conditions [`Lower::live_edges`] keeps of a lane's way back, the last ones.
+const MAX_KNOWN_EDGE_CONDITIONS: usize = 4;
+
+/// Whether `known`, the conditions [`Lower::live_edges`] knows of a lane on its way back to a
+/// join, says no more than `before`, known of a lane reached that join before, now and after
+/// every step back: each step adds at most one condition and keeps the last
+/// [`MAX_KNOWN_EDGE_CONDITIONS`], so each of `before`'s last `t` conditions must be among
+/// `known`'s last `t`, for every `t`. (A step back that forgets every condition forgets them
+/// for both.) Fewer conditions meet where more do, so `known`'s way back makes nothing live
+/// that `before`'s did not.
+fn known_covers<C: PartialEq>(known: &[C], before: &[C]) -> bool {
+    (1..=MAX_KNOWN_EDGE_CONDITIONS).all(|t| {
+        let last = &known[known.len().saturating_sub(t)..];
+        before[before.len().saturating_sub(t)..].iter().all(|c| last.contains(c))
+    })
+}
+
+#[cfg(test)]
+mod known_covers_tests {
+    use super::{MAX_KNOWN_EDGE_CONDITIONS, known_covers};
+
+    /// A condition: a lane function and whether it holds.
+    fn c(n: u32) -> (u32, bool) {
+        (n, n % 2 == 0)
+    }
+
+    /// Nothing known covers everything; the same conditions cover themselves, in any order
+    /// only while no step back can drop one of them.
+    #[test]
+    fn fewer_conditions_cover_more() {
+        assert!(known_covers(&[c(1), c(2)], &[]));
+        assert!(known_covers(&[c(1), c(2)], &[c(1), c(2)]));
+        assert!(known_covers(&[c(1), c(2), c(3)], &[c(2), c(3)]));
+        assert!(!known_covers(&[c(1)], &[c(1), c(2)]));
+    }
+
+    /// A condition known before that the window drops first from `known` is not covered:
+    /// after one step back `known` would have forgotten it while the other still holds it.
+    #[test]
+    fn a_condition_about_to_leave_the_window_does_not_cover() {
+        let known = [c(1), c(2), c(3), c(4)];
+        assert_eq!(known.len(), MAX_KNOWN_EDGE_CONDITIONS);
+        assert!(!known_covers(&known, &[c(1)]));
+        assert!(known_covers(&known, &[c(4)]));
+        assert!(known_covers(&known, &[c(3), c(4)]));
+        assert!(!known_covers(&known, &[c(4), c(3)]));
+        // After any step back, `before`'s window stays within `known`'s whenever it covers.
+        let step = c(9);
+        for before in [vec![c(4)], vec![c(3), c(4)], vec![c(2), c(3), c(4)], vec![]] {
+            assert!(known_covers(&known, &before));
+            let window = |v: &[(u32, bool)]| {
+                let mut w = v.to_vec();
+                w.push(step);
+                w.drain(..w.len().saturating_sub(MAX_KNOWN_EDGE_CONDITIONS));
+                w
+            };
+            let (k, b) = (window(&known), window(&before));
+            assert!(b.iter().all(|x| k.contains(x)));
+            assert!(known_covers(&k, &b));
+        }
+    }
+}
+
+const RCP_EXP_MAX: u32 = 251;
+
+const RCP_QUANTIZERS: &[&str] = &[
+    "v_ceil_f32",
+    "v_floor_f32",
+    "v_trunc_f32",
+    "v_rndne_f32",
+    "v_fract_f32",
+    "v_cvt_u32_f32",
+    "v_cvt_i32_f32",
+    "v_cvt_flr_i32_f32",
+    "v_cvt_rpi_i32_f32",
+];
+
+const RCP_QUANT_DEPTH: u32 = 1;
+
+const RCP_CARRIERS: &[&str] = &[
+    "v_mul_f32",
+    "v_mul_legacy_f32",
+    "v_mac_f32",
+    "v_mac_legacy_f32",
+    "v_fmac_f32",
+    "v_fmac_legacy_f32",
+    "v_mad_f32",
+    "v_madak_f32",
+    "v_madmk_f32",
+    "v_mad_legacy_f32",
+    "v_fma_f32",
+    "v_fmaak_f32",
+    "v_fmamk_f32",
+    "v_fma_legacy_f32",
+    "v_add_f32",
+    "v_sub_f32",
+    "v_subrev_f32",
+    "v_min_f32",
+    "v_max_f32",
+];
+
 #[cfg(test)]
 mod int_image_load_tests {
     use crate::native::{
@@ -15617,5 +16202,363 @@ mod int_image_load_tests {
         ]));
         assert!(names.iter().any(|n| n == "dx.op.textureLoad.f32"), "{names:?}");
         assert!(!names.iter().any(|n| n == "dx.op.textureLoad.i32"), "{names:?}");
+    }
+}
+
+/// `JAXE_LOOP_EXIT` and `JAXE_JOIN_EDGES` on a compute program with a counted loop whose back
+/// edge is a block of its own ([`Lower::folded_latch`], [`super::bitcode::Module::skip_empty_edges`]).
+#[cfg(test)]
+mod loop_exit_tests {
+    use crate::native::{
+        ComputeIo, HwStage, NativeProgram, ResourceType, RootParam, RootType, StageIo, UsedResource,
+    };
+    use crate::{io, ir, resource, structure};
+
+    /// `v_mov_b32 vdst, src0`.
+    const fn v_mov(vdst: u32, src0: u32) -> u32 {
+        0x7E00_0000 | vdst << 17 | 0x01 << 9 | src0
+    }
+
+    /// The loop: v5 counts up from 0 while v6 > v5 (v6 the root constant in s0), then v5 is
+    /// stored to the UAV of the table in s4. The header tests and leaves (`s_cbranch_execz`),
+    /// the latch counts and jumps back: a back edge of its own.
+    const LATCH_LOOP: [u32; 14] = [
+        0xBE85_0380, // s_mov_b32 s5, 0
+        0xF408_0202, // s_load_dwordx4 s[8:11], s[4:5], 0
+        0xFA00_0000,
+        v_mov(6, 0),    // v_mov_b32 v6, s0
+        v_mov(5, 0x80), // v_mov_b32 v5, 0
+        0xBE90_037E,    // s_mov_b32 s16, exec_lo
+        0x7DA8_0B06,    // loop: v_cmpx_gt_u32 exec, v6, v5
+        0xBF88_0002,    // s_cbranch_execz done
+        0x4A0A_0A81,    // v_add_nc_u32 v5, 1, v5
+        0xBF82_FFFC,    // s_branch loop
+        0xBEFE_0310,    // done: s_mov_b32 exec_lo, s16
+        0xE070_0000,    // buffer_store_dword v5, off, s[8:11], 0
+        0x8002_0500,
+        0xBF81_0000, // s_endpgm
+    ];
+
+    /// A loop with two exits into one join: v5 counts up from 0 while v6 > v5 (v6 = s0), and
+    /// a lane leaves too once v5 reaches v7 (v7 = s1); then v5 is stored. The second exit's
+    /// branch leads to a latch of its own (`s_branch` alone), the join after the loop has two
+    /// ways in, each an edge block.
+    const TWO_EXITS: [u32; 17] = [
+        0xBE85_0380, // s_mov_b32 s5, 0
+        0xF408_0202, // s_load_dwordx4 s[8:11], s[4:5], 0
+        0xFA00_0000,
+        v_mov(6, 0),    // v_mov_b32 v6, s0
+        v_mov(7, 1),    // v_mov_b32 v7, s1
+        v_mov(5, 0x80), // v_mov_b32 v5, 0
+        0xBE90_037E,    // s_mov_b32 s16, exec_lo
+        0x7DA8_0B06,    // loop: v_cmpx_gt_u32 exec, v6, v5
+        0xBF88_0004,    // s_cbranch_execz done
+        0x4A0A_0A81,    // v_add_nc_u32 v5, 1, v5
+        0x7DAA_0B07,    // v_cmpx_ne_u32 exec, v7, v5
+        0xBF88_0001,    // s_cbranch_execz done
+        0xBF82_FFFA,    // s_branch loop
+        0xBEFE_0310,    // done: s_mov_b32 exec_lo, s16
+        0xE070_0000,    // buffer_store_dword v5, off, s[8:11], 0
+        0x8002_0500,
+        0xBF81_0000, // s_endpgm
+    ];
+
+    /// What a lane of [`TWO_EXITS`] stores (`None`: nothing, stopped by the limit in a
+    /// block that leaves the program), the limit counting the trips back to the header, and
+    /// whether the limit stopped it.
+    fn two_exits_model(bound: u64, brk: u64, limit: u64, loop_exit: bool) -> (Option<u64>, bool) {
+        let (mut v5, mut trips) = (0u64, 0u64);
+        loop {
+            if bound <= v5 {
+                return (Some(v5), false);
+            }
+            v5 += 1;
+            if v5 == brk {
+                return (Some(v5), false);
+            }
+            trips += 1;
+            if trips >= limit {
+                return (loop_exit.then_some(v5), true);
+            }
+        }
+    }
+
+    /// The lowered program's DXIL container and its module.
+    fn lower(words: &[u32], switches: (bool, bool)) -> (Vec<u8>, super::super::bitcode::Module) {
+        let native = NativeProgram {
+            stage: HwStage::Cs,
+            wave64: false,
+            vgprs: 8,
+            layout: vec![
+                RootParam {
+                    root: RootType::Constants,
+                    table_offset_dwords: 0,
+                    sgprs: 4,
+                    base_register: 0,
+                    user_data: 0,
+                    slot: 0,
+                },
+                RootParam {
+                    root: RootType::Table,
+                    table_offset_dwords: 0,
+                    sgprs: 1,
+                    base_register: 0,
+                    user_data: 4,
+                    slot: 1,
+                },
+            ],
+            used: vec![UsedResource {
+                kind: ResourceType::Uav,
+                root: RootType::Table,
+                table_offset_dwords: 0,
+                lower_bound: 0,
+                stride: 0,
+                dwords: 4,
+                user_data: 4,
+                slot: 1,
+            }],
+            io: StageIo::Cs(ComputeIo {
+                rsrc2: 5 << 1,
+                threads: [1, 1, 1],
+            }),
+            code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+        };
+        let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+        let st = structure::structure(&p).expect("structure");
+        let res =
+            resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resource::track");
+        let stage_io = io::raise(&p, &native).expect("io::raise");
+        let before = super::super::AMD_LOWERING_HERE.replace(Some(switches));
+        let lowered = super::lower(&super::Parts {
+            native: &native,
+            p: &p,
+            st: &st,
+            io: &stage_io,
+            res: &res,
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            prims: Vec::new(),
+            mesh_stride: 0,
+        });
+        super::super::AMD_LOWERING_HERE.set(before);
+        let lowered = lowered.expect("lower");
+        let m = super::super::bitcode::take_written().expect("the module written");
+        (lowered.dxil, m)
+    }
+
+    /// What a lane did: the values it stored, the loop reports it wrote (`JAXE_LOOP_REPORT`
+    /// with the `diagnostics` feature, `Shader::report_loop`), and whether it ended.
+    #[derive(Debug, PartialEq, Eq)]
+    struct Lane {
+        stores: Vec<u64>,
+        reports: usize,
+        ended: bool,
+    }
+
+    /// The loop reports a lane stopped by the limit writes (one where the report is on).
+    fn reports(stopped: bool) -> usize {
+        usize::from(stopped && super::super::loop_report())
+    }
+
+    /// Runs the lowered loop as one lane with `bound` in root constant 0.
+    fn run(m: &super::super::bitcode::Module, bound: u64) -> Lane {
+        run2(m, bound, 0)
+    }
+
+    /// [`run`] with `brk` in root constant 1.
+    fn run2(m: &super::super::bitcode::Module, bound: u64, brk: u64) -> Lane {
+        let mut answer = |name: &str, args: &[u64]| -> Vec<u64> {
+            if name.starts_with("dx.op.cbufferLoadLegacy") {
+                // (opcode, handle, row: the root constants are row 0)
+                if args[2] == 0 {
+                    vec![bound, brk, 0, 0]
+                } else {
+                    vec![0; 4]
+                }
+            } else if name.starts_with("dx.op.wave") {
+                // One lane: the wave's answer is the lane's own.
+                vec![args.get(1).copied().unwrap_or(0)]
+            } else {
+                vec![0; 5]
+            }
+        };
+        let r = m.run(1 << 16, &mut answer);
+        // (`rawBufferStore`: opcode, handle, index, offset, four values, their mask; the
+        // program's store has one value, a loop report four)
+        let stores = |mask: u64| {
+            r.calls
+                .iter()
+                .filter(move |(name, args)| {
+                    name.starts_with("dx.op.rawBufferStore") && args[8] == mask
+                })
+                .map(|(_, args)| args[4])
+        };
+        Lane {
+            stores: stores(1).collect(),
+            reports: stores(15).count(),
+            ended: r.returned,
+        }
+    }
+
+    /// The emitted container is whole: it parses, its digest is the one D3D12 checks, its
+    /// module's phis name their blocks' predecessors, and `dxil.dll`'s validator (where the
+    /// Windows SDK has one) accepts it.
+    fn check(dxil: &[u8], m: &super::super::bitcode::Module, what: &str) {
+        let c = crate::dxbc::Container::parse(dxil).unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert!(
+            c.part(crate::dxbc::FourCC::DXIL).is_some(),
+            "{what}: no DXIL part"
+        );
+        assert_eq!(
+            dxil[4..20],
+            super::super::container_digest(dxil),
+            "{what}: digest"
+        );
+        m.check_edges().unwrap_or_else(|e| panic!("{what}: {e}"));
+        if let Some(path) = super::super::validator::Validator::default_path() {
+            let mut v =
+                super::super::validator::Validator::load(Some(&path)).expect("dxil.dll loads");
+            let mut signed = dxil.to_vec();
+            v.validate(&mut signed)
+                .unwrap_or_else(|e| panic!("{what}: dxil.dll rejects it: {e}"));
+        }
+    }
+
+    /// Off, a lane the limit stops leaves the program from the abort block and stores nothing;
+    /// on, the header's branch counts the iteration and the lane leaves through the loop's own
+    /// exit, so it stores what it counted (the compute limit, 4,096 iterations, less the one
+    /// the header's test stops). Below the limit both store the bound.
+    #[test]
+    fn a_loop_at_its_limit_leaves_through_its_exit_with_loop_exit() {
+        let limit = 1u64 << 12;
+        for join in [false, true] {
+            let (off_dxil, off) = lower(&LATCH_LOOP, (false, join));
+            let (on_dxil, on) = lower(&LATCH_LOOP, (true, join));
+            check(&off_dxil, &off, "off");
+            check(&on_dxil, &on, "on");
+            assert_ne!(off_dxil, on_dxil);
+            let lane = |stores: Vec<u64>, stopped: bool| Lane {
+                stores,
+                reports: reports(stopped),
+                ended: true,
+            };
+            for bound in [0, 1, 10, limit - 2, limit - 1] {
+                assert_eq!(
+                    run(&off, bound),
+                    lane(vec![bound], false),
+                    "off, bound {bound}"
+                );
+                assert_eq!(
+                    run(&on, bound),
+                    lane(vec![bound], false),
+                    "on, bound {bound}"
+                );
+            }
+            for bound in [limit, limit + 1, u64::from(u32::MAX)] {
+                let (off, on) = (run(&off, bound), run(&on, bound));
+                assert_eq!(off, lane(vec![], true), "off at the limit, bound {bound}");
+                assert_eq!(
+                    on,
+                    lane(vec![limit - 1], true),
+                    "on at the limit, bound {bound}"
+                );
+            }
+        }
+    }
+
+    /// On, no block returns but the program's end: the loop has one exit.
+    #[test]
+    fn loop_exit_leaves_one_return() {
+        let returns = |m: &super::super::bitcode::Module| m.returns();
+        let (_, off) = lower(&LATCH_LOOP, (false, false));
+        let (_, on) = lower(&LATCH_LOOP, (true, false));
+        assert_eq!(returns(&off), 2, "off: the end and the abort block");
+        assert_eq!(returns(&on), 1, "on: the end alone");
+    }
+
+    /// Both off, the translation is the one the tree made before the switches were ported.
+    #[test]
+    fn both_off_changes_no_translation() {
+        if super::super::loop_report()
+            || super::super::shader_opt() != super::super::bitcode::opt::ALL
+            || super::super::loop_limit() != super::LOOP_LIMIT
+        {
+            // (the report, other passes or another limit make a translation of their own)
+            return;
+        }
+        let (dxil, _) = lower(&LATCH_LOOP, (false, false));
+        assert_eq!(blake3::hash(&dxil).to_hex().as_str(), BEFORE_THE_PORT);
+    }
+
+    /// [`both_off_changes_no_translation`]'s hash: [`LATCH_LOOP`] lowered by the tree before
+    /// the port (origin/main e2849b4, with this test harness alone added).
+    const BEFORE_THE_PORT: &str =
+        "488a140754804829485eb76f2a218e72886c8c8c70ee518de3b01f5a456203c7";
+
+    /// `JAXE_JOIN_EDGES` changes nothing a lane of [`LATCH_LOOP`] does.
+    #[test]
+    fn join_edges_keeps_what_the_loop_does() {
+        for exit in [false, true] {
+            let (_, apart) = lower(&LATCH_LOOP, (exit, false));
+            let (dxil, joined) = lower(&LATCH_LOOP, (exit, true));
+            check(&dxil, &joined, "joined");
+            assert!(joined.reached_blocks() <= apart.reached_blocks());
+            for bound in [0, 3, 1 << 12, 1 << 20] {
+                assert_eq!(
+                    run(&apart, bound),
+                    run(&joined, bound),
+                    "loop exit {exit}, bound {bound}"
+                );
+            }
+        }
+    }
+
+    /// A loop with two exits into one join, under each pair of switches: every lane does what
+    /// the model says, at the limit too (a lane the limit stops goes on to the store with
+    /// `JAXE_LOOP_EXIT`, and leaves the program without it); `JAXE_JOIN_EDGES` takes out the
+    /// join's edge blocks; the container is whole.
+    #[test]
+    fn a_loop_with_two_exits_under_each_pair_of_switches() {
+        let limit = 1u64 << 12;
+        let mut blocks = [[0; 2]; 2];
+        for exit in [false, true] {
+            for join in [false, true] {
+                let (dxil, m) = lower(&TWO_EXITS, (exit, join));
+                check(&dxil, &m, &format!("loop exit {exit}, join edges {join}"));
+                blocks[usize::from(exit)][usize::from(join)] = m.reached_blocks();
+                for (bound, brk) in [
+                    (0, 0),
+                    (0, 5),
+                    (3, 5),
+                    (5, 3),
+                    (9, 9),
+                    (9, 1),
+                    (limit - 1, limit + 7),
+                    (limit, limit + 7),
+                    (limit + 9, limit - 1),
+                    (limit + 9, limit),
+                    (limit + 9, limit + 1),
+                    (u64::from(u32::MAX), 0),
+                ] {
+                    let (stored, stopped) = two_exits_model(bound, brk, limit, exit);
+                    let want = Lane {
+                        stores: Vec::from_iter(stored),
+                        reports: reports(stopped),
+                        ended: true,
+                    };
+                    assert_eq!(
+                        run2(&m, bound, brk),
+                        want,
+                        "loop exit {exit}, join edges {join}, ({bound}, {brk})"
+                    );
+                }
+            }
+        }
+        for exit in 0..2 {
+            assert!(
+                blocks[exit][1] < blocks[exit][0],
+                "join edges leaves blocks out: {blocks:?}"
+            );
+        }
     }
 }

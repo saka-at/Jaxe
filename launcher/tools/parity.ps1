@@ -39,7 +39,7 @@ $opts = [ordered]@{
     FrameGen = 'Off', 'Off', 'FSR 2x', 'MV 2x (experimental)', 'XeSS 2x', 'XeSS 3x', 'XeSS 4x', 'XeSS 3x (OptiScaler)', 'XeSS 4x (OptiScaler)', 'ANR 2x (OptiScaler)', 'ANR 3x (OptiScaler)', 'ANR 4x (OptiScaler)'
     AntiLag = 'Off', 'On'
     StreamBudget = 'Auto', 'Auto', '4000 MB', '1600 MB', "Game's own (6236 MB)", '5000', 'junk'
-    CrashFix = 'Auto', 'On (all AMD cards)', 'Off'
+    CrashFix = 'Auto', 'On (all AMD cards)', 'Off', 'off', 'Nope'
     CrashData = 'Off', 'On'
     Overlay = 'Off', 'On'
     Compile = 'Complete', 'Smooth'
@@ -75,6 +75,8 @@ $gpus = @(
     @{ Gpu = 'AMD Radeon RX 9070 XT'; Gen = 'RDNA4'; Rtx = $false }
     @{ Gpu = 'AMD Radeon RX 7800 XT'; Gen = 'RDNA3'; Rtx = $false }
     @{ Gpu = 'AMD Radeon RX 6700 XT'; Gen = 'RDNA2'; Rtx = $false }
+    @{ Gpu = 'AMD Radeon RX 5700 XT'; Gen = 'Other'; Rtx = $false }
+    @{ Gpu = 'AMD Radeon 890M Graphics'; Gen = 'RDNA3.5'; Rtx = $false }
     @{ Gpu = 'NVIDIA GeForce RTX 5050'; Gen = 'Other'; Rtx = $true }
     @{ Gpu = 'NVIDIA GeForce GTX 1660'; Gen = 'Other'; Rtx = $false }
 )

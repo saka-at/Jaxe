@@ -270,6 +270,9 @@ itself. All commands start in the repository's folder.
 # the engine  ->  target\release\jaxe.exe  and  target\shader-replace
 cargo build --release -p jaxe
 
+# the same on mimalloc instead of the system's heap (measured: more memory, no frame rate gained)
+cargo build --release -p jaxe --features mimalloc
+
 # the launcher  ->  launcher\src-tauri\target\release\vicity.exe   (needs Node.js and pnpm)
 cd launcher
 pnpm install

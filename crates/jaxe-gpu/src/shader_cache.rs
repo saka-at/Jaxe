@@ -45,7 +45,7 @@ pub(crate) fn counts() -> (u64, u64) {
 /// (`jaxe_shader::sources`: the rules by hash are not among them, each
 /// program's key takes its own, [`cached`]), of this file (the entries' encoding), of
 /// the package version, and of the translation settings it runs with (the loop limit, the view heap's null slot and the
-/// end of the title's slots there, the clean-up passes, and every
+/// end of the title's slots there, the clean-up passes and the AMD lowering switches, and every
 /// `JAXE_` switch a translation reads, `jaxe_shader::SWITCHES`).
 pub(crate) fn build() -> &'static [u8; 32] {
     static BUILD: OnceLock<[u8; 32]> = OnceLock::new();
@@ -72,11 +72,20 @@ pub(crate) fn build() -> &'static [u8; 32] {
         hash.update(&jaxe_shader::emit::view_heap_limit().to_le_bytes());
         hash.update(&jaxe_shader::emit::view_title_limit().to_le_bytes());
         // And whether the host runs waves of 32 (wave64 programs are made
-        // for them then) and whether AMD BVH atomic fences are active.
+        // for them then) and whether the AMD workarounds are active (their
+        // defaults follow the host, which their variables do not show).
         hash.update(&[
             u8::from(jaxe_shader::emit::host_uses_wave32()),
             u8::from(jaxe_shader::emit::bvh_fences_enabled()),
             u8::from(jaxe_shader::emit::heap_first_lane()),
+            u8::from(jaxe_shader::emit::no_live_quads()),
+            u8::from(jaxe_shader::emit::coherent_views()),
+        ]);
+        // And the 64-bit compares on dwords: their default follows the host
+        // (AMD), which their variables do not show.
+        hash.update(&[
+            u8::from(jaxe_shader::emit::mad64_carry_dwords()),
+            u8::from(jaxe_shader::emit::i64_compare_dwords()),
         ]);
         // And the programs whose heap indices are marked non-uniform: their default list
         // depends on the host (RDNA 2), not only on JAXE_HEAP_NONUNIFORM.
@@ -94,8 +103,19 @@ pub(crate) fn build() -> &'static [u8; 32] {
             }
             hash.update(&[0]);
         }
-        // And which clean-up passes ran over the translated code.
-        hash.update(&jaxe_shader::emit::shader_opt().to_le_bytes());
+        // And which clean-up passes ran over the translated code, with the
+        // AMD lowering switches as this host takes them (JAXE_LOOP_EXIT,
+        // JAXE_JOIN_EDGES: bits of their own, `jaxe_shader::emit::lowering_key`;
+        // their default follows the host, which their variables do not show).
+        let lowering = jaxe_shader::emit::lowering_key();
+        if lowering != 0 {
+            tracing::info!(
+                loop_exit = jaxe_shader::emit::loop_exit(),
+                join_edges = jaxe_shader::emit::join_edges(),
+                "AMD lowering switches on (JAXE_LOOP_EXIT; JAXE_JOIN_EDGES, for the classified light gathers only)"
+            );
+        }
+        hash.update(&(jaxe_shader::emit::shader_opt() | lowering).to_le_bytes());
         *hash.finalize().as_bytes()
     })
 }
