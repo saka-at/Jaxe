@@ -857,7 +857,7 @@ try {
     if ($phase -eq 'segment' -and $seg) { $ran.Add([pscustomobject]@{ Name = $seg.Name; From = $segStart; To = (Get-Now); Seconds = $seg.Seconds }) }
 
     # The end: the measurement first, so that the shutdown never counts.
-    Add-Line"measurement ends at $(Get-Now) s: $why$(if ($ended) { 'jaxe.exe ended by itself' })"
+    Add-Line "measurement ends at $(Get-Now) s: $why$(if ($ended) { 'jaxe.exe ended by itself' })"
     if (-not $ended) {
         $proc.Refresh()
         $asked = $false
