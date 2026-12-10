@@ -7,8 +7,9 @@ import helpJson from "./help.json";
 export const help: Record<string, string> = helpJson;
 // In jaxe.ps1 the theme also colours its own launcher; this one has its own looks (bottom left).
 help.Theme = help.Theme.replace("The colours of this launcher and of the game's F10 menu and F3 panel.", "The colours of the game's F10 menu and F3 panel (and of the classic launcher). This launcher's own look is picked under Tools.").replace(" The launcher changes colour at once, without restarting.", "");
-// No suggestions or Switches list in this launcher (yet).
-help.Extra = help.Extra.replace(" Typing a name suggests switches; the Switches button lists them all.", "");
+// No suggestions here; the Switches guide is under Tools and at the foot of this page.
+help.Extra = help.Extra.replace(" Typing a name suggests switches; the Switches button lists them all.", " The Switches guide (Tools, or the foot of this page) lists them all.");
+help.ModMenu = help.ModMenu.replace("Tools > Open VISE Scripts Folder", "Tools › VISE scripts");
 
 /** The top quality choice is marked with a star in the list; never saved with it. */
 export const STAR = "★ ";
@@ -175,6 +176,23 @@ export const PAGES: Page[] = [
     ],
   },
 ];
+
+/** Settings only the classic launcher shows, with its lists: the settings file (Export / Import Settings) and the
+ * profile slots carry them too. Language by its saved name (the classic list shows "Español (Spanish)"). */
+const CLASSIC_ONLY: Record<string, string[]> = {
+  Language: ["English", "Español", "Português", "Français", "Русский", "Deutsch", "Türkçe", "简体中文", "繁體中文", "한국어", "日本語"],
+  UiScale: ["Auto", "75%", "85%", "100%", "115%", "125%", "150%"],
+  AutoHideHelp: ["Off", "On"],
+  ShowUltraPill: ["Off", "On"],
+};
+
+/** Every setting with a fixed list of choices (`jaxe.ps1` `$choices`), the star left off: what a settings file and
+ * a profile slot may set. */
+export function choiceLists(): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const p of PAGES) for (const g of p.groups) for (const r of g.rows) if (r.choices) out[r.key] = [...r.choices];
+  return { ...out, ...CLASSIC_ONLY };
+}
 
 /** Quick settings on the Play page. */
 export const QUICK = ["Upscaler", "UpscaleQuality", "FrameGen", "FrameRate", "ModMenu", "Intro"];

@@ -436,6 +436,15 @@ pub fn restore(root: &Path, title_id: &str, kind: &str, id: &str) -> R<Option<St
 /// `Player~...`) become the title's saves, its `storage` the game's storage.
 /// The number of save folders and the backup of what was there.
 pub fn import(root: &Path, title_id: &str, path: &Path) -> R<(usize, Option<String>)> {
+    import_noted(root, title_id, path, "Before an import")
+}
+
+fn import_noted(
+    root: &Path,
+    title_id: &str,
+    path: &Path,
+    note: &str,
+) -> R<(usize, Option<String>)> {
     let tmp = TempDir::new("import")?;
     let inp = tmp.join("in");
     if path.is_dir() {
@@ -481,8 +490,160 @@ pub fn import(root: &Path, title_id: &str, path: &Path) -> R<(usize, Option<Stri
         )
         .map_err(|e| e.to_string())?;
     }
-    let kept = put_in_place(root, title_id, &tmp.join("saves"), "Before an import")?;
+    let kept = put_in_place(root, title_id, &tmp.join("saves"), note)?;
     Ok((dirs.len(), kept))
+}
+
+/// A save shipped with the release in `saves\presets` (Load Save Preset).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Preset {
+    /// The zip's file name, what loading names it by.
+    pub file: String,
+    /// Its name without `.zip`.
+    pub name: String,
+    pub size: u64,
+}
+
+fn presets_dir(root: &Path) -> PathBuf {
+    root.join("saves").join("presets")
+}
+
+/// The save presets the install ships (`saves\presets\*.zip`), by name.
+pub fn presets(root: &Path) -> Vec<Preset> {
+    let Ok(rd) = fs::read_dir(presets_dir(root)) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Preset> = rd
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| {
+            let file = e.file_name().into_string().ok()?;
+            let name = file
+                .len()
+                .checked_sub(4)
+                .filter(|&n| {
+                    n > 0 && file.is_char_boundary(n) && file[n..].eq_ignore_ascii_case(".zip")
+                })
+                .map(|n| file[..n].to_owned())?;
+            Some(Preset {
+                size: e.metadata().map_or(0, |m| m.len()),
+                file,
+                name,
+            })
+        })
+        .collect();
+    out.sort_by_key(|p| p.name.to_lowercase());
+    out
+}
+
+/// Load Save Preset (`Load-SavePreset`): one of `presets` (named by its file name, nothing else) put in place of
+/// the saves, which are kept as a backup first. As `import`.
+pub fn load_preset(root: &Path, title_id: &str, file: &str) -> R<(usize, Option<String>)> {
+    if !presets(root).iter().any(|p| p.file == file) {
+        return Err("That save preset is not in saves\\presets any more.".into());
+    }
+    import_noted(
+        root,
+        title_id,
+        &presets_dir(root).join(file),
+        "Before loading a preset",
+    )
+}
+
+/// Saves found in another install (Import Save with another install's jaxe.exe).
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Other {
+    /// The other install's folder of this title's data (`...\data\<title id>`).
+    pub from: String,
+    pub slots: Vec<Slot>,
+    /// It has the game's storage, too (it replaces this install's).
+    pub storage: bool,
+}
+
+/// The data folder of this title in the install `picked` names (its folder, or a file in it such as its
+/// `bin\jaxe.exe`): `<folder>\data\<id>`, the one above it, or `%LOCALAPPDATA%\jaxe\data\<id>` (`local`), the first
+/// with saves that is not this install's own (as `Import-SaveFrom` looks).
+fn other_data(root: &Path, title_id: &str, picked: &Path, local: Option<&Path>) -> Option<PathBuf> {
+    let base = if picked.is_file() {
+        picked.parent()?
+    } else {
+        picked
+    };
+    let mine = fs::canonicalize(title_dir(root, title_id)).ok();
+    let mut cands = vec![base.join("data").join(title_id)];
+    if let Some(up) = base.parent() {
+        cands.push(up.join("data").join(title_id));
+    }
+    if let Some(l) = local {
+        cands.push(l.join("jaxe").join("data").join(title_id));
+    }
+    cands.into_iter().find(|c| {
+        c.join("saves").is_dir() && fs::canonicalize(c).is_ok_and(|c| mine.as_ref() != Some(&c))
+    })
+}
+
+fn local_appdata() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+}
+
+/// What another install holds (for the question before its saves are taken).
+pub fn other_install(root: &Path, title_id: &str, picked: &Path) -> R<Other> {
+    other_in(root, title_id, picked, local_appdata().as_deref())
+}
+
+fn other_in(root: &Path, title_id: &str, picked: &Path, local: Option<&Path>) -> R<Other> {
+    let from = other_data(root, title_id, picked, local).ok_or(
+        "No save for this game found for that install. Pick the other install's folder (the one with its data folder) or its jaxe.exe. Nothing was imported.",
+    )?;
+    Ok(Other {
+        slots: slots_in(&from.join("saves")),
+        storage: from.join("storage").is_dir(),
+        from: from.display().to_string(),
+    })
+}
+
+/// Import Save from another install (`Import-SaveFrom` with a jaxe.exe): its saves (and the game's storage, when
+/// it has some) in place of this install's, which are kept as a backup first. `expect` is the folder the window
+/// showed: another one found now is refused. The folder the saves came from.
+pub fn import_other(root: &Path, title_id: &str, picked: &Path, expect: &str) -> R<String> {
+    import_other_in(root, title_id, picked, expect, local_appdata().as_deref())
+}
+
+fn import_other_in(
+    root: &Path,
+    title_id: &str,
+    picked: &Path,
+    expect: &str,
+    local: Option<&Path>,
+) -> R<String> {
+    let o = other_in(root, title_id, picked, local)?;
+    if o.from != expect {
+        return Err("The other install changed meanwhile. Pick it again.".into());
+    }
+    let from = PathBuf::from(&o.from);
+    // Copied out first, as a backup is: this install's own backup could otherwise be what is read.
+    let tmp = TempDir::new("other")?;
+    let saves = tmp.join("saves");
+    fetch::copy_tree(&from.join("saves"), &saves, Existing::Replace, &[])
+        .and_then(|()| {
+            if o.storage {
+                fetch::copy_tree(
+                    &from.join("storage"),
+                    &saves.join("storage"),
+                    Existing::Replace,
+                    &[],
+                )
+            } else {
+                Ok(())
+            }
+        })
+        .map_err(|e| {
+            format!("The other install's saves could not be read ({e}). Nothing was changed.")
+        })?;
+    put_in_place(root, title_id, &saves, "Before an import")?;
+    Ok(o.from)
 }
 
 fn find_named(dir: &Path, name: &str, depth: u32, out: &mut Vec<PathBuf>) {
@@ -744,6 +905,173 @@ mod tests {
         assert!(kept.join("storage").join("mine").is_file());
         assert!(title.join("storage").join("theirs").is_file());
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn zip_of(dir: &Path, to: &Path) {
+        let mut files = Vec::new();
+        walk(dir, &mut files);
+        let mut z = zip::ZipWriter::new(fs::File::create(to).unwrap());
+        for p in files {
+            let rel = p
+                .strip_prefix(dir)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            z.start_file(rel, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            z.write_all(&fs::read(&p).unwrap()).unwrap();
+        }
+        z.finish().unwrap();
+    }
+
+    #[test]
+    fn presets_load_only_from_their_folder() {
+        let t = TempDir::new("saves-presets").unwrap();
+        let root = t.join("install");
+        let tid = "7952987A";
+        let mine = root.join("data").join(tid).join("saves");
+        put(
+            &mine,
+            "SARC0001",
+            1,
+            &header("SARC0001", 1, "Mine", 12.0, 1),
+        );
+        assert!(presets(&root).is_empty());
+        let src = t.join("src");
+        put(
+            &src.join("saves"),
+            "SARC0015",
+            1,
+            &header("SARC0015", 15, "(Autosave) Late", 70.0, 2),
+        );
+        let dir = root.join("saves").join("presets");
+        fs::create_dir_all(dir.join("folder.zip")).unwrap();
+        zip_of(&src, &dir.join("70 percent.zip"));
+        fs::write(dir.join("notes.txt"), "x").unwrap();
+        // Elsewhere, not a preset.
+        zip_of(&src, &root.join("saves").join("outside.zip"));
+        let p = presets(&root);
+        assert_eq!(p.len(), 1);
+        assert_eq!(
+            (p[0].file.as_str(), p[0].name.as_str()),
+            ("70 percent.zip", "70 percent")
+        );
+        for bad in [
+            "..\\outside.zip",
+            "../outside.zip",
+            "folder.zip",
+            "notes.txt",
+            "missing.zip",
+            "",
+        ] {
+            assert!(load_preset(&root, tid, bad).is_err(), "{bad}");
+        }
+        assert_eq!(list(&root, tid).slots[0].title, "Mine");
+        let (n, kept) = load_preset(&root, tid, "70 percent.zip").unwrap();
+        assert_eq!(n, 1);
+        let l = list(&root, tid);
+        assert_eq!(l.slots.len(), 1);
+        assert_eq!(l.slots[0].title, "(Autosave) Late");
+        let b = l
+            .backups
+            .iter()
+            .find(|b| Some(&b.id) == kept.as_ref())
+            .unwrap();
+        assert_eq!(b.note, "Before loading a preset");
+        assert_eq!(b.slots[0].title, "Mine");
+    }
+
+    #[test]
+    fn saves_from_another_install() {
+        let t = TempDir::new("saves-other").unwrap();
+        let tid = "7952987A";
+        let root = t.join("mine");
+        put(
+            &root.join("data").join(tid).join("saves"),
+            "SARC0001",
+            1,
+            &header("SARC0001", 1, "Mine", 1.0, 1),
+        );
+        fs::create_dir_all(root.join("data").join(tid).join("storage")).unwrap();
+        fs::write(
+            root.join("data").join(tid).join("storage").join("mine"),
+            b"1",
+        )
+        .unwrap();
+        let other = t.join("old install");
+        let data = other.join("data").join(tid);
+        put(
+            &data.join("saves"),
+            "SARC0004",
+            2,
+            &header("SARC0004", 4, "Theirs", 44.0, 4),
+        );
+        fs::create_dir_all(data.join("storage")).unwrap();
+        fs::write(data.join("storage").join("theirs"), b"1").unwrap();
+        fs::create_dir_all(other.join("bin")).unwrap();
+        fs::write(other.join("bin").join("jaxe.exe"), b"MZ").unwrap();
+        let local = t.join("local");
+        // The install's folder, its jaxe.exe in bin\ and its bin\ folder all name it.
+        for picked in [
+            other.clone(),
+            other.join("bin").join("jaxe.exe"),
+            other.join("bin"),
+        ] {
+            let o = other_in(&root, tid, &picked, Some(&local)).unwrap();
+            assert_eq!(o.from, data.display().to_string());
+            assert_eq!(o.slots[0].title, "Theirs");
+            assert!(o.storage);
+        }
+        // This install itself is not another one; a folder with nothing is refused.
+        assert!(other_in(&root, tid, &root, Some(&local)).is_err());
+        assert!(other_in(&root, tid, &t.join("empty"), Some(&local)).is_err());
+        // The window showed another folder: refused, nothing changed.
+        assert!(import_other_in(&root, tid, &other, "C:\\elsewhere", Some(&local)).is_err());
+        assert_eq!(list(&root, tid).slots[0].title, "Mine");
+        let from = import_other_in(
+            &root,
+            tid,
+            &other,
+            &data.display().to_string(),
+            Some(&local),
+        )
+        .unwrap();
+        assert_eq!(from, data.display().to_string());
+        let title = root.join("data").join(tid);
+        let l = list(&root, tid);
+        assert_eq!(l.slots[0].title, "Theirs");
+        assert!(
+            title.join("storage").join("theirs").is_file()
+                && !title.join("storage").join("mine").exists()
+        );
+        let b = l
+            .backups
+            .iter()
+            .find(|b| b.note == "Before an import")
+            .unwrap();
+        assert_eq!(b.slots[0].title, "Mine");
+        assert!(
+            title
+                .join("backups")
+                .join(&b.id)
+                .join("storage")
+                .join("mine")
+                .is_file()
+        );
+        // The other install is only read.
+        assert!(data.join("storage").join("theirs").is_file());
+        assert_eq!(slots_in(&data.join("saves"))[0].title, "Theirs");
+        // The fallback under %LOCALAPPDATA%\jaxe when the picked folder has none.
+        let shared = local.join("jaxe").join("data").join(tid);
+        put(
+            &shared.join("saves"),
+            "SARC0009",
+            1,
+            &header("SARC0009", 9, "Shared", 9.0, 9),
+        );
+        let o = other_in(&root, tid, &t.join("empty"), Some(&local)).unwrap();
+        assert_eq!(o.from, shared.display().to_string());
+        assert!(!o.storage);
     }
 
     /// Reads a real install's saves (nothing is written): `VICITY_ROOT=D:\Games\ViCity cargo test real_saves -- --ignored --nocapture`.
