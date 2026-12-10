@@ -224,6 +224,8 @@ pub fn run(
     crate::hooks::range_allocator(&hash, image.base());
     // The title's record sets kept from passing their 16-bit capacity (JAXE_RECORD_GUARD=0 turns it off).
     crate::record_guard::install(&hash, image.base());
+    // The title's audio mix without an output stream gives its lock back (JAXE_AUDIO_LOCK_FIX=0 turns it off).
+    crate::audio_lock::install(&hash, image.base());
     crate::pieces::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     crate::hooks::stream_pager(&hash, image.base(), stream_budget.map(|mb| mb << 20)).map_err(anyhow::Error::msg)?;
     crate::mips::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
