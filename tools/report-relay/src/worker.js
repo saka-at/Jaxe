@@ -385,7 +385,7 @@ export function renderMessage(meta, id, admit, hasLogs, tester = '') {
 }
 
 async function postToChannel(env, content, file, fileName) {
-    const payload = { content, username: 'jaxe reports', allowed_mentions: { parse: [] } };
+    const payload = { content, username: 'ViCity reports', allowed_mentions: { parse: [] } };
     const send = (withFile) => {
         const form = new FormData();
         if (withFile) {

@@ -38,7 +38,7 @@ $Version = if (Test-Path "$Root\version.txt") { $v = (Get-Content "$Root\version
 # Where crash reports and feedback are sent: the report relay (tools\report-relay, a Cloudflare Worker that alone
 # holds the chat channel's webhook, so no secret ships in this file). Empty: the feature is off, its setting and
 # button are not shown and nothing is ever sent.
-$ReportUrl = 'https://jaxe-report-relay.jaxe-reports.workers.dev/v1/report'
+$ReportUrl = 'https://vicity-report-relay.jaxe-reports.workers.dev/v1/report'
 if ($env:JAXE_REPORT_URL) { $ReportUrl = $env:JAXE_REPORT_URL }
 # A gate run (tools\gate\gate.ps1; nobody is at the PC) gets no message box: the text goes to the file beside its
 # settings file, and a question is answered No.
