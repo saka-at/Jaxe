@@ -78,6 +78,12 @@ fn build() -> &'static [u8; 32] {
             u8::from(jaxe_shader::emit::bvh_fences_enabled()),
             u8::from(jaxe_shader::emit::heap_first_lane()),
         ]);
+        // And the 64-bit compares on dwords: their default follows the host
+        // (AMD), which their variables do not show.
+        hash.update(&[
+            u8::from(jaxe_shader::emit::mad64_carry_dwords()),
+            u8::from(jaxe_shader::emit::i64_compare_dwords()),
+        ]);
         // And the programs whose heap indices are marked non-uniform: their default list
         // depends on the host (RDNA 2), not only on JAXE_HEAP_NONUNIFORM.
         for program in jaxe_shader::emit::heap_nonuniform_programs() {

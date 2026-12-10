@@ -2037,6 +2037,8 @@ fn create() -> windows::core::Result<Host> {
                 bvh_fences = jaxe_shader::emit::bvh_fences_enabled(),
                 rdna2,
                 heap_first_lane = jaxe_shader::emit::heap_first_lane(),
+                mad64_carry_dwords = jaxe_shader::emit::mad64_carry_dwords(),
+                i64_compare_dwords = jaxe_shader::emit::i64_compare_dwords(),
                 heap_nonuniform = ?jaxe_shader::emit::heap_nonuniform_programs()
                     .iter()
                     .map(|h| format!("{h:016x}"))
