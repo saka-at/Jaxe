@@ -264,19 +264,20 @@ fn staging_override() -> Option<u64> {
 /// still respecting `JAXE_DSTORAGE_STAGING_MB` and never below what the title requests.
 fn default_staging_floor() -> u64 {
     static FLOOR: OnceLock<u64> = OnceLock::new();
-    *FLOOR.get_or_init(|| {
-        unsafe extern "system" {
-            fn GetPhysicallyInstalledSystemMemory(total_memory_in_kilobytes: *mut u64) -> i32;
-        }
-        let mut kib = 0u64;
-        // SAFETY: writes one u64 to local stack variable.
-        let ok = unsafe { GetPhysicallyInstalledSystemMemory(&mut kib) } != 0;
-        if !ok || kib > 20 * 1024 * 1024 {
-            128 << 20
-        } else {
-            64 << 20
-        }
+    *FLOOR.get_or_init(|| match installed_ram_kib() {
+        Some(kib) if kib <= 20 * 1024 * 1024 => 64 << 20,
+        _ => 128 << 20,
     })
+}
+
+/// The host's installed RAM in KiB (`None` if it can't be read).
+fn installed_ram_kib() -> Option<u64> {
+    unsafe extern "system" {
+        fn GetPhysicallyInstalledSystemMemory(total_memory_in_kilobytes: *mut u64) -> i32;
+    }
+    let mut kib = 0u64;
+    // SAFETY: writes one u64 to local stack variable.
+    (unsafe { GetPhysicallyInstalledSystemMemory(&mut kib) } != 0).then_some(kib)
 }
 
 /// The title asks for 32 MiB and stops if this fails.
@@ -657,6 +658,37 @@ struct Job {
 // SAFETY: as for `Lane`.
 unsafe impl Send for Job {}
 
+/// The most workers the default starts on a host with `ram_gib` GiB of
+/// installed RAM (`None`: unknown): 4 at 16 GiB or less, 6 at 24 or less, 12
+/// at 32 or less, 16 at 64 or less, 24 above, 8 if unknown. Each worker holds
+/// its decode buffers (two scratch buffers of up to [`SCRATCH_RETAIN_CAP`]
+/// kept between requests, more while a bigger request runs) on top of the
+/// title, the GPU side's own and the pipeline compiles. Ported from larp-amd
+/// (`memory_cap`, commit c9c684d, GPL-3.0-or-later).
+fn memory_cap(ram_gib: Option<u64>) -> usize {
+    match ram_gib {
+        Some(gib) if gib <= 16 => 4,
+        Some(gib) if gib <= 24 => 6,
+        Some(gib) if gib <= 32 => 12,
+        Some(gib) if gib <= 64 => 16,
+        Some(_) => 24,
+        None => 8,
+    }
+}
+
+/// `JAXE_DSTORAGE_WORKERS`: how many workers run the requests. Unset: one
+/// per logical processor, at most [`memory_cap`] by the installed RAM. A
+/// number (1 to 64): that many, whatever the RAM. `all`: one per logical
+/// processor (the previous default).
+fn workers_from(text: Option<&str>, ram_gib: Option<u64>, parallelism: usize) -> usize {
+    let parallelism = parallelism.max(1);
+    match text.map(str::trim) {
+        Some("all") => parallelism,
+        Some(text) if let Ok(n) = text.parse::<usize>() => n.clamp(1, 64),
+        _ => parallelism.min(memory_cap(ram_gib)),
+    }
+}
+
 /// The scheduler, with its workers started on first use; `None` if not
 /// even one worker could start.
 fn scheduler() -> Option<&'static Scheduler> {
@@ -675,12 +707,13 @@ fn scheduler() -> Option<&'static Scheduler> {
         })
         .as_ref()?;
     STARTED.call_once(|| {
-        let default_workers = std::thread::available_parallelism().map_or(4, |n| n.get());
-        let workers = std::env::var("JAXE_DSTORAGE_WORKERS")
-            .ok()
-            .and_then(|s| s.trim().parse::<usize>().ok())
-            .map(|n| n.clamp(1, 64))
-            .unwrap_or(default_workers);
+        let parallelism = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let ram_gib = installed_ram_kib().map(|kib| kib >> 20);
+        let workers = workers_from(
+            std::env::var("JAXE_DSTORAGE_WORKERS").ok().as_deref(),
+            ram_gib,
+            parallelism,
+        );
         let started = (0..workers)
             .filter(|i| {
                 std::thread::Builder::new()
@@ -691,6 +724,8 @@ fn scheduler() -> Option<&'static Scheduler> {
             .count();
         tracing::debug!(
             workers = started,
+            ram_gib,
+            processors = parallelism,
             order = if order_oldest() {
                 "oldest batch first"
             } else {
@@ -2225,6 +2260,38 @@ mod queue_tests {
         );
         assert!(libdeflate_from(None) && libdeflate_from(Some("libdeflate")));
         assert!(!libdeflate_from(Some(" zlib ")) && !libdeflate_from(Some("0")));
+    }
+
+    /// The default number of workers is capped by the installed RAM; a
+    /// number set wins, and `all` is one per logical processor.
+    #[test]
+    fn workers_by_ram_unless_set() {
+        let default = |gib, processors| workers_from(None, gib, processors);
+        assert_eq!(default(Some(8), 16), 4);
+        assert_eq!(default(Some(15), 16), 4);
+        assert_eq!(default(Some(16), 16), 4);
+        assert_eq!(default(Some(17), 16), 6);
+        assert_eq!(default(Some(24), 16), 6);
+        assert_eq!(default(Some(25), 16), 12);
+        assert_eq!(default(Some(32), 16), 12);
+        assert_eq!(default(Some(33), 32), 16);
+        assert_eq!(default(Some(64), 32), 16);
+        assert_eq!(default(Some(65), 32), 24);
+        assert_eq!(default(Some(128), 32), 24);
+        assert_eq!(default(None, 12), 8);
+        // Never more than the processors, never none.
+        assert_eq!(default(Some(32), 4), 4);
+        assert_eq!(default(Some(16), 0), 1);
+        // Set: wins over the RAM, within 1 to 64.
+        assert_eq!(workers_from(Some("12"), Some(16), 16), 12);
+        assert_eq!(workers_from(Some(" 3 "), Some(128), 32), 3);
+        assert_eq!(workers_from(Some("0"), Some(16), 16), 1);
+        assert_eq!(workers_from(Some("500"), Some(16), 16), 64);
+        assert_eq!(workers_from(Some("all"), Some(16), 16), 16);
+        assert_eq!(workers_from(Some("all"), Some(16), 0), 1);
+        // Anything else: the default.
+        assert_eq!(workers_from(Some("many"), Some(16), 16), 4);
+        assert_eq!(workers_from(Some(""), None, 16), 8);
     }
 
     fn queue_for_test() -> *mut Instance<Queue> {
