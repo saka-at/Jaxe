@@ -446,13 +446,16 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
     let named: u64 = by.iter().sum();
     by[Class::Required as usize] += f.used.saturating_sub(named);
     let classes = CLASSES.iter().map(|&(class, name)| format!("{name} {}", mb(by[class as usize]))).collect::<Vec<_>>().join(", ");
-    let heaps = crate::texheap::blocks().map_or(String::new(), |[blocks, pooled, all]| {
-        format!(
-            "; the streamed textures' heaps: {blocks} of {} MB, {} MB in heaps of one texture",
-            mb(crate::texheap::BLOCK),
+    let heaps = match (crate::texheap::blocks(), crate::texheap::layout()) {
+        (Some([blocks, pooled, all]), Some((block, pools))) => format!(
+            "; the streamed textures' heaps: {blocks} of up to {} MB in {pools} pools ({} MB), {} MB in heaps of one \
+             texture",
+            mb(block),
+            mb(pooled),
             mb(all.saturating_sub(pooled))
-        )
-    });
+        ),
+        _ => String::new(),
+    };
     format!(
         "; the card's budget: target {} of a budget of {}{}, the use {} it by {}; by class: {classes} (what no pool names \
          is with the required){heaps}; since the last line: {} of {} looks over the target, {} kept textures dropped for \

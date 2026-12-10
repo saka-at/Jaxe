@@ -9,19 +9,27 @@
 //! is there already asks the kernel for nothing.
 //!
 //! The heaps and their pieces are D3D12 Memory Allocator's (`d3d12ma/`,
-//! built by `build.rs`), behind the functions here: heaps of [`BLOCK`]
-//! bytes in two pools of the layer's, by what they may hold
-//! (`d3d12ma/shim.cpp` has why the pools are the layer's and their heaps of
-//! one size), and a piece taken back when the host destroys the texture
-//! placed in it (the piece is the texture's private data).
+//! built by `build.rs`), behind the functions here: heaps of up to
+//! [`block_for`] bytes in pools of the layer's, by what they may hold and,
+//! of five pools (the default; `JAXE_TEX_POOLS=3`: the three before), by
+//! size (`d3d12ma/shim.cpp` has why the pools are the layer's, their heaps
+//! of a fixed size, and which pool takes what), and a piece taken back when
+//! the host destroys the texture placed in it (the piece is the texture's
+//! private data). The heaps are of 32 MiB under a budget of
+//! [`SMALL_BLOCKS_UNDER`] and of 64 MiB from it (`JAXE_TEX_BLOCK_MB` names
+//! another size): a pool's last heap is part full and a pool keeps an
+//! empty heap, so on a small card smaller heaps hold less that no texture
+//! uses.
 //!
 //! Whether a heap may be made for a texture is the budget's word
 //! (`crate::cardmem::may_grow`): while the card's use with one more heap is
 //! at or under the target, it may; from there a texture takes free space of
 //! the heaps there are, which `crate::mips` holds free by dropping kept
 //! textures. A texture that finds no room there has a heap made all the
-//! same, counted: it is one the title shows. A texture larger than a heap
-//! has a heap of its own, counted.
+//! same, counted: it is one the title shows. A texture larger than its
+//! pool's heaps has a heap of its own, counted, as has, of five pools, a
+//! texture of several samples and one not a target larger than 16 MiB
+//! where the heaps are larger than 32 MiB.
 //!
 //! A texture that takes 128 KiB or less at the default 64 KiB is placed
 //! on 4 KiB instead where the host allows it and it then takes less
@@ -45,7 +53,13 @@ use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLA
 use windows::core::{HRESULT, Interface};
 
 unsafe extern "C" {
-    fn jaxe_d3d12ma_create(device: *mut c_void, adapter: *mut c_void, block: u64, heaps: *mut *mut c_void) -> HRESULT;
+    fn jaxe_d3d12ma_create(
+        device: *mut c_void,
+        adapter: *mut c_void,
+        block: u64,
+        count: i32,
+        heaps: *mut *mut c_void,
+    ) -> HRESULT;
     fn jaxe_d3d12ma_texture(
         heaps: *mut c_void,
         device: *mut c_void,
@@ -61,12 +75,47 @@ unsafe extern "C" {
     fn jaxe_d3d12ma_blocks(heaps: *mut c_void, count: *mut u64, bytes: *mut u64);
 }
 
-/// The size of a heap of the pools': textures of up to this are cut from
-/// such heaps (the allocator's own default size for its heaps).
-pub(crate) const BLOCK: u64 = 64 << 20;
+/// The size of the pools' largest heaps from a budget of
+/// [`SMALL_BLOCKS_UNDER`] (the allocator's own default size for its heaps),
+/// and under it.
+const BLOCK: u64 = 64 << 20;
+const BLOCK_SMALL: u64 = 32 << 20;
 
-/// The allocator and its pools (the shim's `Heaps`), kept for the run.
-struct Allocator(*mut c_void);
+/// The budget under which the pools' heaps are of [`BLOCK_SMALL`]: an 8 GB
+/// card's (its system's budget is about 7.5 GB) and a 10 GB card's (about
+/// 9), not a 12 GB card's. Not `crate::cardmem`'s line for sharing the
+/// alias pool and packing copies, which holds up to 16 GB cards: those keep
+/// heaps of 64 MiB. Ported from a fork of this layer (GPL-3.0-or-later; its
+/// compact heaps).
+const SMALL_BLOCKS_UNDER: u64 = 10 << 30;
+
+/// The size of the pools' largest heaps: `asked`'s (`JAXE_TEX_BLOCK_MB`,
+/// [`asked_block`]) where it names one, else by the card's `budget`
+/// ([`SMALL_BLOCKS_UNDER`]); 64 MiB where the system reports no budget.
+fn block_for(asked: Option<&str>, budget: Option<u64>) -> u64 {
+    let by_budget = if budget.is_some_and(|b| b < SMALL_BLOCKS_UNDER) { BLOCK_SMALL } else { BLOCK };
+    asked.and_then(asked_block).unwrap_or(by_budget)
+}
+
+/// The heaps' size `asked` names in MiB, in bytes: a power of two from 8
+/// to 256.
+fn asked_block(asked: &str) -> Option<u64> {
+    let mb = asked.trim().parse::<u64>().ok()?;
+    ((8..=256).contains(&mb) && mb.is_power_of_two()).then_some(mb << 20)
+}
+
+/// The pools there are: 5, or 3 with `JAXE_TEX_POOLS=3`.
+fn pools_for(asked: Option<&str>) -> i32 {
+    if asked.map(str::trim) == Some("3") { 3 } else { 5 }
+}
+
+/// The allocator and its pools (the shim's `Heaps`), kept for the run,
+/// with the size of its largest heaps and the count of its pools.
+struct Allocator {
+    heaps: *mut c_void,
+    block: u64,
+    pools: i32,
+}
 // SAFETY: D3D12 Memory Allocator's allocator is made for use from any
 // thread (its own locks).
 unsafe impl Send for Allocator {}
@@ -76,6 +125,20 @@ unsafe impl Sync for Allocator {}
 static ALLOCATOR: OnceLock<Option<Allocator>> = OnceLock::new();
 
 fn allocator(host: &crate::host::Host) -> Option<&'static Allocator> {
+    if let Some(made) = ALLOCATOR.get() {
+        return made.as_ref();
+    }
+    // The budget is looked at before the allocator is made, not while: a
+    // look asks for the allocator's bytes (`crate::cardmem` `look`). By the
+    // first figures, for the run: a pool's heaps keep their size.
+    let asked = std::env::var("JAXE_TEX_BLOCK_MB").ok();
+    let block = block_for(asked.as_deref(), crate::cardmem::figures().map(|f| f.budget));
+    if let Some(a) = asked.as_deref()
+        && asked_block(a).is_none()
+    {
+        tracing::warn!("placed textures: JAXE_TEX_BLOCK_MB={a} is no power of two from 8 to 256: not used");
+    }
+    let pools = pools_for(std::env::var("JAXE_TEX_POOLS").ok().as_deref());
     ALLOCATOR
         .get_or_init(|| {
             // SAFETY: plain queries and object creation; the allocator
@@ -85,16 +148,17 @@ fn allocator(host: &crate::host::Host) -> Option<&'static Allocator> {
                     let adapter: IDXGIAdapter = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))?
                         .EnumAdapterByLuid(host.device.GetAdapterLuid())?;
                     let mut allocator = std::ptr::null_mut();
-                    jaxe_d3d12ma_create(host.device.as_raw(), adapter.as_raw(), BLOCK, &mut allocator).ok()?;
-                    Ok(Allocator(allocator))
+                    jaxe_d3d12ma_create(host.device.as_raw(), adapter.as_raw(), block, pools, &mut allocator).ok()?;
+                    Ok(Allocator { heaps: allocator, block, pools })
                 })()
             };
             match made {
                 Ok(allocator) => {
                     tracing::info!(
-                        "placed textures: host textures cut from D3D12 Memory Allocator's heaps of {} MB in the \
-                         layer's pools, a heap made while the card's budget allows",
-                        BLOCK >> 20
+                        "placed textures: host textures cut from D3D12 Memory Allocator's heaps of up to {} MB in \
+                         the layer's {pools} pools{}, a heap made while the card's budget allows",
+                        block >> 20,
+                        if pools == 5 { " by size" } else { "" }
                     );
                     Some(allocator)
                 }
@@ -120,12 +184,14 @@ pub(crate) fn texture(
     let allocator = allocator(host)?;
     let mut texture = std::ptr::null_mut();
     let (mut bytes, mut how, mut saved) = (0u64, 0u32, 0u64);
-    let grow = crate::cardmem::may_grow(BLOCK);
+    // The largest heap a pool makes: which pool takes the texture is the
+    // shim's word.
+    let grow = crate::cardmem::may_grow(allocator.block);
     // SAFETY: the allocator and the device are live; `desc` is a whole
     // description the caller holds; the out pointers are ours.
     let made = unsafe {
         jaxe_d3d12ma_texture(
-            allocator.0,
+            allocator.heaps,
             host.device.as_raw(),
             desc,
             state.0,
@@ -172,7 +238,7 @@ pub(crate) fn bytes() -> Option<[u64; 2]> {
     let allocator = ALLOCATOR.get()?.as_ref()?;
     let (mut heaps, mut taken) = (0u64, 0u64);
     // SAFETY: the allocator is live for the run; the out pointers are ours.
-    unsafe { jaxe_d3d12ma_bytes(allocator.0, &mut heaps, &mut taken) };
+    unsafe { jaxe_d3d12ma_bytes(allocator.heaps, &mut heaps, &mut taken) };
     Some([heaps, taken])
 }
 
@@ -184,8 +250,138 @@ pub(crate) fn blocks() -> Option<[u64; 3]> {
     let (mut count, mut pooled, mut all, mut taken) = (0u64, 0u64, 0u64, 0u64);
     // SAFETY: the allocator is live for the run; the out pointers are ours.
     unsafe {
-        jaxe_d3d12ma_blocks(allocator.0, &mut count, &mut pooled);
-        jaxe_d3d12ma_bytes(allocator.0, &mut all, &mut taken);
+        jaxe_d3d12ma_blocks(allocator.heaps, &mut count, &mut pooled);
+        jaxe_d3d12ma_bytes(allocator.heaps, &mut all, &mut taken);
     }
     Some([count, pooled, all])
+}
+
+/// The size of the pools' largest heaps and the count of the pools;
+/// `None` before the first texture.
+pub(crate) fn layout() -> Option<(u64, i32)> {
+    ALLOCATOR.get()?.as_ref().map(|a| (a.block, a.pools))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    unsafe extern "C" {
+        fn jaxe_d3d12ma_pool_block(count: i32, block: u64, pool: i32) -> u64;
+        fn jaxe_d3d12ma_pool_of(count: i32, block: u64, bytes: u64, target: i32, on_small: i32, samples: i32) -> i32;
+    }
+
+    const KIB: u64 = 1 << 10;
+    const MIB: u64 = 1 << 20;
+    const GIB: u64 = 1 << 30;
+
+    fn pool_of(count: i32, block: u64, bytes: u64, target: bool, on_small: bool, samples: i32) -> i32 {
+        // SAFETY: a pure function of its arguments.
+        unsafe { jaxe_d3d12ma_pool_of(count, block, bytes, target.into(), on_small.into(), samples) }
+    }
+
+    fn pool_block(count: i32, block: u64, pool: i32) -> u64 {
+        // SAFETY: a pure function of its arguments.
+        unsafe { jaxe_d3d12ma_pool_block(count, block, pool) }
+    }
+
+    #[test]
+    fn heaps_are_smaller_under_10_gib_and_asked_sizes_are_bounded() {
+        assert_eq!(block_for(None, None), 64 * MIB);
+        assert_eq!(block_for(None, Some(7_600 * MIB)), 32 * MIB);
+        assert_eq!(block_for(None, Some(SMALL_BLOCKS_UNDER - 1)), 32 * MIB);
+        assert_eq!(block_for(None, Some(SMALL_BLOCKS_UNDER)), 64 * MIB);
+        assert_eq!(block_for(None, Some(15 * GIB)), 64 * MIB);
+        assert_eq!(block_for(Some(" 8 "), Some(15 * GIB)), 8 * MIB);
+        assert_eq!(block_for(Some("256"), Some(7 * GIB)), 256 * MIB);
+        assert_eq!(block_for(Some("64"), Some(7 * GIB)), 64 * MIB);
+        for bad in ["4", "512", "48", "x", "", "-32"] {
+            assert_eq!(block_for(Some(bad), Some(7 * GIB)), 32 * MIB, "{bad}");
+            assert_eq!(block_for(Some(bad), Some(15 * GIB)), 64 * MIB, "{bad}");
+        }
+        // The alias pool's line is another: a 12 to 16 GB card shares its
+        // alias pool and keeps heaps of 64 MiB.
+        const { assert!(SMALL_BLOCKS_UNDER < 12 * GIB) };
+    }
+
+    #[test]
+    fn five_pools_unless_three_are_asked() {
+        assert_eq!(pools_for(None), 5);
+        assert_eq!(pools_for(Some("5")), 5);
+        assert_eq!(pools_for(Some(" 3")), 3);
+        assert_eq!(pools_for(Some("4")), 5);
+    }
+
+    #[test]
+    fn three_pools_are_the_layout_before() {
+        for block in [32 * MIB, 64 * MIB] {
+            for pool in 0..3 {
+                assert_eq!(pool_block(3, block, pool), block);
+            }
+            assert_eq!(pool_of(3, block, 64 * KIB, false, false, 1), 0);
+            assert_eq!(pool_of(3, block, 8 * KIB, false, true, 1), 2);
+            assert_eq!(pool_of(3, block, 20 * MIB, false, false, 1), 0);
+            assert_eq!(pool_of(3, block, block, true, false, 1), 1);
+            assert_eq!(pool_of(3, block, block, true, false, 4), 1);
+            assert_eq!(pool_of(3, block, block + 64 * KIB, true, false, 1), -1);
+            assert_eq!(pool_of(3, block, block + 64 * KIB, false, false, 1), -1);
+        }
+    }
+
+    #[test]
+    fn five_pools_by_size() {
+        for block in [32 * MIB, 64 * MIB] {
+            assert_eq!(pool_of(5, block, 8 * KIB, false, true, 1), 2);
+            assert_eq!(pool_of(5, block, 64 * KIB, false, false, 1), 0);
+            assert_eq!(pool_of(5, block, MIB, false, false, 1), 0);
+            assert_eq!(pool_of(5, block, MIB + 64 * KIB, false, false, 1), 3);
+            assert_eq!(pool_of(5, block, 4 * MIB, false, false, 1), 3);
+            assert_eq!(pool_of(5, block, 4 * MIB + 64 * KIB, false, false, 1), 4);
+            assert_eq!(pool_of(5, block, 16 * MIB, false, false, 1), 4);
+            // Targets by their heap only, whatever their size.
+            assert_eq!(pool_of(5, block, 64 * KIB, true, false, 1), 1);
+            assert_eq!(pool_of(5, block, block, true, false, 1), 1);
+            assert_eq!(pool_of(5, block, block + 64 * KIB, true, false, 1), -1);
+            // Several samples: a heap of its own.
+            assert_eq!(pool_of(5, block, MIB, true, false, 4), -1);
+        }
+        // A whole BC7 chain of 4096 by 4096 is placed in heaps of 32 MiB,
+        // has its own heap with heaps of 64 MiB.
+        assert_eq!(pool_of(5, 32 * MIB, 21 * MIB + 352 * KIB, false, false, 1), 4);
+        assert_eq!(pool_of(5, 32 * MIB, 32 * MIB, false, false, 1), 4);
+        assert_eq!(pool_of(5, 32 * MIB, 32 * MIB + 64 * KIB, false, false, 1), -1);
+        assert_eq!(pool_of(5, 64 * MIB, 16 * MIB + 64 * KIB, false, false, 1), -1);
+    }
+
+    #[test]
+    fn five_pools_heaps_and_every_placed_piece_fits_its_heap() {
+        assert_eq!(
+            (0..5).map(|p| pool_block(5, 32 * MIB, p)).collect::<Vec<_>>(),
+            [16, 32, 8, 16, 32].map(|m| m * MIB)
+        );
+        assert_eq!(
+            (0..5).map(|p| pool_block(5, 64 * MIB, p)).collect::<Vec<_>>(),
+            [32, 64, 16, 32, 64].map(|m| m * MIB)
+        );
+        assert_eq!((0..5).map(|p| pool_block(5, 8 * MIB, p)).collect::<Vec<_>>(), [8 * MIB; 5]);
+        for block in [8, 16, 32, 64, 128, 256].map(|m| m * MIB) {
+            for count in [3, 5] {
+                for bytes in (1..=block / (64 * KIB) + 2).map(|n| n * 64 * KIB) {
+                    for (target, on_small) in [(false, false), (true, false), (false, true)] {
+                        if on_small && bytes > 128 * KIB {
+                            continue;
+                        }
+                        let pool = pool_of(count, block, bytes, target, on_small, 1);
+                        if bytes > block {
+                            assert_eq!(pool, -1, "{count} pools, {block} {bytes}");
+                        }
+                        if pool >= 0 {
+                            assert!(pool < count, "{count} pools, {block} {bytes}");
+                            assert!(bytes <= pool_block(count, block, pool), "{count} pools, {block} {bytes}");
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
