@@ -2306,6 +2306,95 @@ pub fn camera_turn_limit(blake3_hex: &str, base: usize) {
     }
 }
 
+/// The title's fence wait as it was (`fence_wait`).
+static FENCE_WAIT: AtomicUsize = AtomicUsize::new(0);
+/// The image's default fence comparison (`jaxe_game::hooks::FenceWait::default_compare`).
+static FENCE_COMPARE: AtomicUsize = AtomicUsize::new(0);
+
+/// With `JAXE_TITLE_FENCE_WAIT=1`: the title's own wait for a fence, which
+/// spins on the fence's memory, blocks instead until a signal of ours moves
+/// the value (`jaxe_hle::fence::wait_on_value`, woken by `fence::set`) or a
+/// millisecond passes. Off by default. Ported from larp (`apps/larp`
+/// `hooks.rs` `fence_wait`, `LARP_OPT_FENCE_WAIT`, GPL-3.0-or-later),
+/// re-implemented here. Call before the title runs.
+pub fn fence_wait(blake3_hex: &str, base: usize) {
+    if !std::env::var_os("JAXE_TITLE_FENCE_WAIT").is_some_and(|v| v == "1") {
+        return;
+    }
+    let Some(hook) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.fence_wait) else {
+        tracing::warn!("hook: none for this build (title fence wait): the title spins on its fences");
+        return;
+    };
+    FENCE_COMPARE.store(base + hook.default_compare, Ordering::Relaxed);
+    jaxe_hle::fence::wake_title_waits();
+    let f = hook.wait;
+    // SAFETY: this build's entry and signature are known, and the title has not started yet.
+    match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, title_fence_wait as *const () as usize, &FENCE_WAIT) } {
+        Ok(()) => tracing::info!("hook: the title's fence wait blocks (JAXE_TITLE_FENCE_WAIT=1)"),
+        Err(e) => tracing::warn!("hook: title fence wait at title+{:#x} not detoured: {e}", f.rva),
+    }
+}
+
+/// The title's wait's descriptor: a context and a comparison function.
+#[repr(C)]
+struct FenceWaitDesc {
+    context: usize,
+    compare: usize,
+}
+
+/// The default comparison's answer: `seen` is at or past `expected`, in the
+/// title's wrapping sense (larp's reading of the build).
+fn fence_reached(seen: u64, expected: u64) -> bool {
+    seen.wrapping_sub(expected) & 0x0080_0000_0000_0000 == 0
+}
+
+extern "system" fn title_fence_wait(fence: *const std::ffi::c_void, expected: u64, desc: *const FenceWaitDesc, mode: u8) {
+    let original = || {
+        type Wait = extern "system" fn(*const std::ffi::c_void, u64, *const FenceWaitDesc, u8);
+        // SAFETY: the detour kept the original, of this signature.
+        let wait: Wait = unsafe { std::mem::transmute(FENCE_WAIT.load(Ordering::Acquire)) };
+        wait(fence, expected, desc, mode)
+    };
+    // SAFETY: a descriptor the title passes for the call, when not null.
+    if fence.is_null() || desc.is_null() || unsafe { (*desc).context != 0 || (*desc).compare != FENCE_COMPARE.load(Ordering::Relaxed) } {
+        return original();
+    }
+    type Address = extern "system" fn(*const std::ffi::c_void) -> u64;
+    // SAFETY: a live fence of ours; its GPU address is method 12 (+0x60).
+    let address: Address = unsafe { std::mem::transmute(*(*fence.cast::<*const usize>()).add(12)) };
+    let at = address(fence);
+    if at == 0 || at & 7 != 0 {
+        return original();
+    }
+    // SAFETY: the fence's value, aligned, for as long as the title waits on it.
+    let value = unsafe { &*(at as *const std::sync::atomic::AtomicU64) };
+    let mut seen = value.load(Ordering::Acquire);
+    for spin in 0..=64 {
+        // The value of a removed device, or the run's end: the title's own wait decides.
+        if seen == u64::MAX || jaxe_hle::fence::waits_ended() {
+            return original();
+        }
+        if fence_reached(seen, expected) {
+            return;
+        }
+        if spin < 64 {
+            std::hint::spin_loop();
+            seen = value.load(Ordering::Acquire);
+        }
+    }
+    loop {
+        // SAFETY: as above.
+        unsafe { jaxe_hle::fence::wait_on_value(value, seen, 1) };
+        seen = value.load(Ordering::Acquire);
+        if seen == u64::MAX || jaxe_hle::fence::waits_ended() {
+            return original();
+        }
+        if fence_reached(seen, expected) {
+            return;
+        }
+    }
+}
+
 /// Mip streaming's decisions as they were, for the diagnostics counts
 /// (`jaxe_gpu::texevents::mips`): add entry, eligible, lower caps,
 /// records' expiry, handle release, record init, owner band (the swap-in's

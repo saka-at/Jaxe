@@ -47,6 +47,7 @@ pub use registry::{HleExport, HleModule, registry};
 pub use jaxe_gpu::bvh;
 pub use jaxe_gpu::cardmem;
 pub use jaxe_gpu::cardzones;
+pub use jaxe_gpu::fence;
 pub use jaxe_gpu::dlss;
 pub use jaxe_gpu::dlssfg;
 pub use jaxe_gpu::ffx;
