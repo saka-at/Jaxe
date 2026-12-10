@@ -121,14 +121,14 @@ for this PC**; nothing changes until you take it.
 
 | Page | What it is for |
 |---|---|
-| **Home** | Your PC, the profile cards, quick settings, the game folder with its file check, and Play. |
+| **Home** | Your PC, the profile cards with four profile slots, quick settings, the game folder with its file check, and Play. |
 | **Graphics** | Console profile, ray tracing, resolution, ultrawide, HDR, upscaler and its quality, FSR version, frame rate cap, frame generation, Anti-Lag 2, streaming memory, the AMD crash fix. |
 | **Detail** | The Detail preset and every single detail setting: textures, shadows, reflections, particles, motion blur, field of view, HDR brightness. |
-| **Saves** | Your saves, the backups made before each Play, and bringing a save in from or out to another PC. |
+| **Saves** | Your saves, the backups made before each Play, bringing a save in from or out to another PC or another install, and the shipped save presets. |
 | **Mods** | Every mod in the game's mods folders, on or off, with size, date, version and SHA-256. Turn one off or on, add a `.dll`, `.asi` or `.zip`, or remove one to the recycle bin. |
-| **System** | Window mode, controls and button icons, intro videos, the mod menu, mods, multiplayer, shader compiling, crash reports, and a field for advanced switches. |
+| **System** | Window mode, controls and button icons, intro videos, the mod menu, mods, multiplayer, shader compiling, crash reports, a field for advanced switches, and the Switches and Controls guides. |
 | **PC setup** | Checks of the driver, GPU scheduling, Game Mode, pagefile, free space, GPU timeout, long paths and Controlled folder access. One button sets the pagefile to Windows-managed, after asking. |
-| **Tools** | Updates (and going back to the version before, until the game has started once), feedback, saving the logs as one zip, the shader cache, and the install's folders. |
+| **Tools** | Updates (and going back to the version before, until the game has started once), settings export, import and reset, moving the shader cache to another drive, XeSS, ANR and multiplayer downloads, feedback, saving the logs as one zip, copying the launch info, the guides and the changelog, and the install's folders. |
 
 Point at a row to read what it does. A dot marks a setting you changed from its default, and changes save by
 themselves. Keys: **F5** or **Ctrl+Enter** plays, **1** to **8** switch pages.

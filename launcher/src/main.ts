@@ -2,9 +2,10 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
+import { ask, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { logo } from "./logo";
-import { DEFAULTS, PAGES, PROFILES, QUICK, STAR, findSetting, help, unstar, type Ctx, type Setting } from "./schema";
+import guides from "./guides.json";
+import { DEFAULTS, PAGES, PROFILES, QUICK, STAR, choiceLists, findSetting, help, unstar, type Ctx, type Setting } from "./schema";
 
 // ---- backend ----------------------------------------------------------------
 
@@ -157,6 +158,21 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
     setup_checks: demoChecks, setup_open: null, setup_fix: "Windows manages the pagefile now. Restart Windows to apply it.",
     mods_list: demoState === "nomods" ? { mods: [], folders: demoMods.folders } : demoMods, mods_set: null, mods_remove: [], mods_inspect: demoAdd, mods_add: [], mods_forget: null,
     verify_quick: demoCheck(), verify_full: demoCheck(), verify_stop: null, verify_ack: null,
+    slots_list: [{ num: 1, saved: "2026-12-09T21:40:12", profile: "High" }, null, { num: 3, saved: "2026-11-30T18:02:55", profile: "Auto" }, null],
+    slot_save: null, slot_load: { values: { Upscaler: "FSR", UpscaleQuality: "Quality" }, profile: "High", extra: "" },
+    export_settings: 40, read_settings_file: { Upscaler: "XeSS", UpscaleQuality: "Balanced", FrameRate: "120", Console: "PS5 Pro" },
+    reset_all_settings: null, reset_game_settings: true,
+    list_presets: [
+      { file: "Prologue.zip", name: "Prologue", size: 1_850_000 }, { file: "Chapter 2.zip", name: "Chapter 2", size: 2_410_000 },
+      { file: "70 Percent.zip", name: "70 Percent", size: 6_200_000 }, { file: "100 Percent.zip", name: "100 Percent", size: 7_900_000 },
+    ],
+    load_preset: 3,
+    other_install: { from: "D:\\Games\\jaxe-old\\data\\1A2B3C4D", slots: demoSaves().slots, storage: true }, import_other: "D:\\Games\\jaxe-old\\data\\1A2B3C4D",
+    cache_move_plan: { from: "C:\\Users\\you\\AppData\\Local\\jaxe\\cache", to: "D:\\Games\\jaxe-cache", bytes: 2.3e9, files: 41000, same: false, existing: 0 },
+    cache_move: "D:\\Games\\jaxe-cache",
+    downloads_state: { xess: true, anr: false, sixm: "p11.34" }, get_download: "Multiplayer (sixm) is up to date: p11.34.",
+    launch_info: "", open_amd_software: null, open_bindings: null,
+    switch_values: { stock: { JAXE_FRAME_RATE: "60", JAXE_UPSCALER: "fsr", JAXE_UPSCALER_SCALE: "0.5" }, active: { JAXE_FRAME_RATE: "120", JAXE_UPSCALER: "fsr", JAXE_UPSCALER_SCALE: "0.6667", JAXE_FRAME_GENERATION: "2" } },
   };
   return fake[cmd] as T;
 }
@@ -752,6 +768,7 @@ function playPage(): string {
   <section class="card reveal" style="--i:1">
     <div class="ch"><div><h2>Profile</h2><p class="desc">The base for every setting. Auto picks <b>${esc(boot.auto.profile)}</b> for ${esc(gpu)}.</p></div>${recHidden() && recDiff().length ? `<button class="btn" data-rec="show">Recommended</button>` : ""}</div>
     <div class="pcards"><span class="hl" style="--i:${pi}"></span>${profiles}</div>
+    ${slotsRow()}
   </section>
   ${recCard(1)}
   <section class="grid">
@@ -796,7 +813,7 @@ function settingsPage(id: string): string {
       return rows.length ? `<section class="card reveal" style="--i:${i++}"><div class="ch"><h2>${esc(g.title)}</h2></div><div class="rows">${rows.map(row).join("")}</div></section>` : "";
     })
     .join("")}
-  <div class="pagefoot reveal" style="--i:${i}"><button class="btn" id="reset-page">${ICON_RESTART}Reset this page</button></div>`;
+  <div class="pagefoot reveal" style="--i:${i}">${id === "system" ? `<button class="btn" data-act="switches">${svg(ICON_SLIDERS)}Switches guide</button><button class="btn" data-act="controls">${svg(ICON_PAD)}Controls guide</button>` : ""}<button class="btn" id="reset-page">${ICON_RESTART}Reset this page</button></div>`;
 }
 
 const TOOLS: { title: string; text: string; act: string; icon: string }[] = [
@@ -808,7 +825,14 @@ const TOOLS: { title: string; text: string; act: string; icon: string }[] = [
   { title: "Saves", text: "Your saves, their backups, import and export.", act: "go:saves", icon: '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>' },
   { title: "Shader cache", text: "Compiled shaders, shared by every install.", act: "open:cache", icon: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>' },
   { title: "Install folder", text: "Where ViCity, jaxe.ps1 and bin live.", act: "open:install", icon: ICON_FOLDER.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
+  { title: "Copy launch info", text: "Your PC and the settings Play passes to the game, on the clipboard: paste it into a bug report or a forum post.", act: "launchinfo", icon: '<path d="M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1z"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>' },
+  { title: "Switches guide", text: "Every Advanced switch: what it does, its stock value and the one Play passes now. Adds one in a click.", act: "switches", icon: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>' },
+  { title: "Controls guide", text: "The keyboard and mouse controls, the jaxe hotkeys and this launcher's keys.", act: "controls", icon: '<rect x="2.5" y="7" width="19" height="11" rx="5.5"/><path d="M7 10.5v4M5 12.5h4M15.5 11.5h.01M17.5 13.5h.01"/>' },
+  { title: "Changelog", text: "What changed: the official release notes, and what this launcher does.", act: "changelog", icon: '<path d="M5 4h11a2 2 0 0 1 2 2v13a1 1 0 0 0 2 0V9"/><path d="M5 4a1 1 0 0 0-1 1v13a2 2 0 0 0 2 2h14"/><path d="M8 8h6M8 12h6M8 16h4"/>' },
+  { title: "VISE scripts", text: "The mod menu's script folder (bin\\scripts): put .luau scripts here.", act: "open:scripts", icon: '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14"/>' },
 ];
+/** AMD Fluid Motion Frames: only with an AMD card (the classic launcher's "Fluid Motion" note). */
+const AMD_TOOL = { title: "AMD Fluid Motion Frames", text: "Optional extra frames from the driver, on top of the game's own. Turn on AFMF in AMD Software › Gaming › Graphics; it works with the game in exclusive full screen. Opens AMD Software.", act: "amd", icon: '<rect x="3" y="6" width="12" height="12" rx="2"/><path d="M18 8v8M21 9.5v5"/>' };
 const ARROW = '<svg viewBox="0 0 24 24"><path d="M7 17L17 7M8 7h9v9"/></svg>';
 
 const ICON_DOWN = '<svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M5 20h14"/></svg>';
@@ -856,16 +880,20 @@ function updatesCard(i: number): string {
 }
 
 function toolsPage(): string {
-  return `<section class="head reveal" style="--i:0"><h1>${words("Tools")}</h1><p>Updates, feedback and logs, this launcher's look and its folders.</p></section>
+  const tiles = boot.hardware.vendor === "AMD" ? [...TOOLS, AMD_TOOL] : TOOLS;
+  return `<section class="head reveal" style="--i:0"><h1>${words("Tools")}</h1><p>Updates, settings and downloads, feedback and logs, guides, this launcher's look and its folders.</p></section>
   ${updatesCard(1)}
+  ${settingsCard(2)}
+  ${cacheCard(2)}
+  ${boot.rootOk ? downloadsCard(2) : ""}
   <section class="card reveal" style="--i:2">
     <div class="ch"><div><h2>Look</h2><p class="desc">This launcher's colours. The game's menus have their own theme under System.</p></div></div>
     <div class="looks">${LOOKS.map((l) => `<button class="look ${l.id === look ? "on" : ""}" data-look="${l.id}" style="--s1:${l.a1};--s2:${l.a2}"><i></i>${l.name}</button>`).join("")}</div>
   </section>
-  <section class="tools">${TOOLS.map(
+  <section class="tools">${tiles.map(
     (t, i) => `<button class="tool reveal" style="--i:${i + 3}" data-act="${t.act}"><span class="ico"><svg viewBox="0 0 24 24">${t.icon}</svg></span><b>${esc(t.title)}${ARROW}</b><small>${esc(t.text)}</small></button>`,
   ).join("")}</section>
-  <section class="card about reveal" style="--i:${TOOLS.length + 3}">${logo("about")}<div style="min-width:0">
+  <section class="card about reveal" style="--i:${tiles.length + 3}">${logo("about")}<div style="min-width:0">
     <div class="name">ViCity</div>
     <div class="kv">
       <b>Launcher</b><span>${esc(boot.launcherVersion)}</span>
@@ -874,6 +902,587 @@ function toolsPage(): string {
       <b>Community</b><span><button class="kvlink" data-setup-link="fluxer" title="Opens Fluxer in your browser">ViCity on Fluxer</button></span>
     </div>
   </div></section>`;
+}
+
+// ---- the classic launcher's tools (see src-tauri/src/tools.rs) --------------------------------------------------
+
+/** One filled profile slot (`profiles.json`, shared with the classic launcher). */
+interface SlotInfo { num: number; saved: string; profile: string }
+interface SlotLoad { values: Record<string, string>; profile: string | null; extra: string }
+interface Preset { file: string; name: string; size: number }
+interface OtherSaves { from: string; slots: Slot[]; storage: boolean }
+interface CachePlan { from: string; to: string; bytes: number; files: number; same: boolean; existing: number }
+interface Downloads { xess: boolean; anr: boolean; sixm: string }
+interface SwitchValues { stock: Record<string, string>; active: Record<string, string> }
+
+/** The four slots once read (null: not yet), and why they could not be. */
+let pslots: (SlotInfo | null)[] | null = null;
+let pslotsErr = "";
+let downloads: Downloads | null = null;
+/** The download Tools runs now ("xess", "anr" or "sixm"), "" for none. */
+let fetchingWhat = "";
+/** The shader cache being moved: how far, in bytes. */
+let cacheMove: { done: number; total: number } | null = null;
+/** A settings action running (export, import, a reset): its buttons wait. */
+let settingsWork = false;
+
+const ICON_SLIDERS = '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>';
+const ICON_PAD = '<rect x="2.5" y="7" width="19" height="11" rx="5.5"/><path d="M7 10.5v4M5 12.5h4M15.5 11.5h.01M17.5 13.5h.01"/>';
+const ICON_NEWS = '<path d="M5 4h11a2 2 0 0 1 2 2v13a1 1 0 0 0 2 0V9"/><path d="M5 4a1 1 0 0 0-1 1v13a2 2 0 0 0 2 2h14"/><path d="M8 8h6M8 12h6M8 16h4"/>';
+const ICON_FILE_OUT = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 18v-6M9.5 14.5L12 12l2.5 2.5"/>';
+const ICON_FILE_IN = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 12v6M9.5 15.5L12 18l2.5-2.5"/>';
+const svg = (paths: string) => `<svg viewBox="0 0 24 24">${paths}</svg>`;
+
+/** `text` with `{0}`, `{1}`... replaced: whole sentences stay whole, for translation later. */
+const fmt = (text: string, ...args: (string | number)[]) => text.replace(/\{(\d+)\}/g, (_, i) => String(args[+i] ?? ""));
+
+/** The settings a settings file and a slot carry (every one with a list of choices). */
+const choiceKeys = () => Object.keys(choiceLists());
+
+async function loadSlots() {
+  if (!boot.rootOk) return;
+  try { pslots = await call<(SlotInfo | null)[]>("slots_list"); pslotsErr = ""; } catch (e) { pslots = [null, null, null, null]; pslotsErr = String(e); }
+  if (page === "play") render();
+}
+
+/** `yyyy-MM-ddTHH:mm:ss` (local time) as "12 min ago" and the like. */
+const slotAgo = (saved: string) => { const d = new Date(saved); return isNaN(+d) ? saved : ago(d); };
+
+/** The profile slots under the profile cards on Home (the classic launcher's Load / Save Slot 1-4). */
+function slotsRow(): string {
+  if (!boot.rootOk) return "";
+  const list = pslots ?? [null, null, null, null];
+  const cell = (n: number) => {
+    const s = list[n - 1];
+    const line = s ? fmt("{0} · {1}", s.profile || "Auto", slotAgo(s.saved)) : "Empty";
+    return `<div class="pslot ${s ? "on" : ""}"><span class="pl"><b>${esc(fmt("Slot {0}", n))}</b><small title="${esc(s?.saved ?? "")}">${esc(line)}</small></span>
+      <span class="pb"><button class="btn sm" data-pslot="load:${n}" ${s && !settingsWork ? "" : "disabled"}>Load</button><button class="btn sm" data-pslot="save:${n}" ${settingsWork || pslotsErr ? "disabled" : ""}>Save</button></span></div>`;
+  };
+  return `<div class="pslots-h"><b>Profile slots</b><span>${esc(pslotsErr || "Keep a whole setup and bring it back in one click; the classic launcher shares them.")}</span></div>
+    <div class="pslots">${[1, 2, 3, 4].map(cell).join("")}</div>`;
+}
+
+async function slotAct(what: string) {
+  if (modalOpen || settingsWork) return;
+  const [verb, n] = what.split(":");
+  const num = +n;
+  await flush();
+  // Read again: the classic launcher may have saved a slot since the page showed them.
+  await loadSlots();
+  if (pslotsErr) { toast(pslotsErr, true); return; }
+  const s = pslots?.[num - 1] ?? null;
+  if (verb === "save") {
+    if (s) {
+      const r = await modal({
+        icon: svg(ICON_SLIDERS),
+        title: fmt("Save over Slot {0}?", num),
+        body: `<p>${esc(fmt("Slot {0} keeps a setup with the {1} profile, saved {2}. Your current choices take its place.", num, s.profile || "Auto", slotAgo(s.saved)))}</p>`,
+        buttons: [{ id: "cancel", label: "Cancel" }, { id: "save", label: "Save over it", kind: "acc" }],
+      });
+      if (r !== "save") return;
+    }
+    try {
+      await call("slot_save", { num, keys: choiceKeys() });
+      toast(fmt("Saved the current choices to Slot {0}.", num));
+    } catch (e) { toast(String(e), true); }
+    await loadSlots();
+    return;
+  }
+  if (!s) return;
+  const r = await modal({
+    icon: svg(ICON_SLIDERS),
+    title: fmt("Load Slot {0}?", num),
+    body: `<p>${esc(fmt("Its choices (the {0} profile, saved {1}) replace your current ones on Home, Graphics, Detail and System, and its Advanced switches replace yours.", s.profile || "Auto", slotAgo(s.saved)))}</p>
+      <p class="fine">To keep your setup now, save it to an empty slot first.</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: "Cancel" }, { id: "load", label: "Load", kind: "acc" }],
+    onAction: async (id, box) => {
+      if (id !== "load") return;
+      try {
+        const l = await call<SlotLoad>("slot_load", { num, choices: choiceLists() });
+        for (const [k, v] of Object.entries(l.values)) set(k, v);
+        if (l.profile) set("Profile", l.profile);
+        set("Extra", l.extra);
+        await flush();
+      } catch (e) { modalError(box, String(e)); return false; }
+    },
+  });
+  if (r === "load") { render(); toast(fmt("Loaded Slot {0}.", num)); }
+}
+
+// -- settings: export, import, resets --
+
+/** A setting's name as the pages show it. */
+const labelOf = (k: string) => findSetting(k)?.label ?? k;
+
+async function exportSettings() {
+  if (settingsWork || modalOpen) return;
+  const path = demo ? "C:\\Users\\you\\Documents\\my-settings.jaxe.ini" : await saveDialog({ title: "Export settings", defaultPath: "my-settings.jaxe.ini", filters: [{ name: "jaxe settings (*.jaxe.ini)", extensions: ["ini"] }] });
+  if (typeof path !== "string") return;
+  settingsWork = true;
+  render();
+  try {
+    await flush();
+    await call<number>("export_settings", { path, keys: choiceKeys() });
+    toast(fmt("Settings saved to {0}.", path));
+  } catch (e) { toast(String(e), true); } finally { settingsWork = false; render(); }
+}
+
+async function importSettings() {
+  if (settingsWork || modalOpen) return;
+  const path = demo ? "C:\\Users\\you\\Documents\\my-settings.jaxe.ini" : await openDialog({ title: "Import settings", filters: [{ name: "jaxe settings (*.jaxe.ini, *.ini)", extensions: ["ini"] }] });
+  if (typeof path !== "string") return;
+  let got: Record<string, string>;
+  try { got = await call<Record<string, string>>("read_settings_file", { path, choices: choiceLists() }); } catch (e) { toast(String(e), true); return; }
+  await flush();
+  const all = Object.entries(got);
+  const diff = all.filter(([k, v]) => unstar(values[k] ?? DEFAULTS[k] ?? "").toLowerCase() !== unstar(v).toLowerCase());
+  if (!diff.length) { toast(fmt("{0} settings loaded. They are the ones you have already.", all.length)); return; }
+  const shown = diff.slice(0, 12).map(([k, v]) => `<li><b>${esc(labelOf(k))}</b>: ${esc(unstar(values[k] ?? DEFAULTS[k] ?? "") || "–")} → ${esc(v)}</li>`).join("");
+  const more = diff.length > 12 ? `<li>${esc(fmt("and {0} more", diff.length - 12))}</li>` : "";
+  const r = await modal({
+    icon: svg(ICON_FILE_IN),
+    title: "Load these settings?",
+    body: `<p>${esc(fmt("{0} of the {1} settings in {2} differ from yours:", diff.length, all.length, path.split(/[\\/]/).pop() ?? path))}</p>
+      <ul class="changes">${shown}${more}</ul>
+      <p class="fine">Your game folder, shader cache folder and Advanced switches stay as they are.</p>`,
+    buttons: [{ id: "cancel", label: "Cancel" }, { id: "load", label: "Load them", kind: "acc" }],
+  });
+  if (r !== "load") return;
+  for (const [k, v] of all) set(k, v);
+  await flush();
+  render();
+  toast(fmt("{0} settings loaded.", all.length));
+}
+
+/** The settings file again, after the backend changed it. */
+async function reloadSettings() {
+  const fresh = await call<Boot>("boot");
+  for (const k of Object.keys(values)) if (!(k in fresh.settings) && k in DEFAULTS) values[k] = DEFAULTS[k];
+  for (const [k, v] of Object.entries(fresh.settings)) values[k] = v;
+}
+
+async function resetAllSettings() {
+  if (settingsWork || modalOpen) return;
+  const r = await modal({
+    icon: svg(ICON_RESTART.replace(/^<svg[^>]*>|<\/svg>$/g, "")),
+    title: "Reset all settings?",
+    body: `<p>Put every launcher setting back to its default? (Game folder, cache folder and theme stay.)</p>
+      <p class="fine">That is every choice on Home, Graphics, Detail and System, the Advanced switches, Crash reports and the tester key. In the game, F10 › Controls › Reset puts the game's own settings back too.</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: "Cancel" }, { id: "reset", label: "Reset all", kind: "acc" }],
+    onAction: async (id, box) => {
+      if (id !== "reset") return;
+      clearTimeout(saveTimer);
+      await flush();
+      try { await call("reset_all_settings"); await reloadSettings(); } catch (e) { modalError(box, String(e)); return false; }
+    },
+  });
+  if (r !== "reset") return;
+  render();
+  toast("All launcher settings are back to their defaults.");
+}
+
+async function resetGameSettings() {
+  if (settingsWork || modalOpen) return;
+  if (!ready()) { toast("Pick the game folder first.", true); return; }
+  if (running || starting()) { toast("Close the game first.", true); return; }
+  const id = boot.title?.titleId ?? "";
+  const r = await modal({
+    icon: svg(ICON_RESTART.replace(/^<svg[^>]*>|<\/svg>$/g, "")),
+    title: "Reset the game's settings?",
+    body: `<p>${esc(fmt("Put the in-game (F10) settings back to defaults: the game's settings file, data\\{0}\\settings.ini, is renamed to settings.ini.old (replacing an older settings.ini.old).", id))}</p>
+      <p class="fine">The launcher's choices stay; its profile applies at the next Play.</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: "Cancel" }, { id: "reset", label: "Reset game settings", kind: "acc" }],
+    onAction: async (a, box) => {
+      if (a !== "reset") return;
+      try {
+        const had = await call<boolean>("reset_game_settings");
+        toast(had ? "In-game settings reset (the old file is settings.ini.old). The launcher's profile applies at the next Play." : "The game has no settings file yet: it starts with its defaults already.");
+      } catch (e) { modalError(box, String(e)); return false; }
+    },
+  });
+  void r;
+}
+
+function settingsCard(i: number): string {
+  const lock = settingsWork;
+  return `<section class="card reveal" style="--i:${i}">
+    <div class="ch"><div><h2>Settings</h2><p class="desc">Keep all launcher settings in a file, take them to another PC or share them (the game folder, the shader cache folder and Advanced switches stay out), or start again from the defaults. Profile slots are on Home.</p></div></div>
+    <div class="btns wrap">
+      <button class="btn" data-set="export" ${lock ? "disabled" : ""}>${svg(ICON_FILE_OUT)}Export…</button>
+      <button class="btn" data-set="import" ${lock ? "disabled" : ""}>${svg(ICON_FILE_IN)}Import…</button>
+      <button class="btn" data-set="resetall" ${lock ? "disabled" : ""}>${ICON_RESTART}Reset all settings…</button>
+      <button class="btn" data-set="resetgame" ${lock || !ready() || running || starting() ? "disabled" : ""} title="The game's own (F10) settings">${ICON_RESTART}Reset game settings…</button>
+    </div>
+  </section>`;
+}
+
+// -- the shader cache's folder --
+
+function cacheCard(i: number): string {
+  const busy = !!cacheMove;
+  const pct = cacheMove && cacheMove.total ? Math.min(100, (cacheMove.done / cacheMove.total) * 100) : 0;
+  const lock = busy || running || starting() || !!compiling;
+  const line = busy
+    ? `<span class="dot busy"></span>${esc(cacheMove!.total ? fmt("Moving the shader cache · {0} of {1}", gb(cacheMove!.done), gb(cacheMove!.total)) : "Moving the shader cache")}…`
+    : running || starting() || compiling
+      ? `<span class="dot warn calm"></span>The game or a compile uses the cache: it moves once that is done.`
+      : "";
+  return `<section class="card reveal" style="--i:${i}">
+    <div class="ch"><div><h2>Shader cache folder</h2><p class="desc">Where the compiled shaders are kept (several GB). Default: %LOCALAPPDATA%\\jaxe\\cache on C:. Pick a folder on another drive to move the cache there; it is moved, nothing is compiled again.</p></div></div>
+    <div class="cpath" title="${esc(cache?.path ?? "")}"><b>${cache ? esc(gb(cache.bytes)) : "…"}</b><span>‎${esc(cache?.path ?? "")}‎</span></div>
+    <div class="btns wrap">
+      <button class="btn" data-cachedir="move" ${lock ? "disabled" : ""}>${ICON_FOLDER}Move…</button>
+      <button class="btn" data-open="cache">${ICON_OPEN}Open</button>
+      <span class="snote">${line}</span>
+    </div>
+    ${busy ? `<div class="track upd-track"><i style="--p:${pct.toFixed(1)}%"></i></div>` : ""}
+  </section>`;
+}
+
+async function moveCache() {
+  if (cacheMove || modalOpen || running || starting() || compiling) return;
+  const picked = demo ? "D:\\Games" : await openDialog({ directory: true, title: "Folder for the shader cache" });
+  if (typeof picked !== "string") return;
+  let plan: CachePlan;
+  try { plan = await call<CachePlan>("cache_move_plan", { picked }); } catch (e) { toast(String(e), true); return; }
+  if (plan.same) { toast(fmt("The shader cache is in {0} already.", plan.to)); return; }
+  const r = await modal({
+    icon: ICON_FOLDER,
+    title: "Move the shader cache?",
+    body: `<p>${esc(fmt("{0} in {1} files move from {2} to {3}.", gb(plan.bytes), num(plan.files), plan.from, plan.to))}</p>
+      ${plan.existing ? `<p class="warnbox">${esc(fmt("That folder already holds {0} files: the ones with the same name as the cache's are replaced by the cache's.", num(plan.existing)))}</p>` : ""}
+      <p class="fine">Both launchers then use the new folder. Nothing is compiled again. On another drive the files are copied first and the old ones deleted only once all are in.</p>`,
+    buttons: [{ id: "cancel", label: "Cancel" }, { id: "move", label: "Move", kind: "acc" }],
+  });
+  if (r !== "move") return;
+  cacheMove = { done: 0, total: plan.bytes };
+  render();
+  try {
+    await flush();
+    const to = await call<string>("cache_move", { picked });
+    values.CacheDir = demo ? plan.to : to;
+    toast(fmt("The shader cache is now in {0}.", values.CacheDir));
+  } catch (e) {
+    toast(String(e), true);
+  } finally {
+    cacheMove = null;
+    render();
+    refreshCache();
+  }
+}
+
+// -- downloads (Get XeSS, Get ANR FG, Update Multiplayer) --
+
+async function loadDownloads() {
+  if (!boot.rootOk) return;
+  try { downloads = await call<Downloads>("downloads_state"); } catch { downloads = null; }
+  if (page === "tools") render();
+}
+
+const DOWNLOADS: { id: string; title: string; text: string; get: string }[] = [
+  { id: "xess", title: "Intel XeSS", text: "Download and set up Intel XeSS (upscaler and frame generation) from Intel's own release, about 60 MB. Also happens by itself the first time XeSS is picked.", get: "Get XeSS" },
+  { id: "anr", title: "Apex ANR FG", text: "Download and set up Apex Neural Rendering FG (V.B20) from its GitHub release into bin\\OptiScaler\\custom. Also happens by itself the first time ANR is picked.", get: "Get ANR FG" },
+  { id: "sixm", title: "Multiplayer (sixm)", text: "Get the newest sixm (online multiplayer, System › Multiplayer). It also updates by itself at every launch.", get: "Update multiplayer" },
+];
+
+function downloadsCard(i: number): string {
+  const lock = !!fetchingWhat || running || starting();
+  const state = (id: string) => {
+    if (!downloads) return "…";
+    if (id === "xess") return downloads.xess ? "In place" : "Not downloaded yet";
+    if (id === "anr") return downloads.anr ? "In place" : "Not downloaded yet";
+    return downloads.sixm ? fmt("Version {0}", downloads.sixm) : "Not downloaded yet";
+  };
+  const has = (id: string) => !!downloads && (id === "xess" ? downloads.xess : id === "anr" ? downloads.anr : false);
+  const rows = DOWNLOADS.map((d) => `<div class="dl">
+      <div class="si"><b>${esc(d.title)} <em class="${has(d.id) || (d.id === "sixm" && downloads?.sixm) ? "ok" : ""}">${esc(state(d.id))}</em></b><small>${esc(d.text)}</small></div>
+      <button class="btn sm" data-dl="${d.id}" ${lock ? "disabled" : ""}>${fetchingWhat === d.id ? '<span class="spinner"></span>' : ICON_DOWN}${esc(d.get)}</button>
+    </div>`).join("");
+  return `<section class="card reveal" style="--i:${i}">
+    <div class="ch"><div><h2>Downloads</h2><p class="desc">What Play fetches when a pick needs it, fetched now. ${running || starting() ? "Close the game first: it holds these files while it runs." : ""}</p></div></div>
+    <div class="dls">${rows}</div>
+  </section>`;
+}
+
+async function getDownload(id: string) {
+  if (fetchingWhat || running || starting() || modalOpen) return;
+  if (id === "sixm") {
+    const r = await modal({
+      icon: ICON_DOWN,
+      title: "Update multiplayer?",
+      body: `<p>The newest sixm is downloaded into the install's sixm folder, replacing the one there. When multiplayer has been on, mods\\sixm\\sixm.dll is replaced by the new one too (also a newer one the game's own update put there).</p>
+        <p class="fine">Its settings and other files in mods\\sixm stay. A failed download changes nothing.</p>`,
+      buttons: [{ id: "cancel", label: "Cancel" }, { id: "go", label: "Update", kind: "acc" }],
+    });
+    if (r !== "go") return;
+  }
+  fetchingWhat = id;
+  render();
+  try {
+    toast(await call<string>("get_download", { what: id }));
+  } catch (e) {
+    toast(String(e), true);
+  } finally {
+    fetchingWhat = "";
+    await loadDownloads();
+    render();
+  }
+}
+
+// -- Copy Launch Info, AMD Fluid Motion Frames --
+
+async function copyLaunchInfo() {
+  try {
+    await flush();
+    const text = demo ? "ViCity launch info (2026-12-10T10:15:00)\r\nGPU: AMD Radeon RX 9070 XT (RDNA4)" : await call<string>("launch_info");
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // The web view without clipboard rights: the old way, through a selection.
+      const t = document.createElement("textarea");
+      t.value = text;
+      document.body.append(t);
+      t.select();
+      const ok = document.execCommand("copy");
+      t.remove();
+      if (!ok) throw new Error("the clipboard could not be written");
+    }
+    toast("Launch info copied to clipboard!");
+  } catch (e) {
+    toast(fmt("Could not copy launch info: {0}", String(e)), true);
+  }
+}
+
+async function openAmdSoftware() {
+  try { await call("open_amd_software"); } catch (e) { toast(String(e), true); }
+}
+
+// -- saves: presets and another install --
+
+async function loadPreset() {
+  if (savesWork || modalOpen || savesLocked()) return;
+  let list: Preset[];
+  try { list = await call<Preset[]>("list_presets"); } catch (e) { toast(String(e), true); return; }
+  if (!list.length) { toast("This install has no save presets (saves\\presets).", true); return; }
+  let pick = "";
+  const r = await modal({
+    icon: ICON_IN,
+    title: "Load a save preset",
+    body: `<p>Start from one of the saves shipped with jaxe (saves\\presets): two early-story saves, a 70% save or a 100% save. Your save now is backed up first.</p>
+      <div class="presets" role="radiogroup">${list.map((p) => `<button class="preset" role="radio" aria-checked="false" data-preset="${esc(p.file)}"><b>${esc(p.name)}</b><small>${esc(size(p.size))}</small></button>`).join("")}</div>
+      <p class="fine">It replaces the saves you have now. Those are kept under Your backups first, so this can be undone.</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: "Cancel" }, { id: "load", label: "Load", kind: "acc" }],
+    onOpen: (box) => {
+      const go = box.querySelector<HTMLButtonElement>('[data-m="load"]')!;
+      go.disabled = true;
+      box.querySelectorAll<HTMLButtonElement>("[data-preset]").forEach((b) => (b.onclick = () => {
+        pick = b.dataset.preset!;
+        box.querySelectorAll<HTMLButtonElement>("[data-preset]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", String(x === b)); });
+        go.disabled = false;
+        go.textContent = fmt("Load {0}", list.find((p) => p.file === pick)?.name ?? "");
+      }));
+    },
+    onAction: async (id, box) => {
+      if (id !== "load" || !pick) return;
+      if (savesLocked()) { modalError(box, "The game is running. Close it, then load the preset."); return false; }
+      try {
+        await savesDo("Loading the preset", () => call<number>("load_preset", { file: pick }));
+      } catch (e) { modalError(box, String(e)); return false; }
+    },
+  });
+  if (r === "load") toast(fmt("The save '{0}' is in place. The saves you had are under Your backups.", list.find((p) => p.file === pick)?.name ?? pick));
+}
+
+async function importOtherInstall() {
+  if (savesWork || modalOpen || savesLocked()) return;
+  const path = demo ? "D:\\Games\\jaxe-old" : await openDialog({ directory: true, title: "Pick the other install's folder (the one with jaxe.ps1 and its data folder)" });
+  if (typeof path !== "string") return;
+  let o: OtherSaves;
+  try { o = await call<OtherSaves>("other_install", { path }); } catch (e) { toast(String(e), true); return; }
+  const top = newest(o.slots);
+  const what = o.slots.length
+    ? fmt(o.slots.length === 1 ? "{0} save, the newest {1} ({2})" : "{0} saves, the newest {1} ({2})", o.slots.length, mission(top!), pctText(top!.percent))
+    : "no story save (another kind of save)";
+  const r = await modal({
+    icon: ICON_IN,
+    title: "Import the saves of that install?",
+    body: `<p>${esc(fmt(o.storage ? "From {0}: {1}, and the game's storage." : "From {0}: {1}.", o.from, what))}</p>
+      <p class="fine">${o.storage ? "They replace the saves you have now and the game's storage." : "They replace the saves you have now."} Those are kept under Your backups first, so this can be undone. The other install is only read.</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: "Cancel" }, { id: "import", label: "Import", kind: "acc" }],
+    onAction: async (id, box) => {
+      if (id !== "import") return;
+      if (savesLocked()) { modalError(box, "The game is running. Close it, then import."); return false; }
+      try {
+        await savesDo("Importing", () => call<string>("import_other", { path, from: o.from }));
+      } catch (e) { modalError(box, String(e)); return false; }
+    },
+  });
+  if (r === "import") toast(fmt("Imported the save from {0}. The saves you had are under Your backups.", o.from));
+}
+
+// -- the Switches guide --
+
+interface SwitchRow { name: string; example: string; text: string }
+const SWITCHES: SwitchRow[] = guides.switches;
+/** A switch the launcher never sets shows its stock default instead of "(not set)". */
+const SW_FALLBACK: Record<string, string> = { JAXE_OWNED_SLAB: "0" };
+const NOT_SET = "(not set)";
+
+/** The engine's name of a switch typed as NAME, VICITY_NAME or JAXE_NAME (`Get-SwitchName`, `launch.rs` switch_name). */
+function switchName(name: string): string | null {
+  let n = name.toUpperCase();
+  if (n.startsWith("JAXE_")) n = n.slice(5);
+  else if (n.startsWith("VICITY_")) n = n.slice(7);
+  return n ? `JAXE_${n}` : null;
+}
+
+/** The switches that matter on this card (in the accent colour). */
+function hwSwitches(): Set<string> {
+  const hw = boot.hardware;
+  const s = new Set<string>();
+  if (["RDNA2", "RDNA3", "RDNA4"].includes(hw.family)) ["JAXE_OWNED_SLAB", "JAXE_HEAP_FIRST_LANE", "JAXE_MESH_COUNTS"].forEach((n) => s.add(n));
+  if (hw.vramGb < 12) s.add("JAXE_LOAD_RESET");
+  return s;
+}
+
+async function switchesGuide() {
+  if (modalOpen) return;
+  await flush();
+  let vals: SwitchValues = { stock: {}, active: {} };
+  const read = async () => { try { vals = await call<SwitchValues>("switch_values"); } catch { /* shown as not set */ } };
+  await read();
+  const hw = hwSwitches();
+  const shortOf = (n: string) => n.slice(5);
+  const textOf = (r: SwitchRow) => r.text.replace(/\bJAXE_(?=[A-Z0-9])/g, "");
+  const valOf = (env: Record<string, string>, n: string) => env[n] ?? SW_FALLBACK[n] ?? NOT_SET;
+  let sel = -1;
+  const rowHtml = (r: SwitchRow, i: number) => {
+    const st = valOf(vals.stock, r.name);
+    const ac = valOf(vals.active, r.name);
+    return `<button class="swr ${hw.has(r.name) ? "hw" : ""} ${i === sel ? "on" : ""}" data-sw="${i}" role="option" aria-selected="${i === sel}">
+      <b>${esc(shortOf(r.name))}</b><span class="v" title="Stock default">${esc(st)}</span><span class="v ${ac !== st ? "diff" : ""}" title="Current active value">${esc(ac)}</span><small>${esc(textOf(r))}</small></button>`;
+  };
+  const g = boot.hardware;
+  const vram = g.vramGb ? fmt("{0} GB VRAM", g.vramGb) : "VRAM unknown";
+  const gen = g.family || "unknown generation";
+  const hwNote = hw.size
+    ? fmt("Switches in the accent colour apply to your hardware: {0} ({1}, {2}).", g.gpu, gen, vram)
+    : fmt("No GPU-specific switches apply to your hardware: {0} ({1}, {2}).", g.gpu, gen, vram);
+  await modal({
+    wide: true,
+    icon: svg(ICON_SLIDERS),
+    title: "Switches",
+    body: `<p class="fine">${esc(guides.switchesNote)}</p>
+      <div class="sw-head" aria-hidden="true"><span>Switch name</span><span>Stock default</span><span>Current active value</span></div>
+      <div class="sw-list" role="listbox" aria-label="Switches">${SWITCHES.map(rowHtml).join("")}</div>
+      <div class="sw-ins"><label for="sw-val">Value</label><input class="text" id="sw-val" spellcheck="false" autocomplete="off"><button class="btn" data-sw-ins>Insert switch</button></div>
+      <p class="fine sw-status" role="status">Double-click a row, or press Insert switch, to add it to Advanced switches.</p>
+      <p class="fine">${esc(hwNote)}</p>`,
+    buttons: [{ id: "close", label: "Close", kind: "acc" }],
+    onOpen: (box) => {
+      const list = box.querySelector<HTMLElement>(".sw-list")!;
+      const val = box.querySelector<HTMLInputElement>("#sw-val")!;
+      const status = box.querySelector<HTMLElement>(".sw-status")!;
+      const paint = () => { list.innerHTML = SWITCHES.map(rowHtml).join(""); };
+      const choose = (i: number) => {
+        sel = i;
+        const r = SWITCHES[i];
+        const now = valOf(vals.active, r.name);
+        val.value = now !== NOT_SET ? now : r.example;
+        list.querySelectorAll<HTMLElement>(".swr").forEach((b) => { const on = +b.dataset.sw! === i; b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); });
+      };
+      const insert = async () => {
+        if (sel < 0) { status.textContent = "Pick a switch in the list first."; return; }
+        const r = SWITCHES[sel];
+        const v = val.value.trim();
+        if (v.includes(";")) { status.textContent = "A value cannot contain a semicolon."; return; }
+        // An earlier entry of the same switch, in any of its spellings, is replaced; the others stay.
+        const keep = (values.Extra ?? "").split(";").map((x) => x.trim()).filter((x) => {
+          if (!x) return false;
+          const m = /^([A-Za-z0-9_]+)=/.exec(x);
+          return !(m && switchName(m[1]) === r.name);
+        });
+        set("Extra", [...keep, `${shortOf(r.name)}=${v}`].join(";"));
+        await flush();
+        await read();
+        paint();
+        choose(sel);
+        status.textContent = fmt("Added {0}={1} to Advanced switches.", shortOf(r.name), v);
+        if (page === "system") render();
+      };
+      list.addEventListener("click", (e) => { const b = (e.target as Element).closest<HTMLElement>("[data-sw]"); if (b) choose(+b.dataset.sw!); });
+      list.addEventListener("dblclick", (e) => { const b = (e.target as Element).closest<HTMLElement>("[data-sw]"); if (b) { choose(+b.dataset.sw!); insert(); } });
+      box.querySelector<HTMLButtonElement>("[data-sw-ins]")!.onclick = insert;
+      val.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); insert(); } };
+    },
+  });
+}
+
+// -- the Controls guide --
+
+async function controlsGuide() {
+  if (modalOpen) return;
+  const card = (c: { title: string; rows: string[][] }) =>
+    `<div class="gcard"><h3>${esc(c.title)}</h3><dl>${c.rows.map(([k, a]) => `<dt>${esc(k)}</dt><dd>${esc(a)}</dd>`).join("")}</dl></div>`;
+  const [foot, veh, every, keys, hot] = guides.controls.cards;
+  await modal({
+    wide: true,
+    icon: svg(ICON_PAD),
+    title: "Controls: keyboard, mouse and hotkeys",
+    body: `<p class="fine">${esc(guides.controls.note)}</p>
+      <div class="gcols"><div class="gcol">${card(foot)}${card(veh)}</div><div class="gcol">${card(every)}${card(keys)}${card(hot)}</div></div><div class="err" role="alert"></div>`,
+    buttons: [{ id: "bindings", label: "Open bindings.ini", kind: "lead" }, { id: "close", label: "Close", kind: "acc" }],
+    // The focus goes to Close, at the foot: the guide still opens at its top.
+    onOpen: (box) => requestAnimationFrame(() => (box.scrollTop = 0)),
+    onAction: async (id, box) => {
+      if (id !== "bindings") return;
+      try { await call("open_bindings"); modalError(box, ""); } catch (e) { modalError(box, String(e)); }
+      return false;
+    },
+  });
+}
+
+// -- the Changelog --
+
+/** The release notes shipped with this build (the classic launcher's stacked English notes). */
+const STACKED = guides.releaseNotes;
+/** Versions the stacked notes cover: a newer release goes on top of them. */
+const STACKED_VERSIONS = ["2026.12.09.1", "2026.12.09.2"];
+
+/** Official Release (`Get-ReleaseDisplay`): the newest release of this build on top of the stacked notes when it is
+ * newer than they are, else the stacked notes. */
+function releaseText(): string {
+  if (!upd || STACKED_VERSIONS.includes(upd.latest)) return STACKED;
+  const head = fmt("OFFICIAL RELEASE: {0}  (v{1})", upd.name || upd.latest, upd.latest) + (upd.published ? `\n${fmt("Published: {0}", upd.published)}` : "");
+  const body = upd.notes.trim() || "This release has no notes.";
+  return `${head}\n\n${body}\n\n------------------------------------------------------------\n\n${STACKED}`;
+}
+
+async function changelog() {
+  if (modalOpen) return;
+  let view: "release" | "launcher" = "release";
+  const paint = (box: HTMLElement) => {
+    box.querySelectorAll<HTMLButtonElement>("[data-log]").forEach((b) => b.classList.toggle("on", b.dataset.log === view));
+    const thumb = box.querySelector<HTMLElement>(".seg");
+    if (thumb) thumb.style.setProperty("--i", view === "release" ? "0" : "1");
+    const t = box.querySelector<HTMLElement>(".logtext")!;
+    t.textContent = view === "launcher" ? guides.launcherNotes : updChecking && !upd ? "Loading the official release notes..." : releaseText();
+    t.scrollTop = 0;
+  };
+  await modal({
+    wide: true,
+    icon: svg(ICON_NEWS),
+    title: "Changelog",
+    body: `<div class="logbar"><div class="seg" style="--i:0;--n:2"><span class="thumb"></span><button data-log="release" class="on">Official release</button><button data-log="launcher">This launcher</button></div></div>
+      <div class="logtext" tabindex="0"></div>`,
+    buttons: [{ id: "close", label: "Close", kind: "acc" }],
+    onOpen: (box) => {
+      box.querySelectorAll<HTMLButtonElement>("[data-log]").forEach((b) => (b.onclick = () => { view = b.dataset.log as typeof view; paint(box); }));
+      paint(box);
+      // The newest release, once (offline: the notes shipped with this build).
+      if (!upd && !updChecking && boot.rootOk) checkUpdates(true).finally(() => { if (box.isConnected) paint(box); });
+    },
+  });
 }
 
 // ---- PC setup ---------------------------------------------------------------------
@@ -1128,6 +1737,7 @@ function savesPage(): string {
     <div class="btns">
       <button class="btn acc" data-saves="backup" ${lock || busy || !top ? "disabled" : ""}>${ICON_SHIELD}Back up now</button>
       <button class="btn" data-saves="import" ${lock || busy ? "disabled" : ""}>${ICON_IN}Import</button>
+      <button class="btn" data-saves="preset" ${lock || busy ? "disabled" : ""}>${ICON_RESTART}Load preset</button>
       <button class="btn" data-saves="export" ${lock || busy || !top ? "disabled" : ""}>${ICON_OUT}Export</button>
       <button class="btn" data-open="saves">${ICON_OPEN}Open folder</button>
       <span class="snote">${note}</span>
@@ -1176,18 +1786,22 @@ async function savesAct(a: string) {
   } else if (a === "import") {
     if (savesLocked()) return;
     await importSaves();
+  } else if (a === "preset") {
+    if (savesLocked()) return;
+    await loadPreset();
   }
 }
 
 async function importSaves() {
-  await modal({
+  const r = await modal({
     icon: ICON_IN,
     title: "Import saves",
     body: `<p>Saves from another PC, an Export from here, or a save someone shared: a .zip, or a folder with the save folders (<b>SARC…~</b> or <b>Player~…</b>) in it.</p>
-      <p class="fine">They replace the saves you have now. Those are kept under Your backups first, so this can be undone.</p><div class="err" role="alert"></div>`,
-    buttons: [{ id: "folder", label: "A folder…", kind: "lead" }, { id: "cancel", label: "Cancel" }, { id: "zip", label: "A zip…", kind: "acc" }],
+      <p class="fine">They replace the saves you have now. Those are kept under Your backups first, so this can be undone.</p>
+      <p class="fine">From another ViCity or jaxe install on this PC: pick that install's folder with Another install.</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "folder", label: "A folder…", kind: "lead" }, { id: "other", label: "Another install…" }, { id: "cancel", label: "Cancel" }, { id: "zip", label: "A zip…", kind: "acc" }],
     onAction: async (id, box) => {
-      if (id === "cancel") return;
+      if (id === "cancel" || id === "other") return;
       const path = demo
         ? "C:\\Users\\you\\Downloads\\saves.zip"
         : await openDialog(id === "zip" ? { title: "Pick the save zip", filters: [{ name: "Save zip", extensions: ["zip"] }] } : { directory: true, title: "Pick the folder with the saves" });
@@ -1203,6 +1817,7 @@ async function importSaves() {
       }
     },
   });
+  if (r === "other") await importOtherInstall();
 }
 
 async function restoreBackup(kind: string, id: string) {
@@ -1619,6 +2234,7 @@ function go(id: string) {
   if (id === "saves") loadSaves();
   if (id === "setup" && !checks) loadChecks();
   if (id === "mods") loadMods();
+  if (id === "tools") loadDownloads();
 }
 
 function wire(m: HTMLElement) {
@@ -1672,6 +2288,16 @@ function wire(m: HTMLElement) {
   m.querySelectorAll<HTMLButtonElement>("[data-setup-link]").forEach((b) => (b.onclick = () => setupLink(b.dataset.setupLink!)));
   m.querySelectorAll<HTMLButtonElement>("[data-setup-fix]").forEach((b) => (b.onclick = () => setupFix(b.dataset.setupFix!)));
   m.querySelectorAll<HTMLButtonElement>("[data-setup-run]").forEach((b) => (b.onclick = () => loadChecks()));
+  m.querySelectorAll<HTMLButtonElement>("[data-pslot]").forEach((b) => (b.onclick = () => slotAct(b.dataset.pslot!)));
+  m.querySelectorAll<HTMLButtonElement>("[data-set]").forEach((b) => (b.onclick = () => {
+    const a = b.dataset.set;
+    if (a === "export") exportSettings();
+    else if (a === "import") importSettings();
+    else if (a === "resetall") resetAllSettings();
+    else if (a === "resetgame") resetGameSettings();
+  }));
+  m.querySelectorAll<HTMLButtonElement>("[data-cachedir]").forEach((b) => (b.onclick = moveCache));
+  m.querySelectorAll<HTMLButtonElement>("[data-dl]").forEach((b) => (b.onclick = () => getDownload(b.dataset.dl!)));
   m.querySelectorAll<HTMLButtonElement>("[data-look]").forEach((b) => (b.onclick = (e) => setLook(b.dataset.look!, e.clientX, e.clientY)));
   const reset = m.querySelector<HTMLButtonElement>("#reset-page");
   if (reset) reset.onclick = () => {
@@ -1703,6 +2329,11 @@ async function act(a: string) {
   if (a === "feedback") return feedback();
   if (a === "savelogs") return saveLogs();
   if (a === "tester") return testerKey();
+  if (a === "launchinfo") return copyLaunchInfo();
+  if (a === "switches") return switchesGuide();
+  if (a === "controls") return controlsGuide();
+  if (a === "changelog") return changelog();
+  if (a === "amd") return openAmdSoftware();
 }
 
 // ---- dialogs ------------------------------------------------------------------
@@ -1710,6 +2341,8 @@ async function act(a: string) {
 interface ModalButton { id: string; label: string; kind?: "acc" | "lead" }
 interface ModalOpts {
   icon?: string;
+  /** A guide or a list: a wider dialog. */
+  wide?: boolean;
   title: string;
   /** HTML (texts in it escaped by the caller). */
   body: string;
@@ -1733,7 +2366,7 @@ function modal(o: ModalOpts): Promise<string | null> {
     closeMenu();
     const wrap = document.createElement("div");
     wrap.className = "modal-wrap";
-    wrap.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="m-title">
+    wrap.innerHTML = `<div class="modal ${o.wide ? "wide" : ""}" role="dialog" aria-modal="true" aria-labelledby="m-title">
       ${o.icon ? `<div class="mi">${o.icon}</div>` : ""}<h2 id="m-title">${esc(o.title)}</h2>${o.body}
       <div class="actions">${o.buttons.map((b) => `<button class="btn ${b.kind ?? ""}" data-m="${b.id}">${esc(b.label)}</button>`).join("")}</div></div>`;
     document.body.append(wrap);
@@ -2270,6 +2903,8 @@ async function start() {
   document.addEventListener("visibilitychange", rest);
   refreshCache();
   loadFilesCheck();
+  loadSlots();
+  if (page === "tools") loadDownloads();
   // Whether the game runs (also one started elsewhere, or ended): every two seconds.
   setInterval(poll, 2000);
   if (page === "saves") loadSaves();
@@ -2283,6 +2918,11 @@ async function start() {
       dragging = t === "enter" || t === "over";
       if (t === "drop") modsDrop(e.payload.paths);
       if (was !== dragging && page === "mods") render();
+    });
+    await listen<[number, number]>("cache-move-progress", (e) => {
+      if (!cacheMove) return;
+      cacheMove = { done: e.payload[0], total: e.payload[1] };
+      if (page === "tools") render();
     });
     await listen<UpdateStep>("update-progress", (e) => {
       if (!updStep) return;
@@ -2337,7 +2977,13 @@ async function start() {
   // ?open=feedback (or tester, or mods:add; play with ?demo=files: the game files' warning): a dialog opened, to work
   // on its look.
   const open = demo ? new URLSearchParams(location.search).get("open") : null;
-  if (open) setTimeout(() => (open === "play" ? doPlay() : act(open)), 700);
+  // The ported tools' dialogs too: ?open=switches, controls, changelog, preset, other, importset, resetall, resetgame,
+  // cachemove, sixm, slotload, slotsave.
+  const at: Record<string, () => unknown> = {
+    play: doPlay, preset: loadPreset, other: importOtherInstall, importset: importSettings, resetall: resetAllSettings,
+    resetgame: resetGameSettings, cachemove: moveCache, sixm: () => getDownload("sixm"), slotload: () => slotAct("load:1"), slotsave: () => slotAct("save:1"),
+  };
+  if (open) setTimeout(() => (at[open] ?? (() => act(open)))(), 700);
 }
 
 start().catch((e) => {

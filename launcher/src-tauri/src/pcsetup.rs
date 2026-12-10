@@ -426,7 +426,7 @@ pub fn check_disk(free: Option<u64>, cache: &Path) -> Check {
     };
     c.advice(
         "Keep 20 GB or more free there: the compiled shaders grow with each driver and game update, and a \
-         system-managed pagefile needs room to grow. System › Cache folder can move the cache to another drive.",
+         system-managed pagefile needs room to grow. Tools › Shader cache folder can move the cache to another drive.",
     )
     .link("storage", "Open storage settings")
     .link("open:cache", "Open the cache")
