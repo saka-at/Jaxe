@@ -777,8 +777,9 @@ function Set-Vise($on) {
 }
 
 # sixm (GPL-3.0; github.com/traidy2222/sixm): online multiplayer with servers and a server browser (F7). It replaces
-# the old built-in co-op. Fetched on first use into sixm\, not shipped: its standalone package's mods tree (a host DLL
-# the mods folder loader loads, which loads mods\sixm\*.dll), with sixm.dll from its newest release. In mods\ only
+# the old built-in co-op. Fetched on first use into sixm\, not shipped: its host DLL (the mods folder loader loads
+# it, and it loads mods\sixm\*.dll) and sixm.dll, both from its newest release (before p11.90 the host came in a
+# "standalone" zip of an earlier release). In mods\ only
 # while the option is on. sixm updates itself in game (F8, update now); Tools > Update Multiplayer fetches the newest.
 $SixmRepo = 'traidy2222/sixm'
 $SixmDir = Join-Path $Root 'sixm'
@@ -797,15 +798,25 @@ function Get-Sixm([bool]$fresh = $false) {
         $all = Invoke-RestMethod "https://api.github.com/repos/$SixmRepo/releases?per_page=40" -Headers $h -TimeoutSec 20
         $rels = @($all | Where-Object { -not $_.prerelease -and -not $_.draft })
         $client = $rels | Where-Object { $_.assets.name -contains 'sixm.dll' } | Select-Object -First 1
+        if (-not $client) { throw 'no sixm release found' }
+        # The host: a file of the client's own release (sixm p11.90 on), so both are of one version; before that it
+        # came in the newest "standalone" zip's mods tree.
+        $hostFile = $client.assets | Where-Object { $_.name -eq 'sixm_host.dll' } | Select-Object -First 1
         $standalone = $rels | Where-Object { $_.assets.name -like 'sixm-standalone-*.zip' } | Select-Object -First 1
-        if (-not $client -or -not $standalone) { throw 'no sixm release found' }
+        if (-not $hostFile -and -not $standalone) { throw "sixm $($client.tag_name) has no sixm_host.dll, and no recent release has the standalone package" }
         $haveTag = "$(Get-Content -LiteralPath (Join-Path $SixmDir 'version.txt') -Raw -ErrorAction SilentlyContinue)".Trim()
         if ($have -and $haveTag -eq $client.tag_name) { return $true }
-        $a = $standalone.assets | Where-Object { $_.name -like 'sixm-standalone-*.zip' } | Select-Object -First 1
-        $zip = Join-Path $tmp 'standalone.zip'
-        Invoke-WebRequest $a.browser_download_url -OutFile $zip -UseBasicParsing -Headers $h -TimeoutSec 300
-        Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $tmp 'x')
         $x = Join-Path $tmp 'x\mods'
+        if ($hostFile) {
+            New-Item -ItemType Directory -Force $x | Out-Null
+            Invoke-WebRequest $hostFile.browser_download_url -OutFile (Join-Path $x 'sixm_host.dll') -UseBasicParsing -Headers $h -TimeoutSec 300
+        } else {
+            $a = $standalone.assets | Where-Object { $_.name -like 'sixm-standalone-*.zip' } | Select-Object -First 1
+            $zip = Join-Path $tmp 'standalone.zip'
+            Invoke-WebRequest $a.browser_download_url -OutFile $zip -UseBasicParsing -Headers $h -TimeoutSec 300
+            Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $tmp 'x')
+        }
+        New-Item -ItemType Directory -Force (Join-Path $x 'sixm') | Out-Null
         $c = $client.assets | Where-Object { $_.name -eq 'sixm.dll' } | Select-Object -First 1
         Invoke-WebRequest $c.browser_download_url -OutFile (Join-Path $x 'sixm\sixm.dll') -UseBasicParsing -Headers $h -TimeoutSec 300
         foreach ($f in $SixmNeed) { if (-not (Test-Path -LiteralPath (Join-Path $x $f))) { throw "the download has no $f" } }
