@@ -8,6 +8,7 @@ mod fetch;
 mod game;
 mod hardware;
 mod launch;
+mod mods;
 mod pcsetup;
 mod reports;
 mod saves;
@@ -45,6 +46,10 @@ struct App {
     updating: AtomicBool,
     /// The release the window was shown (`update_check`): the one an install takes.
     release: Mutex<Option<update::Release>>,
+    /// One change of the mods folders at a time.
+    mods_io: Mutex<()>,
+    /// The mod picked to add, copied aside until it is confirmed (`mods_inspect`, `mods_add`).
+    mod_stage: Mutex<Option<mods::Staged>>,
 }
 
 /// Clears `preparing` (or `compiling`) however Play (or the compile) ends.
@@ -218,6 +223,14 @@ async fn play(
     ) {
         app.preparing.store(false, Ordering::SeqCst);
         return Err("The saves are being copied. Start the game once that is done.".into());
+    }
+    // The same for a mod being turned on or off, added or removed (see `mods_free`).
+    if matches!(
+        app.mods_io.try_lock(),
+        Err(std::sync::TryLockError::WouldBlock)
+    ) {
+        app.preparing.store(false, Ordering::SeqCst);
+        return Err("A mod is being changed. Start the game once that is done.".into());
     }
     let h = handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -735,6 +748,143 @@ async fn update_go_back(handle: AppHandle) -> Reply<()> {
     .map_err(err)?
 }
 
+// ---- mods (see `mods`) ----
+
+/// The mods folders change only with the game closed (it loads the mods as it starts, and holds them while it
+/// runs), and not while Play prepares (it puts multiplayer's files into mods\), shaders compile or an update runs.
+/// Called with `mods_io` held: Play sets `preparing` first and then looks at that lock, so one of the two waits. A
+/// compile (`jaxe.exe precompile` loads no mods) and an update (it keeps mods\) do not look at the lock.
+fn mods_free(app: &App) -> Reply<()> {
+    if app.preparing.load(Ordering::SeqCst) {
+        return Err("The game is starting. Change mods with the game closed.".into());
+    }
+    if app.compiling.load(Ordering::SeqCst) {
+        return Err("Shaders are compiling. Change mods once that is done.".into());
+    }
+    if app.updating.load(Ordering::SeqCst) {
+        return Err("An update is being installed. Change mods once it is done.".into());
+    }
+    if game::running() {
+        return Err(
+            "Close the game first: it loads the mods as it starts and holds them while it runs."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// Runs a change of the mods folders off the window's thread, one at a time and only with the game closed.
+async fn with_mods<T: Send + 'static>(
+    handle: AppHandle,
+    f: impl FnOnce(&App, &mods::Dirs) -> Reply<T> + Send + 'static,
+) -> Reply<T> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = handle.state::<App>();
+        let root = app.install()?.to_path_buf();
+        let _lock = app.mods_io.lock().map_err(err)?;
+        mods_free(&app)?;
+        f(&app, &mods::Dirs::new(&root))
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Every mod in the folders the engine loads from, on and off.
+#[tauri::command]
+async fn mods_list(handle: AppHandle) -> Reply<mods::Listing> {
+    let root = handle.state::<App>().install()?.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || mods::list(&mods::Dirs::new(&root)))
+        .await
+        .map_err(err)
+}
+
+/// Turns a mod on or off: moves it with its companion files (the ones the window showed) out of or into
+/// `disabled\`.
+#[tauri::command]
+async fn mods_set(
+    handle: AppHandle,
+    place: String,
+    name: String,
+    enable: bool,
+    companions: Vec<String>,
+) -> Reply<()> {
+    let place = mods::Place::parse(&place)?;
+    with_mods(handle, move |_, d| {
+        mods::set_enabled(d, place, &name, enable, &companions)
+    })
+    .await
+}
+
+/// Moves a mod and its companion files (the ones the window showed and asked about) to the recycle bin. The names
+/// that went.
+#[tauri::command]
+async fn mods_remove(
+    handle: AppHandle,
+    place: String,
+    name: String,
+    enabled: bool,
+    companions: Vec<String>,
+) -> Reply<Vec<String>> {
+    let place = mods::Place::parse(&place)?;
+    with_mods(handle, move |_, d| {
+        mods::remove(d, place, &name, enabled, &companions, &mods::to_recycle_bin)
+    })
+    .await
+}
+
+/// Copies (or unpacks) a picked .dll, .asi or .zip aside and says what adding it would do; nothing is added yet.
+#[tauri::command]
+async fn mods_inspect(handle: AppHandle, path: String) -> Reply<mods::AddPlan> {
+    let root = handle.state::<App>().install()?.to_path_buf();
+    let h = handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let token = format!(
+            "{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        );
+        let st = mods::stage(Path::new(&path), &mods::Dirs::new(&root), &token)?;
+        let plan = st.plan.clone();
+        // One picked mod at a time: an older one's copy goes.
+        *h.state::<App>().mod_stage.lock().map_err(err)? = Some(st);
+        Ok(plan)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Adds the mod `mods_inspect` showed (`token`), turned on or off, replacing the names it showed when `replace`.
+#[tauri::command]
+async fn mods_add(
+    handle: AppHandle,
+    token: String,
+    enable: bool,
+    replace: bool,
+) -> Reply<Vec<String>> {
+    with_mods(handle, move |app, d| {
+        let mut slot = app.mod_stage.lock().map_err(err)?;
+        let st = slot
+            .take_if(|s| s.plan.token == token)
+            .ok_or("Pick the mod again: the one shown is no longer at hand.")?;
+        let r = mods::commit(&st, d, enable, replace, &mods::to_recycle_bin);
+        // A refusal that may be answered (tick Replace) keeps the copy for a second try.
+        if r.is_err() {
+            *slot = Some(st);
+        }
+        r
+    })
+    .await
+}
+
+/// Drops the copy of a mod that was not added.
+#[tauri::command]
+fn mods_forget(app: State<'_, App>) {
+    if let Ok(mut s) = app.mod_stage.lock() {
+        *s = None;
+    }
+}
+
 // ---- PC setup (see `pcsetup`) ----
 
 #[tauri::command]
@@ -787,6 +937,8 @@ fn main() {
         saves_io: Mutex::new(()),
         updating: AtomicBool::new(false),
         release: Mutex::new(None),
+        mods_io: Mutex::new(()),
+        mod_stage: Mutex::new(None),
     };
     // `vicity.exe --info`: what the launcher sees (install, settings, PC, Auto), as JSON, for bug reports.
     if std::env::args().any(|a| a == "--info") {
@@ -878,7 +1030,13 @@ fn main() {
             update_go_back,
             setup_checks,
             setup_open,
-            setup_fix
+            setup_fix,
+            mods_list,
+            mods_set,
+            mods_remove,
+            mods_inspect,
+            mods_add,
+            mods_forget
         ])
         .build(tauri::generate_context!())
         .expect("the launcher window could not start")

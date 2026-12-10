@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
 import { logo } from "./logo";
@@ -33,7 +34,8 @@ interface SetupCheck { id: string; title: string; status: "ok" | "warn" | "bad" 
 
 // Outside Tauri (a plain browser on the dev server) the page runs on made-up data, to work on the look.
 // ?demo=running, ?demo=preparing, ?demo=compiling, ?demo=crash and ?demo=nofolder show those states; ?demo=update a
-// newer release and ?demo=kept an update's previous version kept. ?support=0: no PayPal link set (no Support button).
+// newer release, ?demo=kept an update's previous version kept and ?demo=nomods an empty mods folder. ?support=0: no PayPal
+// link set (no Support button).
 const demo = !isTauri();
 const demoState = demo ? (new URLSearchParams(location.search).get("demo") ?? "") : "";
 const demoBoot: Boot = {
@@ -98,6 +100,25 @@ const demoChecks: SetupCheck[] = [
   { id: "cfa", title: "Controlled folder access", status: "ok", detail: "Off.", advice: null, links: [], fix: null },
 ];
 
+/** Made-up mods: one on with its files, one off, one of multiplayer's (managed), one loaded in its place elsewhere. */
+const demoMods = {
+  folders: [{ place: "install", label: "mods", path: "D:\\Games\\ViCity\\mods" }, { place: "bin", label: "bin\\mods", path: "D:\\Games\\ViCity\\bin\\mods" }, { place: "user", label: "%LOCALAPPDATA%\\jaxe\\mods", path: "C:\\Users\\you\\AppData\\Local\\jaxe\\mods" }],
+  mods: [
+    { place: "install", folder: "mods", name: "FasterCars.asi", enabled: true, size: 412_672, modified: 1765300000, version: "1.2.0.0", product: "Faster Cars", description: "Faster Cars mod", sha256: "9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08", companions: ["FasterCars.ini"], managed: null, shadowed: null },
+    { place: "install", folder: "mods", name: "sixm_host.dll", enabled: true, size: 88_064, modified: 1765100000, version: "", product: "", description: "", sha256: "60303AE22B998861BCE3B28F33EEC1BE758A213C86C93C076DBE9F558C11C752", companions: [], managed: "Multiplayer (sixm): the launcher puts it here and takes it away. System › Multiplayer turns it on and off.", shadowed: null },
+    { place: "install", folder: "mods\\disabled", name: "NoHud.dll", enabled: false, size: 51_200, modified: 1764900000, version: "0.9.3.0", product: "NoHud", description: "", sha256: "FD61A03AF4F77D870FC21E05E7E80678095C92D808CFB3B5C279EE04C74ACA13", companions: ["NoHud", "NoHud.log"], managed: null, shadowed: null },
+    { place: "user", folder: "%LOCALAPPDATA%\\jaxe\\mods", name: "fastercars.asi", enabled: true, size: 409_600, modified: 1763000000, version: "1.1.0.0", product: "Faster Cars", description: "", sha256: "A665A45920422F9D417E4867EFDC4FB8A04A1F3FFF1FA07E998E86F7F7A27AE3", companions: [], managed: null, shadowed: "Not loaded: fastercars.asi in mods loads first." },
+  ],
+};
+const demoAdd = {
+  token: "1", source: "FasterCars-1.3.zip", conflictsOn: ["FasterCars.ini"], conflictsOff: [],
+  items: [
+    { name: "FasterCars", folder: true, size: 2_400_000, files: 12, isMod: false, sha256: "", version: "", product: "" },
+    { name: "FasterCars.asi", folder: false, size: 418_816, files: 1, isMod: true, sha256: "2C26B46B68FFC68FF99B453C1D30413413422D706483BFA0F98A5E886266E7AE", version: "1.3.0.0", product: "Faster Cars" },
+    { name: "FasterCars.ini", folder: false, size: 1_204, files: 1, isMod: false, sha256: "", version: "", product: "" },
+  ],
+};
+
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!demo) return invoke<T>(cmd, args);
   const fake: Record<string, unknown> = {
@@ -112,6 +133,7 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
     update_check: demoUpdate, update_kept: demoState === "kept" ? { from: "2026.12.09.2", to: "2026.12.09.3", state: "started" } : null,
     update_page: null, update_install: null, update_go_back: null,
     setup_checks: demoChecks, setup_open: null, setup_fix: "Windows manages the pagefile now. Restart Windows to apply it.",
+    mods_list: demoState === "nomods" ? { mods: [], folders: demoMods.folders } : demoMods, mods_set: null, mods_remove: [], mods_inspect: demoAdd, mods_add: [], mods_forget: null,
   };
   return fake[cmd] as T;
 }
@@ -746,7 +768,7 @@ const TOOLS: { title: string; text: string; act: string; icon: string }[] = [
   { title: "Save logs", text: "The newest logs and settings in one zip on your desktop, for a bug report.", act: "savelogs", icon: ICON_SAVE.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
   { title: "Tester key", text: "Only for testers who got a key from the developers: more reports, each in full.", act: "tester", icon: ICON_KEY.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
   { title: "Logs", text: "Every run writes a log and the settings it used. Attach them to a bug report.", act: "open:logs", icon: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>' },
-  { title: "Mods", text: "A mod's .dll or .asi goes here and loads at the next start.", act: "open:mods", icon: '<path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3z"/>' },
+  { title: "Mods", text: "The mods the game loads: turn them on and off, add or remove them.", act: "go:mods", icon: '<path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3z"/>' },
   { title: "Saves", text: "Your saves, their backups, import and export.", act: "go:saves", icon: '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>' },
   { title: "Shader cache", text: "Compiled shaders, shared by every install.", act: "open:cache", icon: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>' },
   { title: "Install folder", text: "Where ViCity, jaxe.ps1 and bin live.", act: "open:install", icon: ICON_FOLDER.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
@@ -1194,6 +1216,224 @@ async function deleteBackup(id: string) {
   });
 }
 
+// ---- mods -------------------------------------------------------------------------
+
+/** A .dll or .asi the engine loads as it starts (see src-tauri/src/mods.rs). */
+interface Mod {
+  place: string; folder: string; name: string; enabled: boolean; size: number; modified: number;
+  version: string; product: string; description: string; sha256: string; companions: string[];
+  managed: string | null; shadowed: string | null;
+}
+interface ModFolder { place: string; label: string; path: string }
+interface ModList { mods: Mod[]; folders: ModFolder[] }
+interface AddItem { name: string; folder: boolean; size: number; files: number; isMod: boolean; sha256: string; version: string; product: string }
+interface AddPlan { token: string; source: string; items: AddItem[]; conflictsOn: string[]; conflictsOff: string[] }
+
+let modList: ModList | null = null;
+let modsErr = "";
+/** What a mod action is doing ("" for none): the page's buttons wait meanwhile. */
+let modsWork = "";
+let modsGen = 0;
+/** Files are being dragged over the window (the Mods page shows where to drop them). */
+let dragging = false;
+
+const ICON_MOD = '<svg viewBox="0 0 24 24"><path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3z"/></svg>';
+const ICON_PLUS = '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>';
+const ICON_LOCK = '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+
+/** Mods change only with the game closed (it loads them as it starts), and not while Play, a compile or an update runs. */
+const modsLocked = () => running || starting() || !!compiling || !!updStep;
+const size = (b: number) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : b >= 1e3 ? `${Math.round(b / 1e3)} KB` : `${b} bytes`);
+const modKey = (m: Mod) => `${m.place}:${m.enabled ? 1 : 0}:${m.name}`;
+
+/** Reads the mods folders again. */
+async function loadMods() {
+  if (!boot.rootOk) return;
+  const gen = ++modsGen;
+  let next: ModList | null = null;
+  let err = "";
+  try { next = await call<ModList>("mods_list"); } catch (e) { err = String(e); }
+  if (gen !== modsGen) return;
+  modList = next;
+  modsErr = err;
+  if (page === "mods") render();
+}
+
+function modRow(m: Mod): string {
+  const lock = modsLocked() || !!modsWork;
+  const when = new Date(m.modified * 1000);
+  const meta = [m.product, size(m.size), m.modified ? when.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "", m.place !== "install" || !m.enabled ? m.folder : ""].filter(Boolean).join(" · ");
+  const notes = [
+    m.managed ? `<p class="mnote">${ICON_LOCK}${esc(m.managed)}</p>` : "",
+    m.shadowed ? `<p class="mnote warn">${esc(m.shadowed)}</p>` : "",
+    m.companions.length ? `<p class="mnote">Moves and goes with it: ${esc(m.companions.join(", "))}</p>` : "",
+  ].join("");
+  const state = m.managed
+    ? `<span class="mtag">Managed</span>`
+    : `<button class="sw ${m.enabled ? "on" : ""}" role="switch" aria-checked="${m.enabled}" aria-label="${m.enabled ? "Turn off" : "Turn on"} ${esc(m.name)}" title="${m.enabled ? "On: loads at the next start. Click to turn it off." : "Off: in the disabled folder. Click to turn it on."}" data-mod-sw="${esc(modKey(m))}" ${lock ? "disabled" : ""}><i></i></button>
+       <button class="btn sm icon" data-mod-rm="${esc(modKey(m))}" title="Remove (to the recycle bin)" aria-label="Remove ${esc(m.name)}" ${lock ? "disabled" : ""}>${ICON_TRASH}</button>`;
+  return `<div class="mod ${m.enabled ? "" : "off"}" data-k="${esc(modKey(m))}">
+    <span class="bi ${m.enabled && !m.shadowed ? "own" : ""}">${ICON_MOD}</span>
+    <div class="si">
+      <b title="${esc(m.description || m.name)}">${esc(m.name)}${m.version ? ` <em>${esc(m.version)}</em>` : ""}</b>
+      <small title="${esc(meta)}">${esc(meta)}</small>
+      <code class="hash" title="SHA-256">${m.sha256 ? `SHA-256 ${esc(m.sha256)}` : "SHA-256 could not be read"}</code>
+      ${notes}
+    </div>
+    <div class="bb">${state}</div>
+  </div>`;
+}
+
+function modsPage(): string {
+  const head = `<section class="head reveal" style="--i:0"><h1>${words("Mods")}</h1><p>The .dll and .asi mods the game loads as it starts. Turn them off and on, remove them, or add new ones.</p></section>`;
+  if (!boot.rootOk) return `${head}<section class="card reveal" style="--i:1"><div class="ch"><div><h2>Install not found</h2><p class="desc">${esc(boot.rootProblem ?? "")}</p></div></div></section>`;
+  const s = findSetting("Mods");
+  const lock = modsLocked();
+  const all = modList?.mods ?? [];
+  const on = all.filter((m) => m.enabled && !m.shadowed).length;
+  const master = values.Mods === "Off"
+    ? `<span class="dot warn calm"></span>Mods are Off: none loads at the next start, whatever is turned on below.`
+    : `<span class="dot calm"></span>${on ? `${on} mod${on === 1 ? "" : "s"} load${on === 1 ? "s" : ""} at the next start.` : "No mod is turned on."}`;
+  const note = modsWork
+    ? `<span class="dot busy"></span>${esc(modsWork)}…`
+    : lock
+      ? `<span class="dot warn calm"></span>${running ? "The game is running" : "The game is starting, or shaders compile, or an update runs"}: changes wait until that is done.`
+      : "";
+  const top = `<section class="card reveal ${dragging && !lock ? "drop" : ""}" style="--i:1">
+    <div class="ch"><div><h2>Mods folder</h2><p class="desc">The master switch (the same as System › Mods). Turned off here, a mod waits in the folder <b>mods\\disabled</b>, which the game does not load from; the classic launcher sees it the same way.</p></div></div>
+    <div class="rows">${s ? row(s) : ""}</div>
+    <div class="snote first mline">${master}</div>
+    <div class="btns">
+      <button class="btn acc" data-mods="add" ${lock || modsWork ? "disabled" : ""}>${ICON_PLUS}Add a mod…</button>
+      <button class="btn" data-open="mods">${ICON_OPEN}Open folder</button>
+      <span class="snote">${note || "Or drop a .dll, .asi or .zip on this page."}</span>
+    </div>
+  </section>`;
+  const list = !modList
+    ? `<p class="desc">${modsErr ? esc(modsErr) : "Reading the mods folders…"}</p>`
+    : all.length
+      ? `<div class="mods">${all.map(modRow).join("")}</div>`
+      : `<p class="desc">No mods yet. Add one with <b>Add a mod…</b>, or drop its .dll, .asi or .zip here.</p>`;
+  const where = modList?.folders.length
+    ? `<p class="fine-list">Read from ${modList.folders.map((f) => `<b title="${esc(f.path)}">${esc(f.label)}</b>`).join(", ")}, in that order: of two mods with the same name, the first loads.</p>`
+    : "";
+  const mods = `<section class="card reveal" style="--i:2"><div class="ch"><div><h2>Installed</h2><p class="desc">A mod is a program that runs inside the game with the game's rights. Its SHA-256 identifies the exact file.</p></div>
+      <button class="btn sm" data-mods="reload" ${modsWork ? "disabled" : ""}>${ICON_RESTART}Read again</button></div>
+    ${list}${where}</section>`;
+  return `${head}${top}${mods}`;
+}
+
+/** Runs a mod action: its buttons wait meanwhile, the list is read again after. */
+async function modsDo<T>(say: string, f: () => Promise<T>): Promise<T> {
+  if (modsWork) throw new Error("Another mod action is still running.");
+  modsWork = say;
+  render();
+  try {
+    return await f();
+  } finally {
+    modsWork = "";
+    await loadMods();
+    render();
+  }
+}
+
+const findMod = (key: string) => modList?.mods.find((m) => modKey(m) === key);
+
+async function modToggle(key: string) {
+  const m = findMod(key);
+  if (!m || m.managed || modsWork || modsLocked()) return;
+  const enable = !m.enabled;
+  await modsDo(enable ? "Turning on" : "Turning off", () => call("mods_set", { place: m.place, name: m.name, enable, companions: m.companions }))
+    .then(() => toast(enable ? `${m.name} is on: it loads at the next start.` : `${m.name} is off: it waits in ${m.place === "install" ? "mods" : m.folder}\\disabled.`),
+      (e) => toast(String(e), true));
+}
+
+async function modRemove(key: string) {
+  const m = findMod(key);
+  if (!m || m.managed || modsWork || modsLocked()) return;
+  const files = [m.name, ...m.companions];
+  await modal({
+    icon: ICON_TRASH,
+    title: `Remove ${m.name}?`,
+    body: `<p>These go to the recycle bin, from where they can be put back:</p>
+      <ul class="changes">${files.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>
+      <p class="fine">From ${esc(m.folder)}. Anything else the mod made elsewhere (its own settings or logs) stays.</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: "Cancel" }, { id: "remove", label: "Remove", kind: "acc" }],
+    onAction: async (a, box) => {
+      if (a !== "remove") return;
+      if (modsLocked()) { modalError(box, "Close the game first, then remove the mod."); return false; }
+      try {
+        await modsDo("Removing", () => call("mods_remove", { place: m.place, name: m.name, enabled: m.enabled, companions: m.companions }));
+        toast(`${m.name} is in the recycle bin.`);
+      } catch (e) {
+        modalError(box, String(e));
+        return false;
+      }
+    },
+  });
+}
+
+/** Adds the .dll, .asi or .zip at `path`: what it holds, its SHA-256 and a warning first, then only on an explicit yes. */
+async function modAdd(path: string) {
+  if (modsWork || modalOpen) return;
+  if (modsLocked()) { toast("Close the game first, then add the mod.", true); return; }
+  let plan: AddPlan;
+  try {
+    plan = await modsDo("Reading the mod", () => call<AddPlan>("mods_inspect", { path }));
+  } catch (e) {
+    toast(String(e), true);
+    return;
+  }
+  const item = (i: AddItem) => i.isMod
+    ? `<li><b>${esc(i.name)}</b>${i.version ? ` ${esc(i.version)}` : ""}${i.product ? ` · ${esc(i.product)}` : ""} · ${size(i.size)}<code class="hash">SHA-256 ${esc(i.sha256)}</code></li>`
+    : `<li>${esc(i.name)}${i.folder ? `\\ (a folder, ${i.files} file${i.files === 1 ? "" : "s"})` : ` · ${size(i.size)}`}</li>`;
+  const clash = (list: string[], how: string, where: string) => list.length ? `<p class="fine">${how}, it replaces in <b>${where}</b>: ${esc(list.join(", "))}.</p>` : "";
+  const clashes = plan.conflictsOn.length || plan.conflictsOff.length;
+  const added = await modal({
+    icon: ICON_MOD,
+    title: `Add ${plan.source}?`,
+    body: `<p>It puts these into the mods folder:</p>
+      <ul class="changes">${plan.items.map(item).join("")}</ul>
+      <p class="warnbox">A mod is a program: it runs inside the game with the same rights as the game, so it can read, change and delete your files and send them anywhere. ViCity does not check what it does. Add it only if you trust where it came from, and compare the SHA-256 above with the one its author publishes.</p>
+      ${clashes ? `${clash(plan.conflictsOn, "Added turned on", "mods")}${clash(plan.conflictsOff, "Added turned off", "mods\\disabled")}
+        <label class="check"><input type="checkbox" id="m-replace"><i></i><span>Replace them (the old ones go to the recycle bin)</span></label>` : ""}
+      <label class="check"><input type="checkbox" id="m-trust"><i></i><span>I understand the risk and trust this mod</span></label>
+      <div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: "Cancel" }, { id: "off", label: "Add turned off" }, { id: "on", label: "Add and turn on", kind: "acc" }],
+    onAction: async (a, box) => {
+      if (a === "cancel") return;
+      if (!box.querySelector<HTMLInputElement>("#m-trust")!.checked) { modalError(box, "Tick that you understand the risk first."); return false; }
+      if (modsLocked()) { modalError(box, "Close the game first, then add the mod."); return false; }
+      const enable = a === "on";
+      const replace = !!box.querySelector<HTMLInputElement>("#m-replace")?.checked;
+      try {
+        await modsDo("Adding", () => call<string[]>("mods_add", { token: plan.token, enable, replace }));
+        toast(enable ? `${plan.source} added and on: it loads at the next start.` : `${plan.source} added, turned off: turn it on in the list when you want it.`);
+      } catch (e) {
+        modalError(box, String(e));
+        return false;
+      }
+    },
+  });
+  if (added !== "on" && added !== "off") call("mods_forget").catch(() => {});
+}
+
+async function modsAct(a: string) {
+  if (a === "reload") return loadMods();
+  if (a !== "add" || modsWork || modsLocked()) return;
+  const path = demo
+    ? "C:\\Users\\you\\Downloads\\FasterCars-1.2.zip"
+    : await openDialog({ title: "Pick a mod", filters: [{ name: "Mod (.dll, .asi, .zip)", extensions: ["dll", "asi", "zip"] }] });
+  if (typeof path === "string") await modAdd(path);
+}
+
+/** Files dropped on the window: added on the Mods page, one at a time. */
+function modsDrop(paths: string[]) {
+  if (page !== "mods" || !paths.length) return;
+  if (paths.length > 1) toast("One mod at a time: the first is added.", true);
+  modAdd(paths[0]);
+}
+
 // ---- shell ------------------------------------------------------------------------
 
 const NAV = [
@@ -1201,6 +1441,7 @@ const NAV = [
   { id: "graphics", name: "Graphics", icon: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>' },
   { id: "detail", name: "Detail", icon: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>' },
   { id: "saves", name: "Saves", icon: '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>' },
+  { id: "mods", name: "Mods", icon: '<path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3z"/>' },
   { id: "system", name: "System", icon: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/>' },
   { id: "setup", name: "PC setup", icon: '<path d="M3 12h4l3-8 4 16 3-8h4"/>' },
   { id: "tools", name: "Tools", icon: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/>' },
@@ -1312,7 +1553,7 @@ function render() {
     hideTip(true);
     entered = performance.now();
   }
-  const body = page === "play" ? playPage() : page === "tools" ? toolsPage() : page === "saves" ? savesPage() : page === "setup" ? setupPage() : settingsPage(page);
+  const body = page === "play" ? playPage() : page === "tools" ? toolsPage() : page === "saves" ? savesPage() : page === "setup" ? setupPage() : page === "mods" ? modsPage() : settingsPage(page);
   // The page-enter animation runs once; a render while it runs keeps the class so it is not cut short.
   const html = `<div class="page ${performance.now() - entered < 1600 ? "enter" : ""}">${body}</div>`;
   if (fresh) {
@@ -1342,6 +1583,7 @@ function go(id: string) {
   render();
   if (id === "saves") loadSaves();
   if (id === "setup" && !checks) loadChecks();
+  if (id === "mods") loadMods();
 }
 
 function wire(m: HTMLElement) {
@@ -1374,6 +1616,9 @@ function wire(m: HTMLElement) {
     restoreBackup(kind, id.join(":"));
   }));
   m.querySelectorAll<HTMLButtonElement>("[data-delete]").forEach((b) => (b.onclick = () => deleteBackup(b.dataset.delete!)));
+  m.querySelectorAll<HTMLButtonElement>("[data-mods]").forEach((b) => (b.onclick = () => modsAct(b.dataset.mods!)));
+  m.querySelectorAll<HTMLButtonElement>("[data-mod-sw]").forEach((b) => (b.onclick = () => modToggle(b.dataset.modSw!)));
+  m.querySelectorAll<HTMLButtonElement>("[data-mod-rm]").forEach((b) => (b.onclick = () => modRemove(b.dataset.modRm!)));
   // The info mark opens and closes its explanation on a click or a tap, too.
   m.querySelectorAll<HTMLButtonElement>(".info").forEach((b) => (b.onclick = () => {
     const t = b.closest<HTMLElement>("[data-tip]");
@@ -1418,6 +1663,7 @@ async function openFolder(which: string) {
 async function act(a: string) {
   if (a.startsWith("open:")) return openFolder(a.slice(5));
   if (a.startsWith("go:")) return go(a.slice(3));
+  if (a.startsWith("mods:")) return modsAct(a.slice(5));
   if (a === "feedback") return feedback();
   if (a === "savelogs") return saveLogs();
   if (a === "tester") return testerKey();
@@ -1831,6 +2077,7 @@ async function poll() {
     if (shownPage) render();
     // Play backs the saves up as it starts, and the game saves as it ends.
     if (page === "saves") loadSaves();
+    if (page === "mods") loadMods();
     if (ended) setTimeout(crashCheck, 1500);
   }
 }
@@ -1856,7 +2103,16 @@ async function start() {
   setInterval(poll, 2000);
   if (page === "saves") loadSaves();
   if (page === "setup") loadChecks();
+  if (page === "mods") loadMods();
   if (!demo) {
+    // Files dragged onto the window: the Mods page takes a .dll, .asi or .zip.
+    await getCurrentWebview().onDragDropEvent((e) => {
+      const t = e.payload.type;
+      const was = dragging;
+      dragging = t === "enter" || t === "over";
+      if (t === "drop") modsDrop(e.payload.paths);
+      if (was !== dragging && page === "mods") render();
+    });
     await listen<UpdateStep>("update-progress", (e) => {
       if (!updStep) return;
       updStep = e.payload;
@@ -1902,7 +2158,7 @@ async function start() {
   if (boot.rootOk) setTimeout(() => checkUpdates(true), 2500);
   // Headless Edge (screenshots of the dev preview) focuses a button at load and scrolls to it.
   if (demo) setTimeout(() => ($("#main").scrollTop = 0), 600);
-  // ?open=feedback (or tester): a Tools dialog opened, to work on its look.
+  // ?open=feedback (or tester, or mods:add): a dialog opened, to work on its look.
   const open = demo ? new URLSearchParams(location.search).get("open") : null;
   if (open) setTimeout(() => act(open), 700);
 }
