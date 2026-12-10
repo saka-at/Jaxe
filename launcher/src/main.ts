@@ -31,10 +31,17 @@ interface SetupLink { id: string; label: string }
 interface SetupFix { label: string; changes: string[]; admin: boolean; restart: boolean; undo: string }
 /** One check of the PC setup page. */
 interface SetupCheck { id: string; title: string; status: "ok" | "warn" | "bad" | "info"; detail: string; advice: string | null; links: SetupLink[]; fix: SetupFix | null }
+/** One file of the game folder against the known list (`verify`): unchecked is a big file of the right size not hashed yet. */
+interface GameFile { path: string; state: "verified" | "missing" | "different" | "unchecked" | "unlisted"; size: number; expected: number }
+/** The game folder's check. `build` is "" with no known list for this game; `signature` names the missing and differing files. */
+interface GameCheck { build: string; version: string; files: GameFile[]; verified: number; missing: number; different: number; unchecked: number; unlisted: number; signature: string; acknowledged: boolean; cancelled: boolean }
+/** How far the full check is (`verify-progress`), in bytes and files. */
+interface VerifyProgress { done: number; total: number; filesDone: number; files: number; current: string }
 
 // Outside Tauri (a plain browser on the dev server) the page runs on made-up data, to work on the look.
 // ?demo=running, ?demo=preparing, ?demo=compiling, ?demo=crash and ?demo=nofolder show those states; ?demo=update a
-// newer release, ?demo=kept an update's previous version kept and ?demo=nomods an empty mods folder. ?support=0: no PayPal
+// newer release, ?demo=kept an update's previous version kept and ?demo=nomods an empty mods folder; ?demo=files game files that
+// differ, ?demo=fullcheck the full check running. ?support=0: no PayPal
 // link set (no Support button).
 const demo = !isTauri();
 const demoState = demo ? (new URLSearchParams(location.search).get("demo") ?? "") : "";
@@ -119,6 +126,21 @@ const demoAdd = {
   ],
 };
 
+/** A made-up check of the game folder: all verified, or (?demo=files) two files that differ. */
+function demoCheck(): GameCheck {
+  const bad = demoState === "files";
+  const files: GameFile[] = [
+    { path: "game.exe", state: "verified", size: 120_000_000, expected: 120_000_000 },
+    { path: "data/world.pak", state: bad ? "different" : "verified", size: 812_000_000, expected: 812_000_000 },
+    { path: "data/audio.pak", state: bad ? "missing" : "verified", size: 0, expected: 2_100_000_000 },
+    { path: "readme-mine.txt", state: "unlisted", size: 1_204, expected: 0 },
+  ];
+  return {
+    build: "1A2B3C4D 1.0.0.0", version: "1.0.0.0", files, verified: bad ? 104 : 106, missing: bad ? 1 : 0, different: bad ? 1 : 0, unchecked: 0, unlisted: 1,
+    signature: bad ? "1A2B3C4D 1.0.0.0 0f" : "", acknowledged: false, cancelled: false,
+  };
+}
+
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!demo) return invoke<T>(cmd, args);
   const fake: Record<string, unknown> = {
@@ -134,6 +156,7 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
     update_page: null, update_install: null, update_go_back: null,
     setup_checks: demoChecks, setup_open: null, setup_fix: "Windows manages the pagefile now. Restart Windows to apply it.",
     mods_list: demoState === "nomods" ? { mods: [], folders: demoMods.folders } : demoMods, mods_set: null, mods_remove: [], mods_inspect: demoAdd, mods_add: [], mods_forget: null,
+    verify_quick: demoCheck(), verify_full: demoCheck(), verify_stop: null, verify_ack: null,
   };
   return fake[cmd] as T;
 }
@@ -178,6 +201,12 @@ let updStep: UpdateStep | null = null;
 let kept: Kept | null = null;
 /** The PC setup page's checks, once run. */
 let checks: SetupCheck[] | null = null;
+/** The game folder's check: undefined before the first answer, null with no folder (or no answer). */
+let gcheck: GameCheck | null | undefined;
+let gcheckGen = 0;
+/** The full check's progress while it runs. */
+let fullCheck: VerifyProgress | null = demoState === "fullcheck" ? { done: 61e9, total: 225e9, filesDone: 23, files: 108, current: "data/world.pak" } : null;
+let fullStopping = false;
 let checksBusy = false;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -477,6 +506,9 @@ function tipContent(id: string): [string, string] | null {
   if (id === "@auto") return ["Auto", `<p>Picks the profile for this PC:</p><ul>${boot.auto.why.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`];
   if (id === "@play") return ["Play", para("Prepares the game with these settings and starts it.\nF5 starts it from anywhere in the launcher.")];
   if (id === "@cache") return ["Shader cache", para("The game's shaders, compiled for your graphics card and shared by every install. The first start lists and compiles them; later starts are quick.\n\nCompile: builds every shader the game has met now, on every CPU core, so the game starts smooth after an update or a new driver.\nRebuild: sets the compiled shaders aside and builds them all again, for a broken picture or a crash while loading. Both need the game closed.")];
+  if (id === "@fullcheck") return ["Full check", para(`Compares every file of the game folder with the known files of the game version ViCity is made for (${gcheck?.build ?? ""}), byte for byte: a few minutes for the whole game. Each start already checks that every file is there with the right size and checks the executable and the small files.
+
+Files not changed since they were last checked are not read again. Nothing is uploaded and nothing in the game folder is changed.`)];
   const s = findSetting(id);
   const body = help[id];
   return s && body ? [s.label, para(body)] : null;
@@ -736,7 +768,11 @@ function playPage(): string {
         <div class="btns">
           <button class="btn ${boot.title ? "" : "acc"}" data-pick>${ICON_FOLDER}${boot.title ? "Change" : "Pick folder"}</button>
           ${dir ? `<button class="btn" data-open="game">${ICON_OPEN}Open</button>` : ""}
+          ${fullCheck
+            ? `<button class="btn" data-files="stop" ${fullStopping ? "disabled" : ""}>${ICON_STOP}Stop</button>`
+            : dir && gcheck?.build ? `<button class="btn" data-files="full" ${running || starting() ? "disabled" : ""} data-tip="@fullcheck">${ICON_SHIELD}Full check</button>` : ""}
         </div>
+        ${dir ? filesLine() : ""}
       </div>
       <div class="card reveal" style="--i:4">
         <div class="cache">
@@ -1610,6 +1646,7 @@ function wire(m: HTMLElement) {
   m.querySelectorAll<HTMLButtonElement>("[data-stop-compile]").forEach((b) => (b.onclick = stopCompile));
   m.querySelectorAll<HTMLButtonElement>("[data-act]").forEach((b) => (b.onclick = () => act(b.dataset.act!)));
   m.querySelectorAll<HTMLButtonElement>("[data-pick]").forEach((b) => (b.onclick = pickFolder));
+  m.querySelectorAll<HTMLButtonElement>("[data-files]").forEach((b) => (b.onclick = () => (b.dataset.files === "stop" ? stopFullCheck() : fullFilesCheck())));
   m.querySelectorAll<HTMLButtonElement>("[data-saves]").forEach((b) => (b.onclick = () => savesAct(b.dataset.saves!)));
   m.querySelectorAll<HTMLButtonElement>("[data-restore]").forEach((b) => (b.onclick = () => {
     const [kind, ...id] = b.dataset.restore!.split(":");
@@ -1908,6 +1945,115 @@ async function crashCheck() {
   }
 }
 
+// ---- the game files (see `verify` in the backend) -----------------------------------------------------------
+
+const problems = (r: GameCheck) => r.files.filter((f) => f.state === "missing" || f.state === "different");
+const bytes = (b: number) => (b >= 1e9 ? gb(b) : size(b));
+
+/** The game card's line about the game files: quiet when they are verified. */
+function filesLine(): string {
+  if (fullCheck) {
+    const p = fullCheck.total ? Math.min(100, (fullCheck.done / fullCheck.total) * 100) : 0;
+    return `<div class="files"><div class="ft"><span>${fullStopping ? "Stopping…" : `Checking ${num(fullCheck.filesDone)} of ${num(fullCheck.files)} files · ${Math.floor(p)} %`}</span><small>${esc(fullCheck.current)}</small></div>
+      <div class="track"><i style="--p:${p.toFixed(1)}%"></i></div></div>`;
+  }
+  if (gcheck === undefined) return `<div class="files"><div class="fl">Checking the game files…</div></div>`;
+  if (gcheck === null) return "";
+  const r = gcheck;
+  const other = r.unlisted ? ` · ${num(r.unlisted)} other file${r.unlisted === 1 ? "" : "s"}` : "";
+  if (!r.build) return `<div class="files"><div class="fl">${esc(r.version ? `Version ${r.version}: n` : "N")}o list of this game's files, so they are not checked.</div></div>`;
+  const bad = problems(r);
+  if (bad.length) {
+    const names = bad.slice(0, 3).map((f) => f.path.split("/").pop()!).join(", ") + (bad.length > 3 ? ` and ${bad.length - 3} more` : "");
+    return `<div class="files"><div class="fl warn">${ICON_CRASH}<span>${num(bad.length)} file${bad.length === 1 ? "" : "s"} ${r.missing && !r.different ? "missing" : r.different && !r.missing ? "different" : "missing or different"}: ${esc(names)}${r.acknowledged ? " (you chose to play anyway)" : ""}</span></div></div>`;
+  }
+  if (r.unchecked) return `<div class="files"><div class="fl">${num(r.verified)} files verified; ${num(r.unchecked)} large one${r.unchecked === 1 ? " has" : "s have"} the right size and ${r.unchecked === 1 ? "is" : "are"} checked by Full check${other}</div></div>`;
+  return `<div class="files"><div class="fl ok">${ICON_OK}<span>Game files verified: all ${num(r.verified)} of version ${esc(r.build.split(" ").pop() ?? "")}${other}</span></div></div>`;
+}
+
+/** The quick check (sizes, the executable and the small files), on start and when the game folder changes. */
+async function loadFilesCheck() {
+  if (!boot.rootOk) return;
+  const gen = ++gcheckGen;
+  if (!values.GameDir) { gcheck = null; return; }
+  const r = await call<GameCheck | null>("verify_quick").catch(() => null);
+  if (gen !== gcheckGen) return;
+  gcheck = r;
+  render();
+}
+
+/** Every file hashed (those not hashed since they last changed), with a progress bar and Stop. */
+async function fullFilesCheck() {
+  if (fullCheck || running || starting()) return;
+  fullCheck = { done: 0, total: 0, filesDone: 0, files: 0, current: "" };
+  fullStopping = false;
+  render();
+  try {
+    const r = await call<GameCheck | null>("verify_full");
+    gcheckGen++;
+    gcheck = r;
+    if (!r) return;
+    const bad = problems(r).length;
+    if (r.cancelled) toast("Check stopped. What it hashed is kept: the next one goes on from there.");
+    else if (bad) toast(`${num(bad)} game file${bad === 1 ? " does" : "s do"} not match the known files. Play says which before the game starts.`, true);
+    else toast(`All ${num(r.verified)} game files verified.`);
+  } catch (e) {
+    toast(String(e), true);
+  } finally {
+    fullCheck = null;
+    fullStopping = false;
+    render();
+  }
+}
+
+async function stopFullCheck() {
+  if (!fullCheck) return;
+  fullStopping = true;
+  render();
+  await call("verify_stop").catch(() => {});
+}
+
+/** Before Play: the quick check, and with files missing or different the warning. True: start. */
+async function filesGate(): Promise<boolean> {
+  const gen = ++gcheckGen;
+  const r = await call<GameCheck | null>("verify_quick").catch(() => null);
+  if (gen === gcheckGen) gcheck = r;
+  // No answer: Play itself checks again and refuses with "game-files".
+  if (!r || !r.signature || r.acknowledged) return true;
+  return filesWarn(r);
+}
+
+/** The warning about missing or differing files; true once the player ticked the risk and confirmed. */
+async function filesWarn(r: GameCheck): Promise<boolean> {
+  const bad = problems(r);
+  const why = (f: GameFile) => f.state === "missing" ? "missing" : f.size !== f.expected ? `${bytes(f.size)}, should be ${bytes(f.expected)}` : "the right size, but different content";
+  const list = bad.slice(0, 10).map((f) => `<li><b>${esc(f.path)}</b> · ${why(f)}</li>`).join("") + (bad.length > 10 ? `<li>and ${bad.length - 10} more</li>` : "");
+  const a = await modal({
+    icon: ICON_BAD,
+    title: bad.length === 1 ? "A game file does not match" : `${bad.length} game files do not match`,
+    body: `<p>These files in the game folder are not the ones of the game version ViCity is made for (${esc(r.build)}):</p>
+      <ul class="changes">${list}</ul>
+      <p class="warnbox">They may have been changed or damaged, belong to another version of the game, or not be the real files: ViCity cannot tell which. Its patches fit only the known files, so the game may crash, misbehave or not start. ViCity has not changed anything in the game folder.</p>
+      <p class="fine">Your answer is remembered for exactly these files. If any of them changes again, Play asks again.</p>
+      <label class="check"><input type="checkbox" id="f-risk"><i></i><span>I understand the risk</span></label>
+      <div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: "Cancel" }, { id: "start", label: "Start anyway", kind: "acc" }],
+    onAction: async (id, box) => {
+      if (id !== "start") return;
+      if (!box.querySelector<HTMLInputElement>("#f-risk")!.checked) { modalError(box, "Tick that you understand the risk first."); return false; }
+      try {
+        await call("verify_ack", { signature: r.signature });
+      } catch (e) {
+        modalError(box, String(e));
+        return false;
+      }
+    },
+  });
+  if (a !== "start") return false;
+  gcheck = { ...r, acknowledged: true };
+  return true;
+}
+
 async function pickFolder() {
   const dir = demo ? "D:\\Games\\Title" : await openDialog({ directory: true, title: "Pick the game folder" });
   if (typeof dir !== "string") return;
@@ -1922,6 +2068,9 @@ async function pickFolder() {
     toast(`Game folder set: ${t.exe}`);
     await flush();
     loadSaves();
+    gcheck = undefined;
+    render();
+    loadFilesCheck();
   } catch (e) { toast(String(e), true); }
 }
 
@@ -1956,6 +2105,14 @@ async function doPlay() {
     }
     force = true;
   }
+  // Game files missing or different: started only once the player accepted exactly those.
+  asking = true;
+  const go = await filesGate().catch(() => true).finally(() => (asking = false));
+  if (!go) {
+    launching = false;
+    render();
+    return;
+  }
   playGen++;
   // A text box still being edited (Advanced switches) saves first.
   const active = document.activeElement;
@@ -1966,9 +2123,21 @@ async function doPlay() {
   clearTimeout(saveTimer);
   await flush();
   try {
-    let started: Started | null = null;
+    // The backend checks the game files again: changed since the question above, it refuses ("game-files") and
+    // the new set is asked about. False: not accepted.
+    const play = async (f: boolean): Promise<Started | false> => {
+      try {
+        return await call<Started>("play", { force: f, detailChoices: detailChoices() });
+      } catch (e) {
+        if (String(e) !== "game-files") throw e;
+        asking = true;
+        const go = await filesGate().finally(() => (asking = false));
+        return go ? call<Started>("play", { force: f, detailChoices: detailChoices() }) : false;
+      }
+    };
+    let started: Started | false;
     try {
-      started = await call<Started>("play", { force, detailChoices: detailChoices() });
+      started = await play(force);
     } catch (e) {
       if (String(e) !== "running") throw e;
       // The backend just found the game running: the page says so behind the question.
@@ -1977,8 +2146,9 @@ async function doPlay() {
       render();
       const end = await ask(END_ASK, { title: "ViCity", kind: "warning" }).finally(() => (asking = false));
       if (!end) return;
-      started = await call<Started>("play", { force: true, detailChoices: detailChoices() });
+      started = await play(true);
     }
+    if (started === false) return;
     // The game is up: running until the status poll sees it end.
     running = true;
     rest();
@@ -2099,6 +2269,7 @@ async function start() {
   window.addEventListener("blur", () => { rest(); hideTip(true); });
   document.addEventListener("visibilitychange", rest);
   refreshCache();
+  loadFilesCheck();
   // Whether the game runs (also one started elsewhere, or ended): every two seconds.
   setInterval(poll, 2000);
   if (page === "saves") loadSaves();
@@ -2120,6 +2291,11 @@ async function start() {
     });
     await listen<string>("play-progress", (e) => {
       progress = e.payload;
+      render();
+    });
+    await listen<VerifyProgress>("verify-progress", (e) => {
+      if (!fullCheck) return;
+      fullCheck = e.payload;
       render();
     });
     await listen<Step>("compile-progress", (e) => {
@@ -2158,9 +2334,10 @@ async function start() {
   if (boot.rootOk) setTimeout(() => checkUpdates(true), 2500);
   // Headless Edge (screenshots of the dev preview) focuses a button at load and scrolls to it.
   if (demo) setTimeout(() => ($("#main").scrollTop = 0), 600);
-  // ?open=feedback (or tester, or mods:add): a dialog opened, to work on its look.
+  // ?open=feedback (or tester, or mods:add; play with ?demo=files: the game files' warning): a dialog opened, to work
+  // on its look.
   const open = demo ? new URLSearchParams(location.search).get("open") : null;
-  if (open) setTimeout(() => act(open), 700);
+  if (open) setTimeout(() => (open === "play" ? doPlay() : act(open)), 700);
 }
 
 start().catch((e) => {

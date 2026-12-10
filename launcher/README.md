@@ -26,6 +26,14 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   Add takes a `.dll`, `.asi` or `.zip` (picked or dropped on the page; a zip is unpacked with the updater's checks)
   and shows its SHA-256 and a warning first: nothing is added or turned on without a tick and a click, and nothing
   changes while the game runs. Multiplayer's files (sixm) are the launcher's own and shown as managed.
+- **Game files:** the game folder against the known files of the game build the engine supports
+  (`src-tauri/known/<title>-<version>.txt`: SHA-256, size and path of each file, from the `hashes.txt` the install
+  ships). A quick check at the start and before every Play (each file there with its size, the executable and the
+  files up to 64 MB hashed) shows a quiet "verified" line on Home; Full check hashes every file, off the window's
+  thread, with progress and Stop. Hashes are kept in `data\vicity-game-check.json` per file by size and dates, so
+  a file is read again only once it changed. With files missing or different, Play (and `--play`) names them and
+  starts only after "I understand the risk" is ticked, remembered for exactly that set. Nothing is uploaded and
+  nothing in the game folder changes. `jaxe.ps1` has no such check.
 - **PC setup:** read-only checks of the graphics driver (against a known minimum), hardware-accelerated GPU
   scheduling, Game Mode, the pagefile against the RAM, free space for the shader cache, the GPU timeout (TDR), long
   paths and Controlled folder access, each with what to do and a link to the Windows setting. One fix button: the
@@ -60,16 +68,19 @@ Put `vicity.exe` in the install folder, beside `jaxe.ps1` and `bin\`. It finds t
 `jaxe.ps1` in its own folder and the folders above it; `VICITY_ROOT` names another one.
 
 `pnpm dev` serves the UI alone at http://127.0.0.1:1420 with made-up data (no backend), for work on the look
-(`?support=0`: no PayPal link set);
+(`?support=0`: no PayPal link set; `?demo=files` game files that differ, `?demo=files&open=play` Play's warning);
 `pnpm tauri dev` runs the real window with hot reload.
 
 ## Checks
 
 - `cargo test` (in `src-tauri`): unit tests of the settings file, the launch plan, the game settings file, saves,
-  OptiScaler's and VISE's ini files, the mods page (listing, turning off and on, adding, removing), the updater (versions, checksums, downloads cut short or changed, the package's
+  OptiScaler's and VISE's ini files, the mods page (listing, turning off and on, adding, removing), the game files' check, the updater (versions, checksums, downloads cut short or changed, the package's
   entries, putting it in place and going back) and the PC setup checks.
 - `cargo test this_pc -- --ignored --nocapture`: this PC's setup checks as JSON (reads only).
 - `cargo test mods::tests::recycle_bin -- --ignored`: one small temporary file to the real recycle bin.
+- `cargo test --release verify::tests::game_folder -- --ignored --nocapture` (with `VICITY_ROOT` naming the
+  install): the quick and the full check of this PC's game folder, timed (reads only; the hashes go to a temporary
+  folder).
 - `powershell -File tools\parity.ps1`, then `$env:VICITY_PARITY="$env:TEMP\vicity-parity"; cargo test parity`: the
   launch plan against `jaxe.ps1`'s own Get-Launch for 3000 random settings and PCs (environment, command line, game
   settings, summary, OptiScaler pick).
