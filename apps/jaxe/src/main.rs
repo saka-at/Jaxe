@@ -16,6 +16,7 @@ mod weather;
 #[cfg(windows)]
 mod nvprofile;
 mod pieces;
+mod record_guard;
 mod run;
 mod shader;
 mod subrender;
