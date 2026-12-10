@@ -25,7 +25,7 @@
 //! `Meter`) and is fed once a second from the frame line's figures: a
 //! second with no line is a few float additions, no lock and no
 //! allocation. The figures are read only for a line, once a minute.
-//! `JAXE_SESSION_WATCH=0` (or `off`, `false`, `no`) writes none.
+//! `VICITY_SESSION_WATCH=0` (or `off`, `false`, `no`) writes none.
 
 use std::sync::OnceLock;
 
@@ -295,8 +295,8 @@ fn on_by(value: Option<&str>) -> bool {
 fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = on_by(std::env::var("JAXE_SESSION_WATCH").ok().as_deref());
-        tracing::info!(on, "session watch: a line a minute with fps, the GPU wait and memory by pool (JAXE_SESSION_WATCH)");
+        let on = on_by(std::env::var("VICITY_SESSION_WATCH").ok().as_deref());
+        tracing::info!(on, "session watch: a line a minute with fps, the GPU wait and memory by pool (VICITY_SESSION_WATCH)");
         on
     })
 }

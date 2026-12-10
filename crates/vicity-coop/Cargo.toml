@@ -1,6 +1,6 @@
 [package]
-name = "jaxe-coop"
-description = "Co-op for the title (JAXE_COOP): its own hook, natives, address table and UDP layer."
+name = "vicity-coop"
+description = "Co-op for the title (VICITY_COOP): its own hook, natives, address table and UDP layer."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 tracing.workspace = true
-jaxe-abi.workspace = true
+vicity-abi.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [

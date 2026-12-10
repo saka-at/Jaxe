@@ -21,7 +21,7 @@
 //!   them, in the title's list where the dispatch stands, into textures of
 //!   ours;
 //! - its camera, read from the title's viewport record at the same point
-//!   (through what `apps/jaxe` set with [`set_camera_source`]);
+//!   (through what `apps/vicity` set with [`set_camera_source`]);
 //! - its final picture, which is what the title presents: [`present`].
 //!
 //! The title records a frame's dispatch, submits its lists and presents on
@@ -245,26 +245,26 @@ pub fn status() -> String {
     }
     let (generator, most) = match offered() {
         Ok(found) => found,
-        Err(why) => return jaxe_core::i18n::format("status.not_there", &[&why]),
+        Err(why) => return vicity_core::i18n::format("status.not_there", &[&why]),
     };
     // The layer's upscaler, whose dispatch gives the inputs: as the title
     // was last told, without fixing what it is told first.
     if !crate::dlss::on() {
-        return jaxe_core::i18n::text("status.fg_needs_upscaler").to_owned();
+        return vicity_core::i18n::text("status.fg_needs_upscaler").to_owned();
     }
     let count = asked.min(most);
     let mut said = if (running(), generated_each()) != (Some(generator), count) {
-        jaxe_core::i18n::format("status.fg_next_present", &[&generator.name()])
+        vicity_core::i18n::format("status.fg_next_present", &[&generator.name()])
     } else {
         match generator {
-            Generator::Dlss => jaxe_core::i18n::format("status.fg_dlss_active", &[&count, &(count + 1)]),
-            Generator::Fsr => jaxe_core::i18n::format("status.fg_fsr_active", &[&count, &(count + 1), &fsr_version()]),
-            Generator::Mv => jaxe_core::i18n::format("status.fg_mv_active", &[&count, &(count + 1)]),
+            Generator::Dlss => vicity_core::i18n::format("status.fg_dlss_active", &[&count, &(count + 1)]),
+            Generator::Fsr => vicity_core::i18n::format("status.fg_fsr_active", &[&count, &(count + 1), &fsr_version()]),
+            Generator::Mv => vicity_core::i18n::format("status.fg_mv_active", &[&count, &(count + 1)]),
         }
     };
     if asked > most {
         said.push(' ');
-        said.push_str(&jaxe_core::i18n::format("status.fg_most", &[&(most + 1)]));
+        said.push_str(&vicity_core::i18n::format("status.fg_most", &[&(most + 1)]));
     }
     said
 }
@@ -355,7 +355,7 @@ pub fn prepare() -> Vec<String> {
                 most + 1,
                 match generator {
                     Generator::Dlss => String::new(),
-                    Generator::Mv => "; experimental, only where named (JAXE_FRAME_GENERATOR=mv)".to_owned(),
+                    Generator::Mv => "; experimental, only where named (VICITY_FRAME_GENERATOR=mv)".to_owned(),
                     Generator::Fsr => format!("; versions {}", FSR_VERSIONS.get().map_or(String::new(), |v| v.join(", "))),
                 }
             ),
@@ -403,7 +403,7 @@ fn available_dlss() -> Result<u32, String> {
     if available != Some(1) {
         return Err(format!(
             "frame generation is not available (FrameGeneration.Available {available:?}, FeatureInitResult \
-             {init_result:?}; the model nvngx_dlssg.dll is looked for in the model folder JAXE_DLSS_PATH)"
+             {init_result:?}; the model nvngx_dlssg.dll is looked for in the model folder VICITY_DLSS_PATH)"
         ));
     }
     Ok(most.unwrap_or(1).clamp(1, MOST_GENERATED))
@@ -581,7 +581,7 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
     if generated_each() == 0 && !crate::xefg::on() {
         return;
     }
-    let _zone = jaxe_tracy::zone!("frame generation: copy the frame's inputs");
+    let _zone = vicity_tracy::zone!("frame generation: copy the frame's inputs");
     let (Some(depth), Some(vectors)) = (crate::resource::host_resource(d.depth), crate::resource::host_resource(d.vectors)) else {
         return;
     };
@@ -1115,7 +1115,7 @@ impl Presenting {
     /// Presents the swap chain's current buffer; a `generated` picture whose present succeeded is counted for the
     /// caption ([`crate::fgrate`]).
     fn present(&self, generated: bool) {
-        let _zone = jaxe_tracy::zone!("frame generation: swap chain Present");
+        let _zone = vicity_tracy::zone!("frame generation: swap chain Present");
         // SAFETY: our swap chain, whose current buffer a list on the queue writes.
         let result = unsafe { self.swap_chain.Present(0, crate::host::present_flags()) };
         crate::host::presented(result);
@@ -1219,7 +1219,7 @@ impl Presenting {
 
 /// Makes the feature `made` names (NGX's on `list`).
 fn make_feature(list: &ID3D12GraphicsCommandList, made: Made) -> Option<Feature> {
-    let _zone = jaxe_tracy::zone!("frame generation: make the feature");
+    let _zone = vicity_tracy::zone!("frame generation: make the feature");
     let (picture, render) = (made.picture, made.render);
     // (What the feature takes of the card is in no pool of the account:
     // the system's figures around its making say it.)
@@ -1495,7 +1495,7 @@ fn switch(
             *presenting = Some(made);
             static PACER: Once = Once::new();
             PACER.call_once(|| {
-                let _ = std::thread::Builder::new().name("jaxe-frame-pacer".into()).spawn(pacer);
+                let _ = std::thread::Builder::new().name("vicity-frame-pacer".into()).spawn(pacer);
             });
         }
     }
@@ -1545,7 +1545,7 @@ pub(crate) fn present(
         crate::antilag::end_of_rendering();
     }
     let mut presenting = held(&PRESENTING);
-    let _zone = jaxe_tracy::zone!("frame generation: present");
+    let _zone = vicity_tracy::zone!("frame generation: present");
     let each = switch(&mut presenting, host, swap_chain, (window, format), target);
     if each == 0 {
         return false;
@@ -1924,7 +1924,7 @@ fn pacer() {
                     if let Some(p) = presenting.as_mut()
                         && let Some((_, shown)) = p.waiting.pop_front()
                     {
-                        let _zone = jaxe_tracy::zone!("frame generation: show a waiting picture");
+                        let _zone = vicity_tracy::zone!("frame generation: show a waiting picture");
                         p.show(host, shown);
                     }
                     presenting

@@ -39,7 +39,7 @@ pub enum ShaderError {
 }
 
 /// The translator's own sources, by which translations kept on disk tell
-/// whether this translator made them (`jaxe-gpu` `shader_cache`): a
+/// whether this translator made them (`vicity-gpu` `shader_cache`): a
 /// rebuild that changed no file here keeps them (the fork jaxe-amd,
 /// 4436f8f1). Every source file of the crate but the data files of the
 /// rules by hash (`emit/by_hash/*.rs` and `emit/sites/table.rs`, the
@@ -96,18 +96,18 @@ const OWN_SOURCES: &[(&str, &str)] = &[
     ("structure.rs", include_str!("structure.rs")),
 ];
 
-/// The switches the translation of a shader reads (`JAXE_...`): part of
+/// The switches the translation of a shader reads (`VICITY_...`): part of
 /// what a kept translation was made with.
 pub const SWITCHES: &[&str] = &[
-    "JAXE_BVH_FENCES",
-    "JAXE_HEAP_FIRST_LANE",
-    "JAXE_HEAP_NONUNIFORM",
-    "JAXE_HOST_WAVE",
-    "JAXE_I64_COMPARE_DWORDS",
-    "JAXE_LOOP_REPORT",
-    "JAXE_MAD64_CARRY_DWORDS",
-    "JAXE_MESH_COUNTS",
-    "JAXE_MESH_EDGE_FLAGS",
-    "JAXE_SHADER_LOOP_LIMIT",
-    "JAXE_SHADER_OPT",
+    "VICITY_BVH_FENCES",
+    "VICITY_HEAP_FIRST_LANE",
+    "VICITY_HEAP_NONUNIFORM",
+    "VICITY_HOST_WAVE",
+    "VICITY_I64_COMPARE_DWORDS",
+    "VICITY_LOOP_REPORT",
+    "VICITY_MAD64_CARRY_DWORDS",
+    "VICITY_MESH_COUNTS",
+    "VICITY_MESH_EDGE_FLAGS",
+    "VICITY_SHADER_LOOP_LIMIT",
+    "VICITY_SHADER_OPT",
 ];

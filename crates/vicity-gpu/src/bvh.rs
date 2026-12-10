@@ -1,5 +1,5 @@
 //! The console's ray-tracing structure builder (`XboxBvhBuilder.dll`) at its API boundary:
-//! the title's calls into it, hooked at the title's imports (`apps/jaxe` places them), and
+//! the title's calls into it, hooked at the title's imports (`apps/vicity` places them), and
 //! the two title functions every block of structure memory comes from and goes back through
 //! (`xmem_alloc_wc_256_or_break`, `xmem_free_bvh`), detoured beside them. The DLL's prebuild,
 //! build, rehydrate and copy are not called while the host has ray tracing: the prebuild is
@@ -12,7 +12,7 @@
 //! `Set64BitMortonCodes` run. Without host ray tracing the prebuild is the DLL's own and the two
 //! memory functions run as they were: the title then sizes, allocates and calls as on the
 //! console, and the calls make nothing. The imports and the two detours are placed together
-//! or not at all (`apps/jaxe` `bvh_builder`); without them nothing builds the title's
+//! or not at all (`apps/vicity` `bvh_builder`); without them nothing builds the title's
 //! structures, and the builder's own programs never run (`crate::pipeline`, `of_builder`).
 
 #[cfg(feature = "diagnostics")]
@@ -101,7 +101,7 @@ pub(crate) fn structure_view(view: &crate::descriptor::View) -> Option<u64> {
 /// answer for the D3D12 inputs at `inputs` (`crate::rt`), or without host ray tracing the
 /// DLL's own.
 pub extern "system" fn prebuild(this: usize, inputs: *const u8, stream: *const u8, info: *mut u8) {
-    let _zone = jaxe_tracy::zone!("ray tracing: the title asks a structure's sizes");
+    let _zone = vicity_tracy::zone!("ray tracing: the title asks a structure's sizes");
     match crate::rt::prebuild(inputs as u64, stream as u64) {
         Some(sizes) if !info.is_null() => {
             // SAFETY: the title's out-parameter, 24 bytes it gave for the answer.
@@ -121,7 +121,7 @@ pub extern "system" fn prebuild(this: usize, inputs: *const u8, stream: *const u
 /// In place of `XboxBvhBuilder::BuildRaytracingAccelerationStructureBatched2X(
 /// list, count, descs)`: the host structures alone.
 pub extern "system" fn build(_this: usize, list: usize, count: u32, descs: *const u8) {
-    let _zone = jaxe_tracy::zone!("ray tracing: the title builds structures");
+    let _zone = vicity_tracy::zone!("ray tracing: the title builds structures");
     crate::rt::built(list, count, descs);
 }
 
@@ -130,7 +130,7 @@ pub extern "system" fn build(_this: usize, list: usize, count: u32, descs: *cons
 /// call is an HRESULT (E_INVALIDARG for a source that is not dehydrated); the host
 /// build does not read the source, and answers S_OK.
 pub extern "system" fn rehydrate(_this: usize, list: usize, count: u32, descs: *const u8, cpu: *const u64) -> i32 {
-    let _zone = jaxe_tracy::zone!("ray tracing: the title rehydrates structures");
+    let _zone = vicity_tracy::zone!("ray tracing: the title rehydrates structures");
     crate::rt::rehydrated(list, count, descs, cpu);
     0
 }
@@ -139,7 +139,7 @@ pub extern "system" fn rehydrate(_this: usize, list: usize, count: u32, descs: *
 /// source, mode)` (the title compacts with it): the host structures alone (a compaction
 /// compacts the host's).
 pub extern "system" fn copy(_this: usize, list: usize, dest: u64, source: u64, mode: u32) {
-    let _zone = jaxe_tracy::zone!("ray tracing: the title copies a structure");
+    let _zone = vicity_tracy::zone!("ray tracing: the title copies a structure");
     crate::rt::copied(list, dest, source, mode);
 }
 
@@ -158,7 +158,7 @@ pub fn structure_freed(at: u64) -> bool {
     crate::rt::freed(at)
 }
 
-/// The hooks are in place (`apps/jaxe` detoured the two memory functions, then wrote the
+/// The hooks are in place (`apps/vicity` detoured the two memory functions, then wrote the
 /// title's imports); `console_prebuild` is what the prebuild's import was bound to, called when
 /// the host has no ray tracing. Before this, the detoured memory functions run as they were.
 pub fn now_hooked(console_prebuild: usize) {
@@ -264,7 +264,7 @@ pub(crate) fn report(frames: f64) {
     crate::memory::report(frames);
 }
 
-/// The title's programs that walk structures (`image_bvh*`): jaxe hash,
+/// The title's programs that walk structures (`image_bvh*`): ViCity hash,
 /// name.
 #[cfg(feature = "diagnostics")]
 const WALKERS: [(&str, &str); 13] = [
@@ -283,7 +283,7 @@ const WALKERS: [(&str, &str); 13] = [
     ("f607780aa8e502d0", "IrradianceCache_ShadowTrace_WithFar"),
 ];
 
-/// In the timing run (`JAXE_GPU_TIMING`): the card's time of each program that walks
+/// In the timing run (`VICITY_GPU_TIMING`): the card's time of each program that walks
 /// structures (diagnostics). `by`: the commands' time by what they ran (`copystat.rs`): count,
 /// microseconds, the longest.
 #[cfg(feature = "diagnostics")]

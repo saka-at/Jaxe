@@ -456,7 +456,7 @@ pub(crate) const PART_BYTES: u64 = 12;
 
 /// Records, in `list`, the non-destructive clamp of the record at `src` of
 /// one dispatch that a program with a group base runs
-/// (`jaxe_shader::emit::USER_GROUP_BASE`), one of [`OVER`], into a
+/// (`vicity_shader::emit::USER_GROUP_BASE`), one of [`OVER`], into a
 /// device-local scratch buffer ([`record_clamp_at`]): [`SPLIT`]
 /// records follow each
 /// other in the scratch buffer, of which the first has the first [`PART`]
@@ -632,27 +632,27 @@ pub(crate) fn bounded(hash: &str) -> Option<Bound> {
 const BIG_RENDER: u64 = 4_000_000;
 
 /// Whether the render size (the reported display mode times the upscaler's
-/// scale, 1 without one) passes [`BIG_RENDER`]; `JAXE_SPLIT_UNREAD=1`/`0`
+/// scale, 1 without one) passes [`BIG_RENDER`]; `VICITY_SPLIT_UNREAD=1`/`0`
 /// forces it. Read once.
 fn big_render() -> bool {
     static BIG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *BIG.get_or_init(|| {
-        let forced = std::env::var("JAXE_SPLIT_UNREAD").ok().map(|v| v.trim() == "1");
+        let forced = std::env::var("VICITY_SPLIT_UNREAD").ok().map(|v| v.trim() == "1");
         let (w, h) = crate::dxgi::display_size();
-        let scale = if std::env::var("JAXE_UPSCALER").is_ok_and(|v| v.trim().eq_ignore_ascii_case("off")) {
+        let scale = if std::env::var("VICITY_UPSCALER").is_ok_and(|v| v.trim().eq_ignore_ascii_case("off")) {
             1.0
         } else {
-            std::env::var("JAXE_UPSCALER_SCALE").ok().and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(1.0).clamp(0.1, 1.0)
+            std::env::var("VICITY_UPSCALER_SCALE").ok().and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(1.0).clamp(0.1, 1.0)
         };
         let pixels = (f64::from(w) * scale) as u64 * (f64::from(h) * scale) as u64;
         let big = forced.unwrap_or(pixels > BIG_RENDER);
-        tracing::info!(pixels, big, "indirect: dispatches nothing bounds executed in parts at this render size (JAXE_SPLIT_UNREAD)");
+        tracing::info!(pixels, big, "indirect: dispatches nothing bounds executed in parts at this render size (VICITY_SPLIT_UNREAD)");
         big
     })
 }
 
 /// Whether every indirect draw, mesh dispatch and dispatch is clamped
-/// ([`bound`]) before the GPU reads it (`JAXE_INDIRECT_CLAMP=1`; off by
+/// ([`bound`]) before the GPU reads it (`VICITY_INDIRECT_CLAMP=1`; off by
 /// default). Off, a record is executed where the title wrote it, as made,
 /// and only the dispatches of [`bounded`]'s split are clamped
 /// (`crate::draw` `execute_indirect`): nothing bounds such a record, and
@@ -666,15 +666,15 @@ fn big_render() -> bool {
 pub(crate) fn clamp_all() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = clamp_all_from(std::env::var("JAXE_INDIRECT_CLAMP").ok().as_deref());
+        let on = clamp_all_from(std::env::var("VICITY_INDIRECT_CLAMP").ok().as_deref());
         if on {
             tracing::info!(
-                "indirect: every indirect draw and dispatch is clamped before the GPU reads it (JAXE_INDIRECT_CLAMP=1)"
+                "indirect: every indirect draw and dispatch is clamped before the GPU reads it (VICITY_INDIRECT_CLAMP=1)"
             );
         } else {
             tracing::info!(
                 "indirect: records are executed where the title wrote them, unclamped, but for dispatches executed \
-                 in parts (JAXE_INDIRECT_CLAMP=1 clamps all)"
+                 in parts (VICITY_INDIRECT_CLAMP=1 clamps all)"
             );
         }
         on
@@ -1266,7 +1266,7 @@ mod clamp_all_tests {
         }
     }
 
-    /// The clamp `JAXE_INDIRECT_CLAMP=1` puts before every execution, run on
+    /// The clamp `VICITY_INDIRECT_CLAMP=1` puts before every execution, run on
     /// the software adapter: a count buffer, an indexed draw's other words,
     /// a dispatch that is not split, a mesh dispatch, and records at offsets
     /// in their buffers as the scratch's places are.

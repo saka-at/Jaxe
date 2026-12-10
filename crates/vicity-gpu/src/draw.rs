@@ -10,7 +10,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use jaxe_shader::{ResourceType, RootType, UsedResource};
+use vicity_shader::{ResourceType, RootType, UsedResource};
 
 use crate::askwhy::{Ask, Who};
 use crate::descriptor::View;
@@ -543,7 +543,7 @@ pub(crate) struct State {
     /// ([`State::quad_class`]), until the title sets a mask or a pipeline.
     quad_classed: Option<(usize, Quad)>,
     /// The pixels of the quad the draw being bound enables, for its pixel
-    /// stage's dword (`jaxe_shader::emit::USER_QUAD_MASK`).
+    /// stage's dword (`vicity_shader::emit::USER_QUAD_MASK`).
     quad_bits: u32,
     /// Diagnostics: a quad sample mask not all enabled was set and no draw has
     /// used it yet.
@@ -3403,7 +3403,7 @@ impl State {
     }
 
     /// A user-data dword the host computes for a translated shader
-    /// (`jaxe_shader::emit::USER_MEMORY_BASE`, `USER_VIEW_ADDRESS`).
+    /// (`vicity_shader::emit::USER_MEMORY_BASE`, `USER_VIEW_ADDRESS`).
     fn host_word(
         &self,
         compute: bool,
@@ -3412,7 +3412,7 @@ impl State {
         dword: u32,
         memory: Option<&crate::memory::Ready>,
     ) -> u32 {
-        use jaxe_shader::emit::{
+        use vicity_shader::emit::{
             USER_GROUP_BASE, USER_MEMORY_BASE, USER_QUAD_MASK, USER_VIEW_ADDRESS, USER_VIEW_BIAS,
         };
         // Set between the parts of a large dispatch (`group_base`).
@@ -3431,7 +3431,7 @@ impl State {
             // `State::bind`.)
             return view_bias(self.roots_ref(compute), &self.upload_blocks, slot, |a| crate::shadow::find(a, 1));
         }
-        if kind.wrapping_sub(jaxe_shader::emit::sites::USER_RTAS) < u32::from(jaxe_shader::emit::sites::RTAS_VIEWS) {
+        if kind.wrapping_sub(vicity_shader::emit::sites::USER_RTAS) < u32::from(vicity_shader::emit::sites::RTAS_VIEWS) {
             // The host structure view a ray query traces (`bind` binds it); the shader
             // does not read the dword.
             return 0;
@@ -3706,7 +3706,7 @@ impl State {
         let now_tsc = rec_tsc();
         let mut _bind_guard = TscAdd(&DRAW_PARTS[3], now_tsc);
         let t_hdr = now_tsc;
-        let _zone = jaxe_tracy::zone_fine!("draw: bind (pipeline, roots, tables)");
+        let _zone = vicity_tracy::zone_fine!("draw: bind (pipeline, roots, tables)");
         // The pass that gave a depth plane what shaders wrote to its twin
         // (`HostList::twin_out`) left the list with state of its own.
         if list.pass_state_left() {
@@ -3895,7 +3895,7 @@ impl State {
                     None => &mut stack_vals[..dlen],
                 };
                 for u in &t.host.user_data {
-                    if u.root == RootType::Other(jaxe_shader::emit::USER_VIEW_BIAS) {
+                    if u.root == RootType::Other(vicity_shader::emit::USER_VIEW_BIAS) {
                         let roots = if compute { &self.compute } else { &self.graphics };
                         values[u.index as usize] = view_bias_memo(roots, &self.upload_blocks, self.upload_min, self.upload_max, u.slot, &mut self.memo);
                         continue;
@@ -3930,10 +3930,10 @@ impl State {
                 self.upload_blocks.len(),
             ));
             // The instance arrays of the top levels bound to the structure views (`crate::rt`).
-            let mut arrays = [None; jaxe_shader::emit::sites::RTAS_VIEWS as usize];
+            let mut arrays = [None; vicity_shader::emit::sites::RTAS_VIEWS as usize];
             for (views, srv) in [(&stage.root_cbvs, false), (&stage.root_srvs, true)] {
                 for &(slot, param) in views {
-                    if srv && slot == jaxe_shader::emit::SLOT_MEMORY {
+                    if srv && slot == vicity_shader::emit::SLOT_MEMORY {
                         // Ours: the directory of title memory by address.
                         if let Some(m) = &memory {
                             // SAFETY: an open list; the directory lives as
@@ -3942,10 +3942,10 @@ impl State {
                         }
                         continue;
                     }
-                    if srv && jaxe_shader::emit::sites::is_rtas_slot(slot) {
+                    if srv && vicity_shader::emit::sites::is_rtas_slot(slot) {
                         // Ours: the host top level of the structure view the shader's
                         // query traces (`crate::rt`).
-                        let k = u32::from(slot - jaxe_shader::emit::sites::SLOT_RTAS);
+                        let k = u32::from(slot - vicity_shader::emit::sites::SLOT_RTAS);
                         let title = plan.structure_user[k as usize]
                             .and_then(|(slot, dword)| self.structure_view_address(compute, slot, dword));
                         let Some((gpu, array)) = crate::rt::structure(list, title, &stage.shader.hash, k) else {
@@ -3957,7 +3957,7 @@ impl State {
                         unsafe { self.sent.set(list, compute, param, Arg::Srv, gpu) };
                         continue;
                     }
-                    if srv && slot == jaxe_shader::emit::SLOT_TABLES {
+                    if srv && slot == vicity_shader::emit::SLOT_TABLES {
                         // Ours: the stage's table lists, a one-view table of
                         // the scratch chunk that holds them.
                         if let Some(handle) = list_view {
@@ -3967,7 +3967,7 @@ impl State {
                         }
                         continue;
                     }
-                    if srv && slot == jaxe_shader::emit::SLOT_STRIDES {
+                    if srv && slot == vicity_shader::emit::SLOT_STRIDES {
                         // Ours, not the title's: the shader picks buffers
                         // from the view heap by an index it computes.
                         match self.heap_buffers(list) {
@@ -3978,7 +3978,7 @@ impl State {
                         }
                         continue;
                     }
-                    if srv && slot == jaxe_shader::emit::SLOT_SHIFTS {
+                    if srv && slot == vicity_shader::emit::SLOT_SHIFTS {
                         // Ours, not the title's: the bytes each raw buffer
                         // view of the bound view heap begins before the
                         // title's view, which the shader adds to its offsets.
@@ -4074,14 +4074,14 @@ impl State {
                     unsafe { self.sent.set(list, compute, param, Arg::Uav, gpu) };
                     continue;
                 }
-                if slot == jaxe_shader::emit::sites::SLOT_RT_COUNTS {
+                if slot == vicity_shader::emit::sites::SLOT_RT_COUNTS {
                     // Ours: comparison mode's counters (`crate::rt`).
                     let Some(gpu) = crate::rt::counters() else { return false };
                     // SAFETY: an open list; the buffer lives as long as the process.
                     unsafe { self.sent.set(list, compute, param, Arg::Uav, gpu) };
                     continue;
                 }
-                if slot == jaxe_shader::emit::SLOT_FAULTS {
+                if slot == vicity_shader::emit::SLOT_FAULTS {
                     // Ours: where shaders note the pages they found empty.
                     if let Some(m) = &memory {
                         // SAFETY: an open list; the buffer lives as long as
@@ -4166,7 +4166,7 @@ impl State {
                     let offset = s.gpu(*a) - base;
                     // Raw views start on 16 bytes: from the 16 bytes
                     // below, and the shader adds the rest to its offsets
-                    // (`jaxe_shader::emit::USER_VIEW_BIAS`).
+                    // (`vicity_shader::emit::USER_VIEW_BIAS`).
                     let bias = offset & 15;
                     let len = s.left(*a);
                     host.raw_uav_at(index, &s.buffer, offset - bias, len + bias);
@@ -4200,7 +4200,7 @@ impl State {
     /// no copy of title memory, nothing to bring up to date), or in the
     /// title buffer's host copy, brought up to date and held by the list
     /// ([`refresh_root_srv`]); from the 16 bytes below for a shader that
-    /// adds the rest (`jaxe_shader::emit::USER_VIEW_BIAS`). None, for
+    /// adds the rest (`vicity_shader::emit::USER_VIEW_BIAS`). None, for
     /// zeros: a null address, no host copy, or an address not on 16 bytes
     /// of a shader that adds nothing (its every read would be shifted).
     ///
@@ -4253,7 +4253,7 @@ impl State {
 
     /// For a shader that reads buffers through descriptors from tables or
     /// the view heap: the GPU address of the bound view heap's table of raw
-    /// view shifts by host slot (`jaxe_shader::emit::SLOT_SHIFTS`), held
+    /// view shifts by host slot (`vicity_shader::emit::SLOT_SHIFTS`), held
     /// by `list`.
     fn view_shifts(&mut self, list: &HostList) -> Option<u64> {
         let lid = list.id();
@@ -4290,7 +4290,7 @@ impl State {
     /// copy. A list refreshes them where it first runs such a shader;
     /// title writes recorded later in the same list are not seen.
     fn heap_buffers(&mut self, list: &HostList) -> Option<u64> {
-        let _zone = jaxe_tracy::zone_fine!("draw: heap buffer views pass");
+        let _zone = vicity_tracy::zone_fine!("draw: heap buffer views pass");
         let lid = list.id();
         if self.heap_tables[0].0 == lid && self.heap_tables[0].1 == self.heaps {
             return Some(self.heap_tables[0].2);
@@ -4345,23 +4345,23 @@ impl State {
         // its slots at the next pass.
         let seq = crate::descriptor::stage::seq();
         let ended = crate::descriptor::ended_count();
-        let _z_logs = jaxe_tracy::zone_fine!("heap pass: logs read");
+        let _z_logs = vicity_tracy::zone_fine!("heap pass: logs read");
         let changes = crate::descriptor::stage::changes_in(picks.seq, seq);
         let entries = crate::descriptor::ended_in(picks.ended, ended);
         drop(_z_logs);
-        let _z_collect = jaxe_tracy::zone_fine!("heap pass: slots collected");
+        let _z_collect = vicity_tracy::zone_fine!("heap pass: slots collected");
         let mut slots = host.buffer_changes();
         let mut why = [0u64; 5];
         let all = match (picks.passes, changes, entries) {
             (1.., Some(changes), Some(entries)) => {
                 let written = slots.len();
-                let _z_ent = jaxe_tracy::zone_fine!("heap pass: ended entries", "{}", entries.len());
+                let _z_ent = vicity_tracy::zone_fine!("heap pass: ended entries", "{}", entries.len());
                 for entry in entries {
                     slots.extend(picks.by_entry.range((entry, 0)..=(entry, u32::MAX)).map(|&(_, slot)| slot));
                 }
                 drop(_z_ent);
                 let released = slots.len();
-                let _z_ch = jaxe_tracy::zone_fine!("heap pass: changes met", "{} changes, {} watches", changes.len(), picks.by_watch.len());
+                let _z_ch = vicity_tracy::zone_fine!("heap pass: changes met", "{} changes, {} watches", changes.len(), picks.by_watch.len());
                 if !changes.is_empty() {
                     let changes = joined(changes);
                     picks.watched_meeting(&changes, &mut slots);
@@ -4419,7 +4419,7 @@ impl State {
         static GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         let mut alive = !GONE.load(Ordering::Relaxed) && crate::descriptor::host::device_removed().is_none();
         for (n, &index) in slots.iter().enumerate() {
-            let _z_slot = jaxe_tracy::zone_fine!("heap pass: a slot");
+            let _z_slot = vicity_tracy::zone_fine!("heap pass: a slot");
             let _before = picks.take(index);
             // For a slot of the sweep's share: whether the title wrote it
             // since the pass began, and the counts now. Taken before the
@@ -4448,7 +4448,7 @@ impl State {
                     }
                     // The copy the slot shows (`buffer_copy`), not the one
                     // the view's range alone would find.
-                    let _z_copy = jaxe_tracy::zone_fine!("heap pass: slot's copy found");
+                    let _z_copy = vicity_tracy::zone_fine!("heap pass: slot's copy found");
                     crate::descriptor::host::buffer_copy_watched(view).map(|(found, watch)| {
                         let copy = found.map(|((shadow, address, len), _)| {
                             #[cfg(feature = "diagnostics")]
@@ -4508,7 +4508,7 @@ impl State {
                 picks.put(index, now);
             }
         }
-        let _z_spans = jaxe_tracy::zone_fine!("heap pass: spans refreshed");
+        let _z_spans = vicity_tracy::zone_fine!("heap pass: spans refreshed");
         // Per host copy, the span its picked views cover ([`Picks`]' own).
         let views = picks.views;
         // Read where they are, the pass's lock held (no other code takes it): a copy of the ~6,300 spans with a
@@ -4680,7 +4680,7 @@ impl State {
             let t = stage.translated();
             stores |= t.stores || t.stores_images;
             for &(slot, _) in &stage.root_uavs {
-                if slot >= jaxe_shader::emit::sites::SLOT_RTAS {
+                if slot >= vicity_shader::emit::sites::SLOT_RTAS {
                     continue;
                 }
                 if let Some(&Root::View(address, size)) = roots.get(usize::from(slot)) {
@@ -4792,7 +4792,7 @@ impl State {
         crate::passrec::after(list, recorded);
         #[cfg(feature = "diagnostics")]
         self.note_views(list, true, None);
-        // The stand-in for the traced indirect light (`JAXE_AMBIENT`, with `JAXE_RT=off`).
+        // The stand-in for the traced indirect light (`VICITY_AMBIENT`, with `VICITY_RT=off`).
         if crate::ambient::on()
             && ![x, y, z].contains(&0)
             && let Some(role) = p.stages.first().and_then(|s| crate::ambient::role(&s.shader.hash))
@@ -4931,7 +4931,7 @@ impl State {
         CELLS_READ.with(|c| c.set((std::ptr::from_ref(list) as usize, target, after)));
     }
 
-    /// With `JAXE_DUMP_DRAW_BYTES`, in a frame whose targets are dumped,
+    /// With `VICITY_DUMP_DRAW_BYTES`, in a frame whose targets are dumped,
     /// after the draw's line in the frame's operations and before the draw:
     /// for each stage whose hash the switch names, the views its program
     /// reads, with where the host holds each one's bytes, to
@@ -4983,10 +4983,10 @@ impl State {
         type Host = Result<(ID3D12Resource, u64, String, u64), String>;
         let t = stage.translated();
         let mut notes = Vec::new();
-        if t.host.root_srvs.contains(&jaxe_shader::emit::SLOT_MEMORY) {
+        if t.host.root_srvs.contains(&vicity_shader::emit::SLOT_MEMORY) {
             notes.push("reads title memory by address too: those reads are not listed".to_owned());
         }
-        if t.host.root_srvs.contains(&jaxe_shader::emit::SLOT_STRIDES) {
+        if t.host.root_srvs.contains(&vicity_shader::emit::SLOT_STRIDES) {
             notes.push("picks buffers from the view heap by index too: only those user data names are listed".to_owned());
         }
         // A host copy at a title address: its buffer and the address's
@@ -5011,7 +5011,7 @@ impl State {
         let mut base: Vec<(String, u64, Option<u64>, Host)> = Vec::new();
         for (views, what) in [(&stage.root_cbvs, "cbv"), (&stage.root_srvs, "srv"), (&stage.root_uavs, "uav")] {
             for &(slot, _) in views {
-                if slot >= jaxe_shader::emit::sites::SLOT_RTAS {
+                if slot >= vicity_shader::emit::sites::SLOT_RTAS {
                     continue;
                 }
                 let name = format!("root{slot} {what}");
@@ -5355,7 +5355,7 @@ impl State {
         text
     }
 
-    /// `JAXE_WATCH_PICKS` (`crate::pickwatch`): for a stage of `p` that
+    /// `VICITY_WATCH_PICKS` (`crate::pickwatch`): for a stage of `p` that
     /// is the watched program, the slots it picks by the indices in its
     /// table, each with what the host heap holds there now, and the four
     /// floats of its constants.
@@ -5411,7 +5411,7 @@ impl State {
     }
 
     /// The heap of the element stride table of the bound view heap
-    /// ([`jaxe_shader::emit::SLOT_STRIDES`]; diagnostics).
+    /// ([`vicity_shader::emit::SLOT_STRIDES`]; diagnostics).
     #[cfg(feature = "diagnostics")]
     fn strides_heap(&self) -> Option<String> {
         let heap = self
@@ -5468,10 +5468,10 @@ impl State {
         for stage in &p.stages {
             let t = stage.translated();
             let _ = write!(text, " | {}: stores {} stores-by-address {}", stage.shader.hash, t.stores, t.stores_by_address);
-            if t.host.root_srvs.contains(&jaxe_shader::emit::SLOT_MEMORY) {
+            if t.host.root_srvs.contains(&vicity_shader::emit::SLOT_MEMORY) {
                 let _ = write!(text, "; reads title memory by address: {}", crate::memory::where_text());
             }
-            if t.host.root_srvs.contains(&jaxe_shader::emit::SLOT_STRIDES) {
+            if t.host.root_srvs.contains(&vicity_shader::emit::SLOT_STRIDES) {
                 let _ = write!(
                     text,
                     "; picks buffers from the view heap by index (any buffer view of the heap; not listed), stride table {}",
@@ -5480,7 +5480,7 @@ impl State {
             }
             for (views, what) in [(&stage.root_cbvs, "cbv"), (&stage.root_srvs, "srv"), (&stage.root_uavs, "uav (written)")] {
                 for &(slot, _) in views {
-                    if slot >= jaxe_shader::emit::sites::SLOT_RTAS {
+                    if slot >= vicity_shader::emit::sites::SLOT_RTAS {
                         continue;
                     }
                     match self.roots_ref(compute).get(usize::from(slot)) {
@@ -5573,17 +5573,17 @@ impl State {
             // Our own buffers of a program that reads title memory by
             // address or picks buffers from the heap by index.
             let host = &stage.translated().host;
-            if host.root_srvs.contains(&jaxe_shader::emit::SLOT_MEMORY) {
+            if host.root_srvs.contains(&vicity_shader::emit::SLOT_MEMORY) {
                 match crate::memory::directory_in_pc() {
                     Some(true) => add("dir-pc"),
                     Some(false) => add("dir-card"),
                     None => {}
                 }
             }
-            if host.root_uavs.contains(&jaxe_shader::emit::SLOT_FAULTS) {
+            if host.root_uavs.contains(&vicity_shader::emit::SLOT_FAULTS) {
                 add("faults-pc");
             }
-            if host.root_srvs.contains(&jaxe_shader::emit::SLOT_STRIDES)
+            if host.root_srvs.contains(&vicity_shader::emit::SLOT_STRIDES)
                 && self.strides_heap().is_some_and(|h| h.contains("PC memory"))
             {
                 add("strides-pc");
@@ -6120,7 +6120,7 @@ impl State {
                         Source::Table(at) => self.built_ref(compute, at).words.get(k).copied(),
                         Source::Own(start) => words[start..start + placed.len].get(k).copied(),
                     };
-                    if word.is_some_and(|w| w & jaxe_shader::emit::CONSTANTS_IN_HEAP != 0)
+                    if word.is_some_and(|w| w & vicity_shader::emit::CONSTANTS_IN_HEAP != 0)
                         && let Some(View::Constant(address, size)) = crate::descriptor::view(table + k as u64 * 32)
                     {
                         let place = (std::ptr::from_ref(t) as usize, slot, dword);
@@ -6340,7 +6340,7 @@ impl State {
                 // place, the place of constants the card reads in place.
                 let carries = |old: u32| match Own::of(old) {
                     Own::None => moved_same,
-                    Own::Place => was_bytes || built.words[k as usize] & jaxe_shader::emit::CONSTANTS_IN_HEAP != 0,
+                    Own::Place => was_bytes || built.words[k as usize] & vicity_shader::emit::CONSTANTS_IN_HEAP != 0,
                     Own::View | Own::Refused => false,
                 };
                 let kept = match before {
@@ -7020,7 +7020,7 @@ impl State {
                 constants(index)
             }
             // A constant view: where its constants lie, for the shader's
-            // raw loads (`jaxe_shader::emit::SLOT_TABLES`).
+            // raw loads (`vicity_shader::emit::SLOT_TABLES`).
             Some(View::Constant(address, size)) => match table_constants(list, host, &mut self.memo, &mut self.local_scratch, address, size) {
                 Some(Constants::InHeap(units)) => {
                     count(constant_kind);
@@ -7033,7 +7033,7 @@ impl State {
                         list.heap_constants(address, size, self.pipeline);
                         drawstat::add(drawstat::CONSTANTS_OTHER_KIND, u64::from(kind != ResourceType::Cbv));
                     }
-                    constants(jaxe_shader::emit::CONSTANTS_IN_HEAP | units)
+                    constants(vicity_shader::emit::CONSTANTS_IN_HEAP | units)
                 }
                 Some(Constants::At(buffer, offset)) => {
                     let index = self.single(heap_key, host)?;
@@ -7643,7 +7643,7 @@ impl State {
         let parts = based
             .filter(|_| exempt.is_none())
             .zip(host_signature(DISPATCH, crate::indirect::PART_BYTES as u32));
-        // Every other record clamped too (`JAXE_INDIRECT_CLAMP=1`): into a
+        // Every other record clamped too (`VICITY_INDIRECT_CLAMP=1`): into a
         // place of the scratch buffer, executed from there.
         let clamped = parts.is_some() || crate::indirect::clamp_all();
         let (bounded, at) = {
@@ -7663,7 +7663,7 @@ impl State {
             // apply to it. Records executed in parts are clamped: a clamp
             // binds a compute pipeline of its own and copies clamped active
             // records into a place of a scratch buffer; with
-            // `JAXE_INDIRECT_CLAMP=1` every record is (`crate::indirect::clamp_all`).
+            // `VICITY_INDIRECT_CLAMP=1` every record is (`crate::indirect::clamp_all`).
             let unclamped = !clamped;
             let bounded = if parts.is_some() {
                 crate::indirect::bound_split(list, (&args.buffer, offset))
@@ -7726,7 +7726,7 @@ impl State {
                 host: if parts.is_some() {
                     Err("clamped into the scratch buffer in parts: not read".to_owned())
                 } else if clamped {
-                    Err("clamped into the scratch buffer (JAXE_INDIRECT_CLAMP): not read".to_owned())
+                    Err("clamped into the scratch buffer (VICITY_INDIRECT_CLAMP): not read".to_owned())
                 } else {
                     Ok((bounded.clone(), at, format!("copy {} {}", args.id(), args.placement()), len))
                 },
@@ -7851,12 +7851,12 @@ fn split_report(frames: f64) {
 }
 
 /// Where a compute pipeline's program takes the number of its first thread
-/// group (`jaxe_shader::emit::USER_GROUP_BASE`): the root parameter of
+/// group (`vicity_shader::emit::USER_GROUP_BASE`): the root parameter of
 /// its user data and the dword in it.
 fn group_base(p: &crate::pipeline::host::HostPipeline) -> Option<(u32, u32)> {
     let stage = p.stages.first().filter(|_| p.compute)?;
     let (param, _) = stage.user_data?;
-    let base = RootType::Other(jaxe_shader::emit::USER_GROUP_BASE);
+    let base = RootType::Other(vicity_shader::emit::USER_GROUP_BASE);
     let word = stage.translated().host.user_data.iter().find(|u| u.root == base)?;
     Some((param, word.index))
 }
@@ -7964,7 +7964,7 @@ fn entry_kind(entry: u32) -> ResourceType {
 
 /// The word of the table entry at `handle` if its record carries bytes of
 /// the fed heap (`crate::descriptor::stage::carried_bytes`): their place in
-/// the heap view (`jaxe_shader::emit::BYTES_IN_HEAP`), and the list's
+/// the heap view (`vicity_shader::emit::BYTES_IN_HEAP`), and the list's
 /// read of them noted, as for a table's constants ([`table_constants`]):
 /// they are complete before the list is closed, and its submission goes
 /// behind their copies. No view is made and nothing is held; the word
@@ -7985,7 +7985,7 @@ fn bytes_word_with(
     } else {
         copy.refresh(list, at, u64::from(len), Ask::sized(Who::TableSrv, u64::from(len)));
     }
-    Some(jaxe_shader::emit::BYTES_IN_HEAP | units)
+    Some(vicity_shader::emit::BYTES_IN_HEAP | units)
 }
 
 #[cfg(feature = "diagnostics")]

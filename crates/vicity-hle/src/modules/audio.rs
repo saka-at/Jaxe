@@ -35,7 +35,7 @@ pub fn timing_probe() {
     if !tracing::enabled!(tracing::Level::TRACE) {
         return;
     }
-    let _ = std::thread::Builder::new().name("jaxe timing probe".into()).spawn(|| {
+    let _ = std::thread::Builder::new().name("vicity timing probe".into()).spawn(|| {
         loop {
             std::thread::sleep(std::time::Duration::from_secs(1));
             let at = Instant::now();
@@ -346,7 +346,7 @@ pub extern "system" fn AcpHalReleaseShapeContexts() -> HRESULT {
 //   first block before any has its second.
 // Where both are held, `voice` is taken first.
 
-use jaxe_formats::xma;
+use vicity_formats::xma;
 
 const ENABLE_XMA: u32 = 5;
 const ENABLE_XMAS: u32 = 6;
@@ -491,7 +491,7 @@ mod count {
     /// Contexts enabled at the decoder's last pass.
     pub(super) static ACTIVE: AtomicU64 = AtomicU64::new(0);
 
-    /// The report's line (`jaxe_gpu::on_report`); none while no context is
+    /// The report's line (`vicity_gpu::on_report`); none while no context is
     /// enabled and no command came.
     pub(super) fn report() {
         let [enables, disables, reads, drained, wait, pass, rest] =
@@ -897,7 +897,7 @@ fn decode(context: Context, voice: &mut Voice) -> bool {
 /// How often the decoder's run log line comes (while contexts are enabled).
 const SAY_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// The decoder thread's priority, from `JAXE_XMA_PRIORITY`: `normal` (the
+/// The decoder thread's priority, from `VICITY_XMA_PRIORITY`: `normal` (the
 /// default), `above` or `highest`. On the console the decoder is hardware;
 /// here it is a thread that fills the rings the title's mixer takes from.
 /// The mixer's reads never wait for decoding (the locks' text above), but a
@@ -909,18 +909,18 @@ const SAY_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
 /// pass after a load fills every ring without a rest.
 fn set_decoder_priority() {
     use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
-    let Some((priority, name)) = decoder_priority(std::env::var("JAXE_XMA_PRIORITY").ok().as_deref()) else {
+    let Some((priority, name)) = decoder_priority(std::env::var("VICITY_XMA_PRIORITY").ok().as_deref()) else {
         return;
     };
     // SAFETY: a plain call on our own thread.
     if unsafe { SetThreadPriority(GetCurrentThread(), priority) } == 0 {
         tracing::warn!(error = %std::io::Error::last_os_error(), "XMA decoder: the host refused to raise the thread's priority");
     } else {
-        tracing::info!("XMA decoder: thread priority {name} (JAXE_XMA_PRIORITY: normal, above, highest)");
+        tracing::info!("XMA decoder: thread priority {name} (VICITY_XMA_PRIORITY: normal, above, highest)");
     }
 }
 
-/// What `JAXE_XMA_PRIORITY`'s `value` asks for: the priority to set and its
+/// What `VICITY_XMA_PRIORITY`'s `value` asks for: the priority to set and its
 /// name; `None` leaves the thread as it is (unset, `normal` and the usual
 /// words for off; a value it does not know, said).
 fn decoder_priority(value: Option<&str>) -> Option<(i32, &'static str)> {
@@ -933,7 +933,7 @@ fn decoder_priority(value: Option<&str>) -> Option<(i32, &'static str)> {
         }
         "highest" | "high" => Some((THREAD_PRIORITY_HIGHEST, "highest")),
         _ => {
-            tracing::warn!(value, "JAXE_XMA_PRIORITY: not normal, above or highest; the decoder's priority is left normal");
+            tracing::warn!(value, "VICITY_XMA_PRIORITY: not normal, above or highest; the decoder's priority is left normal");
             None
         }
     }
@@ -995,10 +995,10 @@ fn wake_decoder() {
     DECODER
         .get_or_init(|| {
             std::thread::Builder::new()
-                .name("jaxe XMA decoder".into())
+                .name("vicity XMA decoder".into())
                 .spawn(|| {
                     #[cfg(feature = "diagnostics")]
-                    jaxe_gpu::on_report(count::report);
+                    vicity_gpu::on_report(count::report);
                     set_decoder_priority();
                     let mut busy = Vec::new();
                     let mut said = Instant::now();

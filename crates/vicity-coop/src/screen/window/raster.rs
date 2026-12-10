@@ -1,8 +1,8 @@
-//! Co-op's panels drawn into pixels for its own windows: jaxe's overlay's renderer
-//! (`jaxe-gpu`'s `overlay.rs`), copied so that co-op looks the same on a fork without
-//! jaxe's overlay places. Keep the two alike: the same font, spacing and colours.
+//! Co-op's panels drawn into pixels for its own windows: ViCity's overlay's renderer
+//! (`vicity-gpu`'s `overlay.rs`), copied so that co-op looks the same on a fork without
+//! ViCity's overlay places. Keep the two alike: the same font, spacing and colours.
 
-use jaxe_abi::panel::{Band, Panel, Tone};
+use vicity_abi::panel::{Band, Panel, Tone};
 
 use super::font;
 
@@ -54,7 +54,7 @@ impl Look {
 pub(crate) const CORNER_INSET: u32 = 16;
 
 /// The scale co-op's panels are drawn at for a window of `dpi`: the monitor's scale for
-/// text (its DPI over 96) times 3/4, in eighths, as jaxe's overlay draws them when the
+/// text (its DPI over 96) times 3/4, in eighths, as ViCity's overlay draws them when the
 /// picture is not stretched.
 pub(crate) fn corner_scale(dpi: u32) -> f32 {
     const AT_96_DPI: f32 = 0.75;
@@ -361,7 +361,7 @@ pub(crate) fn tag_origin(x: f32, y: f32, w: u32, h: u32, width: u32, height: u32
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jaxe_abi::panel::{Row, Span};
+    use vicity_abi::panel::{Row, Span};
 
     fn one_line(text: &str) -> Panel {
         Panel { columns: text.len() as u16, rows: vec![Row { band: Band::Plain, spans: vec![Span { column: 0, text: text.into(), tone: Tone::Heading }] }] }

@@ -1,4 +1,4 @@
-//! AMD Radeon Anti-Lag 2 (`JAXE_ANTILAG2=1`): the driver holds the game's frame start back so that input is read
+//! AMD Radeon Anti-Lag 2 (`VICITY_ANTILAG2=1`): the driver holds the game's frame start back so that input is read
 //! as late as the card allows, which shortens the time from a key to the frame showing it. Through the driver's
 //! own extension (`amdxc64.dll`, `AmdExtD3DCreateInterface`), as AMD's Anti-Lag 2 SDK does it
 //! (`ffx_antilag2_dx12.h`, MIT): created on the host device, then one update a frame, at the title's frame start
@@ -55,7 +55,7 @@ impl Api {
 /// Whether Anti-Lag 2 is asked for.
 fn wanted() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("JAXE_ANTILAG2").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("VICITY_ANTILAG2").is_some_and(|v| v == "1"))
 }
 
 /// The interface, made once on the host device; `None` where the driver has none.
@@ -65,7 +65,7 @@ fn api() -> Option<&'static Api> {
         let device = crate::host::host().map(|h| h.device.clone())?;
         let made = create(&device);
         match &made {
-            Ok(_) => tracing::info!("Anti-Lag 2 on (JAXE_ANTILAG2=1)"),
+            Ok(_) => tracing::info!("Anti-Lag 2 on (VICITY_ANTILAG2=1)"),
             Err(why) => tracing::warn!("Anti-Lag 2 asked for, but not there: {why}"),
         }
         made.ok()
@@ -123,12 +123,12 @@ const FG_FRAME_TYPE: u32 = 1 << 2;
 const INTERPOLATED: u32 = 1 << 3;
 const END_OF_FRAME: u32 = 1 << 5;
 
-/// Which frame generation signals are sent (`JAXE_AL2_FG`: `end`, the default, `type`, `both`, `none`). The frame
+/// Which frame generation signals are sent (`VICITY_AL2_FG`: `end`, the default, `type`, `both`, `none`). The frame
 /// type signal from our pacer held every present for 100-200 ms on an RX 9070 XT (driver 26.11): the driver seems to
 /// want it from a swap chain of its own; the end-of-frame mark alone keeps 30 rendered, 60 shown, steady.
 fn signals() -> u32 {
     static WHICH: OnceLock<u32> = OnceLock::new();
-    *WHICH.get_or_init(|| match std::env::var("JAXE_AL2_FG").unwrap_or_default().trim() {
+    *WHICH.get_or_init(|| match std::env::var("VICITY_AL2_FG").unwrap_or_default().trim() {
         "type" => FG_FRAME_TYPE | INTERPOLATED,
         "both" => FG_FRAME_TYPE | INTERPOLATED | END_OF_FRAME,
         "none" => 0,

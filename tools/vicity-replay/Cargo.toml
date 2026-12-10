@@ -1,6 +1,6 @@
 [package]
-name = "jaxe-replay"
-description = "Runs a frame captured with JAXE_FRAME_CAPTURE again, outside the game: its time on the card, and its picture against the one presented."
+name = "vicity-replay"
+description = "Runs a frame captured with VICITY_FRAME_CAPTURE again, outside the game: its time on the card, and its picture against the one presented."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-jaxe-gpu = { workspace = true, features = ["replay"] }
+vicity-gpu = { workspace = true, features = ["replay"] }
 anyhow.workspace = true
 clap.workspace = true
 tracing.workspace = true

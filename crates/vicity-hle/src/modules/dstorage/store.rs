@@ -24,7 +24,7 @@
 //!
 //! Entries are written by one thread from a queue of at most 256 MiB of
 //! decoded bytes; a result that does not fit is not stored (counted). The
-//! store stops taking entries at `JAXE_DSTORAGE_CACHE_GB` of data
+//! store stops taking entries at `VICITY_DSTORAGE_CACHE_GB` of data
 //! (256 by default).
 
 use std::cell::RefCell;
@@ -38,14 +38,15 @@ use std::sync::{Condvar, Mutex, OnceLock, RwLock};
 
 use super::{BCPACK, MEMORY_SOURCE, Request, ZLIB};
 
-/// `JAXE_DSTORAGE_CACHE_CHECK=1`, diagnostics builds: a hit is decoded
+/// `VICITY_DSTORAGE_CACHE_CHECK=1`, diagnostics builds: a hit is decoded
 /// as well and the two compared.
 pub(crate) fn check() -> bool {
     static CHECK: OnceLock<bool> = OnceLock::new();
     cfg!(feature = "diagnostics")
-        && *CHECK.get_or_init(|| std::env::var_os("JAXE_DSTORAGE_CACHE_CHECK").is_some_and(|v| v == "1"))
+        && *CHECK.get_or_init(|| std::env::var_os("VICITY_DSTORAGE_CACHE_CHECK").is_some_and(|v| v == "1"))
 }
 
+/// The files' first bytes, from before the rename to ViCity: kept, so a player's store stays readable.
 const MAGIC: &[u8; 16] = b"jaxe dstorage\0\0\0";
 /// The layout of the two files.
 const FORMAT: u32 = 1;
@@ -179,7 +180,7 @@ fn parse_cap_bytes(raw: Option<&str>) -> u64 {
 /// Keeps decoded results in `dir` (a folder of the cache) across runs. The
 /// store is read on a thread of its own; until it is, nothing is served.
 pub(crate) fn open(dir: PathBuf) {
-    let cap = parse_cap_bytes(std::env::var("JAXE_DSTORAGE_CACHE_GB").ok().as_deref());
+    let cap = parse_cap_bytes(std::env::var("VICITY_DSTORAGE_CACHE_GB").ok().as_deref());
     let store = Store::new(&dir, cap);
     if STORE.set(store).is_err() {
         return;
@@ -212,12 +213,12 @@ pub(crate) fn open(dir: PathBuf) {
 fn identity() -> [u8; 32] {
     let mut hash = blake3::Hasher::new();
     hash.update(&FORMAT.to_le_bytes());
-    for part in jaxe_formats::bcpack::IDENTITY {
+    for part in vicity_formats::bcpack::IDENTITY {
         hash.update(&(part.len() as u64).to_le_bytes());
         hash.update(part);
     }
     // the A/B switch changes what the decoder writes for BC7
-    hash.update(&[u8::from(jaxe_formats::bcpack::old_bc7_reading())]);
+    hash.update(&[u8::from(vicity_formats::bcpack::old_bc7_reading())]);
     *hash.finalize().as_bytes()
 }
 
@@ -462,7 +463,7 @@ fn write(store: &Store, mut files: Files) {
                 if !FULL.swap(true, Relaxed) {
                     tracing::debug!(
                         cap_gb = store.cap >> 30,
-                        "dstorage store: full (JAXE_DSTORAGE_CACHE_GB); nothing more is stored"
+                        "dstorage store: full (VICITY_DSTORAGE_CACHE_GB); nothing more is stored"
                     );
                 }
                 OVER_CAP.fetch_add(1, Relaxed);
@@ -837,7 +838,7 @@ mod tests {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_nanos());
             let dir = std::env::temp_dir().join(format!(
-                "jaxe-dstorage-store-{label}-{}-{stamp}-{n}",
+                "vicity-dstorage-store-{label}-{}-{stamp}-{n}",
                 std::process::id()
             ));
             std::fs::create_dir_all(&dir).expect("create temp dir");

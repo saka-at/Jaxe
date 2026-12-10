@@ -1,12 +1,12 @@
-//! `jaxe-gate`: a run's log judged (`report`) and runs compared (`compare`).
+//! `vicity-gate`: a run's log judged (`report`) and runs compared (`compare`).
 //! `tools/gate/gate.ps1` makes the runs; tools/gate/README.md.
 //!
 //! ```text
-//! jaxe-gate report <log> [--json <out>] [--perf <perf.csv>] [--min-play-s <n>] [--skip-s <n>] [--max-gap-s <n>]
+//! vicity-gate report <log> [--json <out>] [--perf <perf.csv>] [--min-play-s <n>] [--skip-s <n>] [--max-gap-s <n>]
 //!                        [--min-p5-fps <n>] [--min-draws <n>] [--allow-unrequested-exit] [--allow-memory-stop]
 //!                        [--allow-unconfirmed-world]
-//! jaxe-gate perf <perf.csv> [--json <out>] [--mark <n>] [--min-draws <n>]
-//! jaxe-gate compare <a1.json> <b1.json> [<a2.json> <b2.json> ...] [--json <out>]
+//! vicity-gate perf <perf.csv> [--json <out>] [--mark <n>] [--min-draws <n>]
+//! vicity-gate compare <a1.json> <b1.json> [<a2.json> <b2.json> ...] [--json <out>]
 //!                        [--intended <build|NAME,...>] [--allow-fail] [--allow-other-adapters] [--force]
 //! ```
 //!
@@ -24,17 +24,17 @@ mod report;
 use std::path::{Path, PathBuf};
 
 const USAGE: &str = "\
-jaxe-gate report <log> [--json <out>] [--perf <perf.csv>] [--min-play-s <n>] [--skip-s <n>] [--max-gap-s <n>] [--min-p5-fps <n>]
+vicity-gate report <log> [--json <out>] [--perf <perf.csv>] [--min-play-s <n>] [--skip-s <n>] [--max-gap-s <n>] [--min-p5-fps <n>]
                  [--min-draws <n>] [--allow-unrequested-exit] [--allow-memory-stop] [--allow-unconfirmed-world]
-jaxe-gate perf <perf.csv> [--json <out>] [--mark <n>] [--min-draws <n>]
-jaxe-gate compare <a1.json> <b1.json> [<a2.json> <b2.json> ...] [--json <out>] [--intended <build|NAME,...>]
+vicity-gate perf <perf.csv> [--json <out>] [--mark <n>] [--min-draws <n>]
+vicity-gate compare <a1.json> <b1.json> [<a2.json> <b2.json> ...] [--json <out>] [--intended <build|NAME,...>]
                  [--allow-fail] [--allow-other-adapters] [--force]
 report: PASS 0, FAIL 2, ERROR 3. compare: 0, or 2 when the runs are not comparable. perf: 0, or 2 with no frames.
 tools/gate/README.md";
 
-/// The source tree's marker (jaxe-core policy.rs): nothing that holds game
+/// The source tree's marker (vicity-core policy.rs): nothing that holds game
 /// data, a run's log or its summary among it, is written below it.
-const ROOT_MARKER: &str = ".jaxe-root";
+const ROOT_MARKER: &str = ".vicity-root";
 
 /// Refuses a path inside the source tree: a summary names the run's files
 /// and settings and quotes its log.
@@ -143,7 +143,7 @@ fn run_report(args: &[String]) -> Result<i32, String> {
         // (One that cannot be read costs the numbers by the second, not the report.)
         match std::fs::read(csv).map_err(|e| e.to_string()).and_then(|bytes| perf::parse(&String::from_utf8_lossy(&bytes))) {
             Ok(rows) => summary.perf = rows,
-            Err(e) => eprintln!("jaxe-gate: no numbers by the second, {csv}: {e}"),
+            Err(e) => eprintln!("vicity-gate: no numbers by the second, {csv}: {e}"),
         }
     }
     print!("{}", summary.text());
@@ -222,7 +222,7 @@ fn main() {
     match result {
         Ok(code) => std::process::exit(code),
         Err(e) => {
-            eprintln!("jaxe-gate: {e}");
+            eprintln!("vicity-gate: {e}");
             std::process::exit(1);
         }
     }

@@ -1,7 +1,7 @@
 //! A stand-in for the indirect light the title traces rays for, with host ray tracing off
-//! (`JAXE_RT=off`, `crate::rt::switched_off`): `JAXE_AMBIENT=<strength>`.
+//! (`VICITY_RT=off`, `crate::rt::switched_off`): `VICITY_AMBIENT=<strength>`.
 //!
-//! With `JAXE_RT=off` the dispatches of the programs translated with host ray queries are
+//! With `VICITY_RT=off` the dispatches of the programs translated with host ray queries are
 //! dropped (`crate::rt`), so the title's screen probes never learn what their rays would have
 //! found: its resolve of their diffuse light (`CS_ScreenProbes_TemporalResolve`, [`Role::Resolve`])
 //! leaves black walls indoors and blocks of whatever the probes' memory held. Right after that
@@ -31,7 +31,7 @@
 //! their content: a container of another build, or another variant of either, is not followed.
 //! The hashes and the places below were read off the title's containers (1.0.2.1's
 //! `shaders.rpf`): each name's container, hashed as the layer hashes it, and the places its
-//! code reads (`jaxe_shader::native_programs`; `the_programs_are_the_titles` checks both on
+//! code reads (`vicity_shader::native_programs`; `the_programs_are_the_titles` checks both on
 //! dumped containers). At each dispatch every view the stand-in uses is checked again
 //! ([`light_format`], [`depth_format`]): a view of another kind, format or size, and the
 //! stand-in does nothing after that dispatch (said once).
@@ -94,7 +94,7 @@ const MOST: f32 = 4.0;
 /// The creases' shade: its strength and its radius in metres.
 const SHADE: [f32; 2] = [1.0, 0.6];
 
-/// `JAXE_AMBIENT`: the share of the estimate (unset, `0` or `off`: none), at most 4.
+/// `VICITY_AMBIENT`: the share of the estimate (unset, `0` or `off`: none), at most 4.
 fn parse(set: &str) -> Option<f32> {
     let set = set.trim();
     if set.is_empty() || set.eq_ignore_ascii_case("off") {
@@ -110,19 +110,19 @@ fn parse(set: &str) -> Option<f32> {
 fn strength() -> Option<f32> {
     static SET: OnceLock<Option<f32>> = OnceLock::new();
     *SET.get_or_init(|| {
-        let text = std::env::var("JAXE_AMBIENT").ok()?;
+        let text = std::env::var("VICITY_AMBIENT").ok()?;
         let Some(level) = parse(&text) else {
             let unset = text.trim().is_empty() || text.trim().eq_ignore_ascii_case("off");
             if !unset && text.trim().parse::<f32>() != Ok(0.0) {
-                tracing::warn!(set = %text, "JAXE_AMBIENT: not a strength above 0 and at most 4, no stand-in");
+                tracing::warn!(set = %text, "VICITY_AMBIENT: not a strength above 0 and at most 4, no stand-in");
             }
             return None;
         };
         if !crate::rt::switched_off() {
-            tracing::info!("JAXE_AMBIENT: no stand-in, host ray tracing is on (it stands in only with JAXE_RT=off)");
+            tracing::info!("VICITY_AMBIENT: no stand-in, host ray tracing is on (it stands in only with VICITY_RT=off)");
             return None;
         }
-        tracing::info!(level, "indirect light: a stand-in for the traced light (JAXE_AMBIENT, experimental)");
+        tracing::info!(level, "indirect light: a stand-in for the traced light (VICITY_AMBIENT, experimental)");
         Some(level)
     })
 }
@@ -608,7 +608,7 @@ static PASS: OnceLock<Option<Pass>> = OnceLock::new();
 fn pass() -> Option<&'static Pass> {
     static ASKED: std::sync::Once = std::sync::Once::new();
     ASKED.call_once(|| {
-        let made = std::thread::Builder::new().name("jaxe-ambient".into()).spawn(|| {
+        let made = std::thread::Builder::new().name("vicity-ambient".into()).spawn(|| {
             let began = std::time::Instant::now();
             if PASS.get_or_init(build).is_some() {
                 tracing::info!(ms = began.elapsed().as_millis() as u64, "indirect light's stand-in: its passes are made");
@@ -1002,14 +1002,14 @@ mod tests {
         }
     }
 
-    /// On the title's containers (`JAXE_AMBIENT_TEST=<folder>` of `.dxbc` files, as the title
+    /// On the title's containers (`VICITY_AMBIENT_TEST=<folder>` of `.dxbc` files, as the title
     /// passes them): each container whose hash, as the layer names containers, is one of
     /// [`PROGRAMS`] holds that program's name and reads the places the stand-in takes, each as
     /// the kind of view expected; and both programs are among them.
     #[test]
     fn the_programs_are_the_titles() {
-        use jaxe_shader::{Container, FourCC, ResourceType, RootType};
-        let Some(dir) = std::env::var_os("JAXE_AMBIENT_TEST") else {
+        use vicity_shader::{Container, FourCC, ResourceType, RootType};
+        let Some(dir) = std::env::var_os("VICITY_AMBIENT_TEST") else {
             return;
         };
         let mut found = Vec::new();
@@ -1025,7 +1025,7 @@ mod tests {
             );
             let c = Container::parse(&bytes).unwrap();
             let programs =
-                jaxe_shader::native_programs(c.part(FourCC::DXIL).unwrap().data).unwrap();
+                vicity_shader::native_programs(c.part(FourCC::DXIL).unwrap().data).unwrap();
             let reads = |kind: ResourceType, (slot, offset): (u8, u32)| {
                 programs.iter().flat_map(|p| &p.used).any(|u| {
                     u.kind == kind

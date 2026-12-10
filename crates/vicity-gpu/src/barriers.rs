@@ -785,7 +785,7 @@ impl Read {
     }
 
     /// Deduplicates and coalesces redundant `D3D12_GLOBAL_BARRIER` entries within
-    /// a single `Barrier()` call (`JAXE_BARRIER_DEDUP`; ported from Kestrel, GPL-3.0-or-later).
+    /// a single `Barrier()` call (`VICITY_BARRIER_DEDUP`; ported from Kestrel, GPL-3.0-or-later).
     /// Because every title buffer barrier becomes a global barrier, a single call for N
     /// buffers otherwise emits redundant duplicate global barriers.
     fn coalesce_globals(&mut self) {
@@ -1021,7 +1021,7 @@ pub(crate) enum Wait {
     CopyBetween,
     /// After a copy on the card.
     CopyAfter,
-    /// Before the byte dump's copies (`JAXE_DUMP_DRAW_BYTES`).
+    /// Before the byte dump's copies (`VICITY_DUMP_DRAW_BYTES`).
     #[cfg(feature = "diagnostics")]
     Dump,
 }
@@ -1166,9 +1166,9 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
         // ponytail: experiment switch only (wrong results), measures what the title's global barriers cost.
         static NO_GLOBAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         static NO_SHADING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *NO_GLOBAL.get_or_init(|| std::env::var_os("JAXE_EXP_NO_GLOBAL").is_some_and(|v| v == "1")) {
+        if *NO_GLOBAL.get_or_init(|| std::env::var_os("VICITY_EXP_NO_GLOBAL").is_some_and(|v| v == "1")) {
             read.kept.clear();
-        } else if *NO_SHADING.get_or_init(|| std::env::var_os("JAXE_EXP_NO_GLOBAL").is_some_and(|v| v == "2")) {
+        } else if *NO_SHADING.get_or_init(|| std::env::var_os("VICITY_EXP_NO_GLOBAL").is_some_and(|v| v == "2")) {
             // Only shader-to-shader orderings dropped: indirect arguments, copies, all-syncs kept.
             read.kept.retain(|g| {
                 let both = g.sync[0] | g.sync[1];

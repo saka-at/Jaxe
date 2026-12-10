@@ -563,7 +563,7 @@ impl Update {
 fn a_blob_that_cannot_be_read_is_not_lost_when_the_old_layout_is_moved() {
     use std::os::windows::fs::OpenOptionsExt as _;
     let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let root = std::env::temp_dir().join(format!("jaxe-migrate-{}-{unique}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("vicity-migrate-{}-{unique}", std::process::id()));
     let old = root.join(file_name("slot"));
     std::fs::create_dir_all(&old).unwrap();
     std::fs::write(old.join(file_name("a")), b"first").unwrap();
@@ -1024,11 +1024,11 @@ fn write(update: &Update) -> HRESULT {
     hr
 }
 
-/// `JAXE_ASYNC_SAVES` (on unless `0`): writes save updates on our async worker
+/// `VICITY_ASYNC_SAVES` (on unless `0`): writes save updates on our async worker
 /// instead of stalling the title's thread on disk flushes.
 fn async_saves() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("JAXE_ASYNC_SAVES").ok().is_none_or(|v| v.trim() != "0"))
+    *ON.get_or_init(|| std::env::var("VICITY_ASYNC_SAVES").ok().is_none_or(|v| v.trim() != "0"))
 }
 extern "system" fn submit_result(_: This, block: *mut AsyncBlock) -> HRESULT {
     let none = std::ptr::null_mut();
@@ -1099,7 +1099,7 @@ mod async_save_tests {
             t.join().unwrap();
         }
 
-        let root = std::env::temp_dir().join(format!("jaxe-save-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("vicity-save-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let mut queue = std::ptr::null();

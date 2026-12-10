@@ -1,5 +1,5 @@
 //! The PC: graphics card, its memory, system RAM, processor, monitor height.
-//! The same facts `jaxe.ps1` (Get-Hardware) reads, and the Auto profile it
+//! The same facts `vicity.ps1` (Get-Hardware) reads, and the Auto profile it
 //! picks from them (Get-AutoSettings), so the Play page can say what Auto
 //! does before the game starts.
 
@@ -11,7 +11,7 @@ use crate::i18n::{tr, trn};
 #[serde(rename_all = "camelCase")]
 pub struct Hardware {
     pub gpu: String,
-    /// RDNA4, RDNA3.5, RDNA3, RDNA2 or Other (as `jaxe.ps1` names them).
+    /// RDNA4, RDNA3.5, RDNA3, RDNA2 or Other (as `vicity.ps1` names them).
     pub family: String,
     pub vendor: String,
     /// A GeForce RTX card: DLSS runs on it.
@@ -84,13 +84,13 @@ pub fn is_rtx(name: &str) -> bool {
     (up.contains("NVIDIA") || up.contains("GEFORCE")) && up.contains("RTX")
 }
 
-/// What Auto plays with on this PC: the profile `jaxe.ps1` picks at every start
+/// What Auto plays with on this PC: the profile `vicity.ps1` picks at every start
 /// (Get-Profile: Low end below 12 GB of video memory or 24 GB of RAM) and the
 /// upscaler its Profile pick means (DLSS on GeForce RTX, else FSR).
 pub fn auto(hw: &Hardware) -> Auto {
     let mut why = Vec::new();
     let low = hw.vram_gb < 12 || hw.ram_gb < 24;
-    // The profile names are values jaxe.ini keeps: the same in every language.
+    // The profile names are values vicity.ini keeps: the same in every language.
     let (low_end, high_end) = ("Low end", "High end"); // i18n-ignore
     let profile = if low { low_end } else { high_end };
     if hw.vram_gb < 12 {
@@ -131,7 +131,7 @@ pub fn auto(hw: &Hardware) -> Auto {
     }
 }
 
-/// One recommended setting: the `jaxe.ini` key, the value proposed and why, in one line.
+/// One recommended setting: the `vicity.ini` key, the value proposed and why, in one line.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Pick {
@@ -400,7 +400,7 @@ pub fn detect() -> Hardware {
     hw
 }
 
-/// The primary display's refresh in Hz, its current mode as the engine reads it (`jaxe-gpu`'s `fgrate`); 0 when
+/// The primary display's refresh in Hz, its current mode as the engine reads it (`vicity-gpu`'s `fgrate`); 0 when
 /// not known (Windows' 0 and 1 are the hardware's default). WMI's CurrentRefreshRate said 480 for a 60 Hz display.
 #[cfg(windows)]
 fn refresh_hz() -> u32 {

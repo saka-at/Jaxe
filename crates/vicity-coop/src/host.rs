@@ -2,7 +2,7 @@
 //! code, the title's TLS index, the overlay's places, the log, memory and a reload.
 //!
 //! The program fills a [`Host`] once ([`set`]) before anything of co-op runs. Built into
-//! `jaxe.exe` it is the program's own functions; built as the live DLL (`jaxe-coop-dll`)
+//! `vicity-engine.exe` it is the program's own functions; built as the live DLL (`vicity-coop-dll`)
 //! it is the same table handed over at load, so that co-op never reaches into a copy of
 //! the program's statics (the overlay's, the hooks', the allocator's) of its own.
 //!
@@ -12,8 +12,8 @@
 
 use std::sync::OnceLock;
 
-use jaxe_abi::panel::Panel;
-use jaxe_abi::regs::Before;
+use vicity_abi::panel::Panel;
+use vicity_abi::regs::Before;
 
 /// What the program and co-op must agree on; a DLL built for another is not loaded.
 /// Raise it when [`Host`] or [`crate::entry::Coop`] (or what they carry) changes.

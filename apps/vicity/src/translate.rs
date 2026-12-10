@@ -7,16 +7,16 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::Result;
-use jaxe_shader::emit::host::{self, Host};
-use jaxe_shader::emit::{self, validator::Validator};
-use jaxe_shader::structure::{self, Atom, LaneExit};
-use jaxe_shader::{
+use vicity_shader::emit::host::{self, Host};
+use vicity_shader::emit::{self, validator::Validator};
+use vicity_shader::structure::{self, Atom, LaneExit};
+use vicity_shader::{
     Container, FourCC, HwStage, NativeProgram, RootType, ShaderError, ir, native_programs,
 };
-use jaxe_shader::{io, resource};
+use vicity_shader::{io, resource};
 
 use crate::shader::{MAX_FILE, Source, sources};
-use jaxe_hle::modules::d3d12x::shader_replace;
+use vicity_hle::modules::d3d12x::shader_replace;
 
 #[derive(Default)]
 struct Tally {
@@ -177,10 +177,10 @@ pub fn run(
     let paths = crate::default_paths(paths)?;
     // As the layer does, with our replacements (`shader_replace`).
     shader_replace::open().map_err(anyhow::Error::msg)?;
-    // `JAXE_HOST_MAX_WAVE=32`: translate as for a host whose waves have
+    // `VICITY_HOST_MAX_WAVE=32`: translate as for a host whose waves have
     // at most 32 lanes (as the runtime does on such a card).
-    if let Some(n) = std::env::var("JAXE_HOST_MAX_WAVE").ok().and_then(|v| v.parse().ok()) {
-        jaxe_shader::emit::set_host_max_wave(n);
+    if let Some(n) = std::env::var("VICITY_HOST_MAX_WAVE").ok().and_then(|v| v.parse().ok()) {
+        vicity_shader::emit::set_host_max_wave(n);
     }
     let dll = validate.then(Validator::default_path).flatten();
     if validate {
@@ -215,9 +215,9 @@ pub fn run(
             std::thread::scope(|s| {
                 for _ in 0..threads.min(jobs.len()) {
                     s.spawn(|| {
-                        if jaxe_tracy::ON {
+                        if vicity_tracy::ON {
                             let n = named.fetch_add(1, Ordering::Relaxed);
-                            jaxe_tracy::thread_name(&format!("jaxe-translate-{n}"));
+                            vicity_tracy::thread_name(&format!("vicity-translate-{n}"));
                         }
                         let mut t = Tally {
                             list,
@@ -332,7 +332,7 @@ fn translate(
     // The hash a run's log names the shader by (`hash=` in "first bind",
     // "shader does not translate", "host pipeline refused").
     let hash = blake3::hash(&bytes).to_hex()[..16].to_owned();
-    let _zone = jaxe_tracy::zone!("translate (offline)", "{hash}");
+    let _zone = vicity_tracy::zone!("translate (offline)", "{hash}");
     let example = || format!("{}{} #{hash}", path.display(), source.label());
     t.containers += 1;
     let Ok(container) = Container::parse(&bytes) else {
@@ -375,7 +375,7 @@ fn translate_programs(
         let mut first = Tally { list: t.list, ..Tally::default() };
         let emitted = translate_program(container, hash, &p, example, &mut first, checks);
         let quads = || {
-            jaxe_shader::spill::build(&p).is_ok_and(|q| !structure::live_quad_sources(&q).is_empty())
+            vicity_shader::spill::build(&p).is_ok_and(|q| !structure::live_quad_sources(&q).is_empty())
         };
         if emitted || !quads() {
             t.merge(first);
@@ -409,10 +409,10 @@ fn translate_program(
     t: &mut Tally,
     checks: &mut Checks,
 ) -> bool {
-    let _zone = jaxe_tracy::zone!("translate program", "{:?}", p.stage);
+    let _zone = vicity_tracy::zone!("translate program", "{:?}", p.stage);
     t.programs += 1;
     let mut emitted = false;
-    match jaxe_shader::spill::build(p) {
+    match vicity_shader::spill::build(p) {
         Ok(program) => {
             // Listed structure walks as host ray queries, as the layer translates them.
             let program = emit::sites::substituted(container, p, &program).unwrap_or(program);
@@ -574,9 +574,9 @@ fn check(
     if t.list && shader.root_srvs.contains(&emit::SLOT_SHIFTS) {
         t.lines.push(format!("{}  adds raw view shifts (t253)", label()));
     }
-    // `JAXE_EMIT_DUMP` with `--list`: every emitted shader as a file.
+    // `VICITY_EMIT_DUMP` with `--list`: every emitted shader as a file.
     if t.list
-        && let Ok(dir) = std::env::var("JAXE_EMIT_DUMP")
+        && let Ok(dir) = std::env::var("VICITY_EMIT_DUMP")
     {
         let name: String = label()
             .chars()
@@ -620,7 +620,7 @@ fn check(
                 .find(|l| l.contains("error"))
                 .unwrap_or(text.lines().next().unwrap_or(""))
                 .to_owned();
-            if let Ok(dir) = std::env::var("JAXE_EMIT_DUMP") {
+            if let Ok(dir) = std::env::var("VICITY_EMIT_DUMP") {
                 let n = t
                     .failed
                     .get(&format!("validator: {first}"))
@@ -773,7 +773,7 @@ fn tally_resources(p: &NativeProgram, r: &resource::Resources, t: &mut Tally) {
         .filter(|u| u.root == RootType::ImmediateSampler)
         .count();
     let samplers_match = !values.is_empty() && values.len() <= immediate;
-    let matched = |u: &&jaxe_shader::UsedResource| {
+    let matched = |u: &&vicity_shader::UsedResource| {
         if u.root == RootType::ImmediateSampler {
             samplers_match
         } else {

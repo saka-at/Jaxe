@@ -1143,7 +1143,7 @@ impl Shader {
         self.m.named_md("dx.shaderModel", vec![sm]);
         self.m.named_md("dx.entryPoints", vec![entry]);
 
-        // (`JAXE_JOIN_EDGES`: one exit block for a loop whose exits all lead
+        // (`VICITY_JOIN_EDGES`: one exit block for a loop whose exits all lead
         // to one join, as DXC writes them; before the latches are made one)
         // Only the classified light gathers ([`JOIN_EDGE_PROGRAMS`]): over every
         // program upstream's players saw freezes of 5-12 s.

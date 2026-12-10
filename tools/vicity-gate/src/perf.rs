@@ -1,5 +1,5 @@
-//! The layer's performance log (`JAXE_PERF_LOG=1`: `logs\perf-<time>.csv`,
-//! jaxe-gpu perflog.rs): a row a second, where the frame lines of the log
+//! The layer's performance log (`VICITY_PERF_LOG=1`: `logs\perf-<time>.csv`,
+//! vicity-gpu perflog.rs): a row a second, where the frame lines of the log
 //! come every five. With it a run's numbers stand on a second's frames each:
 //! a segment of a minute has sixty of them, and each row has the times
 //! between its presents (median, 95th and 99th percentile, the longest), the
@@ -59,7 +59,7 @@ pub fn parse(text: &str) -> Result<Vec<Row>, String> {
     let mut lines = text.lines();
     let header: Vec<&str> = lines.next().unwrap_or("").trim_start_matches('\u{feff}').split(',').map(str::trim).collect();
     let col = |name: &str| header.iter().position(|h| *h == name);
-    let need = |name: &str| col(name).ok_or_else(|| format!("no column {name}: not a performance log (JAXE_PERF_LOG)"));
+    let need = |name: &str| col(name).ok_or_else(|| format!("no column {name}: not a performance log (VICITY_PERF_LOG)"));
     let (t, fps, p50, p99, max) = (need("unix_ms")?, need("fps")?, need("present_p50_ms")?, need("present_p99_ms")?, need("present_max_ms")?);
     let optional = ["draws", "process_cpu_pct", "thread1", "thread1_pct", "submit_pct", "ram_private_mb", "vram_used_mb", "vram_budget_mb", "pipelines_making"].map(col);
     let (p95, mark, presents, clock) = (col("present_p95_ms"), col("mark"), col("presents_us"), col("seconds"));
@@ -295,10 +295,10 @@ pipelines_making,shader_cache_hits,shader_cache_misses";
 
     #[test]
     fn rows_are_read_by_their_columns_names() {
-        let rows = parse(&log(&[row(1, 48.0, 30.0, "jaxe-sub"), "not,a,row".into(), row(2, 50.0, 60.0, "jaxe-sub")])).unwrap();
+        let rows = parse(&log(&[row(1, 48.0, 30.0, "vicity-sub"), "not,a,row".into(), row(2, 50.0, 60.0, "vicity-sub")])).unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].t, 1001.0);
-        assert_eq!((rows[1].fps, rows[1].present_max, rows[1].thread.as_str()), (50.0, 60.0, "jaxe-sub"));
+        assert_eq!((rows[1].fps, rows[1].present_max, rows[1].thread.as_str()), (50.0, 60.0, "vicity-sub"));
         assert_eq!((rows[0].process_cpu, rows[0].submit_pct, rows[0].vram_used_mb), (31.5, 61.0, 7000.0));
         // Fewer columns (an older layer): the ones there are read.
         let few = parse("unix_ms,fps,present_p50_ms,present_p99_ms,present_max_ms\n5000,40,25,30,35\n").unwrap();
@@ -321,9 +321,9 @@ pipelines_making,shader_cache_hits,shader_cache_misses";
 
     #[test]
     fn a_stretchs_statistics() {
-        let mut lines: Vec<String> = (1..=60).map(|s| row(s, 50.0, 30.0, "jaxe-sub")).collect();
-        lines[9] = row(10, 20.0, 140.0, "jaxe-compile");
-        lines[19] = row(20, 45.0, 70.0, "jaxe-sub");
+        let mut lines: Vec<String> = (1..=60).map(|s| row(s, 50.0, 30.0, "vicity-sub")).collect();
+        lines[9] = row(10, 20.0, 140.0, "vicity-compile");
+        lines[19] = row(20, 45.0, 70.0, "vicity-sub");
         let rows = parse(&log(&lines)).unwrap();
         // The row written at the stretch's first second tells the second before it.
         let s = stats(&rows, 1000.0, 1060.0).unwrap();
@@ -332,7 +332,7 @@ pipelines_making,shader_cache_hits,shader_cache_misses";
         assert!(s.fps_p1 < 45.0 && s.fps_p5 == 50.0);
         assert_eq!((s.present_longest, s.present_longest_at), (140.0, 1010.0));
         assert_eq!((s.over_50, s.over_100), (2, 1));
-        assert_eq!((s.busiest.as_str(), s.busiest_seconds, s.busiest_pct_median), ("jaxe-sub", 59, 88.0));
+        assert_eq!((s.busiest.as_str(), s.busiest_seconds, s.busiest_pct_median), ("vicity-sub", 59, 88.0));
         assert!(s.text().contains("fps median 50 p5 50"));
         // Only the rows of the stretch.
         assert_eq!(stats(&rows, 1030.0, 1040.0).unwrap().seconds, 10);

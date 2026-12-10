@@ -5,9 +5,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
-use jaxe_hle::{HleResolver, HostPolicy};
-use jaxe_loader::Provenance;
-use jaxe_pe::{ImageInfo, ImportSymbol};
+use vicity_hle::{HleResolver, HostPolicy};
+use vicity_loader::Provenance;
+use vicity_pe::{ImageInfo, ImportSymbol};
 
 #[derive(Default)]
 struct DllStats {

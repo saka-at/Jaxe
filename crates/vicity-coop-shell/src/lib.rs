@@ -1,8 +1,8 @@
-//! What of co-op stays in `jaxe.exe` for the whole run: the hooks in the title's code, the
+//! What of co-op stays in `vicity-engine.exe` for the whole run: the hooks in the title's code, the
 //! overlay's present hook and the settings menu's Co-op page, and the two C exports' targets.
 //! Each forwards to co-op, which is either built in (the default) or, with
-//! `JAXE_COOP_LIVE=on`, loaded from its DLL (`jaxe_coop_live.dll` beside `jaxe.exe`, or
-//! `JAXE_COOP_DLL`) and loaded again when it asks (`reload` on its debug port): change
+//! `VICITY_COOP_LIVE=on`, loaded from its DLL (`vicity_coop_live.dll` beside `vicity-engine.exe`, or
+//! `VICITY_COOP_DLL`) and loaded again when it asks (`reload` on its debug port): change
 //! co-op, build the DLL, reload, without restarting the title.
 //!
 //! **Hooks.** A hook in the title's code is never removed (`callhook` writes a jump for
@@ -22,11 +22,11 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use jaxe_abi::page::{OtherPage, PageAct, PageView};
-use jaxe_abi::panel::Panel;
-use jaxe_abi::regs::{Before, Regs};
-use jaxe_coop::entry::Coop;
-use jaxe_coop::host::{Host, Place};
+use vicity_abi::page::{OtherPage, PageAct, PageView};
+use vicity_abi::panel::Panel;
+use vicity_abi::regs::{Before, Regs};
+use vicity_coop::entry::Coop;
+use vicity_coop::host::{Host, Place};
 
 #[cfg(windows)]
 mod live;
@@ -93,13 +93,13 @@ fn coop() -> Option<&'static Coop> {
     (!ptr.is_null()).then(|| unsafe { &*ptr })
 }
 
-/// Co-op built in or loaded (`JAXE_COOP_LIVE=on`), before the title is loaded: its
+/// Co-op built in or loaded (`VICITY_COOP_LIVE=on`), before the title is loaded: its
 /// settings read, the overlay's and the menu's hand-off set.
 pub fn start() {
-    jaxe_hle::coopui::set_present_hook(present);
-    jaxe_hle::settings::set_other_page(OtherPage { view: page_view, act: page_act });
-    let live = matches!(std::env::var("JAXE_COOP_LIVE").unwrap_or_default().trim().to_ascii_lowercase().as_str(), "on" | "1" | "yes");
-    if live && jaxe_coop::on() {
+    vicity_hle::coopui::set_present_hook(present);
+    vicity_hle::settings::set_other_page(OtherPage { view: page_view, act: page_act });
+    let live = matches!(std::env::var("VICITY_COOP_LIVE").unwrap_or_default().trim().to_ascii_lowercase().as_str(), "on" | "1" | "yes");
+    if live && vicity_coop::on() {
         #[cfg(windows)]
         match live::load("", "start") {
             Ok(coop) => {
@@ -112,7 +112,7 @@ pub fn start() {
         #[cfg(not(windows))]
         tracing::error!("coop: no live DLL on this system, co-op built in runs instead");
     }
-    use_coop(&jaxe_coop::entry::COOP, None);
+    use_coop(&vicity_coop::entry::COOP, None);
 }
 
 /// The title mapped (`base`, its hash).
@@ -134,13 +134,13 @@ fn host_table() -> Host {
     Host {
         hook_entry,
         unhook,
-        title_tls_index: jaxe_loader::title_tls_index,
+        title_tls_index: vicity_loader::title_tls_index,
         // Whether the program has overlay places: the fork's `coopui` says.
-        has_places: jaxe_hle::coopui::HAS_PLACES,
+        has_places: vicity_hle::coopui::HAS_PLACES,
         show,
         hide,
-        move_tag: jaxe_hle::coopui::move_tag,
-        slide: jaxe_hle::coopui::slide,
+        move_tag: vicity_hle::coopui::move_tag,
+        slide: vicity_hle::coopui::slide,
         log,
         log_level,
         alloc: std::alloc::alloc,
@@ -167,7 +167,7 @@ unsafe fn hook_entry(entry: usize, prologue: &[u8], before: Before) -> Result<()
     }
     TARGET[slot].store(before as usize, Ordering::Release);
     // SAFETY: the caller's promise.
-    if let Err(why) = unsafe { jaxe_loader::callhook::hook_entry(entry, prologue, FORWARD[slot / 16][slot % 16]) } {
+    if let Err(why) = unsafe { vicity_loader::callhook::hook_entry(entry, prologue, FORWARD[slot / 16][slot % 16]) } {
         TARGET[slot].store(0, Ordering::Release);
         return Err(format!("{why:#}"));
     }
@@ -359,7 +359,7 @@ fn intern(text: &str) -> &'static str {
     k
 }
 
-/// `jaxe_coop_status` (see `jaxe_coop::ctl`).
+/// `vicity_coop_status` (see `vicity_coop::ctl`).
 ///
 /// # Safety
 /// `buf` is null or writable for `len` bytes.
@@ -369,7 +369,7 @@ pub unsafe fn status_into(buf: *mut u8, len: usize) -> usize {
     coop().map_or(0, |c| unsafe { (c.status_into)(buf, len) })
 }
 
-/// `jaxe_coop_command` (see `jaxe_coop::ctl`).
+/// `vicity_coop_command` (see `vicity_coop::ctl`).
 ///
 /// # Safety
 /// `line` is readable for `line_len` bytes; `out` is null or writable for `out_len` bytes.
@@ -381,28 +381,28 @@ pub unsafe fn command_into(line: *const u8, line_len: usize, out: *mut u8, out_l
 
 fn show(place: Place, panel: Panel) {
     match place {
-        Place::Status => jaxe_hle::coopui::show_status(panel),
-        Place::Tag => jaxe_hle::coopui::show_tag(panel),
-        Place::Toast => jaxe_hle::coopui::show_toast(panel),
+        Place::Status => vicity_hle::coopui::show_status(panel),
+        Place::Tag => vicity_hle::coopui::show_tag(panel),
+        Place::Toast => vicity_hle::coopui::show_toast(panel),
     }
 }
 
 fn hide(place: Place) {
     match place {
-        Place::Status => jaxe_hle::coopui::hide_status(),
-        Place::Tag => jaxe_hle::coopui::hide_tag(),
-        Place::Toast => jaxe_hle::coopui::hide_toast(),
+        Place::Status => vicity_hle::coopui::hide_status(),
+        Place::Tag => vicity_hle::coopui::hide_tag(),
+        Place::Toast => vicity_hle::coopui::hide_toast(),
     }
 }
 
 /// A line of the live DLL's log, into the program's.
 fn log(level: u8, text: &str) {
     match level {
-        0 | 1 => tracing::error!(target: "jaxe_coop", "{text}"),
-        2 => tracing::warn!(target: "jaxe_coop", "{text}"),
-        3 => tracing::info!(target: "jaxe_coop", "{text}"),
-        4 => tracing::debug!(target: "jaxe_coop", "{text}"),
-        _ => tracing::trace!(target: "jaxe_coop", "{text}"),
+        0 | 1 => tracing::error!(target: "vicity_coop", "{text}"),
+        2 => tracing::warn!(target: "vicity_coop", "{text}"),
+        3 => tracing::info!(target: "vicity_coop", "{text}"),
+        4 => tracing::debug!(target: "vicity_coop", "{text}"),
+        _ => tracing::trace!(target: "vicity_coop", "{text}"),
     }
 }
 

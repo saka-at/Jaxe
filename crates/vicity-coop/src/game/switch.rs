@@ -61,7 +61,7 @@ static RUN: Mutex<Option<Run>> = Mutex::new(None);
 /// How often the state is said when it does not change.
 const PUBLISH_MS: u128 = 500;
 
-/// The socket at install: none in standby (`JAXE_COOP=standby` or `start=standby`).
+/// The socket at install: none in standby (`VICITY_COOP=standby` or `start=standby`).
 pub(super) fn open_net(config: &Config, build: u64) -> Result<Net, String> {
     BUILD.store(build, Ordering::Relaxed);
     if crate::standby() {

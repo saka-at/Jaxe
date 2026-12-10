@@ -17,7 +17,7 @@ pub struct Function {
 }
 
 /// Streamed buffers on the card as pieces of the layer's buffers
-/// (`jaxe_gpu` `pieces`, `apps/jaxe` `pieces.rs`): the title functions
+/// (`vicity_gpu` `pieces`, `apps/vicity` `pieces.rs`): the title functions
 /// that give a buffer object its GPU address or read one, replaced whole
 /// (each with its first instructions, compared before the replacement's
 /// jump is written over them), the loads of +0x18 as a GPU address
@@ -172,7 +172,7 @@ pub struct StreamedChunks {
 }
 
 /// The write-combined heap's write windows: where a buffer there is
-/// written by the CPU and where it stops being written (`jaxe_gpu`
+/// written by the CPU and where it stops being written (`vicity_gpu`
 /// `wcheap`). `tex_lock` and `gbuf_create_resource`, whose events it hears
 /// too, are replaced whole with them inside ([`Pieces`]). The lock (`rage_tex_lock`, 64 bytes): +0 the pointer, +0x18
 /// the size (four bytes), +0x30 the resource, +0x3C the mode (a byte: 1
@@ -275,7 +275,7 @@ pub struct WatchedRings {
 /// The title's viewport records (`g_frame_viewports_q`), from which its
 /// post-processing pass takes the planes and the field of view it gives
 /// its upscaler: the camera of the frame being drawn, for frame generation
-/// (`jaxe_gpu::dlssfg`).
+/// (`vicity_gpu::dlssfg`).
 #[derive(Debug, Clone, Copy)]
 pub struct Viewports {
     /// Offset in the image of the records, and the size of one.
@@ -363,7 +363,7 @@ pub struct RangeAllocator {
     pub unlock_fn: usize,
 }
 
-/// The title's pick of its upscaler (`JAXE_UPSCALER`, `jaxe_gpu::dlss`).
+/// The title's pick of its upscaler (`VICITY_UPSCALER`, `vicity_gpu::dlss`).
 #[derive(Debug, Clone, Copy)]
 pub struct UpscalerMode {
     /// `frame_upscaler_pick_mode() -> u32`: 7 (FidelityFX) when the device
@@ -388,8 +388,8 @@ pub struct UpscalerMode {
 }
 
 /// The textures the card writes and the title's CPU reads by address
-/// (`jaxe_gpu` `copyback::buffers`): the title functions
-/// `apps/jaxe` `copyback.rs` replaces whole (each with its first
+/// (`vicity_gpu` `copyback::buffers`): the title functions
+/// `apps/vicity` `copyback.rs` replaces whole (each with its first
 /// instructions, compared before the replacement's jump is written), the
 /// query step's call it retargets, the title functions and globals the
 /// replacements use, and the points where the diagnostics check judges the
@@ -443,7 +443,7 @@ pub use crate::mips::CallSite;
 
 /// The rain collision volume's height range, read by the height map's
 /// build after the next tick may have rewritten it
-/// (`jaxe_hle::rainrange`): where the layer copies it and the two reads
+/// (`vicity_hle::rainrange`): where the layer copies it and the two reads
 /// it points at the copy.
 #[derive(Debug, Clone, Copy)]
 pub struct RainHeightRange {
@@ -536,7 +536,7 @@ pub struct WaterSetB {
 }
 
 /// The video player's statement that a decoded frame is complete, which
-/// the texture events (`jaxe_gpu` `texevents`) hear for the movie's
+/// the texture events (`vicity_gpu` `texevents`) hear for the movie's
 /// planes: the decoder writes them through pointers it keeps, with no
 /// lock.
 #[derive(Debug, Clone, Copy)]
@@ -567,7 +567,7 @@ pub struct VideoPlanes {
 }
 
 /// Mip streaming's decisions, for the diagnostics counts that follow each
-/// mip slot (`jaxe_gpu` `texevents` `mips`). Read in the title's code;
+/// mip slot (`vicity_gpu` `texevents` `mips`). Read in the title's code;
 /// a mip slot is named by the u16 at texinfo+6, the index into the slot array.
 #[derive(Debug, Clone, Copy)]
 pub struct MipCounts {
@@ -686,7 +686,7 @@ pub struct SettingsManager {
     /// The global holds the block's value only from one apply to the next:
     /// the title's LOD start-up (+0x1df5040 in 1.0.2.1) stores a constant 1.0
     /// over it with no read of the settings (`vbroadcastss` of 1.0 at
-    /// +0x5fc6ed8, `vmovups` to the global), so `jaxe_hle::settings` keeps an
+    /// +0x5fc6ed8, `vmovups` to the global), so `vicity_hle::settings` keeps an
     /// eye on it (`watch_lod_scale`). The place is VIctory-xmem's
     /// (detail.rs, GPL-3.0-or-later); the reading of the start-up is ours.
     pub lod_scale_store: usize,
@@ -697,7 +697,7 @@ pub struct SettingsManager {
 pub const LOD_SCALE_STORE: [u8; 12] = [0xC5, 0xFA, 0x10, 0x86, 0xD4, 0x00, 0x00, 0x00, 0xC5, 0xFA, 0x11, 0x05];
 
 /// The streaming pager's entry points, which the layer's allocator
-/// (`jaxe_gpu::pager`) replaces whole: every call the rest of the title
+/// (`vicity_gpu::pager`) replaces whole: every call the rest of the title
 /// makes into the pager for memory, and the readback's destination, which
 /// decides between a copy and a read in place by the pager's windows. Each
 /// `entry` is the function's first whole instructions, compared before the
@@ -742,7 +742,7 @@ pub struct StreamPager {
     /// holds bit 0 while one of kind 1 is held, bit 1 while one of kind 2
     /// is; the one site that makes a request of kind 2 is the wait for the
     /// streaming around a point, while some of what it counts there is not
-    /// in (`jaxe_gpu::pager` `STREAMING_PAUSE`). `xmem_stream_pressure_frame_update_q`
+    /// in (`vicity_gpu::pager` `STREAMING_PAUSE`). `xmem_stream_pressure_frame_update_q`
     /// breaks into the debugger over a starved pool while the byte is over 1.
     pub pause: usize,
     /// `g_mem_pager_window_A_prereserved` and
@@ -798,7 +798,7 @@ pub struct GlobalTables {
 }
 
 /// What describes the title's descriptor tables to the layer
-/// (`jaxe_gpu` `tablefill`).
+/// (`vicity_gpu` `tablefill`).
 /// A transient table is filled whole by one of two functions and
 /// bound right after, in the same call on the same thread; the persistent
 /// tables of the global blocks are objects made once at the title's init.
@@ -842,7 +842,7 @@ pub struct RenderPhases {
 }
 
 /// The title's statements that a range of its graphics heap (regions R2 to
-/// R4) is written, for the heap as a card buffer (`jaxe_gpu` `heapfeed`).
+/// R4) is written, for the heap as a card buffer (`vicity_gpu` `heapfeed`).
 /// Each function is reached only by direct
 /// calls, a function pointer or a jump to its entry, and none has an
 /// inlined copy, so a detour at the entry sees every call.
@@ -914,7 +914,7 @@ pub struct HeapEvents {
     /// 116-byte ray-tracing hit record at `record`; `*geometry` is the
     /// material, and the record's dword at `hit_table_at` is not 0 when it
     /// names the material's texture-index table (H[n], which it stamps).
-    /// Detoured in diagnostics builds only (`jaxe_gpu` `tableslots`).
+    /// Detoured in diagnostics builds only (`vicity_gpu` `tableslots`).
     pub hit_record: Function,
     pub hit_table_at: usize,
     /// `gpupool_record48_rebuild_q(set) -> u64`: writes one 48-byte record
@@ -1142,7 +1142,7 @@ pub struct RecordPool {
 
 /// TEMPORARY (phone audio): the title's speech functions, detoured in a
 /// diagnostics build to log each line played and each change of a speech
-/// sound's prepare result (`apps/jaxe` `hooks.rs` `speech`).
+/// sound's prepare result (`apps/vicity` `hooks.rs` `speech`).
 #[derive(Debug, Clone, Copy)]
 pub struct Speech {
     /// `aud_speech_line_play_q(line, params) -> byte`: `line+48` points at
@@ -1165,7 +1165,7 @@ pub struct Code {
     pub bytes: &'static [u8],
 }
 
-/// The title's record sets, whose 16-bit capacity overflows (`apps/jaxe`
+/// The title's record sets, whose 16-bit capacity overflows (`apps/vicity`
 /// `record_guard.rs`; ported from Darner, GPL-3.0-or-later, its
 /// `RecordSetGuard`: the same sites).
 ///
@@ -1217,7 +1217,7 @@ pub struct RecordSetGuard {
     pub record_type_at: usize,
 }
 
-/// The audio mixer's lock leak without an output stream (`apps/jaxe`
+/// The audio mixer's lock leak without an output stream (`apps/vicity`
 /// `audio_lock.rs`; ported from Darner, GPL-3.0-or-later, its
 /// `AudioMixUnlock`: the same sites).
 ///
@@ -1262,7 +1262,7 @@ impl AudioMixUnlock {
 }
 
 /// The per-object tint lookup that never gives up on a missing key
-/// (`apps/jaxe` `tint_lookup.rs`; ported from ReVIctory, GPL-3.0-or-later,
+/// (`apps/vicity` `tint_lookup.rs`; ported from ReVIctory, GPL-3.0-or-later,
 /// its `tint_lookup`: the same step and exit).
 ///
 /// The lookup (title+0x50E_B750) probes the tint table group by group: each
@@ -1333,7 +1333,7 @@ pub struct Hooks {
     /// `WaitFrameEventX(origin)`. A record that has its token passes it,
     /// and the item makes no device call.
     pub post_frame_token: Option<Function>,
-    /// The title's own wait for a fence (`apps/jaxe` `hooks.rs` `fence_wait`).
+    /// The title's own wait for a fence (`apps/vicity` `hooks.rs` `fence_wait`).
     pub fence_wait: Option<FenceWait>,
     pub global_tables: Option<GlobalTables>,
     pub descriptor_tables: Option<DescriptorTables>,
@@ -1361,7 +1361,7 @@ pub struct Hooks {
     /// allocator object (null before it is made and after the device's end) whose vtable entry
     /// +0x48 takes (this, address) and returns, under a lock of the title's, the size of the
     /// range it handed out there, 0 for an address it did not hand out, and entry +0xC0 (this,
-    /// address) whether the address lies in its block (`jaxe_gpu::bvh`).
+    /// address) whether the address lies in its block (`vicity_gpu::bvh`).
     pub bvh_arena: Option<usize>,
     /// Offset in the image of `g_mem_bvh_alloc_fail_count_q`: two qwords counting the title's
     /// failed allocations of structure memory (read by diagnostics builds).
@@ -1379,7 +1379,7 @@ pub struct Hooks {
     /// A leaf, and the one place every streamed texture's band is chosen:
     /// its five callers are the entity, sized, type-2 and drawable request
     /// paths, which cap the result by the view afterwards.
-    /// Replaced whole (`apps/jaxe` `hooks.rs`
+    /// Replaced whole (`apps/vicity` `hooks.rs`
     /// `stream_band`).
     pub stream_band: Option<Function>,
     pub settings: Option<SettingsManager>,
@@ -1388,24 +1388,24 @@ pub struct Hooks {
     pub video_planes: Option<VideoPlanes>,
     pub heap_events: Option<HeapEvents>,
     pub rain_height_range: Option<RainHeightRange>,
-    /// The weather and season cycle fixes (`apps/jaxe` `weather.rs`).
+    /// The weather and season cycle fixes (`apps/vicity` `weather.rs`).
     pub weather: Option<Weather>,
     pub speech: Option<Speech>,
     pub first_person: Option<FirstPerson>,
-    /// The gameplay camera's field of view (`jaxe_hle::fov`).
+    /// The gameplay camera's field of view (`vicity_hle::fov`).
     pub field_of_view: Option<FieldOfView>,
-    /// The vignette, film grain and lens flares switches (`jaxe_hle::screenfx`).
+    /// The vignette, film grain and lens flares switches (`vicity_hle::screenfx`).
     pub screen_effects: Option<ScreenEffects>,
     /// Limit on camera turn rate between frames; removing it keeps motion vectors accurate during fast turns.
     pub camera_turn_limit: Option<Load>,
     /// The record sets' 16-bit capacity overflow, kept from happening
-    /// (`apps/jaxe` `record_guard.rs`).
+    /// (`apps/vicity` `record_guard.rs`).
     pub record_set_guard: Option<RecordSetGuard>,
     /// The audio mix's early return without an output stream sent to the
-    /// exit that unlocks (`apps/jaxe` `audio_lock.rs`).
+    /// exit that unlocks (`apps/vicity` `audio_lock.rs`).
     pub audio_mix_unlock: Option<AudioMixUnlock>,
     /// The tint lookup's probe stopped at a group with an empty slot
-    /// (`apps/jaxe` `tint_lookup.rs`).
+    /// (`apps/vicity` `tint_lookup.rs`).
     pub tint_lookup: Option<TintLookup>,
     /// Offsets in the image of `mov r8d, 10h` (`41 B8 10 00 00 00`), the
     /// alignment each function that uploads a constant buffer passes to
@@ -2349,7 +2349,7 @@ const HOOKS: &[Hooks] = &[Hooks {
 }];
 
 /// The title's first-person view, which no control of its reaches
-/// (`jaxe_hle::firstperson`). Seen working in this build on foot and in a
+/// (`vicity_hle::firstperson`). Seen working in this build on foot and in a
 /// car (2026-12-04, under another layer, from the same hook). What did not
 /// work there: asking for the camera's hash at the camera switch
 /// (title+0x1DBBD50) or holding the director's phone flags (+0xBEB to
@@ -2369,7 +2369,7 @@ pub struct FirstPerson {
     pub view_mode_at: usize,
 }
 
-/// The gameplay camera's field of view (`jaxe_hle::fov`; ported from larp,
+/// The gameplay camera's field of view (`vicity_hle::fov`; ported from larp,
 /// GPL-3.0-or-later, commit cd23ba3). The title keeps the frame of the
 /// camera it renders (matrix, then the vertical field of view in degrees,
 /// near and far), copies it each tick and makes the main viewport from the
@@ -2398,7 +2398,7 @@ pub struct FieldOfView {
 
 /// The post-processing settings the title builds once a frame from the
 /// frame's time-of-day values and the vignettes asked for
-/// (`jaxe_hle::screenfx`; ported from larp, GPL-3.0-or-later, commits
+/// (`vicity_hle::screenfx`; ported from larp, GPL-3.0-or-later, commits
 /// b55f492, be515ff and 0154d7f).
 #[derive(Debug, Clone, Copy)]
 pub struct ScreenEffects {
@@ -2420,7 +2420,7 @@ pub fn hooks(blake3_hex: &str) -> Option<&'static Hooks> {
     HOOKS.iter().find(|h| h.blake3.eq_ignore_ascii_case(blake3_hex))
 }
 
-/// Dynamic weather progression and seasonal schedule fixes (`apps/jaxe` `weather.rs`).
+/// Dynamic weather progression and seasonal schedule fixes (`apps/vicity` `weather.rs`).
 #[derive(Debug, Clone, Copy)]
 pub struct Weather {
     pub overtime_persist_patch: Load,

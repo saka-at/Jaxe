@@ -3,7 +3,7 @@
 //! Xbox Series X|S titles are ordinary x86-64 PE32+ images (the console CPU
 //! is a Zen 2), so the same parser serves titles, console system DLLs and
 //! host binaries alike. This crate never modifies anything; patching lives in
-//! `jaxe-loader`, which uses the raw offsets exported from [`layout`].
+//! `vicity-loader`, which uses the raw offsets exported from [`layout`].
 
 mod image;
 pub mod implib;

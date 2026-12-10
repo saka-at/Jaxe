@@ -2,7 +2,7 @@
 //! settings' `vignette`, `film_grain` and `lens_flares` rows. Ported from
 //! larp (GPL-3.0-or-later), commits b55f492 (the vignette), be515ff (film
 //! grain and lens flares) and 0154d7f (the vignettes asked for put back);
-//! names and the hook's table adapted (`jaxe_game::hooks::ScreenEffects`).
+//! names and the hook's table adapted (`vicity_game::hooks::ScreenEffects`).
 //!
 //! Once a frame the title builds its post-processing settings from the
 //! frame's time-of-day values (one `f32` a variable) and the vignettes asked
@@ -26,14 +26,14 @@
 //! off, which their rows say.
 //!
 //! The vignette has a second, older switch at start: the final pass's
-//! replacement draws none unless `JAXE_VIGNETTE=on` or the row says on
-//! (`jaxe_gpu::shader_replace`). This one removes it at once in any run.
+//! replacement draws none unless `VICITY_VIGNETTE=on` or the row says on
+//! (`vicity_gpu::shader_replace`). This one removes it at once in any run.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use jaxe_game::hooks::ScreenEffects;
-use jaxe_loader::callhook::{self, Regs};
+use vicity_game::hooks::ScreenEffects;
+use vicity_loader::callhook::{self, Regs};
 
 /// Variables as (first index, how many, the value that does nothing).
 type Neutral = (usize, usize, f32);
@@ -236,7 +236,7 @@ unsafe extern "C" fn built(_rax: u64, back_to: *mut u64) {
 }
 
 /// Redirects the call that builds the post-processing settings, with the
-/// table of the build the image is (its hash, `jaxe_game::hooks`): the
+/// table of the build the image is (its hash, `vicity_game::hooks`): the
 /// call's bytes are compared before anything is written.
 ///
 /// # Safety

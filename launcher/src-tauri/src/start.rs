@@ -1,9 +1,9 @@
-//! Play: everything `jaxe.ps1` Start-Game does before and when it starts the
+//! Play: everything `vicity.ps1` Start-Game does before and when it starts the
 //! game, in the same order: the engine's update put in place, old mods out,
 //! the mod menu and multiplayer in or out, the shader cache, a bundled save,
 //! the launch plan, what the plan needs fetched (with the same fallbacks when
 //! a download fails), OptiScaler, the game's own settings file, logs, a save
-//! backup, and `bin\jaxe.exe` started with the plan's environment.
+//! backup, and `bin\vicity-engine.exe` started with the plan's environment.
 //!
 //! Where the classic launcher showed a message box, this returns the text as
 //! a warning for the window to show; the start goes on as it did there.
@@ -90,7 +90,7 @@ fn save_keys(inp: &Input, values: &[(&str, &str)]) {
         .iter()
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
         .collect();
-    let _ = settings::save(&inp.root.join("jaxe.ini"), &map);
+    let _ = settings::save(&inp.root.join("vicity.ini"), &map);
 }
 
 // ---------- shader cache ----------
@@ -445,7 +445,7 @@ pub fn set_game_settings(
 
 /// What would start now: the plan for the saved settings (for `--plan`).
 pub fn plan_for(root: &Path, hw: &Hardware) -> Plan {
-    let entries = settings::load(&root.join("jaxe.ini")).unwrap_or_default();
+    let entries = settings::load(&root.join("vicity.ini")).unwrap_or_default();
     let s = Settings::from_entries(&entries);
     launch::plan(hw, &s, &ctx(root, hw))
 }
@@ -461,22 +461,22 @@ pub(crate) fn ctx(root: &Path, hw: &Hardware) -> Ctx {
 }
 
 fn fall_back_fsr_fg(p: &mut Plan, hw: &Hardware) {
-    p.env.set("JAXE_FRAME_GENERATION", "2x");
-    p.env.set("JAXE_FRAME_GENERATOR", "fsr");
+    p.env.set("VICITY_FRAME_GENERATION", "2x");
+    p.env.set("VICITY_FRAME_GENERATOR", "fsr");
     p.game.insert("frame_generation".into(), "2x".into());
     p.game.insert("frame_generator".into(), "fsr".into());
     if hw.family != "RDNA4" {
-        p.env.set("JAXE_FSR_FG_VERSION", "3.1");
+        p.env.set("VICITY_FSR_FG_VERSION", "3.1");
     }
 }
 
-/// The engine to start: `bin\jaxe.exe`, with a newer build put beside it while the game ran taken in first.
+/// The engine to start: `bin\vicity-engine.exe`, with a newer build put beside it while the game ran taken in first.
 pub(crate) fn engine_exe(d: &Dirs, warnings: &mut Vec<String>) -> R<PathBuf> {
-    let exe = d.bin.join("jaxe.exe");
-    // Downloaded files carry Windows' "from the internet" mark: a marked jaxe.exe asks before it starts.
+    let exe = d.bin.join("vicity-engine.exe");
+    // Downloaded files carry Windows' "from the internet" mark: a marked vicity-engine.exe asks before it starts.
     fetch_unblock(d);
     // A newer build put beside the exe while the game ran takes its place now.
-    let new = d.bin.join("jaxe.exe.new");
+    let new = d.bin.join("vicity-engine.exe.new");
     if new.is_file()
         && let Err(e) = fs::rename(&new, &exe)
     {
@@ -492,7 +492,7 @@ pub(crate) fn engine_exe(d: &Dirs, warnings: &mut Vec<String>) -> R<PathBuf> {
 /// when none is saved, and no scripted pad press left in the switches.
 pub(crate) fn saved_settings(inp: &Input) -> R<Settings> {
     let root = inp.root;
-    let mut entries = settings::load(&root.join("jaxe.ini")).map_err(|e| e.to_string())?;
+    let mut entries = settings::load(&root.join("vicity.ini")).map_err(|e| e.to_string())?;
     // An older install's one-time changes (the window makes them when it opens; --play may come first).
     let up = settings::migrate(&entries);
     if !up.is_empty() {
@@ -587,40 +587,40 @@ pub fn start_with(inp: &Input, say: &dyn Fn(&str), opts: &Opts) -> R<(Started, C
 
     let mut p = launch::plan(hw, &s, &ctx(root, hw));
     if p.env
-        .get("JAXE_ULTRAWIDE_DLL")
+        .get("VICITY_ULTRAWIDE_DLL")
         .is_some_and(|v| !v.is_empty())
     {
         say(&tr!("start.ultrawide"));
         let size = launch::ultrawide_size(s.get("Ultrawide"), &ctx(root, hw)).unwrap_or_default();
         if !addons::get_ultrawide(&d, &size) {
             warnings.push(tr!("start.ultrawide_failed"));
-            p.env.remove("JAXE_ULTRAWIDE_DLL");
+            p.env.remove("VICITY_ULTRAWIDE_DLL");
         }
     }
-    if p.env.val("JAXE_UPSCALER").eq_ignore_ascii_case("dlss") {
+    if p.env.val("VICITY_UPSCALER").eq_ignore_ascii_case("dlss") {
         say(&tr!("start.dlss"));
         if !addons::get_dlss(&d) {
             warnings.push(tr!("start.dlss_failed"));
-            p.env.set("JAXE_UPSCALER", "fsr");
+            p.env.set("VICITY_UPSCALER", "fsr");
             p.summary = replace_word(&p.summary, "DLSS", "FSR");
         }
     }
     let xefg = p.opti.as_ref().is_some_and(|o| o.mode == "xefg");
-    let need_xess = p.env.val("JAXE_UPSCALER").eq_ignore_ascii_case("xess")
-        || !p.env.val("JAXE_XESS_FG").is_empty()
+    let need_xess = p.env.val("VICITY_UPSCALER").eq_ignore_ascii_case("xess")
+        || !p.env.val("VICITY_XESS_FG").is_empty()
         || xefg;
     if need_xess {
         say(&tr!("start.xess"));
         if !addons::get_xess(&d) {
             warnings.push(tr!("start.xess_failed"));
-            if p.env.val("JAXE_UPSCALER").eq_ignore_ascii_case("xess") {
-                p.env.set("JAXE_UPSCALER", "fsr");
+            if p.env.val("VICITY_UPSCALER").eq_ignore_ascii_case("xess") {
+                p.env.set("VICITY_UPSCALER", "fsr");
                 if let Some(o) = p.opti.as_mut() {
                     o.upscaler = "fsr".into();
                 }
             }
-            if !p.env.val("JAXE_XESS_FG").is_empty() || xefg {
-                p.env.remove("JAXE_XESS_FG");
+            if !p.env.val("VICITY_XESS_FG").is_empty() || xefg {
+                p.env.remove("VICITY_XESS_FG");
                 if xefg {
                     p.opti = None;
                 }
@@ -640,10 +640,10 @@ pub fn start_with(inp: &Input, say: &dyn Fn(&str), opts: &Opts) -> R<(Started, C
         (OptiState::Theirs, Some(_)) => {
             warnings.push(tr!("start.own_optiscaler"));
             for k in [
-                "JAXE_XESS_FG",
-                "JAXE_XESS_FG_UNCAPPED",
-                "JAXE_FRAME_GENERATION",
-                "JAXE_FRAME_GENERATOR",
+                "VICITY_XESS_FG",
+                "VICITY_XESS_FG_UNCAPPED",
+                "VICITY_FRAME_GENERATION",
+                "VICITY_FRAME_GENERATOR",
             ] {
                 p.env.remove(k);
             }
@@ -652,7 +652,7 @@ pub fn start_with(inp: &Input, say: &dyn Fn(&str), opts: &Opts) -> R<(Started, C
         (OptiState::Off, Some(o)) => {
             if o.mode == "xefg" {
                 warnings.push(tr!("start.no_optiscaler_xess"));
-                p.env.set("JAXE_XESS_FG", "2");
+                p.env.set("VICITY_XESS_FG", "2");
             } else {
                 warnings.push(tr!("start.no_optiscaler_fsr"));
                 fall_back_fsr_fg(&mut p, hw);
@@ -714,7 +714,7 @@ pub fn start_with(inp: &Input, say: &dyn Fn(&str), opts: &Opts) -> R<(Started, C
     if s.get("Intro").eq_ignore_ascii_case("Skip") {
         cmd.arg("-skipToIIS");
     }
-    clear_jaxe_env(&mut cmd);
+    clear_vicity_env(&mut cmd);
     cmd.envs(env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
         .stdout(out)
@@ -736,7 +736,7 @@ pub fn start_with(inp: &Input, say: &dyn Fn(&str), opts: &Opts) -> R<(Started, C
 }
 
 /// The engine's environment: the install's folders, then the plan's (an empty value takes one away). None of
-/// this process's own JAXE_ or VICITY_ variables go with it (`clear_jaxe_env`).
+/// this process's own VICITY_ or VICITY_ variables go with it (`clear_vicity_env`).
 pub(crate) fn engine_env(
     root: &Path,
     d: &Dirs,
@@ -745,22 +745,22 @@ pub(crate) fn engine_env(
     plan: &launch::Env,
 ) -> Vec<(String, String)> {
     let mut env: Vec<(String, String)> = vec![
-        ("JAXE_GAME_DIR".into(), s.get("GameDir").to_owned()),
-        ("JAXE_CACHE_DIR".into(), cache.display().to_string()),
+        ("VICITY_GAME_DIR".into(), s.get("GameDir").to_owned()),
+        ("VICITY_CACHE_DIR".into(), cache.display().to_string()),
         (
-            "JAXE_DATA_DIR".into(),
+            "VICITY_DATA_DIR".into(),
             root.join("data").display().to_string(),
         ),
         (
-            "JAXE_FSR_PATH".into(),
+            "VICITY_FSR_PATH".into(),
             d.bin.join("fsr").display().to_string(),
         ),
         (
-            "JAXE_DLSS_PATH".into(),
+            "VICITY_DLSS_PATH".into(),
             d.bin.join("dlss").display().to_string(),
         ),
         (
-            "JAXE_XESS_PATH".into(),
+            "VICITY_XESS_PATH".into(),
             d.bin.join("xess").display().to_string(),
         ),
     ];
@@ -774,12 +774,12 @@ pub(crate) fn engine_env(
     env
 }
 
-/// Takes this process's JAXE_ and VICITY_ variables away from a command (the plan sets the engine's own; the engine
-/// takes `VICITY_<NAME>` as `JAXE_<NAME>`). A gate run's `VICITY_GATE_` ones stay, as `jaxe.ps1` keeps them.
-pub(crate) fn clear_jaxe_env(cmd: &mut Command) {
+/// Takes this process's VICITY_ and VICITY_ variables away from a command (the plan sets the engine's own; the engine
+/// takes `VICITY_<NAME>` as `VICITY_<NAME>`). A gate run's `VICITY_GATE_` ones stay, as `vicity.ps1` keeps them.
+pub(crate) fn clear_vicity_env(cmd: &mut Command) {
     for (k, _) in std::env::vars_os() {
         let k_up = k.to_string_lossy().to_ascii_uppercase();
-        if k_up.starts_with("JAXE_")
+        if k_up.starts_with("VICITY_")
             || (k_up.starts_with("VICITY_") && !k_up.starts_with("VICITY_GATE_"))
         {
             cmd.env_remove(&k);

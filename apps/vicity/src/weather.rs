@@ -1,19 +1,19 @@
 //! Ported from a GPL-3.0 weather fix written for a fork of this layer; names adapted.
 //! Dynamic weather progression and seasonal schedule fixes, installed before
-//! the title runs (`jaxe_game::hooks::Weather`).
+//! the title runs (`vicity_game::hooks::Weather`).
 //!
 //! All seasonal weather equivalences and cycle/subseason hashes are discovered
 //! at runtime from the title's own loaded in-memory `SetEntry` / `CycleEntry` /
 //! `DayPattern` tables — no title data tables or asset strings are embedded.
 //!
 //! Enabled by default on builds with a weather hook table; set
-//! `JAXE_WEATHER_FIX=0` to disable.
+//! `VICITY_WEATHER_FIX=0` to disable.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use jaxe_game::hooks::{Function, Weather};
+use vicity_game::hooks::{Function, Weather};
 
 const MAX_WEATHER_TYPES: usize = 256;
 const MAX_SUBSEASONS: usize = 8;
@@ -35,7 +35,7 @@ fn at() -> &'static At {
     AT.get().expect("weather hooks installed before title runs")
 }
 
-// Original trampolines populated by `jaxe_loader::detour`.
+// Original trampolines populated by `vicity_loader::detour`.
 static ORIG_CLEAR_WEATHER_PERSIST: AtomicUsize = AtomicUsize::new(0);
 static ORIG_RESET_WEATHER_OVERRIDES: AtomicUsize = AtomicUsize::new(0);
 static ORIG_FIND_WEATHER_IN_SEASON: AtomicUsize = AtomicUsize::new(0);
@@ -1083,7 +1083,7 @@ extern "system" fn hook_update_dynamic() {
 
 fn env_disabled() -> bool {
     matches!(
-        std::env::var("JAXE_WEATHER_FIX")
+        std::env::var("VICITY_WEATHER_FIX")
             .ok()
             .as_deref()
             .map(|s| s.trim().to_ascii_lowercase())
@@ -1093,14 +1093,14 @@ fn env_disabled() -> bool {
 }
 
 /// Installs the dynamic weather and season fixes in the mapped image at `base`
-/// if this build has a weather hook table (`jaxe_game::hooks::Hooks::weather`).
+/// if this build has a weather hook table (`vicity_game::hooks::Hooks::weather`).
 /// Call before the title runs.
 pub fn install(blake3_hex: &str, base: usize) {
     if env_disabled() {
-        tracing::info!("weather: disabled via JAXE_WEATHER_FIX=0");
+        tracing::info!("weather: disabled via VICITY_WEATHER_FIX=0");
         return;
     }
-    let Some(w) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.weather) else {
+    let Some(w) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.weather) else {
         tracing::debug!("weather: no hook table for this build");
         return;
     };
@@ -1112,7 +1112,7 @@ pub fn install(blake3_hex: &str, base: usize) {
     let mut placed = 0usize;
     // SAFETY: the table is for this exact image (its BLAKE3 hash), mapped at
     // `base`, and no title code runs yet; `patch` checks `p.old` before writing.
-    match unsafe { jaxe_loader::patch(base + p.rva, p.old, p.new) } {
+    match unsafe { vicity_loader::patch(base + p.rva, p.old, p.new) } {
         Ok(()) => placed += 1,
         Err(e) => tracing::warn!("weather: overtime persist patch at title+{:#x} skipped: {e}", p.rva),
     }
@@ -1183,7 +1183,7 @@ pub fn install(blake3_hex: &str, base: usize) {
     for (name, f, hook, original) in detours {
         // SAFETY: exact build image mapped at `base`, before any title thread
         // starts; `detour` verifies `f.entry` before patching.
-        match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+        match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
             Ok(()) => placed += 1,
             Err(e) => tracing::warn!("weather: {name} at title+{:#x} not detoured: {e}", f.rva),
         }

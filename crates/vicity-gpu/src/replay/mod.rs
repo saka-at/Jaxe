@@ -11,7 +11,7 @@
 //! Ported from a fork of this layer (GPL-3.0-or-later), its frame recorder
 //! and replayer; extended for what this layer sends (enhanced barriers,
 //! textures made in a layout, lists made closed, depth bias). Capture is off
-//! unless `JAXE_FRAME_CAPTURE` is set: then nothing is hooked, and the only
+//! unless `VICITY_FRAME_CAPTURE` is set: then nothing is hooked, and the only
 //! cost is one check at the device's creation and one at each present.
 //!
 //! A capture holds the game's data (its textures, buffers and shaders). It

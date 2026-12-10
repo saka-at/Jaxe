@@ -1,5 +1,5 @@
 [package]
-name = "jaxe-abi"
+name = "vicity-abi"
 description = "Plain types shared by the program and modules built apart from it (co-op's live DLL)."
 version.workspace = true
 edition.workspace = true

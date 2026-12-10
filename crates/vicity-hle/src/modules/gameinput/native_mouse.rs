@@ -1,7 +1,7 @@
 //! Native 1:1 raw mouse aiming, radial wheel, pause/shop menu cursor, and
 //! interactive map drag/zoom state machine.
 //!
-//! Ported from another GPL-3.0 project (//! GPL-3.0-or-later) and adapted for `jaxe`.
+//! Ported from another GPL-3.0 project (//! GPL-3.0-or-later) and adapted for `vicity`.
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
@@ -34,13 +34,13 @@ const UI_PHASE_FALLBACK_US: u64 = 80_000;
 const HALF_F32_BITS: u32 = 0x3f00_0000;
 
 static WHEEL_SCROLL_INVERT: LazyLock<bool> =
-    LazyLock::new(|| std::env::var_os("JAXE_WHEEL_SCROLL_INVERT").is_some_and(|v| v == "1"));
+    LazyLock::new(|| std::env::var_os("VICITY_WHEEL_SCROLL_INVERT").is_some_and(|v| v == "1"));
 static MAP_DRAG_INVERT: LazyLock<bool> =
-    LazyLock::new(|| std::env::var_os("JAXE_MAP_DRAG_INVERT").is_some_and(|v| v == "1"));
+    LazyLock::new(|| std::env::var_os("VICITY_MAP_DRAG_INVERT").is_some_and(|v| v == "1"));
 static WHEEL_HOLD_ON: LazyLock<bool> =
-    LazyLock::new(|| std::env::var_os("JAXE_WHEEL_HOLD").is_some_and(|v| v == "1"));
+    LazyLock::new(|| std::env::var_os("VICITY_WHEEL_HOLD").is_some_and(|v| v == "1"));
 static KEY_STICK_MENU: LazyLock<f32> = LazyLock::new(|| {
-    std::env::var("JAXE_KEY_STICK_MENU")
+    std::env::var("VICITY_KEY_STICK_MENU")
         .ok()
         .and_then(|v| v.trim().parse::<f32>().ok())
         .filter(|v| v.is_finite())
@@ -48,7 +48,7 @@ static KEY_STICK_MENU: LazyLock<f32> = LazyLock::new(|| {
         .clamp(0.1, 1.0)
 });
 static WHEEL_SENS_BITS: LazyLock<AtomicU32> = LazyLock::new(|| {
-    let sens = std::env::var("JAXE_WHEEL_SENS")
+    let sens = std::env::var("VICITY_WHEEL_SENS")
         .ok()
         .and_then(|v| v.trim().parse::<f32>().ok())
         .filter(|v| v.is_finite())
@@ -57,7 +57,7 @@ static WHEEL_SENS_BITS: LazyLock<AtomicU32> = LazyLock::new(|| {
     AtomicU32::new(sens.to_bits())
 });
 static MAP_DRAG_SENS_BITS: LazyLock<AtomicU32> = LazyLock::new(|| {
-    let sens = std::env::var("JAXE_MAP_DRAG_SENS")
+    let sens = std::env::var("VICITY_MAP_DRAG_SENS")
         .ok()
         .and_then(|v| v.trim().parse::<f32>().ok())
         .filter(|v| v.is_finite())
@@ -1896,7 +1896,7 @@ fn fallback_with_bindings(
 }
 
 /// Builds the stand-in gamepad state from held keys + `bindings.ini` (and legacy
-/// cursor recentering when `JAXE_NATIVE_MOUSE=0`).
+/// cursor recentering when `VICITY_NATIVE_MOUSE=0`).
 pub(super) fn fallback_for_seat(keys: &[KeyState], seat: VehicleSeat, cinematic: bool) -> PadState {
     let in_menu = crate::mousehook::is_menu_or_paused();
     if !native_mouse_enabled()

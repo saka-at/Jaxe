@@ -2,7 +2,7 @@
 //!
 //! Native 1:1 mouse camera aiming hook for the title
 //! (build 1.0.2.1; RVAs from the preferred base `0x140000000`), enabled by
-//! default (`JAXE_NATIVE_MOUSE=0` disables it).
+//! default (`VICITY_NATIVE_MOUSE=0` disables it).
 //!
 //! Hooks `look_pull_140e4e3d0` (`0x140e4e3d0`), the single unified consumer
 //! that populates the `LookInputBlock` `(dHeading, dPitch)` radian deltas for
@@ -17,7 +17,7 @@ use std::cell::RefCell;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
-use jaxe_loader::callhook::{self, Regs};
+use vicity_loader::callhook::{self, Regs};
 
 use crate::modules::gameinput;
 
@@ -140,7 +140,7 @@ const FWUI_MGR_SET_TARGET: usize = 0x02a2_8820;
 const FWUI_MGR_SET_TARGET_PROLOGUE: [u8; 8] = [0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57];
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
-/// Validated title image base available even when `JAXE_NATIVE_MOUSE=0`
+/// Validated title image base available even when `VICITY_NATIVE_MOUSE=0`
 /// (strictly read-only access to v1.0.2.1 `.data` pause globals; no code hooks).
 static READ_BASE: AtomicUsize = AtomicUsize::new(0);
 static AFTER: AtomicUsize = AtomicUsize::new(0);
@@ -191,7 +191,7 @@ pub enum VehicleSeat {
 }
 
 fn env_auto_center_mode() -> u8 {
-    match std::env::var("JAXE_VEHICLE_AUTO_CENTER")
+    match std::env::var("VICITY_VEHICLE_AUTO_CENTER")
         .ok()
         .as_deref()
         .and_then(crate::modules::gameinput::mnk::AutoCenterMode::parse)
@@ -235,7 +235,7 @@ pub(crate) fn set_vehicle_auto_center_mode(mode: crate::modules::gameinput::mnk:
     AUTO_CENTER_MODE.store(mode.to_index() as u8, Ordering::SeqCst);
     // SAFETY: synchronized by std's environment lock.
     unsafe {
-        std::env::set_var("JAXE_VEHICLE_AUTO_CENTER", mode.as_str());
+        std::env::set_var("VICITY_VEHICLE_AUTO_CENTER", mode.as_str());
     }
 }
 
@@ -262,7 +262,7 @@ pub fn toggle_vehicle_auto_center() -> u8 {
     let _ = crate::modules::gameinput::mnk::update(|b| b.vehicle_auto_center = mode);
     // SAFETY: Windows environment block is synchronized by std's lock.
     unsafe {
-        std::env::set_var("JAXE_VEHICLE_AUTO_CENTER", mode.as_str());
+        std::env::set_var("VICITY_VEHICLE_AUTO_CENTER", mode.as_str());
     }
     tracing::info!(
         auto_center = mode.as_str(),
@@ -930,7 +930,7 @@ fn bytes(base: usize, rva: usize, n: usize) -> Vec<u8> {
 }
 
 /// The title's in-game store page, opened by the pause menu's store entry. A console title has no
-/// way to quit; that entry is jaxe's Quit to Desktop instead ([`watch_store_page`], [`rename_store_entry`]).
+/// way to quit; that entry is ViCity's Quit to Desktop instead ([`watch_store_page`], [`rename_store_entry`]).
 const HUD_STORE: u32 = 0x8997_9773; // the store page's name hash
 
 /// Whether the store page is being closed (the entry was chosen).
@@ -949,9 +949,9 @@ pub fn confirm_wanted() -> bool {
 /// message's OK; Back does nothing there) pressed for 100 ms every 400 ms while it stays (the message takes no input
 /// in its first moments), for 8 s at most; once the page is gone, the F10 menu asks to quit
 /// (`crate::settings::ask_quit`), which takes the title's input from that poll on. Called from the input poll, at
-/// most every 16 ms. `JAXE_STORE_QUIT=0` leaves the store entry as it is.
+/// most every 16 ms. `VICITY_STORE_QUIT=0` leaves the store entry as it is.
 pub fn watch_store_page() {
-    static ON: LazyLock<bool> = LazyLock::new(|| std::env::var_os("JAXE_STORE_QUIT").is_none_or(|v| v != "0"));
+    static ON: LazyLock<bool> = LazyLock::new(|| std::env::var_os("VICITY_STORE_QUIT").is_none_or(|v| v != "0"));
     static LAST_US: AtomicU64 = AtomicU64::new(0);
     static SINCE_US: AtomicU64 = AtomicU64::new(0);
     static NEXT_PRESS_US: AtomicU64 = AtomicU64::new(0);
@@ -997,9 +997,9 @@ pub fn watch_store_page() {
 }
 
 /// "Quit to Desktop" in the game's language: the title takes its language from the user's Windows locale
-/// (`GetUserDefaultLocaleName`), as this does; `JAXE_QUIT_LABEL` gives other text.
+/// (`GetUserDefaultLocaleName`), as this does; `VICITY_QUIT_LABEL` gives other text.
 fn quit_label() -> String {
-    if let Ok(text) = std::env::var("JAXE_QUIT_LABEL") {
+    if let Ok(text) = std::env::var("VICITY_QUIT_LABEL") {
         return text;
     }
     let mut name = [0u16; 85];
@@ -1029,7 +1029,7 @@ fn quit_label() -> String {
 
 /// The store entry's text in the title's text table: its entry's place and the table's count of entries (read from
 /// the 06.5 title in Portuguese; the entries are in the same order in every language). Another count (another
-/// title build) leaves the entry as it is. `JAXE_STORE_ENTRY=<index>/<count>` gives another.
+/// title build) leaves the entry as it is. `VICITY_STORE_ENTRY=<index>/<count>` gives another.
 const STORE_ENTRY: (usize, usize) = (29_722, 36_828);
 
 /// The pointer slot of the store entry's text that [`rename_store_entry`] turned, and the address it holds now (0: none).
@@ -1039,8 +1039,8 @@ static RENAMED_TO: AtomicU64 = AtomicU64::new(0);
 /// The pause menu's store entry renamed Quit to Desktop ([`quit_label`]): the title's text table (private
 /// read-write memory of NUL-separated UTF-8 strings, each found by a 16-byte entry holding a pointer to it) is found
 /// by a thread 20 s after the HUD manager is first seen (again every 30 s, 3 times at most, until found), and the
-/// store entry's pointer ([`STORE_ENTRY`]) turned to the new text, which jaxe keeps. The pointer is checked every 2 s
-/// and the table found again if it was replaced. `JAXE_STORE_QUIT=0` off.
+/// store entry's pointer ([`STORE_ENTRY`]) turned to the new text, which ViCity keeps. The pointer is checked every 2 s
+/// and the table found again if it was replaced. `VICITY_STORE_QUIT=0` off.
 fn rename_store_entry(now: u64) {
     static NEXT_US: AtomicU64 = AtomicU64::new(0);
     static TRIES: AtomicU8 = AtomicU8::new(0);
@@ -1069,7 +1069,7 @@ fn rename_store_entry(now: u64) {
         return;
     }
     NEXT_US.store(now + 30_000_000, Ordering::Relaxed);
-    let spawned = std::thread::Builder::new().name("jaxe-store-entry".into()).spawn(|| {
+    let spawned = std::thread::Builder::new().name("vicity-store-entry".into()).spawn(|| {
         find_and_rename();
         if RENAMED_SLOT.load(Ordering::Relaxed) != 0 {
             NEXT_US.store(gameinput::monotonic_us() + 2_000_000, Ordering::Relaxed);
@@ -1148,7 +1148,7 @@ fn sample_has_entries(sample: &[u8], region: usize, size: usize) -> bool {
 /// entries read whole.
 fn find_and_rename() {
     use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, PAGE_READWRITE, VirtualQuery};
-    let (k, count) = std::env::var("JAXE_STORE_ENTRY")
+    let (k, count) = std::env::var("VICITY_STORE_ENTRY")
         .ok()
         .and_then(|v| {
             let (k, n) = v.trim().split_once('/')?;
@@ -1846,7 +1846,7 @@ unsafe fn title_pause_active(base: usize, include_frontend: bool) -> bool {
 /// Returns `true` when the F1 settings overlay is open, or when the title is
 /// in the world (`LOCAL_PLAYER != 0`) and on a pause menu or map.
 /// Never returns `true` during boot, shader precompilation, or initial loading
-/// before a local player exists. Works even when `JAXE_NATIVE_MOUSE=0`.
+/// before a local player exists. Works even when `VICITY_NATIVE_MOUSE=0`.
 pub fn is_pause_menu_open() -> bool {
     if crate::settings::menu_open() || is_map_active() {
         return true;
@@ -1860,10 +1860,10 @@ pub fn is_pause_menu_open() -> bool {
     unsafe { title_pause_active(base, false) }
 }
 
-/// Lock-free probe for `jaxe_gpu::pager::set_menu_paused_probe`: whether the
+/// Lock-free probe for `vicity_gpu::pager::set_menu_paused_probe`: whether the
 /// title is in the world (`LOCAL_PLAYER != 0`) and on a pause menu, map, or
 /// front-end screen where world eviction is paused. Safe to call under
-/// `g_xmem_pager_lock`; works even when `JAXE_NATIVE_MOUSE=0`.
+/// `g_xmem_pager_lock`; works even when `VICITY_NATIVE_MOUSE=0`.
 fn paused_for_streaming() -> bool {
     let base = READ_BASE.load(Ordering::Acquire);
     if base == 0 {
@@ -2260,7 +2260,7 @@ pub fn is_cinematic_camera_active() -> bool {
     active
 }
 
-/// Installs the native mouse camera hook if `JAXE_NATIVE_MOUSE != "0"`.
+/// Installs the native mouse camera hook if `VICITY_NATIVE_MOUSE != "0"`.
 ///
 /// # Safety
 /// `base` is the mapped title image and no title thread runs yet.
@@ -2273,7 +2273,7 @@ pub unsafe fn install(base: usize) {
         crate::pager::set_menu_paused_probe(paused_for_streaming);
     }
     if !gameinput::native_mouse_hooks_wanted() {
-        tracing::info!("native mouse aiming disabled (JAXE_MNK=0 or JAXE_NATIVE_MOUSE=0)");
+        tracing::info!("native mouse aiming disabled (VICITY_MNK=0 or VICITY_NATIVE_MOUSE=0)");
         return;
     }
     sync_vehicle_auto_center_from_env();

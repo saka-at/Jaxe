@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use jaxe_coop::entry::Coop;
-use jaxe_coop::host::ABI;
+use vicity_coop::entry::Coop;
+use vicity_coop::host::ABI;
 use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE};
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 
@@ -66,19 +66,19 @@ pub(crate) fn describe() -> String {
 }
 static COPIES: AtomicU32 = AtomicU32::new(0);
 
-/// The DLL as built: `JAXE_COOP_DLL`, else `jaxe_coop_live.dll` beside `jaxe.exe`.
+/// The DLL as built: `VICITY_COOP_DLL`, else `vicity_coop_live.dll` beside `vicity-engine.exe`.
 fn built() -> Result<PathBuf, String> {
-    if let Some(path) = std::env::var_os("JAXE_COOP_DLL").filter(|v| !v.is_empty()) {
+    if let Some(path) = std::env::var_os("VICITY_COOP_DLL").filter(|v| !v.is_empty()) {
         return Ok(path.into());
     }
-    let exe = std::env::current_exe().map_err(|e| format!("jaxe.exe's path: {e}"))?;
-    Ok(exe.with_file_name("jaxe_coop_live.dll"))
+    let exe = std::env::current_exe().map_err(|e| format!("vicity-engine.exe's path: {e}"))?;
+    Ok(exe.with_file_name("vicity_coop_live.dll"))
 }
 
 /// Where this run's copies go; the copies of runs before are removed (those still loaded
 /// cannot be, and stay).
 fn copies_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join("jaxe-coop-live");
+    let dir = std::env::temp_dir().join("vicity-coop-live");
     if COPIES.load(Ordering::Relaxed) == 0
         && let Ok(old) = std::fs::read_dir(&dir)
     {
@@ -99,7 +99,7 @@ pub(crate) fn load(path: &str, by: &str) -> Result<&'static Coop, String> {
     }
     let n = COPIES.fetch_add(1, Ordering::Relaxed);
     let dir = copies_dir();
-    let copy = dir.join(format!("jaxe_coop_live-{}-{n}.dll", std::process::id()));
+    let copy = dir.join(format!("vicity_coop_live-{}-{n}.dll", std::process::id()));
     let bytes = std::fs::read(&built).map_err(|e| format!("reading {}: {e}", built.display()))?;
     std::fs::write(&copy, &bytes).map_err(|e| format!("writing {}: {e}", copy.display()))?;
     let written = std::fs::metadata(&built).and_then(|m| m.modified()).map_or(0, unix);
@@ -132,20 +132,20 @@ pub(crate) fn load(path: &str, by: &str) -> Result<&'static Coop, String> {
 
 fn entry_of(module: HMODULE) -> Result<&'static Coop, String> {
     // SAFETY: a loaded module and NUL-ended names.
-    let abi = unsafe { GetProcAddress(module, c"jaxe_coop_abi".as_ptr().cast()) }.ok_or("no jaxe_coop_abi export")?;
+    let abi = unsafe { GetProcAddress(module, c"vicity_coop_abi".as_ptr().cast()) }.ok_or("no vicity_coop_abi export")?;
     // SAFETY: as above.
-    let entry = unsafe { GetProcAddress(module, c"jaxe_coop_entry".as_ptr().cast()) }.ok_or("no jaxe_coop_entry export")?;
+    let entry = unsafe { GetProcAddress(module, c"vicity_coop_entry".as_ptr().cast()) }.ok_or("no vicity_coop_entry export")?;
     // SAFETY: the DLL's `extern "C" fn() -> u64`.
     let abi: extern "C" fn() -> u64 = unsafe { std::mem::transmute(abi) };
     let theirs = abi();
     if theirs != ABI {
-        return Err(format!("the DLL is for interface {theirs:#x}, jaxe.exe for {ABI:#x}: restart the game with a matching jaxe.exe"));
+        return Err(format!("the DLL is for interface {theirs:#x}, vicity-engine.exe for {ABI:#x}: restart the game with a matching vicity-engine.exe"));
     }
     // SAFETY: the DLL's `extern "C" fn() -> *const Coop`, same interface.
     let entry: extern "C" fn() -> *const Coop = unsafe { std::mem::transmute(entry) };
     let coop = entry();
     if coop.is_null() {
-        return Err("jaxe_coop_entry gave nothing".into());
+        return Err("vicity_coop_entry gave nothing".into());
     }
     // SAFETY: a static of the DLL, which stays loaded until `unload`.
     Ok(unsafe { &*coop })

@@ -22,10 +22,10 @@ mod stand_in {
     use std::sync::OnceLock;
     use std::time::{Duration, Instant};
 
-    use jaxe_abi::panel::{Band, Panel, Row, Span, Tone};
-    use jaxe_coop::control::Overlay;
-    use jaxe_coop::screen::feed::{self, Feed, Slid, Tag};
-    use jaxe_coop::screen::window;
+    use vicity_abi::panel::{Band, Panel, Row, Span, Tone};
+    use vicity_coop::control::Overlay;
+    use vicity_coop::screen::feed::{self, Feed, Slid, Tag};
+    use vicity_coop::screen::window;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::CreateSolidBrush;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -83,7 +83,7 @@ mod stand_in {
             _ => return None,
         };
         let text = format!("Kite joined ({n})");
-        Some(Slid { number: n, panel: (n != last).then(|| jaxe_coop::screen::menu::toast_panel(&[text])), off })
+        Some(Slid { number: n, panel: (n != last).then(|| vicity_coop::screen::menu::toast_panel(&[text])), off })
     }
 
     unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -102,7 +102,7 @@ mod stand_in {
                 GetWindowThreadProcessId(hwnd, &mut pid);
                 let mut class = [0u16; 64];
                 let len = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
-                if pid == GetCurrentProcessId() && String::from_utf16_lossy(&class[..len]).starts_with("jaxe-coop-overlay-") {
+                if pid == GetCurrentProcessId() && String::from_utf16_lossy(&class[..len]).starts_with("vicity-coop-overlay-") {
                     *(l as *mut u32) += 1;
                 }
             }

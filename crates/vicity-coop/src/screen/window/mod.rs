@@ -1,7 +1,7 @@
 //! Co-op's own overlay: its panels drawn in small windows of its own over the game's,
 //! for a jaxe fork without jaxe's overlay places (`overlay = window` in co-op's
 //! settings, or `set overlay window`). The content is the same panels ([`super::feed`]),
-//! drawn by a copy of jaxe's renderer ([`raster`]).
+//! drawn by a copy of ViCity's renderer ([`raster`]).
 //!
 //! The windows are layered, click-through, never active and owned by the game's window,
 //! so they stay just above it, minimise with it and never take a key or a click. One
@@ -29,7 +29,7 @@ pub(crate) const MENU_KEY_NAME: &str = "F6";
 #[cfg(windows)]
 const MENU_KEY: i32 = 0x75;
 
-/// Whether co-op's own windows show the panels (and jaxe's places do not).
+/// Whether co-op's own windows show the panels (and ViCity's places do not).
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Asked to open co-op's menu without its key (the debug port, the example).
@@ -62,7 +62,7 @@ pub fn set(overlay: Overlay) {
                 #[cfg(windows)]
                 win::quit();
                 super::feed::reset(false);
-                tracing::info!("coop: panels in jaxe's overlay");
+                tracing::info!("coop: panels in ViCity's overlay");
             }
         }
     }

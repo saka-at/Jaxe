@@ -1,6 +1,6 @@
 //! More recording threads than the build has: what the layer changes in the
 //! title for it, for one exact executable. The mechanism and the order are
-//! in `apps/jaxe` `subrender.rs`.
+//! in `apps/vicity` `subrender.rs`.
 //!
 //! The title records its parallel render phases on five threads. A thread's
 //! TLS block has a flag byte (1 on a recording thread) and an index byte
@@ -160,7 +160,7 @@ pub struct Subrender {
     pub wait_semaphores: usize,
     pub semaphore_create: usize,
     /// Functions that change every slot when called off a recording thread
-    /// (`jaxe_loader` `replay`), each with 0 (it is run again for an
+    /// (`vicity_loader` `replay`), each with 0 (it is run again for an
     /// added slot) or the dirty bits it sets in every slot while it stores
     /// to the first only (they are set in the added slots' words). And the
     /// table of the dirty words among `tables`: three rows of a word per

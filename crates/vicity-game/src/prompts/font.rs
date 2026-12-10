@@ -9,7 +9,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     GetGlyphOutlineW, HDC, HFONT, MAT2, SelectObject, TT_PRIM_LINE, TT_PRIM_QSPLINE,
 };
 
-use jaxe_formats::gfx::{Contour, Edge};
+use vicity_formats::gfx::{Contour, Edge};
 
 use super::{EmPoint, Glyph};
 
@@ -242,10 +242,10 @@ fn contours(bytes: &[u8]) -> Option<Vec<Contour<EmPoint>>> {
 
 #[cfg(test)]
 mod tests {
-    use jaxe_core::pad::fallback_key;
+    use vicity_core::pad::fallback_key;
 
     use super::super::{ICONS, key_label};
-    use jaxe_formats::gfx::{Contour, Edge};
+    use vicity_formats::gfx::{Contour, Edge};
 
     use super::{EM_PIXELS, Fonts, contours};
 

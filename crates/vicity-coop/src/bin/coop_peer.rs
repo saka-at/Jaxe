@@ -7,7 +7,7 @@
 //!            [--seconds N] [--build HEX] [--model HEX] [--record FILE] [--replay FILE]
 //!            [--traffic N]`
 //! `coop-peer cmd [--port N] LINE...` sends one line to the game's debug port
-//! (`JAXE_COOP_DEBUG`) and prints the answer.
+//! (`VICITY_COOP_DEBUG`) and prints the answer.
 //!
 //! As `guest` (the default) it joins the game hosting on 127.0.0.1:7790. As
 //! `host` it waits on 127.0.0.1:7790 for the game to join, and sends the
@@ -26,11 +26,11 @@ use std::io::Write;
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 
-use jaxe_coop::config::DEFAULT_PORT;
-use jaxe_coop::net::{Net, NetConfig};
-use jaxe_coop::report::{F, Report};
-use jaxe_coop::proto::{CarInput, Body, Packet, Hello, MOVE_RUN, MOVE_SPRINT, MOVE_VEHICLE, MOVE_WALK, PlayerState, VehicleState, WorldState};
-use jaxe_coop::session::Role;
+use vicity_coop::config::DEFAULT_PORT;
+use vicity_coop::net::{Net, NetConfig};
+use vicity_coop::report::{F, Report};
+use vicity_coop::proto::{CarInput, Body, Packet, Hello, MOVE_RUN, MOVE_SPRINT, MOVE_VEHICLE, MOVE_WALK, PlayerState, VehicleState, WorldState};
+use vicity_coop::session::Role;
 
 /// Build 1.0.2.1's hash, as the game's side sends it.
 const BUILD: u64 = 0xb99f_876b_74d4_a77f;
@@ -48,9 +48,9 @@ fn run() -> Result<(), String> {
         // `coop-peer cmd [--port N] line...`: one line to the game's debug port.
         let (port, line) = match words.get(1).map(String::as_str) {
             Some("--port") => (words.get(2).and_then(|p| p.parse().ok()).ok_or("--port: not a port")?, &words[3.min(words.len())..]),
-            _ => (jaxe_coop::debug::DEFAULT_PORT, &words[1..]),
+            _ => (vicity_coop::debug::DEFAULT_PORT, &words[1..]),
         };
-        println!("{}", jaxe_coop::debug::ask(port, &line.join(" ")).map_err(|e| format!("debug port {port}: {e}"))?);
+        println!("{}", vicity_coop::debug::ask(port, &line.join(" ")).map_err(|e| format!("debug port {port}: {e}"))?);
         return Ok(());
     }
     if words.first().is_some_and(|w| w == "reckon") {
@@ -65,7 +65,7 @@ fn run() -> Result<(), String> {
     // for S seconds, on foot for S seconds, and so on (0: always in it).
     let (mut vehicle, mut vehicle_period, mut seat) = (0u64, 0f32, -1i8);
     let (mut record, mut replay) = (None::<String>, None::<String>);
-    let mut debug_port = jaxe_coop::debug::DEFAULT_PORT;
+    let mut debug_port = vicity_coop::debug::DEFAULT_PORT;
     // --no-input: the vehicle updates carry no driver's controls (as an older sender's).
     let mut no_input = false;
     // --happenings: the stand-in falls into a ragdoll every 8 s and shoots ahead every 5 s.
@@ -124,7 +124,7 @@ fn run() -> Result<(), String> {
         }
     };
     let bind = SocketAddr::new(ip, if role == Role::Host { port } else { 0 });
-    let net = Net::start(NetConfig { role, bind, host, hello: Hello::new(build, "coop-peer"), reckon: !matches!(std::env::var("JAXE_COOP_RECKON").as_deref(), Ok("off" | "0" | "false")) }).map_err(|e| format!("{bind}: {e}"))?;
+    let net = Net::start(NetConfig { role, bind, host, hello: Hello::new(build, "coop-peer"), reckon: !matches!(std::env::var("VICITY_COOP_RECKON").as_deref(), Ok("off" | "0" | "false")) }).map_err(|e| format!("{bind}: {e}"))?;
     println!("coop-peer: {role:?} on {}{}", net.local_addr(), host.map_or(String::new(), |h| format!(", joining {h}")));
 
     let mut recording = match &record {
@@ -195,7 +195,7 @@ fn run() -> Result<(), String> {
         // The stand-in wears what the game's player wears.
         shared.outfit_out = shared.outfit_in;
         if let (true, true, Some(me)) = (happenings, shared.connected, shared.local) {
-            use jaxe_coop::events::{Event, What};
+            use vicity_coop::events::{Event, What};
             if now >= ragdoll_at + 8000 {
                 ragdoll_at = now;
                 let what = What::Ragdoll { start: true, min_ms: 1500, max_ms: 1500, push: [0.0; 3] };
@@ -244,7 +244,7 @@ fn run() -> Result<(), String> {
                 heading: (-vel[0]).atan2(vel[1]),
                 model,
                 move_state: if speed > 5.5 { MOVE_SPRINT } else if speed > 2.5 { MOVE_RUN } else { MOVE_WALK },
-                flags: if in_scene { jaxe_coop::proto::FLAG_CUTSCENE } else { 0 },
+                flags: if in_scene { vicity_coop::proto::FLAG_CUTSCENE } else { 0 },
                 health: 200,
             }
         });
@@ -302,7 +302,7 @@ fn run() -> Result<(), String> {
             if let Body::Crowd(part) = &body {
                 crowd_heard.extend(part.entries[..usize::from(part.count)].iter().map(|e| e.id));
                 for e in &part.entries[..usize::from(part.count)] {
-                    if e.id & jaxe_coop::owner::GUEST_ID_BIT != 0 && guest_crowd.insert(e.id) && guest_crowd.len() % 10 == 1 {
+                    if e.id & vicity_coop::owner::GUEST_ID_BIT != 0 && guest_crowd.insert(e.id) && guest_crowd.len() % 10 == 1 {
                         println!("heard the guest's own crowd: {} ids", guest_crowd.len());
                     }
                 }
@@ -327,7 +327,7 @@ fn run() -> Result<(), String> {
                         if part.snapshot != 0 {
                             crowd_now.extend(part.entries[..usize::from(part.count)].iter().map(|e| e.id));
                         }
-                        shared.crowd_out.push(jaxe_coop::proto::Crowd { t_ms: now as u32, ..part });
+                        shared.crowd_out.push(vicity_coop::proto::Crowd { t_ms: now as u32, ..part });
                     }
                     Body::Look(look) => shared.looks_out.push(look),
                     Body::CrowdOutfit(outfit) => shared.crowd_outfits_out.push(outfit),
@@ -354,7 +354,7 @@ fn run() -> Result<(), String> {
                 r.set(F::BlendPermille, (w.blend * 1000.0) as i64);
             }
             if let (Some(me), Some(them)) = (shared.local, &theirs) {
-                r.set(F::ApartM, jaxe_coop::puppet::distance(me.pos, them.pos) as i64);
+                r.set(F::ApartM, vicity_coop::puppet::distance(me.pos, them.pos) as i64);
             }
             // It draws no copy: the game's player counts as shown where it is.
             r.set(F::GhostLive, i64::from(theirs.is_some()));
@@ -368,11 +368,11 @@ fn run() -> Result<(), String> {
         let in_world = theirs.as_ref().is_some_and(|s| s.latest.model != 0);
         if let (true, Some(mut at)) = (in_world && shared.connected, crowd_at) {
             at[0] += put_off;
-            let far = theirs.as_ref().is_some_and(|s| jaxe_coop::puppet::distance(s.pos, at) > 30.0);
+            let far = theirs.as_ref().is_some_and(|s| vicity_coop::puppet::distance(s.pos, at) > 30.0);
             if far && put_there.is_none_or(|t| t.elapsed() >= Duration::from_secs(10)) {
                 put_there = Some(Instant::now());
                 let line = format!("tp {} {} {}", at[0], at[1], at[2] + 1.0);
-                match jaxe_coop::debug::ask(debug_port, &line) {
+                match vicity_coop::debug::ask(debug_port, &line) {
                     Ok(answer) => println!("coop-peer: {line}: {answer}"),
                     Err(e) => println!("coop-peer: {line}: debug port {debug_port}: {e}"),
                 }
@@ -409,9 +409,9 @@ fn run() -> Result<(), String> {
 /// the host's dead reckoning: which entries it would send, and how far the guest's guess
 /// (run on from what it was sent, as the guest runs it) is from the truth at each reading.
 fn reckon_report(path: &str) -> Result<(), String> {
-    use jaxe_coop::crowd::reckon_policy;
-    use jaxe_coop::proto::CROWD_VEHICLE;
-    use jaxe_coop::reckon::{Kin, Track, decide, error, predict};
+    use vicity_coop::crowd::reckon_policy;
+    use vicity_coop::proto::CROWD_VEHICLE;
+    use vicity_coop::reckon::{Kin, Track, decide, error, predict};
     use std::collections::HashMap;
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
     let mut parts = Vec::new();
@@ -482,7 +482,7 @@ fn reckon_report(path: &str) -> Result<(), String> {
 struct Traffic {
     /// Per car: distance along its circle (m), speed (m/s).
     cars: Vec<(f32, f32)>,
-    tracks: std::collections::HashMap<u16, jaxe_coop::reckon::Track>,
+    tracks: std::collections::HashMap<u16, vicity_coop::reckon::Track>,
     snapshot: u16,
     last_ms: u64,
     centre: [f32; 3],
@@ -533,7 +533,7 @@ impl Traffic {
         (pos, vel, (-hx).atan2(hy))
     }
 
-    fn step(&mut self, now: u64, centre: [f32; 3], out: &mut Vec<jaxe_coop::proto::Crowd>) {
+    fn step(&mut self, now: u64, centre: [f32; 3], out: &mut Vec<vicity_coop::proto::Crowd>) {
         if self.cars.is_empty() {
             return;
         }
@@ -557,15 +557,15 @@ impl Traffic {
             car.1 = if target < car.1 { (car.1 - rate * dt).max(target) } else { (car.1 + rate * dt).min(target) };
             car.0 += car.1 * dt;
         }
-        use jaxe_coop::proto::{CROWD_VEHICLE, CrowdEntry};
-        use jaxe_coop::reckon::{Kin, decide};
+        use vicity_coop::proto::{CROWD_VEHICLE, CrowdEntry};
+        use vicity_coop::reckon::{Kin, decide};
         let mut entries = Vec::new();
         for i in 0..self.cars.len() {
             let (pos, vel, heading) = self.kin(i);
             let id = i as u16 + 1;
             let kin = Kin { t_ms: now as u32, pos, vel, heading, mode: 1 };
             let dist = ((pos[0] - centre[0]).powi(2) + (pos[1] - centre[1]).powi(2)).sqrt();
-            let policy = jaxe_coop::crowd::reckon_policy(CROWD_VEHICLE).at_distance(dist);
+            let policy = vicity_coop::crowd::reckon_policy(CROWD_VEHICLE).at_distance(dist);
             let track = self.tracks.entry(id).or_default();
             if decide(&policy, track, &kin).is_some() {
                 track.accept(kin);
@@ -576,7 +576,7 @@ impl Traffic {
         self.snapshot = self.snapshot.wrapping_add(1);
         let mut all = entries;
         all.sort_by_key(|e| e.id);
-        out.extend(jaxe_coop::crowd::parts(&all, now as u32, self.snapshot));
+        out.extend(vicity_coop::crowd::parts(&all, now as u32, self.snapshot));
     }
 
     fn check_due(&self, now: u64) -> bool {
@@ -585,7 +585,7 @@ impl Traffic {
 
     fn check(&mut self, port: u16) {
         self.checked_ms = self.last_ms;
-        let Ok(answer) = jaxe_coop::debug::ask(port, "copies") else { return };
+        let Ok(answer) = vicity_coop::debug::ask(port, "copies") else { return };
         let mut seen = std::collections::HashMap::new();
         for item in answer.split(';') {
             let v: Vec<f32> = item.split_whitespace().filter_map(|w| w.parse().ok()).collect();

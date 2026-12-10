@@ -7,6 +7,6 @@
 node_modules/
 .wrangler/
 
-# Frame captures (JAXE_FRAME_CAPTURE, jaxe-replay) hold the game's data: never in the repository.
+# Frame captures (VICITY_FRAME_CAPTURE, vicity-replay) hold the game's data: never in the repository.
 *.jxcap
 *.jxcap.png

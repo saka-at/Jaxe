@@ -3,22 +3,22 @@
 #
 #   tools\gate\gate.ps1 -Install D:\games\vicity -Scenario spin              # one run, judged
 #   tools\gate\gate.ps1 -Install D:\games\vicity -Scenario spin -DryRun      # what it would do; starts nothing
-#   tools\gate\gate.ps1 -Install ... -Scenario spin -Exe D:\builds\b\jaxe.exe -Label b   # another build, for an A/B
+#   tools\gate\gate.ps1 -Install ... -Scenario spin -Exe D:\builds\b\vicity-engine.exe -Label b   # another build, for an A/B
 #
-# The game is started through the install's own jaxe.ps1 -NoGui, so the settings are the launcher's. What the run
+# The game is started through the install's own vicity.ps1 -NoGui, so the settings are the launcher's. What the run
 # changes in the install (the save, the build, the game's settings file) is put back when it ends.
 [CmdletBinding()]
 param(
-    # The install: the folder with jaxe.ps1, jaxe.ini, bin\ and data\. Else $env:VICITY_GATE_INSTALL.
+    # The install: the folder with vicity.ps1, vicity.ini, bin\ and data\. Else $env:VICITY_GATE_INSTALL.
     [string]$Install = $env:VICITY_GATE_INSTALL,
     # A scenario: a name in tools\gate\scenarios (without .scenario) or a file.
     [string]$Scenario,
     [string]$Label = 'run',
-    # A jaxe.exe to run in place of the install's (put there for the run, the install's own put back after it).
+    # A vicity-engine.exe to run in place of the install's (put there for the run, the install's own put back after it).
     [string]$Exe,
-    # Launcher settings for this run alone (jaxe.ini's names): -Set @{ FrameRate = 'Uncapped'; FrameGen = 'Off' }.
+    # Launcher settings for this run alone (vicity.ini's names): -Set @{ FrameRate = 'Uncapped'; FrameGen = 'Off' }.
     [hashtable]$Set = @{},
-    # Switches for this run alone: -More @{ JAXE_PERF_LOG = '1' }.
+    # Switches for this run alone: -More @{ VICITY_PERF_LOG = '1' }.
     [hashtable]$More = @{},
     # Seconds of gameplay measured when the scenario names no segment.
     [int]$Seconds = 120,
@@ -33,10 +33,10 @@ param(
     [int]$PlayDraws = 1000,
     [int]$PlayLines = 2,
     # Where the runs go: a folder per run. Never inside the source tree.
-    [string]$Out = (Join-Path $env:LOCALAPPDATA 'vicity\jaxe-gate'),
-    # jaxe-gate.exe (tools\jaxe-gate). Else the one built here, built anew first if cargo is there.
+    [string]$Out = (Join-Path $env:LOCALAPPDATA 'vicity\vicity-gate'),
+    # vicity-gate.exe (tools\vicity-gate). Else the one built here, built anew first if cargo is there.
     [string]$Reporter,
-    # Given on to jaxe-gate report.
+    # Given on to vicity-gate report.
     [double]$SkipSeconds = 0,
     [double]$MinP5Fps = 0,
     [switch]$AllowUnconfirmedWorld,
@@ -47,7 +47,7 @@ param(
     # "Controller only", unless the run sets Controls itself), and the window that was in front when the run began
     # is put in front again once the game's has opened. -Foreground: the game stays in front, as when played.
     [switch]$Foreground,
-    # No pictures: else the layer saves a frame as PNG right before each segment's clock starts (JAXE_CAPTURE,
+    # No pictures: else the layer saves a frame as PNG right before each segment's clock starts (VICITY_CAPTURE,
     # frames\).
     [switch]$NoPictures,
     [switch]$DryRun
@@ -70,10 +70,10 @@ function Get-TreeSha256($dir) {
     if (-not $lines.Count) { return 'none' }
     Get-TextSha256 ($lines -join "`n")
 }
-# Whether a path lies in a source tree (its marker, .jaxe-root, in a folder above): nothing of a run is written there.
+# Whether a path lies in a source tree (its marker, .vicity-root, in a folder above): nothing of a run is written there.
 function Test-InSourceTree($path) {
     $d = [IO.Path]::GetFullPath($path)
-    while ($d) { if (Test-Path -LiteralPath (Join-Path $d '.jaxe-root') -PathType Leaf) { return $true }; $d = Split-Path $d }
+    while ($d) { if (Test-Path -LiteralPath (Join-Path $d '.vicity-root') -PathType Leaf) { return $true }; $d = Split-Path $d }
     $false
 }
 
@@ -87,7 +87,7 @@ function ConvertTo-Number([string]$word, [double]$low, [double]$high, [string]$w
     if (-not [double]::TryParse($word, [Globalization.NumberStyles]::Float, $Inv, [ref]$v) -or [double]::IsNaN($v) -or $v -lt $low -or $v -gt $high) { throw "$what`: ``$word`` is not a number from $low to $high" }
     $v
 }
-# A pad step as the layer's JAXE_INPUT_LIVE takes it (crates\jaxe-hle\src\modules\gameinput\script.rs): checked here,
+# A pad step as the layer's VICITY_INPUT_LIVE takes it (crates\vicity-hle\src\modules\gameinput\script.rs): checked here,
 # since the layer only skips a bad line while the run goes on.
 function Test-PadStep([string[]]$w) {
     $button = { param($b) if ($Buttons -notcontains $b.ToUpper()) { throw "unknown button ``$b``" } }
@@ -130,7 +130,7 @@ function Read-Scenario($file) {
                 'name' { if ($rest -notmatch '^[\w.-]+$') { throw 'a name of letters, digits, _ . -' }; $sc.Name = $rest }
                 'save' { $sc.Save = $rest }
                 'set' { if ($rest -notmatch '^(\w+)\s*=\s*(.*)$') { throw 'set <Setting>=<value>' }; $sc.Set[$Matches[1]] = $Matches[2].Trim() }
-                'env' { if ($rest -notmatch '^(JAXE_\w+)\s*=\s*([^;]*)$') { throw 'env JAXE_<NAME>=<value> (no ;)' }; $sc.Env[$Matches[1]] = $Matches[2].Trim() }
+                'env' { if ($rest -notmatch '^(VICITY_\w+)\s*=\s*([^;]*)$') { throw 'env VICITY_<NAME>=<value> (no ;)' }; $sc.Env[$Matches[1]] = $Matches[2].Trim() }
                 'menu' {
                     # menu press <button> every <seconds>
                     if ($w.Count -ne 5 -or $w[1] -ne 'press' -or $w[3] -ne 'every') { throw 'menu press <button> every <seconds>' }
@@ -405,7 +405,7 @@ vise.on_tick(function(dt)
             try("MISC::_SET_WEATHER_TYPE_FROZEN", "b->", true)
             if TIME == nil then
                 -- The layer's weather fix lets a held weather go after two minutes of the game's clock running in
-                -- free roam (apps\jaxe\src\weather.rs): the clock stands still where it is, as with a time.
+                -- free roam (apps\vicity\src\weather.rs): the clock stands still where it is, as with a time.
                 try("CLOCK::PAUSE_CLOCK", "b->", true)
             end
         end
@@ -516,16 +516,16 @@ function Stop-NotStarted([string]$why, $runDir) {
     exit 3
 }
 
-if (-not $Install) { Stop-NotStarted 'no install: -Install <folder with jaxe.ps1>, or $env:VICITY_GATE_INSTALL' $null }
+if (-not $Install) { Stop-NotStarted 'no install: -Install <folder with vicity.ps1>, or $env:VICITY_GATE_INSTALL' $null }
 if (-not (Test-Path -LiteralPath $Install -PathType Container)) { Stop-NotStarted "the install $Install is no folder" $null }
 $Install = (Resolve-Path -LiteralPath $Install).Path.TrimEnd('\')
-$Launcher = Join-Path $Install 'jaxe.ps1'
+$Launcher = Join-Path $Install 'vicity.ps1'
 $Bin = Join-Path $Install 'bin'
-$GameExe = Join-Path $Bin 'jaxe.exe'
-$Ini = Join-Path $Install 'jaxe.ini'
-foreach ($f in $Launcher, $GameExe, $Ini) { if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { Stop-NotStarted "$f is not there (an install has jaxe.ps1, jaxe.ini and bin\jaxe.exe; start its launcher once to make jaxe.ini)" $null } }
+$GameExe = Join-Path $Bin 'vicity-engine.exe'
+$Ini = Join-Path $Install 'vicity.ini'
+foreach ($f in $Launcher, $GameExe, $Ini) { if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { Stop-NotStarted "$f is not there (an install has vicity.ps1, vicity.ini and bin\vicity-engine.exe; start its launcher once to make vicity.ini)" $null } }
 if (-not (Select-String -LiteralPath $Launcher -Pattern 'VICITY_GATE_SETTINGS' -SimpleMatch -Quiet)) {
-    Stop-NotStarted "$Launcher does not know gate runs (VICITY_GATE_SETTINGS): put this tree's release\jaxe.ps1 in the install" $null
+    Stop-NotStarted "$Launcher does not know gate runs (VICITY_GATE_SETTINGS): put this tree's release\vicity.ps1 in the install" $null
 }
 $Out = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($Out)
 if (Test-InSourceTree $Out) { Stop-NotStarted "-Out $Out is inside a source tree: a run's logs hold game data and are not written there" $null }
@@ -586,29 +586,29 @@ foreach ($k in $Set.Keys) { $over[[string]$k] = [string]$Set[$k] }
 if ($anyWorld) { $over['ModMenu'] = 'On'; $over['Multiplayer'] = 'Off' }
 if (-not $Foreground -and -not $over.Contains('Controls')) { $over['Controls'] = 'Controller only' }
 $extra = [ordered]@{}
-# The install's switches as the launcher takes them (jaxe.ps1 Get-SwitchName): NAME, VICITY_NAME or JAXE_NAME in any
-# letter case, each the engine's JAXE_NAME; the later of two spellings wins.
+# The install's switches as the launcher takes them (vicity.ps1 Get-SwitchName): NAME, VICITY_NAME or VICITY_NAME in any
+# letter case, each the engine's VICITY_NAME; the later of two spellings wins.
 foreach ($kv in ([string]$(if ($over.Contains('Extra')) { $over['Extra'] } else { $iniSet['Extra'] }) -split ';')) {
     if ($kv.Trim() -cmatch '^([A-Za-z0-9_]+)=(.*)$') {
-        $gv = $Matches[2].Trim(); $gk = $Matches[1].ToUpperInvariant() -creplace '^(JAXE_|VICITY_)', ''
-        if ($gk) { $extra["JAXE_$gk"] = $gv }
+        $gv = $Matches[2].Trim(); $gk = $Matches[1].ToUpperInvariant() -creplace '^(VICITY_|VICITY_)', ''
+        if ($gk) { $extra["VICITY_$gk"] = $gv }
     }
 }
 foreach ($k in $sc.Env.Keys) { $extra[$k] = [string]$sc.Env[$k] }
-foreach ($k in $More.Keys) { if ([string]$k -notmatch '^JAXE_\w+$' -or [string]$More[$k] -match ';') { Stop-NotStarted "-More $k=$($More[$k]): a JAXE_ name and a value without ;" $null }; $extra[[string]$k] = [string]$More[$k] }
+foreach ($k in $More.Keys) { if ([string]$k -notmatch '^VICITY_\w+$' -or [string]$More[$k] -match ';') { Stop-NotStarted "-More $k=$($More[$k]): a VICITY_ name and a value without ;" $null }; $extra[[string]$k] = [string]$More[$k] }
 # A script of an earlier run's (the launcher's Tune) would press beside the gate's.
-$extra.Remove('JAXE_INPUT_SCRIPT')
-$extra['JAXE_INPUT_LIVE'] = $liveFile
+$extra.Remove('VICITY_INPUT_SCRIPT')
+$extra['VICITY_INPUT_LIVE'] = $liveFile
 # What a person does on the pad during the run, written down by the layer: a run nobody should have touched
 # shows whether somebody did, and a route driven once can be played again (README: Recording a route).
 $recorded = Join-Path $runDir 'input-recorded.txt'
-$extra['JAXE_INPUT_RECORD'] = $recorded
+$extra['VICITY_INPUT_RECORD'] = $recorded
 # The layer's performance log, a row a second (logs\perf-<time>.csv): the report's numbers by the second.
-if (-not $extra.Contains('JAXE_PERF_LOG')) { $extra['JAXE_PERF_LOG'] = '1' }
+if (-not $extra.Contains('VICITY_PERF_LOG')) { $extra['VICITY_PERF_LOG'] = '1' }
 $frames = Join-Path $runDir 'frames'
 # (One of the install's own would write elsewhere, and with -NoPictures none is wanted.)
-$extra.Remove('JAXE_CAPTURE')
-if (-not $NoPictures) { $extra['JAXE_CAPTURE'] = $frames }
+$extra.Remove('VICITY_CAPTURE')
+if (-not $NoPictures) { $extra['VICITY_CAPTURE'] = $frames }
 $over['Extra'] = (@($extra.Keys | ForEach-Object { "$_=$($extra[$_])" }) -join ';')
 $unknown = @($over.Keys | Where-Object { -not $iniSet.Contains($_) })
 
@@ -623,25 +623,25 @@ if ($DryRun) {
         Write-Host "  segment    $($g.Name): $($g.Seconds) s, $($g.Steps.Count) pad step(s)$(if (Test-World $g) { "; first $(Get-WorldText $g), then $($g.Settle) s to settle" })"
     }
     if ($anyWorld) { Write-Host '  world      the steps are made by a script of the mod menu (VISE), which this run turns on' }
-    if (Get-Process jaxe -ErrorAction SilentlyContinue) { Write-Host '  WARNING    a jaxe.exe runs now: a run would not start' }
+    if (Get-Process vicity-engine -ErrorAction SilentlyContinue) { Write-Host '  WARNING    a vicity-engine.exe runs now: a run would not start' }
     foreach ($left in $savesKeep, $exeKeep) { if (Test-Path -LiteralPath $left) { Write-Host "  NOTE       $left is left from a run that did not end: the next run puts it back first, and keeps what is in place now beside it" } }
     Write-Host 'dry run: nothing was started'
     exit 0
 }
-if ($unknown.Count) { Stop-NotStarted "settings the install's jaxe.ini does not have (the launcher would not take them): $($unknown -join ', ')" $runDir }
-if (Get-Process jaxe -ErrorAction SilentlyContinue) { Stop-NotStarted 'a jaxe.exe runs: one run at a time (close the game first)' $runDir }
+if ($unknown.Count) { Stop-NotStarted "settings the install's vicity.ini does not have (the launcher would not take them): $($unknown -join ', ')" $runDir }
+if (Get-Process vicity-engine -ErrorAction SilentlyContinue) { Stop-NotStarted 'a vicity-engine.exe runs: one run at a time (close the game first)' $runDir }
 
 # The report's program, before anything is started: a run nobody can judge is a run lost.
 if (-not $Reporter) {
-    $crate = Join-Path (Split-Path $Here) 'jaxe-gate'
-    $Reporter = Join-Path $crate 'target\release\jaxe-gate.exe'
+    $crate = Join-Path (Split-Path $Here) 'vicity-gate'
+    $Reporter = Join-Path $crate 'target\release\vicity-gate.exe'
     # (Each time, when cargo is there: it takes no time when nothing changed, and a report of older rules is worse.)
     if (Get-Command cargo -ErrorAction SilentlyContinue) {
         Push-Location $crate
         try { $ErrorActionPreference = 'Continue'; & cargo build --release --quiet 2>&1 | Out-Host } finally { $ErrorActionPreference = 'Stop'; Pop-Location }
     }
 }
-if (-not (Test-Path -LiteralPath $Reporter -PathType Leaf)) { Stop-NotStarted "no jaxe-gate.exe at $Reporter (cargo build --release in tools\jaxe-gate, or -Reporter)" $runDir }
+if (-not (Test-Path -LiteralPath $Reporter -PathType Leaf)) { Stop-NotStarted "no vicity-gate.exe at $Reporter (cargo build --release in tools\vicity-gate, or -Reporter)" $runDir }
 
 New-Item -ItemType Directory -Force $runDir | Out-Null
 
@@ -744,7 +744,7 @@ function Restore-Leftovers {
         $left = "$GameExe.gate-left-$stamp"
         if ((Test-Path -LiteralPath $GameExe) -and (Get-Sha256 $GameExe) -ne (Get-Sha256 $exeKeep)) { Copy-Item -LiteralPath $GameExe $left }
         Restore-Exe
-        Add-Line "PUT BACK: a run that did not end had left its build in place. bin\jaxe.exe is again the one from before that run$(if (Test-Path -LiteralPath $left) { "; what was in place is kept as $left" })"
+        Add-Line "PUT BACK: a run that did not end had left its build in place. bin\vicity-engine.exe is again the one from before that run$(if (Test-Path -LiteralPath $left) { "; what was in place is kept as $left" })"
     }
     if (Test-Path -LiteralPath $worldScript) {
         Remove-Item -LiteralPath $worldScript -Force
@@ -859,7 +859,7 @@ function Get-Now { [Math]::Round($clock.Elapsed.TotalSeconds, 1) }
 try {
     Add-Line "run label=$Label seconds=$nominal scenario=$($sc.Name)"
     # (Again, right before the install is touched: the checks above may be minutes old.)
-    if (Get-Process jaxe -ErrorAction SilentlyContinue) { throw 'a jaxe.exe runs: one run at a time (close the game first)' }
+    if (Get-Process vicity-engine -ErrorAction SilentlyContinue) { throw 'a vicity-engine.exe runs: one run at a time (close the game first)' }
     if ($Exe) {
         Copy-Item -LiteralPath $GameExe "$exeKeep.tmp" -Force
         if ((Get-Sha256 "$exeKeep.tmp") -ne (Get-Sha256 $GameExe)) { throw "the copy of the install's build is not the build: nothing was changed" }
@@ -880,7 +880,7 @@ try {
         New-Item -ItemType Directory -Force (Split-Path $worldScript) | Out-Null
         [IO.File]::WriteAllText($worldScript, (Get-WorldLua 'idle' $null))
     }
-    Add-Line "build jaxe_sha256=$(Get-Sha256 $GameExe)"
+    Add-Line "build vicity_sha256=$(Get-Sha256 $GameExe)"
     Add-Line "build title_sha256=$(Get-Sha256 (Join-Path $gameDir $titleExe))"
     Add-Line "build launcher_sha256=$(Get-Sha256 $Launcher)"
     Add-Line "build input=$(if ($sc.Sha) { "scenario:$($sc.Sha)" } else { 'none' })"
@@ -890,7 +890,7 @@ try {
     $crashLog = Join-Path $dataDir 'crashes.log'
     $crashFrom = if (Test-Path -LiteralPath $crashLog) { (Get-Item -LiteralPath $crashLog).Length } else { 0 }
 
-    # The launcher, as the launcher's own Play: it prepares, starts jaxe.exe and ends.
+    # The launcher, as the launcher's own Play: it prepares, starts vicity-engine.exe and ends.
     if (-not $NoPictures) { New-Item -ItemType Directory -Force $frames | Out-Null }
     $front = [VicityGate.Win]::GetForegroundWindow()
     Add-Line "setting gate.window=$(if ($Foreground) { 'foreground' } else { 'background' })"
@@ -901,21 +901,21 @@ try {
     } finally { Remove-Item env:VICITY_GATE_SETTINGS -ErrorAction SilentlyContinue }
     if (-not $lp.WaitForExit($LauncherTimeout * 1000)) {
         try { $lp.Kill() } catch { }
-        throw "the launcher had not ended after $LauncherTimeout s (jaxe.ps1 -NoGui)"
+        throw "the launcher had not ended after $LauncherTimeout s (vicity.ps1 -NoGui)"
     }
     $proc = $null
     for ($i = 0; $i -lt 100 -and -not $proc; $i++) {
-        $proc = @(Get-Process jaxe -ErrorAction SilentlyContinue | Where-Object { try { $_.StartTime -ge $t0 } catch { $false } }) | Select-Object -First 1
+        $proc = @(Get-Process vicity-engine -ErrorAction SilentlyContinue | Where-Object { try { $_.StartTime -ge $t0 } catch { $false } }) | Select-Object -First 1
         if (-not $proc) { Start-Sleep -Milliseconds 200 }
     }
     $said = if (Test-Path -LiteralPath "$overrides.messages") { (Get-Content -LiteralPath "$overrides.messages") -join ' | ' } else { '' }
     if ($said) { Add-Line "launcher said: $said" }
-    if (-not $proc) { throw "the launcher started no jaxe.exe$(if ($said) { ": $said" })" }
+    if (-not $proc) { throw "the launcher started no vicity-engine.exe$(if ($said) { ": $said" })" }
     [void]$proc.Handle   # (kept open, so that its exit code can be read)
     $state.Proc = $proc
     $errLog = @(Get-ChildItem -LiteralPath (Join-Path $Install 'logs') -Filter 'run-*.log.err' | Where-Object { $_.LastWriteTime -ge $t0.AddSeconds(-2) } | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
     if (-not $errLog) { throw 'the launcher wrote no logs\run-*.log.err' }
-    Add-Line "started: jaxe $($proc.Id) at $(Get-Now) s; its log is $errLog"
+    Add-Line "started: ViCity $($proc.Id) at $(Get-Now) s; its log is $errLog"
     $backUntil = $null; $gaveBack = 0; $pictureAt = $null
     $bootFrom = $clock.Elapsed.TotalSeconds
 
@@ -929,13 +929,13 @@ try {
         Start-Sleep -Milliseconds 100
         $now = $clock.Elapsed.TotalSeconds
         foreach ($l in (Read-NewLines $errLog)) {
-            if ($l -match ' jaxe_gpu::host: [\d.]+ fps, .*?(\d+) draws/frame(?:; dropped per frame: (\d+) without)?') {
+            if ($l -match ' vicity_gpu::host: [\d.]+ fps, .*?(\d+) draws/frame(?:; dropped per frame: (\d+) without)?') {
                 $firstFrame = $true; $lastFrameAt = $now; $stallAt = $null
                 $net = [double]$Matches[1] - [double]$(if ($Matches[2]) { $Matches[2] } else { 0 })
                 if ($net -ge $PlayDraws) { $run++ } else { $run = 0 }
-            } elseif ($l -match 'jaxe_gpu::stall: (no frame begun for .*?\))') {
+            } elseif ($l -match 'vicity_gpu::stall: (no frame begun for .*?\))') {
                 if (-not $stallAt) { $stallAt = @($now, $Matches[1]) }
-            } elseif ($l -match 'host GPU device removed|jaxe: host GPU failure|host device: removed') {
+            } elseif ($l -match 'host GPU device removed|vicity: host GPU failure|host device: removed') {
                 if (-not $why) { $why = 'device-loss stop'; $quick = $true; Add-Line "device-loss stop: the host GPU device was removed at $(Get-Now) s" }
             } elseif ($l -match 'host device: no D3D12 device') {
                 if (-not $why) { $why = 'no-device stop'; $quick = $true; Add-Line "no-device stop: the layer made no host D3D12 device at $(Get-Now) s" }
@@ -1073,7 +1073,7 @@ try {
     if ($phase -eq 'segment' -and $seg) { $ran.Add([pscustomobject]@{ Name = $seg.Name; From = $segStart; To = (Get-Now); Seconds = $seg.Seconds }) }
 
     # The end: the measurement first, so that the shutdown never counts.
-    Add-Line "measurement ends at $(Get-Now) s: $why$(if ($ended) { 'jaxe.exe ended by itself' })"
+    Add-Line "measurement ends at $(Get-Now) s: $why$(if ($ended) { 'vicity-engine.exe ended by itself' })"
     if (-not $ended) {
         $proc.Refresh()
         $asked = $false
@@ -1083,10 +1083,10 @@ try {
         if (-not $proc.WaitForExit($wait * 1000)) {
             try { Stop-Process -Id $proc.Id -Force } catch { }
             [void]$proc.WaitForExit(10000)
-            Add-Line "killed: jaxe $($proc.Id) had not ended $wait s after the close"
+            Add-Line "killed: ViCity $($proc.Id) had not ended $wait s after the close"
         }
     }
-    if ($proc.HasExited) { Add-Line ("jaxe.exe exited with 0x{0:X8}" -f ([int64]$proc.ExitCode -band 0xFFFFFFFFL)) }
+    if ($proc.HasExited) { Add-Line ("vicity-engine.exe exited with 0x{0:X8}" -f ([int64]$proc.ExitCode -band 0xFFFFFFFFL)) }
     if ($null -ne $memLow) { Add-Line "commit left lowest $memLow MB at $([Math]::Round($memLowAt, 1)) s into the run (the system's, sampled every 0.5 s)" }
 
     # What the run was given: every setting the launcher wrote for it.
@@ -1094,7 +1094,7 @@ try {
     if ($settings) {
         Copy-Item -LiteralPath $settings (Join-Path $runDir 'settings.txt') -Force
         foreach ($l in (Get-Content -LiteralPath $settings)) {
-            if ($l -match '^(JAXE_\w+)=(.*)$') { Add-Line "setting $($Matches[1])=$($Matches[2])" }
+            if ($l -match '^(VICITY_\w+)=(.*)$') { Add-Line "setting $($Matches[1])=$($Matches[2])" }
             elseif ($l -match '^game: (\w+) = (.*)$') { Add-Line "setting game.$($Matches[1])=$($Matches[2])" }
             elseif ($l -match '^command: (.*)$') { Add-Line "setting command=$($Matches[1])" }
         }
@@ -1147,7 +1147,7 @@ try {
         } catch { Add-Line "note: the recording of the pad could not be read: $($_.Exception.Message)" }
     }
     # The run's log: the layer's own, then the gate's lines.
-    $log = Join-Path $runDir 'jaxe.log'
+    $log = Join-Path $runDir 'vicity.log'
     Copy-Item -LiteralPath $errLog $log -Force
     [IO.File]::AppendAllText($log, "`n" + ($script:Lines -join "`n") + "`n")
     # The mod menu's log (the world steps' answers).
@@ -1172,10 +1172,10 @@ try {
     $code = 3
 } finally {
     # Whatever happened: the game is not left running on a save that is not the player's.
-    # (No jaxe.exe ran when the run began, so one started since is this run's, found by the gate or not.)
+    # (No vicity-engine.exe ran when the run began, so one started since is this run's, found by the gate or not.)
     # Another install's game, started by somebody meanwhile, is not this run's: the same build by content only.
     $mine = Get-Sha256 $GameExe
-    foreach ($p in @(Get-Process jaxe -ErrorAction SilentlyContinue | Where-Object { try { $_.StartTime -ge $t0 -and (Get-Sha256 $_.Path) -eq $mine } catch { $false } })) {
+    foreach ($p in @(Get-Process vicity-engine -ErrorAction SilentlyContinue | Where-Object { try { $_.StartTime -ge $t0 -and (Get-Sha256 $_.Path) -eq $mine } catch { $false } })) {
         try { Stop-Process -Id $p.Id -Force; [void]$p.WaitForExit(10000) } catch { }
     }
     if (-not (Restore-Install)) { $code = 3 }

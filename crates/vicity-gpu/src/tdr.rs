@@ -138,7 +138,7 @@ mod tests {
 
     #[test]
     fn a_missing_value_reads_as_the_default() {
-        assert_eq!(dword("JaxeTestNoSuchValue"), None);
+        assert_eq!(dword("VicityTestNoSuchValue"), None);
         assert_eq!(shown(None), "default");
         assert_eq!(shown(Some(60)), "60");
     }

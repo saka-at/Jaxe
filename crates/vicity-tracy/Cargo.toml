@@ -1,5 +1,5 @@
 [package]
-name = "jaxe-tracy"
+name = "vicity-tracy"
 description = "Tracy profiler instrumentation: zones, frame marks, plots, thread names; nothing without the `tracy` feature."
 version.workspace = true
 edition.workspace = true

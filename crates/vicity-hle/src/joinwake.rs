@@ -1,4 +1,4 @@
-//! `JAXE_JOIN_WAKE=report|1|all` (off by default): when the title's main
+//! `VICITY_JOIN_WAKE=report|1|all` (off by default): when the title's main
 //! thread enters a task-graph join (`TaskGraph_WaitAndReset`, title+0x5098940)
 //! with the graph not done, the job workers sleeping while work sits queued
 //! in pools 0 and 1 are woken by the title's own wake loop
@@ -28,7 +28,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize};
 use std::time::{Duration, Instant};
 
-use jaxe_loader::callhook::{self, Regs};
+use vicity_loader::callhook::{self, Regs};
 
 /// The one build whose bytes these are.
 const KNOWN_BLAKE3: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
@@ -200,23 +200,23 @@ unsafe extern "C" fn ended(regs: *mut Regs) {
     }
 }
 
-/// Places the join's hooks for `JAXE_JOIN_WAKE`, if asked and the bytes are
+/// Places the join's hooks for `VICITY_JOIN_WAKE`, if asked and the bytes are
 /// the known build's.
 ///
 /// # Safety
 /// `base` is the mapped title image and no title code runs yet.
 pub unsafe fn install(blake3_hex: &str, base: usize) {
-    let m = match std::env::var("JAXE_JOIN_WAKE").ok().as_deref().map(str::trim) {
+    let m = match std::env::var("VICITY_JOIN_WAKE").ok().as_deref().map(str::trim) {
         None | Some("" | "0" | "off") => return,
         Some("report") => Mode::Report,
         Some("1" | "on") => Mode::Queued,
         Some("all") => Mode::All,
         Some(other) => {
-            tracing::warn!("join wake (JAXE_JOIN_WAKE={other}): not report, 1 or all; nothing placed");
+            tracing::warn!("join wake (VICITY_JOIN_WAKE={other}): not report, 1 or all; nothing placed");
             return;
         }
     };
-    let refused = |why: String| tracing::warn!("join wake (JAXE_JOIN_WAKE): refused: {why}; nothing placed");
+    let refused = |why: String| tracing::warn!("join wake (VICITY_JOIN_WAKE): refused: {why}; nothing placed");
     if !blake3_hex.eq_ignore_ascii_case(KNOWN_BLAKE3) {
         return refused(format!("the image {blake3_hex} is not the known build"));
     }
@@ -251,9 +251,9 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
             Mode::Queued => "1",
             _ => "all",
         },
-        "join wake (JAXE_JOIN_WAKE): placed at the title's task-graph join; a line every 5 s"
+        "join wake (VICITY_JOIN_WAKE): placed at the title's task-graph join; a line every 5 s"
     );
-    let _ = std::thread::Builder::new().name("jaxe-join-wake".into()).spawn(|| {
+    let _ = std::thread::Builder::new().name("vicity-join-wake".into()).spawn(|| {
         let mut before = [0u64; 7];
         loop {
             std::thread::sleep(Duration::from_secs(5));

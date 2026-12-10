@@ -1,5 +1,5 @@
 [package]
-name = "jaxe"
+name = "vicity"
 description = "Command-line front end: inspect, census, convert, run."
 version.workspace = true
 edition.workspace = true
@@ -7,22 +7,28 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# The engine's program: `bin\vicity-engine.exe` in an install. The launcher is `vicity.exe` and tells that the
+# game runs by the engine's process name, so the two names must differ; this is the one place that names it.
+[[bin]]
+name = "vicity-engine"
+path = "src/main.rs"
+
 [dependencies]
-jaxe-coop.workspace = true
-jaxe-coop-shell.workspace = true
-jaxe-core.workspace = true
-jaxe-pe.workspace = true
-jaxe-loader.workspace = true
-jaxe-hle.workspace = true
-jaxe-gpu.workspace = true
-jaxe-shader = { workspace = true, features = ["host"] }
-jaxe-game.workspace = true
+vicity-coop.workspace = true
+vicity-coop-shell.workspace = true
+vicity-core.workspace = true
+vicity-pe.workspace = true
+vicity-loader.workspace = true
+vicity-hle.workspace = true
+vicity-gpu.workspace = true
+vicity-shader = { workspace = true, features = ["host"] }
+vicity-game.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
 memchr.workspace = true
 clap.workspace = true
 walkdir.workspace = true
-jaxe-tracy.workspace = true
+vicity-tracy.workspace = true
 tracing.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
 mimalloc = { workspace = true, optional = true }
@@ -42,21 +48,21 @@ mimalloc = ["dep:mimalloc"]
 # Debug-level logs and the debugging switches (frame capture, stack dumps,
 # the host debug layer, scripted keys). Off in a plain release build.
 diagnostics = [
-    "jaxe-core/diagnostics",
-    "jaxe-hle/diagnostics",
-    "jaxe-loader/diagnostics",
-    "jaxe-shader/diagnostics",
+    "vicity-core/diagnostics",
+    "vicity-hle/diagnostics",
+    "vicity-loader/diagnostics",
+    "vicity-shader/diagnostics",
 ]
-# A Tracy profiler client (`jaxe-tracy`): zones, frame marks, plots and
+# A Tracy profiler client (`vicity-tracy`): zones, frame marks, plots and
 # thread names for `tracy-profiler` or `tracy-capture` to read. Off in the
 # release and diag builds.
-tracy = ["jaxe-tracy/tracy"]
-# NVIDIA's Aftermath on Windows (`jaxe-gpu` `aftermath.rs`, `JAXE_AFTERMATH`): built only
+tracy = ["vicity-tracy/tracy"]
+# NVIDIA's Aftermath on Windows (`vicity-gpu` `aftermath.rs`, `VICITY_AFTERMATH`): built only
 # when asked for (`--features aftermath`).
-aftermath = ["jaxe-hle/aftermath"]
-# The bench build: the performance log and card-time marks (`jaxe-gpu` `bench`).
+aftermath = ["vicity-hle/aftermath"]
+# The bench build: the performance log and card-time marks (`vicity-gpu` `bench`).
 # The play build leaves it out.
-bench = ["jaxe-hle/bench"]
+bench = ["vicity-hle/bench"]
 
 [lints]
 workspace = true

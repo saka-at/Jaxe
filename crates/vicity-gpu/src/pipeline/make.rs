@@ -426,18 +426,18 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
 }
 
 /// Whether a draw with `p` may still be dropped by a budgeted wait: before its first drop, and after it until the
-/// pipeline is made, as in 06.1 to 06.3, unless `JAXE_PIPELINE_DROP_MS` caps that window (0: only once, as in 06.4
+/// pipeline is made, as in 06.1 to 06.3, unless `VICITY_PIPELINE_DROP_MS` caps that window (0: only once, as in 06.4
 /// and 06.5, #335). A graphics or mesh pipeline whose load the driver turns into a compile (its own shader cache
 /// missing the entry: up to a second each on AMD) is made by the workers meanwhile, side by side, and its draws pop
 /// in instead of the frame stopping for each in turn.
 fn may_drop(p: &Pending) -> bool {
     static WINDOW: OnceLock<Option<Duration>> = OnceLock::new();
     let window = *WINDOW.get_or_init(|| {
-        let ms = std::env::var("JAXE_PIPELINE_DROP_MS").ok().and_then(|v| v.trim().parse::<u64>().ok());
+        let ms = std::env::var("VICITY_PIPELINE_DROP_MS").ok().and_then(|v| v.trim().parse::<u64>().ok());
         if smooth() {
             match ms {
-                Some(ms) => tracing::info!(window_ms = ms, "pipelines: smooth compiles drop a draw while its pipeline is made, this long at most (JAXE_PIPELINE_DROP_MS)"),
-                None => tracing::info!("pipelines: smooth compiles drop a draw until its pipeline is made (JAXE_PIPELINE_DROP_MS=<ms> caps it)"),
+                Some(ms) => tracing::info!(window_ms = ms, "pipelines: smooth compiles drop a draw while its pipeline is made, this long at most (VICITY_PIPELINE_DROP_MS)"),
+                None => tracing::info!("pipelines: smooth compiles drop a draw until its pipeline is made (VICITY_PIPELINE_DROP_MS=<ms> caps it)"),
             }
         }
         ms.map(Duration::from_millis)
@@ -446,14 +446,14 @@ fn may_drop(p: &Pending) -> bool {
         || p.dropped_since.get().is_some_and(|t| window.is_none_or(|w| t.elapsed() < w))
 }
 
-/// `JAXE_PIPELINE_SMOOTH=1`: draws the title repeats every frame wait at most the frame budget (8 ms unless
-/// `JAXE_PIPELINE_WAIT_MS` says), then are dropped for that frame (pop-in). Once-only work still waits until made.
+/// `VICITY_PIPELINE_SMOOTH=1`: draws the title repeats every frame wait at most the frame budget (8 ms unless
+/// `VICITY_PIPELINE_WAIT_MS` says), then are dropped for that frame (pop-in). Once-only work still waits until made.
 fn smooth() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var_os("JAXE_PIPELINE_SMOOTH").is_some_and(|v| v == "1");
+        let on = std::env::var_os("VICITY_PIPELINE_SMOOTH").is_some_and(|v| v == "1");
         if on {
-            tracing::info!("pipelines: smooth compiles (JAXE_PIPELINE_SMOOTH=1): no long waits, pop-in instead");
+            tracing::info!("pipelines: smooth compiles (VICITY_PIPELINE_SMOOTH=1): no long waits, pop-in instead");
         }
         on
     })
@@ -464,18 +464,18 @@ fn parse_wait_budget(raw: Option<&str>) -> Option<Duration> {
     (ms > 0).then(|| Duration::from_millis(ms))
 }
 
-/// Opt-in per-frame wait budget (`JAXE_PIPELINE_WAIT_MS=<ms>`) for
+/// Opt-in per-frame wait budget (`VICITY_PIPELINE_WAIT_MS=<ms>`) for
 /// non-lasting graphics pipelines. Unset or 0 keeps the default wait path.
 fn pipeline_wait_budget() -> Option<Duration> {
     static BUDGET: OnceLock<Option<Duration>> = OnceLock::new();
     *BUDGET.get_or_init(|| {
-        // Smooth compiles (`JAXE_PIPELINE_SMOOTH=1`) with no budget asked: 8 ms a frame.
-        let budget = parse_wait_budget(std::env::var("JAXE_PIPELINE_WAIT_MS").ok().as_deref())
+        // Smooth compiles (`VICITY_PIPELINE_SMOOTH=1`) with no budget asked: 8 ms a frame.
+        let budget = parse_wait_budget(std::env::var("VICITY_PIPELINE_WAIT_MS").ok().as_deref())
             .or_else(|| smooth().then(|| Duration::from_millis(8)));
         if let Some(d) = budget {
             tracing::info!(
                 budget_ms = d.as_millis() as u64,
-                "pipelines: graphics pipelines use opt-in per-frame wait budget (JAXE_PIPELINE_WAIT_MS)"
+                "pipelines: graphics pipelines use opt-in per-frame wait budget (VICITY_PIPELINE_WAIT_MS)"
             );
         }
         budget
@@ -512,7 +512,7 @@ fn waits_for_all() -> bool {
 /// The title's watchdog heartbeat (0: not known for this build).
 static HEARTBEAT: AtomicUsize = AtomicUsize::new(0);
 
-/// The title's watchdog heartbeat is at `at` (`jaxe_loader::watchdog_heartbeat`).
+/// The title's watchdog heartbeat is at `at` (`vicity_loader::watchdog_heartbeat`).
 pub(crate) fn feed_watchdog_at(at: usize) {
     HEARTBEAT.store(at, Ordering::Relaxed);
     feeder();
@@ -520,7 +520,7 @@ pub(crate) fn feed_watchdog_at(at: usize) {
 
 /// Whether the watchdog is fed for the whole run and not only while a title
 /// thread waits for a pipeline: with GPU-based validation on
-/// (`JAXE_D3D12_GBV` with the debug layer; `crate::host`). Validation
+/// (`VICITY_D3D12_GBV` with the debug layer; `crate::host`). Validation
 /// patches every shader, a pipeline's first use then takes a third of a
 /// second to a second with no title thread in [`wait_for`], and the
 /// world's first frame outlasts the watchdog's 30 seconds (one run
@@ -529,8 +529,8 @@ pub(crate) fn feed_watchdog_at(at: usize) {
 fn feeds_always() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        std::env::var_os("JAXE_D3D12_DEBUG").is_some()
-            && std::env::var_os("JAXE_D3D12_GBV").is_some()
+        std::env::var_os("VICITY_D3D12_DEBUG").is_some()
+            && std::env::var_os("VICITY_D3D12_GBV").is_some()
     })
 }
 
@@ -580,7 +580,7 @@ static SHORT: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// workers. (The budgeted waits leave compute to the workers: a compile
 /// can take many seconds, and those waits can end.)
 fn wait_for(p: &Arc<Pending>, frame: u64) {
-    let _zone = jaxe_tracy::zone!("pipeline: wait until made");
+    let _zone = vicity_tracy::zone!("pipeline: wait until made");
     feeder();
     if IN_WAIT.fetch_add(1, Ordering::Relaxed) == 0 {
         let mut episode = EPISODE.lock().unwrap_or_else(|e| e.into_inner());
@@ -714,7 +714,7 @@ fn tell_episode() {
 fn feeder() {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
-        let spawned = std::thread::Builder::new().name("jaxe-watchdog-feed".into()).spawn(|| {
+        let spawned = std::thread::Builder::new().name("vicity-watchdog-feed".into()).spawn(|| {
             let mut fed = false;
             loop {
                 std::thread::sleep(Duration::from_millis(500));
@@ -726,7 +726,7 @@ fn feeder() {
                         || feeds_always())
                 {
                     // SAFETY: the heartbeat of this build of the title
-                    // (`jaxe_loader::watchdog_heartbeat`), an aligned
+                    // (`vicity_loader::watchdog_heartbeat`), an aligned
                     // 8-byte value in its mapped data; the title only
                     // stores times there and compares them.
                     unsafe { (*(at as *const AtomicU64)).fetch_add(1, Ordering::Relaxed) };
@@ -845,11 +845,11 @@ const LASTING_FRAME: Duration = Duration::from_secs(4);
 /// or dispatch writes would be lost for good: up to [`LASTING_FRAME`] for
 /// all of a frame's such waits together, and what is banked
 /// ([`LASTING_BANK`]), so no frame is held anywhere near the title's watchdog (about 30 s
-/// without its main thread advancing, `jaxe-loader` `hooks`). A compute
+/// without its main thread advancing, `vicity-loader` `hooks`). A compute
 /// pipeline is waited for, not made here: one can take a driver many
 /// seconds, and a wait can end.
 fn wait_lasting(p: &Arc<Pending>, frame: u64) {
-    let _zone = jaxe_tracy::zone!("pipeline: wait past the frame's budget");
+    let _zone = vicity_tracy::zone!("pipeline: wait past the frame's budget");
     /// The frame `frame_spent` is of; what was taken of it; what is
     /// banked ([`LASTING_BANK`]) and when that was last counted.
     struct Spent {
@@ -948,7 +948,7 @@ pub(crate) fn shared(p: Pending) -> Arc<Pending> {
 }
 
 /// Hands `p` to the workers unless it is queued or made, or one of its
-/// shaders is skipped (`JAXE_SKIP_PIPELINES`).
+/// shaders is skipped (`VICITY_SKIP_PIPELINES`).
 fn queue(p: &Arc<Pending>) {
     // One made and released already has its blob: its first draw makes it.
     if p.warmed.load(Ordering::Relaxed) {
@@ -1000,15 +1000,15 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
 /// says what it draws to. In one run 382 of the 451 pipelines with a
 /// variant drew to the two six-target sets, which 6,924 of the listed
 /// creations do.
-/// `JAXE_PRELOAD=0`: the pipelines earlier runs met are not made ahead: no hold at the menu, no wait at the world's
+/// `VICITY_PRELOAD=0`: the pipelines earlier runs met are not made ahead: no hold at the menu, no wait at the world's
 /// start; each is made when first drawn (from its blob on disk when an earlier run made it, a quick load). The cost:
 /// a pipeline never made before is compiled at its first draw (a hitch, or pop-in with smooth compiles).
 fn preload() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var_os("JAXE_PRELOAD").is_none_or(|v| v != "0");
+        let on = std::env::var_os("VICITY_PRELOAD").is_none_or(|v| v != "0");
         if !on {
-            tracing::info!("pipelines: none made ahead (JAXE_PRELOAD=0); each made at its first draw");
+            tracing::info!("pipelines: none made ahead (VICITY_PRELOAD=0); each made at its first draw");
         }
         on
     })
@@ -1016,7 +1016,7 @@ fn preload() -> bool {
 
 fn listed() {
     HOLD.store(true, Ordering::Relaxed);
-    let spawned = std::thread::Builder::new().name("jaxe-pipelines-listed".into()).spawn(|| {
+    let spawned = std::thread::Builder::new().name("vicity-pipelines-listed".into()).spawn(|| {
         let began = Instant::now();
         let list = super::created::list();
         let bytes = super::created::container_bytes();
@@ -1132,7 +1132,7 @@ pub fn wait_until_all_made() {
     );
 }
 
-/// The launcher's precompile (`jaxe precompile`): every pipeline earlier runs met made now, without the title, on
+/// The launcher's precompile (`vicity-engine precompile`): every pipeline earlier runs met made now, without the title, on
 /// every worker; a progress line every 2 s. Returns the count made. The made ones' blobs go to disk as at a run.
 pub(crate) fn precompile() -> u64 {
     let began = Instant::now();
@@ -1193,7 +1193,7 @@ fn progress() {
     /// A batch smaller than this after the hold is not shown: a handful
     /// made in play would flash the bar.
     const SHOWN_FROM: u64 = 10;
-    let spawned = std::thread::Builder::new().name("jaxe-pipelines-progress".into()).spawn(|| {
+    let spawned = std::thread::Builder::new().name("vicity-pipelines-progress".into()).spawn(|| {
         // What was finished when the batch began, and since when the queue is empty.
         let mut batch_from = FINISHED.load(Ordering::Relaxed);
         let mut empty_since: Option<Instant> = None;
@@ -1263,10 +1263,10 @@ fn progress() {
 fn progress_panel(made: u64, of: u64) -> crate::overlay::Panel {
     use crate::overlay::{Band, Panel, Row, Span, Tone};
     const COLUMNS: u16 = 50;
-    let title = jaxe_core::i18n::text("overlay.compiling_pipelines");
+    let title = vicity_core::i18n::text("overlay.compiling_pipelines");
     const HINT: &str = "You can continue once the pipelines are compiled.";
     let count = format!("{made} / {of}");
-    let count_w = jaxe_core::i18n::display_width(&count) as u16;
+    let count_w = vicity_core::i18n::display_width(&count) as u16;
     let filled = if of == 0 { u16::MAX } else { (made * u64::from(u16::MAX) / of) as u16 };
     Panel {
         columns: COLUMNS,
@@ -1332,7 +1332,7 @@ fn run_with_frame_budget(
 }
 
 fn wait(p: &Arc<Pending>, frame: u64) {
-    let _zone = jaxe_tracy::zone!("pipeline: wait in the frame's budget");
+    let _zone = vicity_tracy::zone!("pipeline: wait in the frame's budget");
     // The frame the budget belongs to, and what was waited of it (or is
     // taken by a thread waiting now).
     static SPENT: Mutex<(u64, Duration)> = Mutex::new((u64::MAX, Duration::ZERO));
@@ -1350,7 +1350,7 @@ fn wait(p: &Arc<Pending>, frame: u64) {
 /// Waits up to `budget` per title frame (shared across all threads) for a
 /// worker to finish `p`, never calling `make_here()` on the title thread.
 fn wait_budgeted(p: &Pending, frame: u64, budget: Duration) {
-    let _zone = jaxe_tracy::zone!("pipeline: budgeted worker wait");
+    let _zone = vicity_tracy::zone!("pipeline: budgeted worker wait");
     static SPENT: Mutex<(u64, Duration)> = Mutex::new((u64::MAX, Duration::ZERO));
     run_with_frame_budget(&SPENT, budget, frame, |left| {
         until_made(p, left);
@@ -1371,16 +1371,16 @@ const MAKING: u8 = 3;
 /// over 22,882 pipelines, 441 such starts were left at 64, 4 at 256).
 const SKIP_SCAN: usize = 256;
 
-/// `JAXE_PIPELINE_SKIP_AHEAD` (on unless `0` or `off`): [`Queue::pop`]
+/// `VICITY_PIPELINE_SKIP_AHEAD` (on unless `0` or `off`): [`Queue::pop`]
 /// skips ahead of pipelines whose new shaders another worker is compiling.
 fn skip_ahead() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = !matches!(
-            std::env::var("JAXE_PIPELINE_SKIP_AHEAD").ok().as_deref().map(str::trim),
+            std::env::var("VICITY_PIPELINE_SKIP_AHEAD").ok().as_deref().map(str::trim),
             Some("0" | "off" | "false")
         );
-        tracing::info!(on, "pipelines: the queue skips ahead of shaders another worker is compiling (JAXE_PIPELINE_SKIP_AHEAD)");
+        tracing::info!(on, "pipelines: the queue skips ahead of shaders another worker is compiling (VICITY_PIPELINE_SKIP_AHEAD)");
         on
     })
 }
@@ -1486,7 +1486,7 @@ impl Queue {
     }
 
     /// The next queued pipeline: the front one, or with
-    /// `JAXE_PIPELINE_SKIP_AHEAD` the first none of whose shaders another
+    /// `VICITY_PIPELINE_SKIP_AHEAD` the first none of whose shaders another
     /// worker is compiling for the first time ([`skip_to`]). The host driver
     /// compiles a new shader with the pipeline it first comes with and reuses
     /// it after, and the title creates a material's variants one after
@@ -1567,13 +1567,13 @@ fn next(worker: usize) -> Arc<Pending> {
 /// 83,579 listed pipelines anew in 253 s.
 ///
 /// The default is also capped by the RAM ([`memory_cap`]); a
-/// setting (`JAXE_PRELOAD_THREADS`, `JAXE_PRELOAD_CPU`, which the launcher
+/// setting (`VICITY_PRELOAD_THREADS`, `VICITY_PRELOAD_CPU`, which the launcher
 /// sets on some profiles) wins over it.
 fn worker_count() -> usize {
     let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
     let ram_gib = usable_ram_gib();
-    let env_val = std::env::var("JAXE_PRELOAD_THREADS")
-        .or_else(|_| std::env::var("JAXE_PRELOAD_CPU"))
+    let env_val = std::env::var("VICITY_PRELOAD_THREADS")
+        .or_else(|_| std::env::var("VICITY_PRELOAD_CPU"))
         .ok();
     let workers = workers_from(env_val.as_deref(), logical, ram_gib);
     tracing::info!(workers, logical, ram_gib, "host pipeline workers: started");
@@ -1651,7 +1651,7 @@ static NEXT_WORKER: AtomicUsize = AtomicUsize::new(0);
 /// Starts worker `i`; whether it started.
 fn spawn_worker(i: usize) -> bool {
     let spawned = std::thread::Builder::new()
-        .name(format!("jaxe-pipelines-{i}"))
+        .name(format!("vicity-pipelines-{i}"))
         .spawn(move || {
             // Below the title's own threads (loading, recording).
             // SAFETY: a plain call on our own thread.
@@ -1720,7 +1720,7 @@ pub(crate) fn given_up(o: &super::hang::Overdue<Arc<Pending>>) {
         on = if worker.is_some() { "a worker" } else { "a title thread" },
         quarantined = blamed,
         "pipelines: a making ran past the hang limit and is given up on for this run, its thread left where it is \
-         (JAXE_COMPILE_HANG_S; in the driver, not quarantined when the driver made nothing else meanwhile while \
+         (VICITY_COMPILE_HANG_S; in the driver, not quarantined when the driver made nothing else meanwhile while \
          other makings waited in it)"
     );
     if p.made.set(None).is_ok() {
@@ -1786,19 +1786,19 @@ fn say_drained() {
 
 /// Breakable-glass alpha prepass pixel shader that crashes AMD's `amdxc64`
 /// shader compiler on RX 9060 XT / 9070 XT (RDNA 3/4). Skipped automatically
-/// on AMD GPUs unless `JAXE_AMD_GLASS_PREPASS=1`.
+/// on AMD GPUs unless `VICITY_AMD_GLASS_PREPASS=1`.
 const AMD_GLASS_PREPASS: &str = "cad3ecfdcdcf2a7d";
 
 /// Why a pipeline on the quarantine list is left out (`super::quarantine`).
 const QUARANTINED: &str = "the driver's compiler faulted or hung on it, or our translator was too slow on it, in an \
                            earlier run with this translator and driver (compile-quarantine.txt; \
-                           JAXE_COMPILE_QUARANTINE=off tries it)";
+                           VICITY_COMPILE_QUARANTINE=off tries it)";
 
-/// Shader hashes whose pipelines are skipped via `JAXE_LEAVE_OUT=<hash>[,...]`.
+/// Shader hashes whose pipelines are skipped via `VICITY_LEAVE_OUT=<hash>[,...]`.
 fn leave_out() -> &'static [String] {
     static HASHES: OnceLock<Vec<String>> = OnceLock::new();
     HASHES.get_or_init(|| {
-        std::env::var("JAXE_LEAVE_OUT")
+        std::env::var("VICITY_LEAVE_OUT")
             .unwrap_or_default()
             .split(',')
             .map(|h| h.trim().to_ascii_lowercase())
@@ -1809,7 +1809,7 @@ fn leave_out() -> &'static [String] {
 
 fn amd_glass_left_out(shaders: &[Arc<Shader>]) -> bool {
     static KEEP: OnceLock<bool> = OnceLock::new();
-    if *KEEP.get_or_init(|| std::env::var_os("JAXE_AMD_GLASS_PREPASS").is_some_and(|v| v == "1")) {
+    if *KEEP.get_or_init(|| std::env::var_os("VICITY_AMD_GLASS_PREPASS").is_some_and(|v| v == "1")) {
         return false;
     }
     static IS_AMD: OnceLock<bool> = OnceLock::new();
@@ -1835,7 +1835,7 @@ fn amd_rx9000(device_id: u32) -> bool {
     device_id & 0xff00 == 0x7500
 }
 
-/// The programs `JAXE_AMD_LEAVE_OUT` leaves out on an AMD card: unset or `default`, [`AMD_MESH_ASKED`] on every AMD
+/// The programs `VICITY_AMD_LEAVE_OUT` leaves out on an AMD card: unset or `default`, [`AMD_MESH_ASKED`] on every AMD
 /// card and [`AMD_MESH_RX9000`] and [`AMD_DIVE`] too; `off` (or `0`, `none`), none; else a list of `default` and
 /// 16-digit hashes. A list without `default` replaces it.
 fn amd_leave_out_list(value: Option<&str>, _rx9000: bool) -> Vec<String> {
@@ -1866,9 +1866,9 @@ fn amd_leave_out() -> &'static [String] {
     static HASHES: OnceLock<Vec<String>> = OnceLock::new();
     HASHES.get_or_init(|| match crate::host::host().and_then(|h| h.adapter_ids()) {
         Some((0x1002, device)) => {
-            let list = amd_leave_out_list(std::env::var("JAXE_AMD_LEAVE_OUT").ok().as_deref(), amd_rx9000(device));
+            let list = amd_leave_out_list(std::env::var("VICITY_AMD_LEAVE_OUT").ok().as_deref(), amd_rx9000(device));
             if !list.is_empty() {
-                tracing::info!(programs = ?list, "pipelines: AMD driver crash workarounds: these mesh programs are left out (JAXE_AMD_LEAVE_OUT=off draws them)");
+                tracing::info!(programs = ?list, "pipelines: AMD driver crash workarounds: these mesh programs are left out (VICITY_AMD_LEAVE_OUT=off draws them)");
             }
             list
         }
@@ -1892,9 +1892,9 @@ fn left_out_by(shaders: &[Arc<Shader>]) -> Option<Why> {
 
 fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
     Some(match left_out_by(shaders)? {
-        Why::Named => "named in JAXE_LEAVE_OUT",
-        Why::AmdCrash => "AMD driver crash workaround (JAXE_AMD_LEAVE_OUT=off draws it)",
-        _ => "AMD amdxc64 breakable-glass prepass crash workaround (JAXE_AMD_GLASS_PREPASS=1 keeps it)",
+        Why::Named => "named in VICITY_LEAVE_OUT",
+        Why::AmdCrash => "AMD driver crash workaround (VICITY_AMD_LEAVE_OUT=off draws it)",
+        _ => "AMD amdxc64 breakable-glass prepass crash workaround (VICITY_AMD_GLASS_PREPASS=1 keeps it)",
     })
 }
 

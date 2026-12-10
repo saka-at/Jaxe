@@ -1,5 +1,5 @@
-//! Co-op's control for other modules in the process (jaxe-menu's Co-op pages), behind two
-//! C exports of `jaxe.exe` (`jaxe_coop_status`, `jaxe_coop_command`: the program's own
+//! Co-op's control for other modules in the process (vicity-menu's Co-op pages), behind two
+//! C exports of `vicity-engine.exe` (`vicity_coop_status`, `vicity_coop_command`: the program's own
 //! glue calls these), text in and text out, so that no struct's layout is shared between
 //! two builds.
 //!

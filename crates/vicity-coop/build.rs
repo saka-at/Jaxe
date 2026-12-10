@@ -1,5 +1,5 @@
 //! The build's name for the co-op panel's title (`CO-OP host - NAME`), so a look at the
-//! game says which build runs: `JAXE_COOP_LABEL` when the build is made with it (as
+//! game says which build runs: `VICITY_COOP_LABEL` when the build is made with it (as
 //! `NPC Speech v1.0`), else the branch and commit it was built from (`coop b856f4e`, with
 //! `+` when files differ from that commit).
 
@@ -12,12 +12,12 @@ fn git(args: &[&str]) -> Option<String> {
 }
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=JAXE_COOP_LABEL");
+    println!("cargo:rerun-if-env-changed=VICITY_COOP_LABEL");
     println!("cargo:rerun-if-changed=src");
     if let Some(dir) = git(&["rev-parse", "--git-dir"]) {
         println!("cargo:rerun-if-changed={}", PathBuf::from(&dir).join("HEAD").display());
     }
-    let label = std::env::var("JAXE_COOP_LABEL").ok().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty());
+    let label = std::env::var("VICITY_COOP_LABEL").ok().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty());
     let label = label.or_else(|| {
         let branch = git(&["rev-parse", "--abbrev-ref", "HEAD"])?;
         if let (Some(common), false) = (git(&["rev-parse", "--git-common-dir"]), branch == "HEAD") {
@@ -27,5 +27,5 @@ fn main() {
         let dirty = git(&["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());
         Some(format!("{branch} {commit}{}", if dirty { "+" } else { "" }))
     });
-    println!("cargo:rustc-env=JAXE_COOP_BUILD_LABEL={}", label.unwrap_or_default());
+    println!("cargo:rustc-env=VICITY_COOP_BUILD_LABEL={}", label.unwrap_or_default());
 }

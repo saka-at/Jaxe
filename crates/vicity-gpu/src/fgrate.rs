@@ -10,8 +10,8 @@
 //! of which the display shows 60 (in a window Windows composes them and the newest at each refresh wins), some
 //! generated and some not, unevenly. So while generated pictures are presented and the refresh of the window's
 //! display is known, the title's frames are held to refresh / multiplier ([`cap`]: 30 for 2x at 60 Hz, 72 for 2x at
-//! 144 Hz), as if a lower `JAXE_FRAME_RATE` were picked, and every picture presented can be shown, evenly.
-//! `JAXE_FG_REFRESH_CAP=0` turns that off (on by default).
+//! 144 Hz), as if a lower `VICITY_FRAME_RATE` were picked, and every picture presented can be shown, evenly.
+//! `VICITY_FG_REFRESH_CAP=0` turns that off (on by default).
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -124,14 +124,14 @@ fn millihertz(hz: u32) -> u32 {
     }
 }
 
-/// `JAXE_FG_REFRESH_CAP`: on unless `0`, `off` or `false`.
+/// `VICITY_FG_REFRESH_CAP`: on unless `0`, `off` or `false`.
 fn switched_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("JAXE_FG_REFRESH_CAP")
+        let on = std::env::var("VICITY_FG_REFRESH_CAP")
             .map_or(true, |v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false"));
         if !on {
-            tracing::info!("frame generation: the title's frames are not held to the display's refresh (JAXE_FG_REFRESH_CAP)");
+            tracing::info!("frame generation: the title's frames are not held to the display's refresh (VICITY_FG_REFRESH_CAP)");
         }
         on
     })
@@ -189,11 +189,11 @@ pub(crate) fn rate(fps: f64, fg: &Second) -> String {
     format!("{fps:.0} fps ({shown:.0} with frame generation{note})")
 }
 
-/// The text the caption's short form (`JAXE_CAPTION=short`) puts after the window's own: [`rate`], the milliseconds
+/// The text the caption's short form (`VICITY_CAPTION=short`) puts after the window's own: [`rate`], the milliseconds
 /// and draws a frame.
 #[cfg(test)]
 pub(crate) fn caption(fps: f64, ms: f64, draws: f64, fg: &Second) -> String {
-    format!(" | jaxe {} {ms:.1} ms/frame {draws:.0} draws/frame", rate(fps, fg))
+    format!(" | ViCity {} {ms:.1} ms/frame {draws:.0} draws/frame", rate(fps, fg))
 }
 
 #[cfg(test)]
@@ -206,7 +206,7 @@ mod tests {
 
     #[test]
     fn caption_without_frame_generation_is_as_before() {
-        assert_eq!(caption(44.6, 22.4, 6000.0, &fg(0.0, 1, Some(60.0), false)), " | jaxe 45 fps 22.4 ms/frame 6000 draws/frame");
+        assert_eq!(caption(44.6, 22.4, 6000.0, &fg(0.0, 1, Some(60.0), false)), " | ViCity 45 fps 22.4 ms/frame 6000 draws/frame");
     }
 
     #[test]
@@ -214,22 +214,22 @@ mod tests {
         // 30 of the title's and 30 generated, held for a 60 Hz display.
         assert_eq!(
             caption(30.0, 33.3, 6000.0, &fg(30.0, 2, Some(60.0), true)),
-            " | jaxe 30 fps (60 with frame generation, held to the 60 Hz display) 33.3 ms/frame 6000 draws/frame"
+            " | ViCity 30 fps (60 with frame generation, held to the 60 Hz display) 33.3 ms/frame 6000 draws/frame"
         );
         // Over the display: 45 + 44 presented on 60 Hz.
         assert_eq!(
             caption(45.0, 22.2, 6000.0, &fg(44.0, 2, Some(60.0), false)),
-            " | jaxe 45 fps (89 with frame generation, over the 60 Hz display) 22.2 ms/frame 6000 draws/frame"
+            " | ViCity 45 fps (89 with frame generation, over the 60 Hz display) 22.2 ms/frame 6000 draws/frame"
         );
         // Half the frames generated to: 45 + 20, not 90.
         assert_eq!(
             caption(45.0, 22.2, 10.0, &fg(20.0, 2, None, false)),
-            " | jaxe 45 fps (65 with frame generation) 22.2 ms/frame 10 draws/frame"
+            " | ViCity 45 fps (65 with frame generation) 22.2 ms/frame 10 draws/frame"
         );
         // On, nothing generated (no camera, no inputs): said.
         assert_eq!(
             caption(45.0, 22.2, 10.0, &fg(0.0, 2, Some(60.0), false)),
-            " | jaxe 45 fps (frame generation on, none generated) 22.2 ms/frame 10 draws/frame"
+            " | ViCity 45 fps (frame generation on, none generated) 22.2 ms/frame 10 draws/frame"
         );
     }
 

@@ -43,7 +43,7 @@ pub mod pieces;
 pub mod perflog;
 /// Streamed mip levels on the card, under handles (in the title's memory's place).
 pub mod mips;
-/// The programs translated with `JAXE_SHADER_OPT` bit 4096, named at a GPU failure.
+/// The programs translated with `VICITY_SHADER_OPT` bit 4096, named at a GPU failure.
 mod minmax_watch;
 mod bufobj;
 /// The title's freed view slots, held back from its pool while lists in flight can name them.
@@ -74,7 +74,7 @@ mod constcheck;
 pub mod passrec;
 #[cfg(feature = "diagnostics")]
 mod copystat;
-/// The counting allocator the `jaxe` binary's diagnostics builds put in
+/// The counting allocator the `vicity` binary's diagnostics builds put in
 /// front of their global allocator (`copystat`'s memory lines).
 #[cfg(feature = "diagnostics")]
 pub use copystat::Counting;
@@ -155,14 +155,14 @@ mod writers;
 pub use host::{alt_enter, ask_borderless, borderless_status, on_every_report, on_failure, on_frame_thread, on_hang, on_report};
 pub use hostmem::title_wc_heap;
 pub use titleviews::title_memory_view;
-/// For the runtime's changes of mapping (`jaxe-hle` xmem): `f`, a call
+/// For the runtime's changes of mapping (`vicity-hle` xmem): `f`, a call
 /// that maps (`unmap` false) or takes away (true) a view of title memory,
 /// timed with our own memory-map calls in diagnostics builds.
 pub fn mapping_call<T>(unmap: bool, f: impl FnOnce() -> T) -> T {
     let _zone = if unmap {
-        jaxe_tracy::zone!("title memory: unmap a view")
+        vicity_tracy::zone!("title memory: unmap a view")
     } else {
-        jaxe_tracy::zone!("title memory: map a view")
+        vicity_tracy::zone!("title memory: map a view")
     };
     vmcalls::timed(f, |_| if unmap { vmcalls::Vm::Unmap } else { vmcalls::Vm::Map })
 }
@@ -179,7 +179,7 @@ pub enum MappingCall {
 /// whether it did what it was asked (a split that failed is counted apart).
 pub fn mapping_call_of<T>(kind: MappingCall, f: impl FnOnce() -> T, ok: impl FnOnce(&T) -> bool) -> T {
     let _zone = match kind {
-        MappingCall::Split => jaxe_tracy::zone!("title memory: split a placeholder"),
+        MappingCall::Split => vicity_tracy::zone!("title memory: split a placeholder"),
     };
     vmcalls::timed(f, |r| match kind {
         MappingCall::Split if ok(r) => vmcalls::Vm::Split,

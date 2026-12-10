@@ -1,5 +1,5 @@
 [package]
-name = "jaxe-hle"
+name = "vicity-hle"
 description = "Our implementation of the Xbox system API surface the title imports."
 version.workspace = true
 edition.workspace = true
@@ -8,13 +8,13 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-jaxe-abi.workspace = true
-jaxe-core.workspace = true
-jaxe-gpu.workspace = true
-jaxe-loader.workspace = true
-jaxe-pe.workspace = true
-jaxe-formats.workspace = true
-jaxe-game.workspace = true
+vicity-abi.workspace = true
+vicity-core.workspace = true
+vicity-gpu.workspace = true
+vicity-loader.workspace = true
+vicity-pe.workspace = true
+vicity-formats.workspace = true
+vicity-game.workspace = true
 opus-pure.workspace = true
 zlib-rs.workspace = true
 libdeflater.workspace = true
@@ -22,7 +22,7 @@ libdeflater.workspace = true
 libdeflate-sys.workspace = true
 blake3.workspace = true
 tracing.workspace = true
-jaxe-tracy.workspace = true
+vicity-tracy.workspace = true
 # WASAPI for the DualSense's audio haptics (`gameinput/haptics.rs`).
 windows = { workspace = true, features = [
     "Win32_Foundation",
@@ -59,11 +59,11 @@ windows-sys = { workspace = true, features = [
 
 [features]
 # Debugging switches (scripted keys and the like).
-diagnostics = ["jaxe-gpu/diagnostics", "jaxe-loader/diagnostics"]
-# NVIDIA's Aftermath (`jaxe-gpu` `aftermath.rs`).
-aftermath = ["jaxe-gpu/aftermath"]
-# The bench's measuring (`jaxe-gpu` `bench`).
-bench = ["jaxe-gpu/bench"]
+diagnostics = ["vicity-gpu/diagnostics", "vicity-loader/diagnostics"]
+# NVIDIA's Aftermath (`vicity-gpu` `aftermath.rs`).
+aftermath = ["vicity-gpu/aftermath"]
+# The bench's measuring (`vicity-gpu` `bench`).
+bench = ["vicity-gpu/bench"]
 
 [lints]
 workspace = true

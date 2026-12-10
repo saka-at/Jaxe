@@ -26,17 +26,17 @@ const TOKEN_ON_TIMEOUT: u32 = 2;
 const SIXTIETH: Duration = Duration::from_micros(16_667);
 
 /// Opt-in skip of `std::thread::sleep(Duration::ZERO)` in [`wait`]
-/// (`JAXE_FRAME_SKIP_ZERO_SLEEP=1`, off by default).
+/// (`VICITY_FRAME_SKIP_ZERO_SLEEP=1`, off by default).
 /// When the last frame began, for even pacing ([`even_pacing`]).
 static LAST_BEGIN: Mutex<Option<Instant>> = Mutex::new(None);
 
-/// `JAXE_EVEN_PACING=1`: frames begin at least one interval apart, never
+/// `VICITY_EVEN_PACING=1`: frames begin at least one interval apart, never
 /// sooner to catch up (see [`wait`]). Off unless set; the launcher sets it
 /// with frame generation. Ported from a fork of this layer (GPL-3.0-or-later).
 fn even_pacing() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("JAXE_EVEN_PACING").is_ok_and(|v| v.trim() == "1");
+        let on = std::env::var("VICITY_EVEN_PACING").is_ok_and(|v| v.trim() == "1");
         if on {
             tracing::info!("frame pacing: even (a frame begins at least one interval after the last, never sooner to catch up)");
         }
@@ -48,11 +48,11 @@ fn skip_zero_sleep() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = matches!(
-            std::env::var("JAXE_FRAME_SKIP_ZERO_SLEEP").ok().as_deref().map(str::trim),
+            std::env::var("VICITY_FRAME_SKIP_ZERO_SLEEP").ok().as_deref().map(str::trim),
             Some("1" | "on" | "ON" | "true" | "TRUE")
         );
         if on {
-            tracing::info!("frame wait: skipping zero-duration sleeps (JAXE_FRAME_SKIP_ZERO_SLEEP)");
+            tracing::info!("frame wait: skipping zero-duration sleeps (VICITY_FRAME_SKIP_ZERO_SLEEP)");
         }
         on
     })
@@ -103,7 +103,7 @@ fn follow(c: &mut Clock) {
         asked = ?c.asked,
         ?interval,
         held,
-        "frame interval: frame generation's cap for the display's refresh (JAXE_FG_REFRESH_CAP=0 turns it off)"
+        "frame interval: frame generation's cap for the display's refresh (VICITY_FG_REFRESH_CAP=0 turns it off)"
     );
     *c = Clock { start: Instant::now(), interval, first: last_tick(), asked: c.asked };
 }
@@ -130,7 +130,7 @@ pub(crate) extern "system" fn set_interval(
         us => Duration::from_micros(u64::from(us)),
     };
     // The title makes its interval a whole fraction of the display (60 / 40 rounds to 1: a 40 cap ran at 60, only
-    // 30 worked). The cap asked for (JAXE_FRAME_RATE) is the frame's interval ([`under_player_cap`]).
+    // 30 worked). The cap asked for (VICITY_FRAME_RATE) is the frame's interval ([`under_player_cap`]).
     let capped = under_player_cap(asked, cap_interval());
     // Frame generation's cap for the display's refresh on top ([`follow`]).
     let interval = under_cap(capped, crate::fgrate::cap());
@@ -149,7 +149,7 @@ pub(crate) extern "system" fn set_interval(
 /// The shortest frame interval when uncapped (1000 a second).
 const UNCAPPED: Duration = Duration::from_millis(1);
 
-/// The cap the player picked (`JAXE_FRAME_RATE`).
+/// The cap the player picked (`VICITY_FRAME_RATE`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Cap {
     /// None set: the title's own interval.
@@ -166,7 +166,7 @@ enum Cap {
 /// at 60), while a slower interval the title asks for itself (30) stays. Uncapped: frames may begin a millisecond
 /// apart, as fast as the PC runs (the title's 1/60 would still hold them to 60). Ported from Jaxe v2026.12.10.1; unlike
 /// there, Uncapped also keeps a slower interval the title asks for itself, as a cap does: its menus and videos ask
-/// for a flat 33.3 ms (`jaxe_loader::frame_rate`), which a millisecond would spin through.
+/// for a flat 33.3 ms (`vicity_loader::frame_rate`), which a millisecond would spin through.
 fn under_player_cap(asked: Duration, cap: Cap) -> Duration {
     match cap {
         Cap::None => asked,
@@ -177,10 +177,10 @@ fn under_player_cap(asked: Duration, cap: Cap) -> Duration {
     }
 }
 
-/// The cap the player picked (`JAXE_FRAME_RATE`: 1 to 1000 a second, 0 uncapped).
+/// The cap the player picked (`VICITY_FRAME_RATE`: 1 to 1000 a second, 0 uncapped).
 fn cap_interval() -> Cap {
     static CAP: OnceLock<Cap> = OnceLock::new();
-    *CAP.get_or_init(|| cap_from(std::env::var("JAXE_FRAME_RATE").ok().as_deref()))
+    *CAP.get_or_init(|| cap_from(std::env::var("VICITY_FRAME_RATE").ok().as_deref()))
 }
 
 fn cap_from(v: Option<&str>) -> Cap {
@@ -347,7 +347,7 @@ pub(crate) extern "system" fn wait(
     flags: u32,
     token: *mut u64,
 ) -> HRESULT {
-    jaxe_tracy::title_thread_name("title: waits for frame events");
+    vicity_tracy::title_thread_name("title: waits for frame events");
     let _zones = crate::submitzones::enter(crate::submitzones::Place::FrameWait);
     let origin = kind == ORIGIN;
     let (mut tick, mut wait) = next_tick(kind);
@@ -412,7 +412,7 @@ pub(crate) extern "system" fn wait(
         // Tokens count frames (consecutive), not ticks.
         let frame = FRAME.fetch_add(1, Ordering::Relaxed) + 1;
         // The title's frame as it begins one: the origin event's new token.
-        jaxe_tracy::frame_mark_named!("title frame (origin event)");
+        vicity_tracy::frame_mark_named!("title frame (origin event)");
         crate::host::tick();
         crate::stall::start();
         crate::reflex::submit_begin();

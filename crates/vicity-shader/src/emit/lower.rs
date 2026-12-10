@@ -103,7 +103,7 @@ enum Stop {
 }
 
 pub(crate) fn lower(parts: &Parts) -> Result<Lowered, ShaderError> {
-    let _zone = jaxe_tracy::zone!("shader: lower");
+    let _zone = vicity_tracy::zone!("shader: lower");
     let mut bad = HashMap::new();
     let (mut ask, mut together, mut wavewise) = (HashSet::new(), HashSet::new(), HashSet::new());
     loop {
@@ -140,7 +140,7 @@ const TWO_PI: f32 = std::f32::consts::TAU;
 /// `s_sendmsg` id of a mesh or NGG stage's output allocation request.
 const GS_ALLOC_REQ: u16 = 9;
 
-/// `JAXE_MESH_COUNTS=exact` (off by default; ported from another GPL-3.0 project's `JAXE_MESH_COUNTS`): a mesh
+/// `VICITY_MESH_COUNTS=exact` (off by default; ported from another GPL-3.0 project's `VICITY_MESH_COUNTS`): a mesh
 /// program whose thread 0 requests the group's outputs (`s_sendmsg` GS_ALLOC_REQ) ahead of a
 /// barrier every thread passes once declares the counts it requested there
 /// ([`Lower::mesh_counts_now`]), not the declared maxima at its start, and culls primitives up
@@ -155,7 +155,7 @@ const GS_ALLOC_REQ: u16 = 9;
 fn mesh_counts_exact() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        std::env::var("JAXE_MESH_COUNTS").is_ok_and(|v| v.trim().eq_ignore_ascii_case("exact"))
+        std::env::var("VICITY_MESH_COUNTS").is_ok_and(|v| v.trim().eq_ignore_ascii_case("exact"))
     })
 }
 
@@ -416,7 +416,7 @@ struct Lower<'a> {
     flat: Option<V>,
     /// Mesh: IR blocks whose `s_barrier` is left out.
     no_barrier: HashSet<usize>,
-    /// Mesh with `JAXE_MESH_COUNTS=exact` ([`mesh_counts_exact`]): the IR block whose first
+    /// Mesh with `VICITY_MESH_COUNTS=exact` ([`mesh_counts_exact`]): the IR block whose first
     /// `s_barrier` is followed by the output counts, and the shared-memory dword the request
     /// is kept in (the next one: whether the request's own path exported a primitive).
     mesh_counts: Option<(usize, u32)>,
@@ -523,7 +523,7 @@ struct Lower<'a> {
     /// Loop headers' iteration counters (see [`LOOP_LIMIT`]): the phi by
     /// IR block, and its incoming (value, DXIL block) pairs.
     counters: HashMap<usize, (V, Vec<(V, usize)>)>,
-    /// `JAXE_LOOP_EXIT` ([`super::loop_exit`]): latches (IR blocks that only jump back to a
+    /// `VICITY_LOOP_EXIT` ([`super::loop_exit`]): latches (IR blocks that only jump back to a
     /// counted header) whose one predecessor counted the iteration and folded the limit into
     /// its own exit branch ([`Self::folded_latch`]), with the count they carry back.
     latch_next: HashMap<usize, V>,
@@ -2143,9 +2143,9 @@ pub(super) fn host_amd() -> bool {
 /// Whether BVH builder (`is_spilled`) atomic instructions emit a UAV device
 /// memory fence (`dx.op.barrier(2)`): on by default on AMD GPUs (port of
 /// ported from GPL-3.0 code), off by default
-/// on NVIDIA, and overrideable via `JAXE_BVH_FENCES=0|1`.
+/// on NVIDIA, and overrideable via `VICITY_BVH_FENCES=0|1`.
 pub fn bvh_fences_enabled() -> bool {
-    match std::env::var("JAXE_BVH_FENCES").ok().as_deref().map(str::trim) {
+    match std::env::var("VICITY_BVH_FENCES").ok().as_deref().map(str::trim) {
         Some("1") => true,
         Some("0") => false,
         _ => HOST_IS_AMD.load(std::sync::atomic::Ordering::Relaxed),
@@ -2163,7 +2163,7 @@ pub fn set_host_rdna2(on: bool) {
 
 static HOST_WINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Tells the translator whether the process runs under Wine (`jaxe-gpu`'s `host::on_wine`):
+/// Tells the translator whether the process runs under Wine (`vicity-gpu`'s `host::on_wine`):
 /// there the programs go to vkd3d-proton and Mesa's driver, not AMD's Windows driver
 /// (amdxc64), whose faults and caches [`NO_LIVE_QUADS_HOSTS`] and [`COHERENT_VIEWS_HOSTS`] meet.
 pub fn set_host_wine(on: bool) {
@@ -2260,7 +2260,7 @@ pub(crate) const HEAP_FIRST_LANE_HOSTS: OnHosts = OnHosts::Amd;
 
 /// Whether a heap index that is not marked non-uniform is read as one value for the wave
 /// (`WaveReadLaneFirst`) before its handle is made ([`super::shader::Shader::heap_handle`]):
-/// on by default where [`HEAP_FIRST_LANE_HOSTS`] says, else off; `JAXE_HEAP_FIRST_LANE=0|1`
+/// on by default where [`HEAP_FIRST_LANE_HOSTS`] says, else off; `VICITY_HEAP_FIRST_LANE=0|1`
 /// overrides.
 ///
 /// Why: AMD's Windows driver for RDNA 2 (amdxc64, GFX10.3) makes a wrong address from
@@ -2272,7 +2272,7 @@ pub(crate) const HEAP_FIRST_LANE_HOSTS: OnHosts = OnHosts::Amd;
 /// An index without the non-uniform mark is the same in every lane by D3D12's rules, so this
 /// changes no result where the rules hold.
 pub fn heap_first_lane() -> bool {
-    amd_fix(AmdFix::HeapFirstLane, "JAXE_HEAP_FIRST_LANE", HEAP_FIRST_LANE_HOSTS)
+    amd_fix(AmdFix::HeapFirstLane, "VICITY_HEAP_FIRST_LANE", HEAP_FIRST_LANE_HOSTS)
 }
 
 /// Where [`no_live_quads`] is on by default: every AMD card outside Wine.
@@ -2292,12 +2292,12 @@ pub(crate) const NO_LIVE_QUADS_HOSTS: OnHosts = OnHosts::AmdOutsideWine;
 /// (`structure::without_live_quads`), not going on with their quad as the console's
 /// whole-quad mode has them (the quad's four lanes asked for its live bits, `isHelperLane`
 /// and four `QuadReadLaneAt`, `Lower::quad_live`): on by default where [`NO_LIVE_QUADS_HOSTS`]
-/// says, else off; `JAXE_NO_LIVE_QUADS=0|1` overrides. It is the form such a program falls
+/// says, else off; `VICITY_NO_LIVE_QUADS=0|1` overrides. It is the form such a program falls
 /// back to when the other does not translate. Its cost: a killed lane is no quad partner past
 /// the kill, so derivatives (texture detail) at the edge of an alpha-tested surface can differ.
 /// Ported from larp-amd (GPL-3.0-or-later; `emit::NoLiveQuads`), re-implemented here.
 pub fn no_live_quads() -> bool {
-    amd_fix(AmdFix::NoLiveQuads, "JAXE_NO_LIVE_QUADS", NO_LIVE_QUADS_HOSTS)
+    amd_fix(AmdFix::NoLiveQuads, "VICITY_NO_LIVE_QUADS", NO_LIVE_QUADS_HOSTS)
 }
 
 /// Where [`coherent_views`] is on by default: every AMD card outside Wine.
@@ -2315,11 +2315,11 @@ pub(crate) const COHERENT_VIEWS_HOSTS: OnHosts = OnHosts::AmdOutsideWine;
 /// Whether a compute program that hands data between its threads through views across its
 /// group barriers (it writes views, reads views and has an `s_barrier`) has every UAV heap
 /// handle globally coherent (`globallycoherent`, [`super::shader::Shader::coherent_views`]):
-/// on by default where [`COHERENT_VIEWS_HOSTS`] says, else off; `JAXE_COHERENT_VIEWS=0|1`
+/// on by default where [`COHERENT_VIEWS_HOSTS`] says, else off; `VICITY_COHERENT_VIEWS=0|1`
 /// overrides. Its cost: those views' reads and writes bypass the CU's own cache. Ported from
 /// larp-amd (GPL-3.0-or-later; `emit::coherent_views_enabled`), re-implemented here.
 pub fn coherent_views() -> bool {
-    amd_fix(AmdFix::CoherentViews, "JAXE_COHERENT_VIEWS", COHERENT_VIEWS_HOSTS)
+    amd_fix(AmdFix::CoherentViews, "VICITY_COHERENT_VIEWS", COHERENT_VIEWS_HOSTS)
 }
 
 /// [`mad64_carry_dwords`]'s default on an AMD host ([`set_host_amd`]); off on every other host.
@@ -2347,14 +2347,14 @@ fn dwords_switch(asked: &std::sync::OnceLock<Option<bool>>, name: &str, on_amd: 
     asked.unwrap_or(on_amd && HOST_IS_AMD.load(std::sync::atomic::Ordering::Relaxed))
 }
 
-/// `JAXE_MAD64_CARRY_DWORDS`: the carry out of `v_mad_u64_u32` (`r < c` unsigned, `r` the low 64
+/// `VICITY_MAD64_CARRY_DWORDS`: the carry out of `v_mad_u64_u32` (`r < c` unsigned, `r` the low 64
 /// bits of `a * b + c`) is compared on the dwords, the high ones first ([`super::dwords`]), not
 /// as one 64-bit compare. Why: as one 64-bit compare AMD's D3D12 shader compiler answered it
 /// wrong where the addend shares a register with the second factor (124 of 324 cases on an
 /// RX 7900 XT in the build this is ported from; WARP right either way). Exact on every host: a
 /// few 32-bit compares instead of one 64-bit compare. `1` on, `0` off, else
 /// [`MAD64_CARRY_DWORDS_ON_AMD`] on an AMD host and off on others. Part of the translation: the
-/// shader cache keys on its value as this host takes it (`jaxe-gpu` `shader_cache`), so a change
+/// shader cache keys on its value as this host takes it (`vicity-gpu` `shader_cache`), so a change
 /// of it changes the generated shaders and they are all translated again once. Ported from
 /// DropItLikeItsHot (GPL-3.0-or-later; `LARP_MAD64_CARRY_DWORDS`, after DILIH 79c0c93f9),
 /// re-implemented here.
@@ -2364,17 +2364,17 @@ pub fn mad64_carry_dwords() -> bool {
         return on;
     }
     static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    dwords_switch(&ASKED, "JAXE_MAD64_CARRY_DWORDS", MAD64_CARRY_DWORDS_ON_AMD)
+    dwords_switch(&ASKED, "VICITY_MAD64_CARRY_DWORDS", MAD64_CARRY_DWORDS_ON_AMD)
 }
 
-/// `JAXE_I64_COMPARE_DWORDS`: every `v_cmp_*_u64`/`_i64` (and `v_cmpx_`) is compared on the
+/// `VICITY_I64_COMPARE_DWORDS`: every `v_cmp_*_u64`/`_i64` (and `v_cmpx_`) is compared on the
 /// dwords ([`super::dwords::compare`]): the high dwords decide, signed for `_i64`; equal ones
 /// leave it to the low dwords, unsigned. Why: AMD's D3D12 shader compiler orders 64-bit
 /// integers as if their dwords were swapped when the operands share a dword (an RX 9070, a
 /// gfx1036 iGPU and an R9700 in the builds this is ported from; WARP and NVIDIA right). Exact on
 /// every host, and the compare needs no 64-bit integers then. `1` on, `0` off, else
 /// [`I64_COMPARE_DWORDS_ON_AMD`] on an AMD host and off on others. Part of the translation: the
-/// shader cache keys on its value as this host takes it (`jaxe-gpu` `shader_cache`), so a change
+/// shader cache keys on its value as this host takes it (`vicity-gpu` `shader_cache`), so a change
 /// of it changes the generated shaders and they are all translated again once. Ported from
 /// DropItLikeItsHot (GPL-3.0-or-later; `LARP_I64_COMPARE_DWORDS`, after tomasoft/larp 1c7f13e89 by
 /// Tom Stefanou), re-implemented here.
@@ -2384,13 +2384,13 @@ pub fn i64_compare_dwords() -> bool {
         return on;
     }
     static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    dwords_switch(&ASKED, "JAXE_I64_COMPARE_DWORDS", I64_COMPARE_DWORDS_ON_AMD)
+    dwords_switch(&ASKED, "VICITY_I64_COMPARE_DWORDS", I64_COMPARE_DWORDS_ON_AMD)
 }
 
 /// Programs whose every non-constant heap index is marked non-uniform (`NonUniformResourceIndex`)
 /// in [`super::shader::Shader::heap_handle`], by the 16-hex-digit hash the log names them by.
 ///
-/// Why: in these compute programs jaxe's own lowering gives the lanes of one wave different
+/// Why: in these compute programs vicity's own lowering gives the lanes of one wave different
 /// indices (a scalar joined behind a per-lane branch: the slot index in some lanes, 0 in the
 /// others) without the mark, so the index may be read from one lane, ours or the driver's. On
 /// RDNA 2 the wave then samples a slot that holds another kind of view: a page fault outside
@@ -2401,7 +2401,7 @@ pub fn i64_compare_dwords() -> bool {
 /// On by default on [`set_host_rdna2`] AMD hosts with that one program. 3e7c51f5a390d0f0
 /// (indirect light, running at the crash in #19) is not in the default: one RX 6800 XT run with
 /// it marked (one tester report) is all there is, so testers opt in.
-/// `JAXE_HEAP_NONUNIFORM`: unset, empty or `default` the host's default; `on`/`1` the default
+/// `VICITY_HEAP_NONUNIFORM`: unset, empty or `default` the host's default; `on`/`1` the default
 /// list on any host; `off`/`0`/`none` none; or hashes of 16 hex digits (`0x` allowed) separated
 /// by commas, which replace the list (`default` among them adds the default list). A value with
 /// none of these keeps the default. Marking every index of non-pixel programs made amdxc64 crash
@@ -2417,7 +2417,7 @@ pub fn heap_nonuniform_programs() -> Vec<u64> {
             Vec::new()
         }
     };
-    let value = std::env::var("JAXE_HEAP_NONUNIFORM").unwrap_or_default();
+    let value = std::env::var("VICITY_HEAP_NONUNIFORM").unwrap_or_default();
     parse_heap_nonuniform(&value, host(), RDNA2)
 }
 
@@ -3234,7 +3234,7 @@ impl<'a> Lower<'a> {
                     alloc_region.insert(b);
                 }
             }
-            // `JAXE_MESH_COUNTS=exact`: the first block after the request that every thread
+            // `VICITY_MESH_COUNTS=exact`: the first block after the request that every thread
             // passes once, with a barrier ahead of every export the request does not dominate.
             if mesh_counts_exact()
                 && let [a] = alloc[..]
@@ -4164,7 +4164,7 @@ impl<'a> Lower<'a> {
         let cmp_samplers = self.s.cmp_samplers;
         let wave_size = self.s.wave_size;
         let dxil = {
-            let _zone = jaxe_tracy::zone!("shader: write DXIL");
+            let _zone = vicity_tracy::zone!("shader: write DXIL");
             self.s.finish()
         };
         Ok(Lowered {
@@ -5675,12 +5675,12 @@ impl<'a> Lower<'a> {
             return self.s.m.bin(c, Bin::Mul, a, a);
         }
         let m = self.s.m.bin(c, Bin::Mul, a, b);
-        // Measuring what the exact form costs (`JAXE_SHADER_OPT` 256): the plain product.
+        // Measuring what the exact form costs (`VICITY_SHADER_OPT` 256): the plain product.
         if super::shader_opt() & super::OPT_PLAIN_LEGACY_MUL != 0 {
             return m;
         }
         let zero = self.s.m.f32(0);
-        // `JAXE_SHADER_OPT` 512: the product where it is not a NaN, else +0.
+        // `VICITY_SHADER_OPT` 512: the product where it is not a NaN, else +0.
         if super::shader_opt() & super::OPT_SCRUBBED_LEGACY_MUL != 0 {
             let ordered = self.s.m.cmp(c, pred::ORD, m, m);
             return self.s.m.select(c, ordered, m, zero);
@@ -6801,7 +6801,7 @@ impl<'a> Lower<'a> {
         Ok(())
     }
 
-    /// `JAXE_MESH_COUNTS=exact`: the requesting thread keeps its request (m0: vertices in
+    /// `VICITY_MESH_COUNTS=exact`: the requesting thread keeps its request (m0: vertices in
     /// bits 0-11, primitives from bit 12) and, as yet, no export of its own path.
     fn mesh_request(&mut self, inst: &Inst) -> Result<(), Why> {
         let Some((_, base)) = self.mesh_counts else {
@@ -6818,7 +6818,7 @@ impl<'a> Lower<'a> {
         Ok(())
     }
 
-    /// `JAXE_MESH_COUNTS=exact`, after the group barrier past the request: the requested
+    /// `VICITY_MESH_COUNTS=exact`, after the group barrier past the request: the requested
     /// counts (within the declared maxima), and where the request's own path exported, every
     /// primitive of them culled first (that path's culled primitive, left out there).
     fn mesh_counts_now(&mut self) {
@@ -7943,7 +7943,7 @@ impl<'a> Lower<'a> {
         {
             self.memory_fence();
         }
-        // (`JAXE_MESH_COUNTS=exact`: the output counts follow the block's first barrier)
+        // (`VICITY_MESH_COUNTS=exact`: the output counts follow the block's first barrier)
         let counts_here = name == "s_barrier"
             && matches!(self.mesh_counts, Some((at, _)) if at == b)
             && self.x.p.blocks[b].insts.iter().position(|i| i.name() == "s_barrier") == Some(i);
@@ -10547,7 +10547,7 @@ impl<'a> Lower<'a> {
             "v_mad_u64_u32" => {
                 // a * b + c, c and the result 64 bits wide; the carry out
                 // of the sum is this lane's bit of the mask it names.
-                // (The carry on dwords where `JAXE_MAD64_CARRY_DWORDS` says, `mad64_carry_dwords`.)
+                // (The carry on dwords where `VICITY_MAD64_CARRY_DWORDS` says, `mad64_carry_dwords`.)
                 let (a, b) = (s(self, 0)?, s(self, 1)?);
                 let x = self.src64(inst, 2)?;
                 self.s.flags |= flags::INT64;
@@ -12822,7 +12822,7 @@ impl<'a> Lower<'a> {
                 }
             }
             "u64" | "i64" if i64_compare_dwords() => {
-                // On the dwords (`JAXE_I64_COMPARE_DWORDS`, `i64_compare_dwords`).
+                // On the dwords (`VICITY_I64_COMPARE_DWORDS`, `i64_compare_dwords`).
                 let (a, b) = (self.src64_dwords(inst, 0)?, self.src64_dwords(inst, 1)?);
                 super::dwords::compare(&mut self.s.m, c, op, ty == "i64", a, b).ok_or("a 64-bit compare")?
             }
@@ -14648,7 +14648,7 @@ impl<'a> Lower<'a> {
             return Err("a compressed export");
         }
         if self.alloc_region.contains(&b) {
-            // `JAXE_MESH_COUNTS=exact`: the request's own path, ahead of the counts; its
+            // `VICITY_MESH_COUNTS=exact`: the request's own path, ahead of the counts; its
             // primitive is culled with the rest after them (`mesh_counts_now`)
             if e.target == Target::Primitive
                 && let Some((_, base)) = self.mesh_counts
@@ -14985,7 +14985,7 @@ impl<'a> Lower<'a> {
             .map_or(self.x.p.blocks[b].offset, |i| i.machine.offset);
         let term = match self.x.st.exits[b] {
             LaneExit::Jump(t) if self.latch_next.contains_key(&b) => {
-                // (`JAXE_LOOP_EXIT`: counted and limited by the branch that led here)
+                // (`VICITY_LOOP_EXIT`: counted and limited by the branch that led here)
                 let next = self.latch_next[&b];
                 let c = self.cur;
                 self.counters.get_mut(&t).expect("header").1.push((next, c));
@@ -15091,7 +15091,7 @@ impl<'a> Lower<'a> {
                     |l: &Self, to: usize| l.counters.contains_key(&to) && l.rpo[to] <= l.rpo[b];
                 // (No `xor` of a compare: a loop exit testing one hung the
                 // AMD driver.)
-                // (`JAXE_LOOP_EXIT`: a latch of its own behind this branch is counted here,
+                // (`VICITY_LOOP_EXIT`: a latch of its own behind this branch is counted here,
                 // and the limit leaves through the branch's other side, the loop's exit)
                 let cond = if let Some(h) = self.folded_latch(b, taken, not_taken) {
                     let (ok, next) = self.count_ahead(h, pred::IULT);
@@ -15191,7 +15191,7 @@ impl<'a> Lower<'a> {
         over
     }
 
-    /// `JAXE_LOOP_EXIT` ([`super::loop_exit`]): the loop header `latch` jumps back to, when IR
+    /// `VICITY_LOOP_EXIT` ([`super::loop_exit`]): the loop header `latch` jumps back to, when IR
     /// block `latch` is a latch whose only predecessor is `from` (branching to it or to
     /// `other`) and `other` lies outside the natural loop of the back edge `latch` -> header.
     /// (A header with another latch may hold `other` in its loop: a lane the limit stops here
@@ -15333,7 +15333,7 @@ impl<'a> Lower<'a> {
     /// edge, and a contradiction (a lane that skipped an arm is not one that ran it) leaves
     /// the edge dead. A back edge forgets the branches (the loop redefines their
     /// conditions); so does a loop's exit, taken at the iteration limit too (also a forward
-    /// branch into a latch of its own that `JAXE_LOOP_EXIT` counts, [`Self::folded_latch`]:
+    /// branch into a latch of its own that `VICITY_LOOP_EXIT` counts, [`Self::folded_latch`]:
     /// its other side, the loop's exit, takes the lanes the limit stops). A branch the
     /// whole wave takes together (`wide`), and the way out a wave with no lane left takes
     /// behind a branch a stripped form left out ([`Self::exit`]), say nothing of the lane's
@@ -15398,7 +15398,7 @@ impl<'a> Lower<'a> {
                     && self.rpo[not_taken] > self.rpo[q]
                     && !st.wide.contains(&q)
                     && !way
-                    // (`JAXE_LOOP_EXIT`: a branch that counts its loop's latch also leaves
+                    // (`VICITY_LOOP_EXIT`: a branch that counts its loop's latch also leaves
                     // the loop at the limit, whatever its condition says)
                     && !self.latch_next.contains_key(&taken)
                     && !self.latch_next.contains_key(&not_taken)
@@ -16205,7 +16205,7 @@ mod int_image_load_tests {
     }
 }
 
-/// `JAXE_LOOP_EXIT` and `JAXE_JOIN_EDGES` on a compute program with a counted loop whose back
+/// `VICITY_LOOP_EXIT` and `VICITY_JOIN_EDGES` on a compute program with a counted loop whose back
 /// edge is a block of its own ([`Lower::folded_latch`], [`super::bitcode::Module::skip_empty_edges`]).
 #[cfg(test)]
 mod loop_exit_tests {
@@ -16346,7 +16346,7 @@ mod loop_exit_tests {
         (lowered.dxil, m)
     }
 
-    /// What a lane did: the values it stored, the loop reports it wrote (`JAXE_LOOP_REPORT`
+    /// What a lane did: the values it stored, the loop reports it wrote (`VICITY_LOOP_REPORT`
     /// with the `diagnostics` feature, `Shader::report_loop`), and whether it ended.
     #[derive(Debug, PartialEq, Eq)]
     struct Lane {
@@ -16495,7 +16495,7 @@ mod loop_exit_tests {
     const BEFORE_THE_PORT: &str =
         "488a140754804829485eb76f2a218e72886c8c8c70ee518de3b01f5a456203c7";
 
-    /// `JAXE_JOIN_EDGES` changes nothing a lane of [`LATCH_LOOP`] does.
+    /// `VICITY_JOIN_EDGES` changes nothing a lane of [`LATCH_LOOP`] does.
     #[test]
     fn join_edges_keeps_what_the_loop_does() {
         for exit in [false, true] {
@@ -16515,7 +16515,7 @@ mod loop_exit_tests {
 
     /// A loop with two exits into one join, under each pair of switches: every lane does what
     /// the model says, at the limit too (a lane the limit stops goes on to the store with
-    /// `JAXE_LOOP_EXIT`, and leaves the program without it); `JAXE_JOIN_EDGES` takes out the
+    /// `VICITY_LOOP_EXIT`, and leaves the program without it); `VICITY_JOIN_EDGES` takes out the
     /// join's edge blocks; the container is whole.
     #[test]
     fn a_loop_with_two_exits_under_each_pair_of_switches() {

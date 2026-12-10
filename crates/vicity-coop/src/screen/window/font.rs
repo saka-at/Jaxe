@@ -1,4 +1,4 @@
-//! The overlay's font (a copy of `jaxe-gpu`'s `overlay/font.rs`): our own glyphs for the printable ASCII characters,
+//! The overlay's font (a copy of `vicity-gpu`'s `overlay/font.rs`): our own glyphs for the printable ASCII characters,
 //! five pixels wide and nine high (seven above the baseline, two below
 //! it), drawn here by hand. `#` is a pixel set; rows top to bottom, split
 //! by `/`. [`glyph`] smooths them to ten by eighteen (Scale2x), which

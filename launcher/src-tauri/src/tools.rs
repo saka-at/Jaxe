@@ -2,7 +2,7 @@
 //! settings file (Export / Import Settings), the profile slots (`profiles.json`),
 //! Copy Launch Info, moving the shader cache (Shader Cache Folder), what the
 //! Downloads card shows, AMD Software (Fluid Motion Frames), bindings.ini and the
-//! values the Switches guide lists. Ports of the same buttons in `jaxe.ps1`,
+//! values the Switches guide lists. Ports of the same buttons in `vicity.ps1`,
 //! with the same files and formats, so both launchers read what the other wrote.
 
 use std::collections::BTreeMap;
@@ -41,7 +41,7 @@ fn choice_of<'a>(list: &'a [String], v: &str) -> Option<&'a str> {
 /// The saved settings as the classic launcher's window holds them: every default with the file's values over
 /// it, the game folder found when none is saved, and no Tune benchmark pad press left in the switches.
 fn current(root: &Path) -> Settings {
-    let entries = settings::load(&root.join("jaxe.ini")).unwrap_or_default();
+    let entries = settings::load(&root.join("vicity.ini")).unwrap_or_default();
     let mut s = Settings::from_entries(&entries);
     if s.get("GameDir").trim().is_empty()
         && let Some(g) = crate::game::guess_game_dir(root)
@@ -53,8 +53,8 @@ fn current(root: &Path) -> Settings {
     s
 }
 
-/// The Advanced switches without a `JAXE_INPUT_SCRIPT` entry (the Tune benchmark's scripted pad presses), empty
-/// entries dropped: `jaxe.ps1`'s `-split ';' | Where-Object { $_ -and ... -cnotmatch 'INPUT_SCRIPT=' }`.
+/// The Advanced switches without a `VICITY_INPUT_SCRIPT` entry (the Tune benchmark's scripted pad presses), empty
+/// entries dropped: `vicity.ps1`'s `-split ';' | Where-Object { $_ -and ... -cnotmatch 'INPUT_SCRIPT=' }`.
 fn without_input_script(extra: &str) -> String {
     extra
         .split(';')
@@ -65,7 +65,7 @@ fn without_input_script(extra: &str) -> String {
 
 // ---------- Reset All Settings, Reset Game Settings ----------
 
-/// What Reset All Settings keeps (`jaxe.ps1` `$keepK`): the game and cache folders, the classic launcher's look and
+/// What Reset All Settings keeps (`vicity.ps1` `$keepK`): the game and cache folders, the classic launcher's look and
 /// language, and the one-time marks.
 const KEEP: [&str; 8] = [
     "GameDir",
@@ -119,7 +119,7 @@ fn own_file(root: &Path, to: &Path) -> bool {
         return false;
     };
     fs::canonicalize(parent).is_ok_and(|p| p == root)
-        && ["jaxe.ini", "profiles.json", "jaxe.ps1"].contains(&name.as_str())
+        && ["vicity.ini", "profiles.json", "vicity.ps1"].contains(&name.as_str())
 }
 
 /// Export Settings: the settings with a fixed list of choices (`keys`, the classic launcher's `$choices`), one
@@ -187,7 +187,7 @@ pub fn read_settings_file(path: &Path, choices: &Choices) -> R<BTreeMap<String, 
 const SLOTS: [&str; 4] = ["Slot1", "Slot2", "Slot3", "Slot4"];
 /// Settings a slot does not keep: the classic launcher's look, language and help bar.
 const NOT_IN_SLOT: [&str; 3] = ["Theme", "Language", "AutoHideHelp"];
-const PROFILES: [&str; 4] = ["Auto", "Ultra", "High end", "Low end"]; // i18n-ignore: values jaxe.ini keeps
+const PROFILES: [&str; 4] = ["Auto", "Ultra", "High end", "Low end"]; // i18n-ignore: values vicity.ini keeps
 
 /// One filled slot.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -375,7 +375,7 @@ fn is_mb(v: &str) -> bool {
 
 // ---------- Copy Launch Info ----------
 
-/// Copy Launch Info: the PC, the profile, the main picks, the launch summary and the engine's `JAXE_` switches,
+/// Copy Launch Info: the PC, the profile, the main picks, the launch summary and the engine's `VICITY_` switches,
 /// as the classic launcher puts them on the clipboard.
 pub fn launch_info(root: &Path, hw: &Hardware) -> String {
     let s = current(root);
@@ -404,10 +404,10 @@ pub fn launch_info(root: &Path, hw: &Hardware) -> String {
             s.get("FrameGen")
         ),
         format!("Launch summary: {}", plan.summary),
-        "JAXE_* switches:".to_owned(),
+        "VICITY_* switches:".to_owned(),
     ];
     for (k, v) in &plan.env.0 {
-        if k.to_ascii_uppercase().starts_with("JAXE_") {
+        if k.to_ascii_uppercase().starts_with("VICITY_") {
             rows.push(format!("  {k}={v}"));
         }
     }
@@ -456,7 +456,7 @@ pub fn switch_values(root: &Path, hw: &Hardware) -> SwitchValues {
 pub struct CachePlan {
     /// The cache in use now.
     pub from: String,
-    /// Where it goes: `jaxe-cache` in the picked folder.
+    /// Where it goes: `vicity-cache` in the picked folder.
     pub to: String,
     pub bytes: u64,
     pub files: u64,
@@ -492,7 +492,7 @@ pub fn cache_plan(from: &Path, picked: &Path, game_dir: Option<&Path>) -> R<Cach
     if !picked.is_absolute() || !picked.is_dir() {
         return Err(tr!("tools.cache.pick_existing"));
     }
-    let to = picked.join("jaxe-cache");
+    let to = picked.join("vicity-cache");
     let same = norm(&to) == norm(from);
     if !same {
         if within(&to, from) {
@@ -770,7 +770,7 @@ mod tests {
     use crate::fetch::TempDir;
 
     fn ini_of(root: &Path) -> BTreeMap<String, String> {
-        settings::load(&root.join("jaxe.ini"))
+        settings::load(&root.join("vicity.ini"))
             .unwrap()
             .into_iter()
             .collect()
@@ -803,17 +803,17 @@ mod tests {
     #[test]
     fn reset_all_keeps_folders_look_and_marks() {
         let t = TempDir::new("tools-reset").unwrap();
-        let ini = t.join("jaxe.ini");
+        let ini = t.join("vicity.ini");
         fs::write(
             &ini,
-            "\u{feff}GameDir=D:\\Game\r\nCacheDir=E:\\c\\jaxe-cache\r\nTheme=Red\r\nLanguage=Deutsch\r\nSmoothOnce=4\r\n\
+            "\u{feff}GameDir=D:\\Game\r\nCacheDir=E:\\c\\vicity-cache\r\nTheme=Red\r\nLanguage=Deutsch\r\nSmoothOnce=4\r\n\
              FrameGen=FSR 2x\r\nExtra=CAPTION=detail\r\nTesterKey=abc\r\nWindow=Windowed\r\nOwnKey=kept\r\n",
         )
         .unwrap();
         reset_all(&ini).unwrap();
         let s = ini_of(t.0.as_path());
         assert_eq!(s["GameDir"], "D:\\Game");
-        assert_eq!(s["CacheDir"], "E:\\c\\jaxe-cache");
+        assert_eq!(s["CacheDir"], "E:\\c\\vicity-cache");
         assert_eq!(s["Theme"], "Red");
         assert_eq!(s["Language"], "Deutsch");
         assert_eq!(s["SmoothOnce"], "4");
@@ -845,12 +845,12 @@ mod tests {
     fn settings_export_and_import() {
         let t = TempDir::new("tools-export").unwrap();
         fs::write(
-            t.join("jaxe.ini"),
+            t.join("vicity.ini"),
             "GameDir=D:\\Game\r\nFrameGen=XeSS 2x\r\nD_texture_detail=\u{2605} full\r\nExtra=DLL=evil.dll\r\n",
         )
         .unwrap();
-        fs::write(t.join("jaxe.ps1"), "").unwrap();
-        let out = t.join("my-settings.jaxe.ini");
+        fs::write(t.join("vicity.ps1"), "").unwrap();
+        let out = t.join("my-settings.vicity.ini");
         let n = export_settings(&t.0, &out, &keys()).unwrap();
         assert_eq!(n, keys().len());
         let text = fs::read_to_string(&out).unwrap();
@@ -858,11 +858,11 @@ mod tests {
         assert!(text.contains("FrameGen=XeSS 2x\r\n"));
         assert!(!text.contains("GameDir") && !text.contains("Extra") && !text.contains("evil"));
         // Never over the install's own files, and only to a .ini.
-        assert!(export_settings(&t.0, &t.join("jaxe.ini"), &keys()).is_err());
+        assert!(export_settings(&t.0, &t.join("vicity.ini"), &keys()).is_err());
         assert!(export_settings(&t.0, &t.join("profiles.json"), &keys()).is_err());
         assert!(export_settings(&t.0, &t.join("x.dll"), &keys()).is_err());
         assert!(
-            fs::read_to_string(t.join("jaxe.ini"))
+            fs::read_to_string(t.join("vicity.ini"))
                 .unwrap()
                 .contains("Extra=DLL=evil.dll")
         );
@@ -889,8 +889,8 @@ mod tests {
     fn slots_save_and_load() {
         let t = TempDir::new("tools-slots").unwrap();
         fs::write(
-            t.join("jaxe.ini"),
-            "Profile=Low end\r\nFrameGen=FSR 2x\r\nTheme=Red\r\nConsole=\u{2605} Ultra PC\r\nExtra=CAPTION=detail;INPUT_SCRIPT=a;;JAXE_X=1\r\n",
+            t.join("vicity.ini"),
+            "Profile=Low end\r\nFrameGen=FSR 2x\r\nTheme=Red\r\nConsole=\u{2605} Ultra PC\r\nExtra=CAPTION=detail;INPUT_SCRIPT=a;;VICITY_X=1\r\n",
         )
         .unwrap();
         assert_eq!(slots(&t.0).unwrap(), vec![None, None, None, None]);
@@ -910,7 +910,7 @@ mod tests {
         assert!(raw.starts_with('\u{feff}'));
         let v: serde_json::Value =
             serde_json::from_str(raw.trim_start_matches('\u{feff}')).unwrap();
-        assert_eq!(v["Slot2"]["Extra"], "CAPTION=detail;JAXE_X=1");
+        assert_eq!(v["Slot2"]["Extra"], "CAPTION=detail;VICITY_X=1");
         assert_eq!(v["Slot2"]["Settings"]["Console"], "Ultra PC");
         assert!(v["Slot2"]["Settings"].get("Theme").is_none());
         assert!(v["Slot2"]["Saved"].as_str().unwrap().contains('T'));
@@ -963,7 +963,7 @@ mod tests {
     #[test]
     fn cache_move_checks_where_it_goes() {
         let t = TempDir::new("tools-cacheplan").unwrap();
-        let cache = t.join("a").join("jaxe-cache");
+        let cache = t.join("a").join("vicity-cache");
         put(&cache.join("pipelines").join("created-pipelines.bin"), "pp");
         put(&cache.join("x.bin"), "xxxx");
         let game = t.join("game");
@@ -972,7 +972,7 @@ mod tests {
         let p = cache_plan(&cache, &t.join("b"), Some(&game)).unwrap();
         assert!(!p.same);
         assert_eq!((p.files, p.bytes, p.existing), (2, 6, 0));
-        assert_eq!(p.to, t.join("b").join("jaxe-cache").display().to_string());
+        assert_eq!(p.to, t.join("b").join("vicity-cache").display().to_string());
         assert!(cache_plan(&cache, &t.join("a"), Some(&game)).unwrap().same);
         // Not into itself, not around itself, not into the game folder, only a folder that exists.
         assert!(cache_plan(&cache, &cache.join("pipelines"), None).is_err());
@@ -986,17 +986,17 @@ mod tests {
     #[test]
     fn cache_moves_and_merges() {
         let t = TempDir::new("tools-cachemove").unwrap();
-        let from = t.join("a").join("jaxe-cache");
+        let from = t.join("a").join("vicity-cache");
         put(&from.join("pipelines").join("created-pipelines.bin"), "new");
         put(&from.join("x.bin"), "x");
         // Into a folder that is not there: one rename.
-        let to = t.join("b").join("jaxe-cache");
+        let to = t.join("b").join("vicity-cache");
         fs::create_dir_all(t.join("b")).unwrap();
         move_cache(&from, &to, &|_, _| {}).unwrap();
         assert!(!from.exists());
         assert_eq!(fs::read_to_string(to.join("x.bin")).unwrap(), "x");
         // Into one that has files: merged, the cache's file of the same name replacing the one there.
-        let back = t.join("a").join("jaxe-cache");
+        let back = t.join("a").join("vicity-cache");
         put(&back.join("pipelines").join("created-pipelines.bin"), "old");
         put(&back.join("other.bin"), "o");
         let said = std::cell::Cell::new((0, 0));
@@ -1017,7 +1017,7 @@ mod tests {
                 .exists()
         );
         // No cache yet: the folder is made.
-        let none = t.join("c").join("jaxe-cache");
+        let none = t.join("c").join("vicity-cache");
         move_cache(&t.join("missing"), &none, &|_, _| {}).unwrap();
         assert!(none.is_dir());
     }
@@ -1027,11 +1027,11 @@ mod tests {
     fn cache_move_that_fails_puts_everything_back() {
         use std::os::windows::fs::OpenOptionsExt;
         let t = TempDir::new("tools-cachefail").unwrap();
-        let from = t.join("a").join("jaxe-cache");
+        let from = t.join("a").join("vicity-cache");
         put(&from.join("1.bin"), "1");
         put(&from.join("2.bin"), "2");
         put(&from.join("3.bin"), "3");
-        let to = t.join("b").join("jaxe-cache");
+        let to = t.join("b").join("vicity-cache");
         put(&to.join("keep.bin"), "k");
         // A file of the same name as one moved before the failure: it comes back as it was.
         put(&to.join("1.bin"), "theirs");
@@ -1056,7 +1056,7 @@ mod tests {
         assert!(to.join("keep.bin").is_file());
         assert!(!to.join("1.bin.vicity-old").exists());
         // Into a folder that was not there: it goes again (its rename as a whole fails while a file is held).
-        let fresh = t.join("c").join("jaxe-cache");
+        let fresh = t.join("c").join("vicity-cache");
         let held = fs::OpenOptions::new()
             .read(true)
             .share_mode(0)

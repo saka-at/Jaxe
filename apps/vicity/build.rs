@@ -17,7 +17,7 @@
 //! `-Qstrip_reflect` drops the reflection part, which no runtime reads.
 //!
 //! Defines ([`defines`]): a build with the `diagnostics` feature compiles with
-//! `-D JAXE_RT_COUNTS`, which keeps the ray-tracing replacements' counter
+//! `-D VICITY_RT_COUNTS`, which keeps the ray-tracing replacements' counter
 //! atomics the report reads (without it they are compiled out; ported from a
 //! fork of this layer, GPL-3.0-or-later). Builds with and without the feature
 //! share the output folder, so the defines the outputs were compiled with are
@@ -52,7 +52,7 @@ fn main() {
 /// The defines a build can compile the replacements with, and whether this one does (by the
 /// package's features): a source that names one is compiled again when the choice changes.
 fn defines() -> [(&'static str, bool); 1] {
-    [("JAXE_RT_COUNTS", std::env::var_os("CARGO_FEATURE_DIAGNOSTICS").is_some())]
+    [("VICITY_RT_COUNTS", std::env::var_os("CARGO_FEATURE_DIAGNOSTICS").is_some())]
 }
 
 /// A replacement's stage names and dxc's target profiles.
@@ -162,7 +162,7 @@ fn replacements() {
         &target.join("shader-replace.defines"),
     );
     // Variants read in place of a replacement by a launch switch (the final pass with the title's vignette:
-    // JAXE_VIGNETTE=on). Its stamp is not in the folder above, which the layer reads.
+    // VICITY_VIGNETTE=on). Its stamp is not in the folder above, which the layer reads.
     replacements_in(
         &repo.join("shaders").join("replace").join("vignette"),
         &target.join("shader-replace").join("vignette"),

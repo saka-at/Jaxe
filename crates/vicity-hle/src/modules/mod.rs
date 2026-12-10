@@ -2,7 +2,7 @@
 //!
 //! Adding an API: write an `extern "system"` function named exactly like
 //! the import, then list it with `hle_export!` in the module's `module()`.
-//! Run `jaxe census` over your titles to see what is still missing.
+//! Run `vicity-engine census` over your titles to see what is still missing.
 //!
 //! Planned areas (driven by census results, not by completeness):
 //! `file` (package paths), `thread` (TLS callbacks for title threads),
@@ -62,11 +62,11 @@ pub(crate) fn all() -> Vec<HleModule> {
     ]
 }
 
-/// `JAXE_TRAINER=1` (off by default): maps a shared controller page at `0x5A52_4F58_0000`
+/// `VICITY_TRAINER=1` (off by default): maps a shared controller page at `0x5A52_4F58_0000`
 /// for mod menus so controller navigation inside the menu is held back from the title.
 pub(crate) fn trainer() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        std::env::var_os("JAXE_TRAINER").is_some_and(|v| v == "1")
+        std::env::var_os("VICITY_TRAINER").is_some_and(|v| v == "1")
     })
 }

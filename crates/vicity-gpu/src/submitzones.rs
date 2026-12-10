@@ -1,5 +1,5 @@
 //! The submit path's zones in the profiler (builds that are its client,
-//! `jaxe_tracy::ON`; nothing otherwise): the title's queue calls and
+//! `vicity_tracy::ON`; nothing otherwise): the title's queue calls and
 //! present, the frame event wait, the layer's places around a submission
 //! ([`enter`]), the stages of a submission one after another inside it
 //! ([`submission`], [`to`]), and the waits and host calls inside those
@@ -15,7 +15,7 @@
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
-use jaxe_tracy::Zone;
+use vicity_tracy::Zone;
 
 /// Always-on lock-free per-stage microsecond accumulators (read and reset
 /// once per second in `Host::frame`).
@@ -136,8 +136,8 @@ thread_local! {
 }
 
 fn of(place: Place) -> Zone {
-    use jaxe_tracy::location as at;
-    if !jaxe_tracy::connected() {
+    use vicity_tracy::location as at;
+    if !vicity_tracy::connected() {
         return Zone::off();
     }
     Zone::at(match place {
@@ -185,7 +185,7 @@ pub(crate) fn enter(place: Place) -> Opened {
     if let Some((outer_idx, outer_start)) = prof_outer {
         PLACE_US[outer_idx].fetch_add(now.saturating_duration_since(outer_start).as_micros() as u64, Ordering::Relaxed);
     }
-    if !jaxe_tracy::ON {
+    if !vicity_tracy::ON {
         return Opened { zone: None, outer: None, prof_outer };
     }
     let zone = of(place);
@@ -200,10 +200,10 @@ pub(crate) fn submission() -> Opened {
     if let Some((outer_idx, outer_start)) = prof_outer {
         PLACE_US[outer_idx].fetch_add(now.saturating_duration_since(outer_start).as_micros() as u64, Ordering::Relaxed);
     }
-    if !jaxe_tracy::ON {
+    if !vicity_tracy::ON {
         return Opened { zone: None, outer: None, prof_outer };
     }
-    let zone = jaxe_tracy::zone!("submission");
+    let zone = vicity_tracy::zone!("submission");
     let outer = STAGE.with(|s| s.replace(Some(of(Place::Lock))));
     Opened { zone: Some(zone), outer, prof_outer }
 }
@@ -218,7 +218,7 @@ impl Drop for Opened {
         if let Some((outer_idx, _)) = self.prof_outer.take() {
             PROF_ACTIVE.with(|p| p.set(Some((outer_idx, now))));
         }
-        if !jaxe_tracy::ON {
+        if !vicity_tracy::ON {
             return;
         }
         // Its last stage, then itself, then the stage it interrupted
@@ -237,7 +237,7 @@ pub(crate) fn to(place: Place) {
     if let Some((idx, started)) = prev {
         PLACE_US[idx].fetch_add(now.saturating_duration_since(started).as_micros() as u64, Ordering::Relaxed);
     }
-    if !jaxe_tracy::ON {
+    if !vicity_tracy::ON {
         return;
     }
     drop(STAGE.with(|s| s.take()));
@@ -247,8 +247,8 @@ pub(crate) fn to(place: Place) {
 
 /// A wait or host call, a zone until it goes.
 pub(crate) fn within(kind: Kind) -> Zone {
-    use jaxe_tracy::location as at;
-    if !jaxe_tracy::connected() {
+    use vicity_tracy::location as at;
+    if !vicity_tracy::connected() {
         return Zone::off();
     }
     Zone::at(match kind {

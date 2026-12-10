@@ -1,7 +1,7 @@
 //! Co-op's status and the other player's name tag on screen: what
 //! [`crate::ui`] holds, as the overlay's panels ([`super::feed`] shows them).
 //!
-//! `JAXE_COOP_UI=off` (or `0`, `false`, `no`) leaves them out while co-op runs; on, the
+//! `VICITY_COOP_UI=off` (or `0`, `false`, `no`) leaves them out while co-op runs; on, the
 //! default, shows them. With co-op off nothing is handed over.
 //!
 //! How much the panel shows is the menu's setting ([`crate::control::Hud`]): off,
@@ -13,7 +13,7 @@
 use crate::control::{Hud, Live, Phase};
 use crate::ui::{Check, Status};
 use super::feed::{Feed, Tag};
-use jaxe_abi::panel::{Band, Panel, Row, Span, Tone};
+use vicity_abi::panel::{Band, Panel, Row, Span, Tone};
 
 /// The status panel's width in characters.
 const COLUMNS: u16 = 34;
@@ -22,7 +22,7 @@ const GOOD: Tone = Tone::Now;
 const BAD: Tone = Tone::Rgb([236, 96, 96]);
 
 /// Hands the layer the panels' sources and the settings menu its Co-op page. The status and
-/// the tag show when co-op is on and `JAXE_COOP_UI` allows.
+/// the tag show when co-op is on and `VICITY_COOP_UI` allows.
 pub fn install() {
     super::feed::set_feed(Feed { status, tag, toast: super::menu::toast_frame });
     if crate::on() {
@@ -33,7 +33,7 @@ pub fn install() {
 /// Whether the status and the tag are shown in this run.
 fn shows() -> bool {
     static SHOWS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SHOWS.get_or_init(|| crate::on() && wanted(&std::env::var("JAXE_COOP_UI").unwrap_or_default()))
+    *SHOWS.get_or_init(|| crate::on() && wanted(&std::env::var("VICITY_COOP_UI").unwrap_or_default()))
 }
 
 /// Whether the switch's value leaves the panels on: they are, unless it says otherwise.
@@ -127,11 +127,11 @@ fn line(label: &str, value: &str, label_tone: Tone, tone: Tone) -> Row {
     Row { band: Band::Plain, spans: vec![span(0, label, label_tone), span(column, value, tone)] }
 }
 
-/// `CO-OP host - NAME`: the build's name (`JAXE_COOP_LABEL` when built, else its branch and
+/// `CO-OP host - NAME`: the build's name (`VICITY_COOP_LABEL` when built, else its branch and
 /// commit; see `build.rs`), so the panel says which build runs. Cut to the panel's width.
 fn title(role: &str) -> String {
     let head = format!("CO-OP {role}").trim_end().to_owned();
-    let label = if cfg!(test) { "" } else { env!("JAXE_COOP_BUILD_LABEL") };
+    let label = if cfg!(test) { "" } else { env!("VICITY_COOP_BUILD_LABEL") };
     if label.is_empty() {
         return head;
     }

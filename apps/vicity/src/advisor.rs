@@ -1,15 +1,15 @@
-//! Startup hardware & driver health advisor for `jaxe`.
+//! Startup hardware & driver health advisor for `vicity`.
 //!
 //! Checks (read-only, sub-millisecond, no admin required):
 //! 1. Whether an NVIDIA GPU still has the default 512 MiB shader heap (`0x001ABC0F`),
 //!    which can cause `0x887A0005` Device Lost crashes.
 //! 2. Whether desktop RAM is running below its SMBIOS rated speed (XMP/EXPO off).
 //!
-//! Set `JAXE_NO_ADVISOR=1` to silence.
+//! Set `VICITY_NO_ADVISOR=1` to silence.
 
 #[cfg(windows)]
 pub fn check() {
-    if std::env::var("JAXE_NO_ADVISOR").is_ok_and(|v| v.trim() == "1") {
+    if std::env::var("VICITY_NO_ADVISOR").is_ok_and(|v| v.trim() == "1") {
         return;
     }
 
@@ -17,17 +17,17 @@ pub fn check() {
     let own = std::env::current_exe()
         .ok()
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-        .unwrap_or_else(|| "jaxe.exe".to_owned());
+        .unwrap_or_else(|| "vicity-engine.exe".to_owned());
     if let Some(heap_mb) = crate::nvprofile::query_heap_mb(&own) {
         if heap_mb.is_none_or(|mb| mb < 1024) {
-            eprintln!("{}", jaxe_core::i18n::text("advisor.nv_heap_warn"));
-            eprintln!("{}", jaxe_core::i18n::text("advisor.nv_heap_fix"));
+            eprintln!("{}", vicity_core::i18n::text("advisor.nv_heap_warn"));
+            eprintln!("{}", vicity_core::i18n::text("advisor.nv_heap_fix"));
         }
     }
 
     // 2. SMBIOS Type 17 RAM speed vs rated speed check (XMP/EXPO off detection)
     if let Some((configured, rated)) = check_ram_below_rated() {
-        eprintln!("{}", jaxe_core::i18n::format("advisor.ram_below_rated", &[&configured, &rated]));
+        eprintln!("{}", vicity_core::i18n::format("advisor.ram_below_rated", &[&configured, &rated]));
     }
 }
 

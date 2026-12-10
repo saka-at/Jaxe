@@ -1,10 +1,10 @@
-//! Names the programs translated with `JAXE_SHADER_OPT` bit 4096 (the exact float
-//! maximum and minimum by a float compare, `jaxe_shader::emit::OPT_MINMAX_EQUAL`)
+//! Names the programs translated with `VICITY_SHADER_OPT` bit 4096 (the exact float
+//! maximum and minimum by a float compare, `vicity_shader::emit::OPT_MINMAX_EQUAL`)
 //! where the card fails, so that a crash with the bit on tells whether it can be
 //! the cause.
 //!
 //! A translation made with the bit counts the maxima and minima it made in the
-//! bit's form (`jaxe_shader::emit::take_minmax_equal_made`); a program that has any
+//! bit's form (`vicity_shader::emit::take_minmax_equal_made`); a program that has any
 //! is kept by its hash in `minmax-equal-programs.txt` in the shader cache folder,
 //! so the programs served from the cache in later runs are known too (with the
 //! bit, the cache key changes with the lowering's own text, so every cached
@@ -13,7 +13,7 @@
 //! and with crash data the work in flight) are looked up: those that have the
 //! form are named, or the failure is said to name none.
 //!
-//! Without crash data (`JAXE_D3D12_DRED`) a device removal does not say which
+//! Without crash data (`VICITY_D3D12_DRED`) a device removal does not say which
 //! program ran on the card; the pipelines being made are what it names then.
 
 use std::collections::HashMap;
@@ -30,12 +30,12 @@ static SEEN: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 
 /// Whether the bit is on.
 fn on() -> bool {
-    jaxe_shader::emit::shader_opt() & jaxe_shader::emit::OPT_MINMAX_EQUAL != 0
+    vicity_shader::emit::shader_opt() & vicity_shader::emit::OPT_MINMAX_EQUAL != 0
 }
 
 /// The list's file, in the shader cache folder.
 fn file() -> Option<std::path::PathBuf> {
-    std::env::var_os("JAXE_CACHE_DIR").filter(|d| !d.is_empty()).map(|d| std::path::PathBuf::from(d).join("minmax-equal-programs.txt"))
+    std::env::var_os("VICITY_CACHE_DIR").filter(|d| !d.is_empty()).map(|d| std::path::PathBuf::from(d).join("minmax-equal-programs.txt"))
 }
 
 /// The programs known to have the form: hash, maxima and minima in it.
@@ -53,8 +53,8 @@ fn known() -> &'static Mutex<HashMap<String, u32>> {
         }
         tracing::info!(
             programs = known.len(),
-            list = %file().map_or_else(|| "none (JAXE_CACHE_DIR unset)".to_owned(), |f| f.display().to_string()),
-            "JAXE_SHADER_OPT bit 4096 (exact float max/min by a compare) is on: the programs translated with its \
+            list = %file().map_or_else(|| "none (VICITY_CACHE_DIR unset)".to_owned(), |f| f.display().to_string()),
+            "VICITY_SHADER_OPT bit 4096 (exact float max/min by a compare) is on: the programs translated with its \
              form are listed, and a GPU failure names those it involves"
         );
         Mutex::new(known)
@@ -64,7 +64,7 @@ fn known() -> &'static Mutex<HashMap<String, u32>> {
 /// Before a translation on this thread: drops a count left from another.
 pub(crate) fn before_translation() {
     if on() {
-        let _ = jaxe_shader::emit::take_minmax_equal_made();
+        let _ = vicity_shader::emit::take_minmax_equal_made();
     }
 }
 
@@ -74,7 +74,7 @@ pub(crate) fn translated(hash: &str) {
     if !on() {
         return;
     }
-    let made = jaxe_shader::emit::take_minmax_equal_made();
+    let made = vicity_shader::emit::take_minmax_equal_made();
     let mut known = known().lock().unwrap_or_else(|e| e.into_inner());
     SEEN[0].fetch_add(1, Relaxed);
     if made > 0 || known.contains_key(hash) {
@@ -87,7 +87,7 @@ pub(crate) fn translated(hash: &str) {
     if let Some(f) = file() {
         let written = std::fs::OpenOptions::new().create(true).append(true).open(&f).and_then(|mut out| writeln!(out, "{hash} {made}"));
         if let Err(e) = written {
-            tracing::warn!(error = %e, file = %f.display(), "JAXE_SHADER_OPT bit 4096: its list of programs was not written");
+            tracing::warn!(error = %e, file = %f.display(), "VICITY_SHADER_OPT bit 4096: its list of programs was not written");
         }
     }
 }
@@ -100,10 +100,10 @@ pub(crate) fn note(text: &str) -> Option<String> {
     }
     let known = known().lock().unwrap_or_else(|e| e.into_inner());
     let seen = (SEEN[0].load(Relaxed), SEEN[1].load(Relaxed));
-    Some(note_of(text, &known, jaxe_shader::emit::shader_opt(), seen))
+    Some(note_of(text, &known, vicity_shader::emit::shader_opt(), seen))
 }
 
-/// [`note`] with the programs known to have the form, the `JAXE_SHADER_OPT` value
+/// [`note`] with the programs known to have the form, the `VICITY_SHADER_OPT` value
 /// of the run, and the programs this run translated and those of them with the
 /// form ([`SEEN`]).
 fn note_of(text: &str, known: &HashMap<String, u32>, opt: u32, seen: (u64, u64)) -> String {
@@ -117,15 +117,15 @@ fn note_of(text: &str, known: &HashMap<String, u32>, opt: u32, seen: (u64, u64))
     let with: Vec<String> = named.iter().filter_map(|h| known.get(*h).map(|n| format!("{h} ({n})"))).collect();
     // The bit off and every other bit as it is: 511 (said here before) also turned the plain legacy multiply on
     // (256, a bit for measuring that is not exact) and the launcher's 16-bit bits off.
-    let without = opt & !jaxe_shader::emit::OPT_MINMAX_EQUAL;
+    let without = opt & !vicity_shader::emit::OPT_MINMAX_EQUAL;
     if named.is_empty() {
         format!(
-            "JAXE_SHADER_OPT bit 4096 is on; the failure names no program (crash data off: JAXE_D3D12_DRED=1 names the work in flight). If failures like this stop with JAXE_SHADER_OPT={} (the bit off, every other bit as now), the bit was the cause",
+            "VICITY_SHADER_OPT bit 4096 is on; the failure names no program (crash data off: VICITY_D3D12_DRED=1 names the work in flight). If failures like this stop with VICITY_SHADER_OPT={} (the bit off, every other bit as now), the bit was the cause",
             without
         )
     } else if with.is_empty() {
         format!(
-            "JAXE_SHADER_OPT bit 4096 is on; none of the {} programs the failure names has its form (of {}              programs known to): not the bit's programs",
+            "VICITY_SHADER_OPT bit 4096 is on; none of the {} programs the failure names has its form (of {}              programs known to): not the bit's programs",
             named.len(),
             known.len()
         )
@@ -141,7 +141,7 @@ fn note_of(text: &str, known: &HashMap<String, u32>, opt: u32, seen: (u64, u64))
             _ => String::new(),
         };
         format!(
-            "JAXE_SHADER_OPT bit 4096 is on; {} of the {} programs the failure names have its form (maxima and minima in it): {}{base}. If failures keep naming the same ones, set JAXE_SHADER_OPT={} (the bit off, every other bit as now)",
+            "VICITY_SHADER_OPT bit 4096 is on; {} of the {} programs the failure names have its form (maxima and minima in it): {}{base}. If failures keep naming the same ones, set VICITY_SHADER_OPT={} (the bit off, every other bit as now)",
             with.len(),
             named.len(),
             with.join(", "),
@@ -166,7 +166,7 @@ mod tests {
         let said = note_of("device removed: 0x887A0020", &known, 200_959, (0, 0));
         assert!(said.contains("names no program"), "{said}");
         // The value without the bit here too, not 511.
-        assert!(said.contains("JAXE_SHADER_OPT=196863 (the bit off") && !said.contains("=511"), "{said}");
+        assert!(said.contains("VICITY_SHADER_OPT=196863 (the bit off") && !said.contains("=511"), "{said}");
     }
 
     #[test]
@@ -176,8 +176,8 @@ mod tests {
         let said = note_of(text, &known, 200_959, (1000, 520));
         assert!(said.contains("of the 1000 programs this run translated, 52% have it, of those the failure names 50%"), "{said}");
         // The launcher's value (200959) less 4096: the plain legacy multiply (256) stays off.
-        assert!(said.contains("set JAXE_SHADER_OPT=196863 (the bit off"), "{said}");
-        assert_eq!(196_863 & jaxe_shader::emit::OPT_PLAIN_LEGACY_MUL, 0);
+        assert!(said.contains("set VICITY_SHADER_OPT=196863 (the bit off"), "{said}");
+        assert_eq!(196_863 & vicity_shader::emit::OPT_PLAIN_LEGACY_MUL, 0);
         assert!(!said.contains("=511"), "{said}");
         // No programs counted (a failure before any translation): no share said.
         assert!(!note_of(text, &known, 200_959, (0, 0)).contains("this run translated"));

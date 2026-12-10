@@ -4,7 +4,7 @@
 //! `XMemVirtualAlloc`'s flags name the processors that reach it (CPU, GPU or
 //! both) and its protection carries, above the host's bits, the GPU's access
 //! (none, read-only, read-write), write-combining and coherence. The host has
-//! no such bits and `jaxe_hle` drops them when it makes the reservation;
+//! no such bits and `vicity_hle` drops them when it makes the reservation;
 //! this table keeps them, by address.
 //!
 //! In diagnostics builds it also counts, per reservation, what this crate
@@ -602,13 +602,13 @@ pub(crate) fn pool_range_of(address: usize) -> Option<(usize, usize)> {
 
 /// The pages of title memory in `[from, to)` that show a physical page now,
 /// in address order, each with that page's name ([`MappedPages`]). `None`
-/// where `jaxe_hle` cannot say without waiting, or gave no way to ask.
+/// where `vicity_hle` cannot say without waiting, or gave no way to ask.
 pub(crate) fn pool_pages(from: usize, to: usize) -> Option<Vec<(usize, [usize; 2])>> {
     let mut pages = Vec::new();
     MAPPED_PAGES.get()?(from, to, &mut pages).then_some(pages)
 }
 
-/// What `jaxe_hle`, which maps the title's physical pages
+/// What `vicity_hle`, which maps the title's physical pages
 /// (`XMemMapPhysicalPages`), says is mapped in `[from, to)` now: for each
 /// 64 KiB page of title memory there that shows a physical page, its
 /// address and that page as two numbers, the same for one physical page
@@ -616,10 +616,10 @@ pub(crate) fn pool_pages(from: usize, to: usize) -> Option<Vec<(usize, [usize; 2
 /// it cannot say now without waiting.
 pub type MappedPages = fn(from: usize, to: usize, out: &mut Vec<(usize, [usize; 2])>) -> bool;
 
-/// [`MappedPages`], once `jaxe_hle` gives it ([`mapped_pages_from`]).
+/// [`MappedPages`], once `vicity_hle` gives it ([`mapped_pages_from`]).
 static MAPPED_PAGES: std::sync::OnceLock<MappedPages> = std::sync::OnceLock::new();
 
-/// `jaxe_hle` gives the way to ask what physical pages are mapped where
+/// `vicity_hle` gives the way to ask what physical pages are mapped where
 /// ([`MappedPages`]): for the alias pool's layout on the host
 /// ([`pool_pages`]) and its line ([`log_pool`]).
 pub fn mapped_pages_from(pages: MappedPages) {
@@ -636,7 +636,7 @@ pub fn mapped_pages_from(pages: MappedPages) {
 /// resources whose passes do not overlap; a host copy is memory of its own
 /// per resource.
 ///
-/// `JAXE_ALIAS_POOL_DUMP=1`: with it, a line for each resource of the
+/// `VICITY_ALIAS_POOL_DUMP=1`: with it, a line for each resource of the
 /// pool the layer knows (`all`: every texture whose object lies in it,
 /// with its host copy's bytes or 0 and its kind; and the buffers' host
 /// copies), with the physical pages under it as numbers of this dump's own
@@ -673,7 +673,7 @@ pub(crate) fn log_pool(textures: &[(usize, usize, u64)], all: &[(usize, usize, u
     // the card's memory (64 KiB steps).
     let mut buffers = [0u64; 4];
     let mut buffer_ranges = Vec::new();
-    static DUMP: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("JAXE_ALIAS_POOL_DUMP").is_some_and(|v| v == "1"));
+    static DUMP: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("VICITY_ALIAS_POOL_DUMP").is_some_and(|v| v == "1"));
     let mut window_ranges = Vec::new();
     for &(from, to) in &pool {
         for (start, len, window) in crate::shadow::owned_in(from as u64, to as u64) {
@@ -691,9 +691,9 @@ pub(crate) fn log_pool(textures: &[(usize, usize, u64)], all: &[(usize, usize, u
     let texture_host: u64 = textures.iter().map(|t| t.2).sum();
     let texture_title: u64 = textures.iter().map(|t| (t.1 - t.0) as u64).sum();
     let pages = match MAPPED_PAGES.get() {
-        None => "physical pages not known: jaxe_hle gave no way to ask".to_owned(),
+        None => "physical pages not known: vicity_hle gave no way to ask".to_owned(),
         Some(ask) => {
-            // Asked with no lock of ours held: `jaxe_hle` calls into
+            // Asked with no lock of ours held: `vicity_hle` calls into
             // this crate under its own lock.
             let mut mapped = Vec::new();
             let known = pool.iter().all(|&(from, to)| ask(from, to, &mut mapped));

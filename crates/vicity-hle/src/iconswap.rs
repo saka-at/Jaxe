@@ -1,7 +1,7 @@
 //! Key cap prompts that follow the driver seat, live.
 //!
 //! The title loads its prompts' icon movie once, on foot, before the player drives
-//! (`jaxe_game::prompts::hook` serves it redrawn with the on-foot keys). But one title function picks an icon by
+//! (`vicity_game::prompts::hook` serves it redrawn with the on-foot keys). But one title function picks an icon by
 //! number each time it makes an icon's instance, in one of two ways (Series 1.0.2.1):
 //! - a class of the icon movie by name: `sprintf(buf, "platform_xbsx.input_icons.Main_Button_%d", n)` at
 //!   0x142A52F7D, then the instance from that name (a few icons, seen on foot: 5, 31, 32, 38);
@@ -18,7 +18,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
-use jaxe_loader::callhook::{self, Regs};
+use vicity_loader::callhook::{self, Regs};
 
 use crate::mousehook::VehicleSeat;
 
@@ -95,8 +95,8 @@ fn context() -> Context {
 fn swaps() -> &'static HashMap<u32, u32> {
     static SWAPS: OnceLock<HashMap<u32, u32>> = OnceLock::new();
     SWAPS.get_or_init(|| {
-        let foot = jaxe_game::prompts::icon_labels(false);
-        let driving = jaxe_game::prompts::icon_labels(true);
+        let foot = vicity_game::prompts::icon_labels(false);
+        let driving = vicity_game::prompts::icon_labels(true);
         let mut swaps = HashMap::new();
         let mut unmatched = Vec::new();
         for (number, label) in &driving {

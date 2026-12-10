@@ -1,16 +1,16 @@
 //! A frame recorded through D3D12 calls as the host layer makes them, and
 //! run again by the replayer. It needs a D3D12 device (a card), so it is
 //! ignored unless asked for:
-//! `cargo test -p jaxe-gpu --features replay --test replay -- --ignored`.
+//! `cargo test -p vicity-gpu --features replay --test replay -- --ignored`.
 //!
 //! What it draws is made here (no game data); the capture goes to the
 //! system's temporary folder and is removed.
 
 #![cfg(feature = "replay")]
 
-use jaxe_gpu::replay::play::{self, Options};
-use jaxe_gpu::replay::record::{self, At, Settings};
-use jaxe_gpu::replay::wire::Frame;
+use vicity_gpu::replay::play::{self, Options};
+use vicity_gpu::replay::record::{self, At, Settings};
+use vicity_gpu::replay::wire::Frame;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
 use windows::Win32::Graphics::Direct3D12::*;
@@ -102,7 +102,7 @@ fn sub(res: &ID3D12Resource) -> D3D12_TEXTURE_COPY_LOCATION {
 #[test]
 #[ignore = "needs a D3D12 device"]
 fn a_frame_is_recorded_and_replayed() {
-    let folder = std::env::temp_dir().join(format!("jaxe-replay-test-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("vicity-replay-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     let mut device: Option<ID3D12Device> = None;
     // SAFETY: plain creation.

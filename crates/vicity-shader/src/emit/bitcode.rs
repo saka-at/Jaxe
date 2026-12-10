@@ -708,7 +708,7 @@ impl Module {
         live
     }
 
-    /// `JAXE_JOIN_EDGES` ([`super::join_edges`]): a block with no phi and no instruction that
+    /// `VICITY_JOIN_EDGES` ([`super::join_edges`]): a block with no phi and no instruction that
     /// only jumps on (the lowering gives every forward edge into a join a block of its own, for
     /// what it computes on that edge, and most stay empty) is left out: the block before it
     /// goes straight on, and the target's phis name that block. A loop whose exits all lead to
@@ -1786,7 +1786,7 @@ mod tests {
         (out, r.returned)
     }
 
-    /// `build` with and without `JAXE_JOIN_EDGES` ([`Module::skip_empty_edges`]), each made
+    /// `build` with and without `VICITY_JOIN_EDGES` ([`Module::skip_empty_edges`]), each made
     /// one latch a loop ([`Module::single_latches`]) as `finish` does: the same outputs for
     /// every input in `grid`, phis that name their predecessors, a module that is written, and
     /// the blocks reached with and without the pass.

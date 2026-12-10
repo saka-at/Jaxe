@@ -252,7 +252,7 @@ pub fn listing(folder: &Path, lists: (u32, u32), line: &mut dyn FnMut(&str)) -> 
     Ok(())
 }
 
-/// Loads a capture and runs it: the whole of `jaxe-replay`.
+/// Loads a capture and runs it: the whole of `vicity-replay`.
 pub fn replay(folder: &Path, options: &Options) -> Result<Report> {
     Player::load(folder, options)?.run(options)
 }
@@ -578,10 +578,10 @@ impl Player {
                 Type: D3D12_HEAP_TYPE_DEFAULT,
                 ..Default::default()
             };
-            // (Another vendor's card, `JAXE_REPLAY_VENDOR`: a card with no memory of its
+            // (Another vendor's card, `VICITY_REPLAY_VENDOR`: a card with no memory of its
             // own has no pool L1, so custom heaps there become plain ones.)
             let made = gpu::to_props(p);
-            if std::env::var_os("JAXE_REPLAY_VENDOR").is_some()
+            if std::env::var_os("VICITY_REPLAY_VENDOR").is_some()
                 && made.Type == D3D12_HEAP_TYPE_CUSTOM
                 && made.MemoryPoolPreference == D3D12_MEMORY_POOL_L1
             {
@@ -3430,7 +3430,7 @@ fn make_device(
                 Ok(()) => layer.iter().for_each(|l| {
                     l.EnableDebugLayer();
                     // Every shader access checked on the card: very slow.
-                    if std::env::var_os("JAXE_REPLAY_GBV").is_some()
+                    if std::env::var_os("VICITY_REPLAY_GBV").is_some()
                         && let Ok(l) = l.cast::<ID3D12Debug1>()
                     {
                         l.SetEnableGPUBasedValidation(true);
@@ -3454,9 +3454,9 @@ fn make_device(
                 break;
             };
             let d = a.GetDesc1()?;
-            // `JAXE_REPLAY_VENDOR=<hex>`: the first adapter of that vendor instead of
+            // `VICITY_REPLAY_VENDOR=<hex>`: the first adapter of that vendor instead of
             // the one recorded on (1002: AMD, whose waves can be the console's 64 lanes).
-            let wanted = match std::env::var("JAXE_REPLAY_VENDOR")
+            let wanted = match std::env::var("VICITY_REPLAY_VENDOR")
                 .ok()
                 .and_then(|v| u32::from_str_radix(v.trim(), 16).ok())
             {

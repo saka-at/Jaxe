@@ -1,8 +1,8 @@
 //! What a person does on the host's pads, written down as it happens:
-//! `JAXE_INPUT_RECORD=<path>`. The file is an input script
+//! `VICITY_INPUT_RECORD=<path>`. The file is an input script
 //! ([`super::script`]): one step a line, its moment in seconds since the
 //! process started, so that it plays again as it was with
-//! `JAXE_INPUT_SCRIPT`, and a run nobody should have touched shows whether
+//! `VICITY_INPUT_SCRIPT`, and a run nobody should have touched shows whether
 //! somebody did.
 //!
 //! Buttons are written as they go down and up. Sticks and triggers are
@@ -18,7 +18,7 @@
 //! of the next process, not of its game: a boot that takes longer shifts it.
 //!
 //! Only the host's pad is recorded, under the script's and the live file's
-//! (`JAXE_INPUT_SCRIPT`, `JAXE_INPUT_LIVE`): their steps are in the log
+//! (`VICITY_INPUT_SCRIPT`, `VICITY_INPUT_LIVE`): their steps are in the log
 //! already and would play twice.
 
 use std::io::Write;
@@ -162,15 +162,15 @@ impl Source for Recorded {
     }
 }
 
-/// The host's input, written down into the file `JAXE_INPUT_RECORD` names;
+/// The host's input, written down into the file `VICITY_INPUT_RECORD` names;
 /// the host's as it is when it names none or the file cannot be made.
 pub(super) fn wrap(host: Box<dyn Source>, started: impl FnOnce() -> Instant) -> Box<dyn Source> {
-    let Some(path) = std::env::var_os("JAXE_INPUT_RECORD").filter(|p| !p.is_empty()).map(std::path::PathBuf::from) else {
+    let Some(path) = std::env::var_os("VICITY_INPUT_RECORD").filter(|p| !p.is_empty()).map(std::path::PathBuf::from) else {
         return host;
     };
     let made = std::fs::File::create(&path).and_then(|file| {
         let mut out = std::io::BufWriter::new(file);
-        writeln!(out, "# The pad as a person used it (JAXE_INPUT_RECORD): an input script, seconds since the process started.")?;
+        writeln!(out, "# The pad as a person used it (VICITY_INPUT_RECORD): an input script, seconds since the process started.")?;
         out.flush()?;
         Ok(out)
     });
@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn a_pad_in_any_slot_is_recorded() {
-        let path = std::env::temp_dir().join(format!("jaxe-record-test-{}.txt", std::process::id()));
+        let path = std::env::temp_dir().join(format!("vicity-record-test-{}.txt", std::process::id()));
         let mut slots = [None; PADS];
         slots[2] = Some(pad(A, (0.0, 0.0), 0.0));
         let mut recorded = Recorded {

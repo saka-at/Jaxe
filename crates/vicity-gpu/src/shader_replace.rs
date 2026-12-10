@@ -1,12 +1,12 @@
 //! Our own compiled shaders in place of the translator's output, chosen by
 //! the title program's hash (the binding contract: `shaders/replace/README.md`).
 //!
-//! The folder ([`folder`]) is `JAXE_SHADER_REPLACE=<folder>` when that is
+//! The folder ([`folder`]) is `VICITY_SHADER_REPLACE=<folder>` when that is
 //! set, else the first that exists of `shader-replace` in the executable's
 //! folder (a distribution's layout) and `..\..\shader-replace` from it (the
-//! build tree: the executable is `target\<target>\<profile>\jaxe.exe`,
+//! build tree: the executable is `target\<target>\<profile>\vicity-engine.exe`,
 //! and the build compiles the replacements into `target\shader-replace`).
-//! `jaxe run` and `translate` stop at their start, with the folders
+//! `vicity-engine run` and `translate` stop at their start, with the folders
 //! they looked for, when none is found or it cannot be read ([`open`]):
 //! the programs the layer runs are those with their replacements.
 //!
@@ -44,12 +44,12 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
 
-use jaxe_shader::emit::sites::{RTAS_VIEWS, SLOT_RT_COUNTS, SLOT_RTAS, USER_RTAS, is_rtas_slot};
-use jaxe_shader::emit::{
+use vicity_shader::emit::sites::{RTAS_VIEWS, SLOT_RT_COUNTS, SLOT_RTAS, USER_RTAS, is_rtas_slot};
+use vicity_shader::emit::{
     HostShader, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES, StaticSampler, USER_DATA_SPACE,
     USER_GROUP_BASE, UserData,
 };
-use jaxe_shader::{Container, DxilProgram, FourCC, HwStage, NativeProgram, ResourceType, RootType, ShaderKind};
+use vicity_shader::{Container, DxilProgram, FourCC, HwStage, NativeProgram, ResourceType, RootType, ShaderKind};
 
 /// The stages a replacement can be for, as the layer names them.
 const STAGES: [(&str, ShaderKind); 4] = [
@@ -157,14 +157,14 @@ static FOLDER: OnceLock<Result<HashMap<(String, &'static str), File>, String>> =
 /// namesakes'.
 static VIGNETTE: OnceLock<HashMap<(String, &'static str), File>> = OnceLock::new();
 /// What the settings' `vignette` row asks of the final pass at start: 0
-/// nothing (`JAXE_VIGNETTE` decides), 1 none, 2 the title's.
+/// nothing (`VICITY_VIGNETTE` decides), 1 none, 2 the title's.
 static VIGNETTE_ASKED: AtomicU8 = AtomicU8::new(0);
 /// Whether the variants with the vignette are used this run, fixed at the
 /// first use of a program that has one.
 static VIGNETTE_DRAWN: OnceLock<bool> = OnceLock::new();
 
-/// The settings' `vignette` row (`jaxe_hle::settings`): drawn, left out, or
-/// `None` for `JAXE_VIGNETTE`'s choice (`on` or `1` draws it; off by
+/// The settings' `vignette` row (`vicity_hle::settings`): drawn, left out, or
+/// `None` for `VICITY_VIGNETTE`'s choice (`on` or `1` draws it; off by
 /// default). The final pass is made once, so what is asked before its
 /// first use is what this run draws.
 pub fn ask_vignette(drawn: Option<bool>) {
@@ -194,7 +194,7 @@ pub fn vignette_drawn() -> Option<bool> {
 }
 
 /// Whether a final pass made now would draw the vignette: the row as asked,
-/// else `JAXE_VIGNETTE`.
+/// else `VICITY_VIGNETTE`.
 pub fn vignette_would_draw() -> bool {
     vignette_wanted(VIGNETTE_ASKED.load(Relaxed), vignette_env_on())
 }
@@ -206,7 +206,7 @@ pub fn vignette_replaceable() -> bool {
 }
 
 fn vignette_env_on() -> bool {
-    std::env::var("JAXE_VIGNETTE").is_ok_and(|v| v == "on" || v == "1")
+    std::env::var("VICITY_VIGNETTE").is_ok_and(|v| v == "on" || v == "1")
 }
 
 fn vignette_drawn_now() -> bool {
@@ -215,7 +215,7 @@ fn vignette_drawn_now() -> bool {
         let drawn = vignette_wanted(asked, vignette_env_on());
         tracing::info!(
             drawn,
-            by = if asked == 0 { "JAXE_VIGNETTE" } else { "the settings' vignette row" },
+            by = if asked == 0 { "VICITY_VIGNETTE" } else { "the settings' vignette row" },
             "shader replacements: the final pass's vignette"
         );
         drawn
@@ -262,7 +262,7 @@ fn file(hash: &str, stage: &str) -> Option<&'static File> {
     files().get(&key)
 }
 
-/// Reads the folder, once. Called at the start of `jaxe run` and
+/// Reads the folder, once. Called at the start of `vicity-engine run` and
 /// `translate`, before any program is translated; each stops on the error,
 /// which names the folders looked for.
 pub fn open() -> Result<(), String> {
@@ -274,11 +274,11 @@ fn files() -> &'static HashMap<(String, &'static str), File> {
     FOLDER.get().and_then(|f| f.as_ref().ok()).expect("shader_replace::open succeeded at the start")
 }
 
-/// The replacements' folder: `JAXE_SHADER_REPLACE` when set, else the
+/// The replacements' folder: `VICITY_SHADER_REPLACE` when set, else the
 /// first that exists of `<executable's folder>\shader-replace` and
 /// `<executable's folder>\..\..\shader-replace`.
 fn folder() -> Result<PathBuf, String> {
-    if let Some(dir) = std::env::var_os("JAXE_SHADER_REPLACE") {
+    if let Some(dir) = std::env::var_os("VICITY_SHADER_REPLACE") {
         return Ok(PathBuf::from(dir));
     }
     let exe = std::env::current_exe()
@@ -289,7 +289,7 @@ fn folder() -> Result<PathBuf, String> {
     looked.iter().find(|d| d.is_dir()).cloned().ok_or_else(|| {
         let looked: Vec<String> = looked.iter().map(|d| d.display().to_string()).collect();
         format!(
-            "no replacement shaders: none of these folders exists: {} (JAXE_SHADER_REPLACE=<folder> names another)",
+            "no replacement shaders: none of these folders exists: {} (VICITY_SHADER_REPLACE=<folder> names another)",
             looked.join(", ")
         )
     })
@@ -307,7 +307,7 @@ fn read(dir: &Path) -> Result<HashMap<(String, &'static str), File>, String> {
     let (interfaces, paths): (Vec<PathBuf>, Vec<PathBuf>) =
         paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "interface"));
     // The vignette is off by default (the final pass's replacement draws none); its variant with the title's
-    // vignette is in `vignette\` beside it and is read too, used in its place when `JAXE_VIGNETTE=on` or the
+    // vignette is in `vignette\` beside it and is read too, used in its place when `VICITY_VIGNETTE=on` or the
     // settings' `vignette` row says on ([`vignette_drawn_now`]).
     let mut variants = HashMap::new();
     for path in paths {
@@ -536,7 +536,7 @@ fn load(path: &Path) -> Result<((String, &'static str), File), String> {
         return Err("it has a root signature of its own (RTS0); the host's is made from the translation".to_owned());
     }
     let bindings = bindings(&c)?;
-    let digest = jaxe_shader::emit::container_digest(&bytes);
+    let digest = vicity_shader::emit::container_digest(&bytes);
     let digest_set = bytes[4..20] != digest;
     if digest_set {
         bytes[4..20].copy_from_slice(&digest);
@@ -657,7 +657,7 @@ fn reads_positions(file: &File) -> bool {
 }
 
 /// Whether a container binds the counters (`u<SLOT_RT_COUNTS> space1`): a replacement that reads
-/// positions does in builds with diagnostics only (its adds stand in `#ifdef JAXE_RT_COUNTS`, which
+/// positions does in builds with diagnostics only (its adds stand in `#ifdef VICITY_RT_COUNTS`, which
 /// the build defines there).
 #[cfg(feature = "diagnostics")]
 fn adds_counts(file: &File) -> bool {
@@ -751,12 +751,12 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
     host.half_accesses = 0;
     // And it takes every entry of its tables as a view's slot alone: none
     // is named by its bytes' place for it
-    // (`jaxe_shader::emit::BYTES_IN_HEAP`).
+    // (`vicity_shader::emit::BYTES_IN_HEAP`).
     host.slot_views = host
         .user_data
         .iter()
         .filter(|u| u.root == RootType::Table)
-        .map(|u| (u.slot, jaxe_shader::emit::EVERY_ENTRY))
+        .map(|u| (u.slot, vicity_shader::emit::EVERY_ENTRY))
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -841,7 +841,7 @@ pub fn without_translation(hash: &str, stage: &str, native: &NativeProgram) -> O
         tracing::warn!(hash, stage, file = %file.path.display(), "shader replacement refused: {why}");
         None
     };
-    if jaxe_shader::spill::is_spilled(native) {
+    if vicity_shader::spill::is_spilled(native) {
         return refuse("the program does not translate and has a spilled user-data table".to_owned());
     }
     let mut host = HostShader {
@@ -961,11 +961,11 @@ mod vignette_tests {
     use super::vignette_wanted;
 
     #[test]
-    fn the_row_decides_the_final_pass_and_its_default_is_jaxe_vignette() {
+    fn the_row_decides_the_final_pass_and_its_default_is_vicity_vignette() {
         // Ported precedence (larp 0154d7f): what the row asks first, the
         // variable with nothing asked.
         assert!(!vignette_wanted(0, false), "off by default");
-        assert!(vignette_wanted(0, true), "JAXE_VIGNETTE=on, the launcher's switch");
+        assert!(vignette_wanted(0, true), "VICITY_VIGNETTE=on, the launcher's switch");
         assert!(vignette_wanted(2, false), "the row on");
         assert!(!vignette_wanted(1, true), "the row off over the launcher's switch");
     }

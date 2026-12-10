@@ -6,7 +6,7 @@
 //! queue. Here the windows are one
 //! arena of ordinary title memory, write-watched like any plain reservation
 //! (`crate::watch`), and nothing is mapped or unmapped in it: the
-//! front end replaces the pager's entry points whole (`apps/jaxe`
+//! front end replaces the pager's entry points whole (`apps/vicity`
 //! `hooks::stream_pager`) and they call this module. `xmem_pager_init`
 //! publishes the arena as both windows, so every address the title derives
 //! from them (window B to A and back) is the arena address itself; the
@@ -14,7 +14,7 @@
 //!
 //! **The arena.** A reservation of the window's size in the title's own
 //! window's address range, made by the runtime as the title's plain
-//! reservations are (`jaxe_hle` xmem `XMemVirtualAlloc`, registered in
+//! reservations are (`vicity_hle` xmem `XMemVirtualAlloc`, registered in
 //! `crate::regions`). Its pages are committed where the title's pager
 //! mapped pool pages and decommitted where it unmapped them: a block's
 //! first pages, as many as its chunk's size rounded to 64 KiB (the title
@@ -173,7 +173,7 @@ pub const STREAMING_PAUSE: u8 = 1 << 1;
 const LOAN_STEP: u64 = 64 << 20;
 
 /// Extra pool budget lent while the title is on a pause menu, the map, or a
-/// front-end screen while in the world (`jaxe_hle::mousehook`), where world
+/// front-end screen while in the world (`vicity_hle::mousehook`), where world
 /// eviction is paused.
 const MENU_LOAN: u64 = 384 << 20;
 
@@ -213,7 +213,7 @@ static MENU_LOOKED_FROM: OnceLock<std::time::Instant> = OnceLock::new();
 static TEST_MENU_PAUSED: AtomicU8 = AtomicU8::new(0);
 
 /// Registers the probe for whether the title is on a pause menu, the map,
-/// or a front-end screen while in the world (`jaxe_hle::mousehook`).
+/// or a front-end screen while in the world (`vicity_hle::mousehook`).
 pub fn set_menu_paused_probe(probe: fn() -> bool) {
     let _ = MENU_PAUSED.set(probe);
 }
@@ -240,7 +240,7 @@ fn menu_paused_now() -> bool {
     paused
 }
 /// Whether a storage read the layer serves, not finished, writes `[at, at +
-/// len)` (`jaxe_hle` dstorage `destination_in_flight`).
+/// len)` (`vicity_hle` dstorage `destination_in_flight`).
 static IN_FLIGHT: OnceLock<fn(usize, usize) -> bool> = OnceLock::new();
 /// The arena's start and length, from [`open`].
 static ARENA: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
@@ -275,7 +275,7 @@ pub fn install(title: Title, in_flight: fn(usize, usize) -> bool, budget: Option
     ASKED.store(budget.unwrap_or(0), Relaxed);
 }
 
-/// The budget the launch asked for (`jaxe run --stream-budget`) takes
+/// The budget the launch asked for (`vicity-engine run --stream-budget`) takes
 /// the place of the title's, with the category budgets lowered in its
 /// ratio.
 ///
@@ -302,7 +302,7 @@ fn lower_budget() {
     let own = unsafe { (t.budget as *const u64).read_volatile() };
     let mut asked = ASKED.load(Relaxed) & !0xFFFF;
     let physical = crate::host::host().map_or(0, |h| h.adapter_memory());
-    // Managed (`JAXE_STREAM_AUTO`) with no budget asked: from its floor, the size that streams fastest (a bigger pool
+    // Managed (`VICITY_STREAM_AUTO`) with no budget asked: from its floor, the size that streams fastest (a bigger pool
     // cost about 3 fps by itself on a 16 GB card), grown only while the pool is full and the card has room.
     if asked == 0 && auto::on() && own != 0 {
         asked = auto::floor(own & !0xFFFF);
@@ -388,7 +388,7 @@ fn start_management(own: u64, asked: u64, physical: u64) {
         tracing::info!(
             card_mb = physical >> 20,
             pool_mb = asked >> 20,
-            "streamed memory: card under 10 GB keeps a fixed pool budget (JAXE_STREAM_AUTO does not grow it)"
+            "streamed memory: card under 10 GB keeps a fixed pool budget (VICITY_STREAM_AUTO does not grow it)"
         );
     }
 }
@@ -424,7 +424,7 @@ fn small_card_cap(physical: u64, process: u64) -> u64 {
 /// The title's own category budgets, kept for [`auto`]'s rescaling.
 static CATEGORY_OWN: [AtomicU64; CATEGORIES] = [const { AtomicU64::new(0) }; CATEGORIES];
 
-/// `JAXE_STREAM_AUTO=1`: the lowered pool budget moves while the game runs,
+/// `VICITY_STREAM_AUTO=1`: the lowered pool budget moves while the game runs,
 /// by the card's memory. Up toward the title's own while the card has
 /// [`auto::HEADROOM`] to spare under its target, down by at least what it is
 /// over (the title's own pager then frees as its use falls, `repaid`), never
@@ -440,13 +440,13 @@ mod auto {
     const TICK: std::time::Duration = std::time::Duration::from_secs(2);
 
     pub(super) fn on() -> bool {
-        std::env::var("JAXE_STREAM_AUTO").is_ok_and(|v| matches!(v.trim(), "1" | "on"))
+        std::env::var("VICITY_STREAM_AUTO").is_ok_and(|v| matches!(v.trim(), "1" | "on"))
     }
 
-    /// The least the pool goes to: `JAXE_STREAM_FLOOR_MB` (the launcher's: 3600 for Series X, where 2000 left ground
+    /// The least the pool goes to: `VICITY_STREAM_FLOOR_MB` (the launcher's: 3600 for Series X, where 2000 left ground
     /// and trees missing, 2000 for Series S), at most `start`; else `start`.
     pub(super) fn floor(start: u64) -> u64 {
-        std::env::var("JAXE_STREAM_FLOOR_MB")
+        std::env::var("VICITY_STREAM_FLOOR_MB")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .map_or(start, |mb| (mb << 20).min(start))
@@ -506,9 +506,9 @@ mod auto {
             floor_mb = floor >> 20,
             ceiling_mb = ceiling >> 20,
             start_mb = LOWERED.load(Relaxed) >> 20,
-            "streamed memory: the pool budget follows the card's memory (JAXE_STREAM_AUTO)"
+            "streamed memory: the pool budget follows the card's memory (VICITY_STREAM_AUTO)"
         );
-        let _ = std::thread::Builder::new().name("jaxe-stream-auto".into()).spawn(move || {
+        let _ = std::thread::Builder::new().name("vicity-stream-auto".into()).spawn(move || {
             let mut full_ticks: u32 = 0;
             loop {
                 std::thread::sleep(TICK);
@@ -540,7 +540,7 @@ mod auto {
                     to_mb = to >> 20,
                     card_used_mb = f.used >> 20,
                     card_target_mb = f.target() >> 20,
-                    "streamed memory: pool budget moved with the card's memory (JAXE_STREAM_AUTO)"
+                    "streamed memory: pool budget moved with the card's memory (VICITY_STREAM_AUTO)"
                 );
             }
         });
@@ -635,7 +635,7 @@ impl Locked {
         unsafe { (self.0.budget as *mut u64).write_volatile(v) }
     }
     /// Whether the title holds its streaming pause ([`STREAMING_PAUSE`]);
-    /// never with `JAXE_STREAM_LOAN=0` ([`stream_loan_on`]), which leaves
+    /// never with `VICITY_STREAM_LOAN=0` ([`stream_loan_on`]), which leaves
     /// the lowered budget as before the loan.
     fn streaming_pause(&self) -> bool {
         if !stream_loan_on() {
@@ -649,7 +649,7 @@ impl Locked {
     }
 
     /// Whether the title is on a pause menu, map, or front-end screen while in
-    /// the world; never with `JAXE_STREAM_LOAN=0` ([`stream_loan_on`]).
+    /// the world; never with `VICITY_STREAM_LOAN=0` ([`stream_loan_on`]).
     fn menu_paused(&self) -> bool {
         stream_loan_on() && menu_paused_now()
     }
@@ -1098,7 +1098,7 @@ impl State {
     /// free ones (none of them committed); false if the host refused.
     fn commit(&self, page: u32, pages: u32) -> bool {
         use windows_sys::Win32::System::Memory::{MEM_COMMIT, PAGE_READWRITE, VirtualAlloc};
-        let _zone = jaxe_tracy::zone_fine!("streamed: arena pages committed");
+        let _zone = vicity_tracy::zone_fine!("streamed: arena pages committed");
         let started = std::time::Instant::now();
         let (at, len) = (self.address(page), pages as usize * PAGE);
         // SAFETY: inside the arena's reservation, which is ours.
@@ -1124,7 +1124,7 @@ impl State {
     /// the count of committed bytes runs high by them from then on.
     fn decommit(&self, page: u32, pages: u32) {
         use windows_sys::Win32::System::Memory::{MEM_DECOMMIT, VirtualFree};
-        let _zone = jaxe_tracy::zone_fine!("streamed: arena pages decommitted");
+        let _zone = vicity_tracy::zone_fine!("streamed: arena pages decommitted");
         let started = std::time::Instant::now();
         let (at, len) = (self.address(page), pages as usize * PAGE);
         // SAFETY: pages of the arena's reservation that nothing is handed
@@ -1659,14 +1659,14 @@ pub(crate) fn line(frames: f64) {
 }
 
 /// Whether the budget is lent while the title waits on its streaming pause
-/// (`JAXE_STREAM_LOAN`, on unless `0` or `off`): the title's own deadlock
+/// (`VICITY_STREAM_LOAN`, on unless `0` or `off`): the title's own deadlock
 /// check (`int3` at +0x2279daa) ends the game when the lowered budget of an
 /// 8 GB card leaves the pool full of what it may not give back while the
 /// game is held for streaming.
 fn stream_loan_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let off = std::env::var("JAXE_STREAM_LOAN").ok().is_some_and(|v| {
+        let off = std::env::var("VICITY_STREAM_LOAN").ok().is_some_and(|v| {
             let v = v.trim();
             v == "0" || v.eq_ignore_ascii_case("off")
         });

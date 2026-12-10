@@ -57,9 +57,9 @@ pub const INTERFACES: &[Interface] = &[
 
 type This = *const Object;
 
-/// 1: enabled (HDR10 when `JAXE_HDR=1` and the display is in HDR), 2: disabled (SDR).
+/// 1: enabled (HDR10 when `VICITY_HDR=1` and the display is in HDR), 2: disabled (SDR).
 extern "system" fn try_enable_hdr(_: This, preference: u32, info: *mut c_void) -> u32 {
-    if let Some([min, max, max_full]) = jaxe_gpu::hdr::display_info() {
+    if let Some([min, max, max_full]) = vicity_gpu::hdr::display_info() {
         if !info.is_null() {
             // XDisplayHdrModeInfo: { f32 minToneMapLuminance, maxToneMapLuminance, maxFullFrameToneMapLuminance }
             // SAFETY: title-provided out struct of 3 f32s.
@@ -71,7 +71,7 @@ extern "system" fn try_enable_hdr(_: This, preference: u32, info: *mut c_void) -
         tracing::info!(preference, min, max, max_full, "HDR mode: enabled (HDR10)");
         return 1;
     }
-    if jaxe_gpu::hdr::hdr_enabled() && !info.is_null() {
+    if vicity_gpu::hdr::hdr_enabled() && !info.is_null() {
         // HDR asked for but the display is not in HDR: the title may read this anyway, and a struct left at zero
         // breaks its tone mapping (only with HDR asked, so the plain SDR path stays as it was).
         // SAFETY: title-provided out struct of 3 f32s.
@@ -141,7 +141,7 @@ fn last_error() -> HRESULT {
 
 // shortcut: screenshots fail as if capture were unavailable. Taking one needs
 // a hook in the GPU side: the last presented frame read back as BGRA8 (size,
-// row pitch, bytes) on request, e.g. `jaxe_gpu::last_frame() ->
+// row pitch, bytes) on request, e.g. `vicity_gpu::last_frame() ->
 // Option<Frame>`, copied from the back buffer after `PresentX`.
 extern "system" fn take_screenshot(_: This, _user: *const c_void, _result: *mut c_void) -> HRESULT {
     tracing::debug!("screenshot: not taken");

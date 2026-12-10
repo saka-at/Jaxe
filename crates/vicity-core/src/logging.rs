@@ -1,7 +1,7 @@
 //! One tracing setup for every binary.
 //!
-//! Filter with `JAXE_LOG` (falls back to `RUST_LOG`), e.g.
-//! `JAXE_LOG=jaxe_loader=trace,info`. A plain release build logs info
+//! Filter with `VICITY_LOG` (falls back to `RUST_LOG`), e.g.
+//! `VICITY_LOG=vicity_loader=trace,info`. A plain release build logs info
 //! and above whatever the filter asks for; a build with the `diagnostics`
 //! feature can log every level and by default logs the layer's own debug
 //! lines too.
@@ -23,7 +23,7 @@
 //!   counters, once-per-kind notes, the debugging switches' states, and
 //!   events that come at most a few hundred times a run.
 //! - `trace`: one line per object, call or frame beyond that; shown only
-//!   when `JAXE_LOG` asks for it.
+//!   when `VICITY_LOG` asks for it.
 //!
 //! # Form
 //!
@@ -52,16 +52,16 @@ const CAP: LevelFilter = if cfg!(feature = "diagnostics") {
     LevelFilter::INFO
 };
 
-/// The filter without `JAXE_LOG`: info, and in a diagnostics build the
-/// debug lines of the layer's own crates (every target starting `jaxe`).
+/// The filter without `VICITY_LOG`: info, and in a diagnostics build the
+/// debug lines of the layer's own crates (every target starting `vicity`).
 const DEFAULT: &str = if cfg!(feature = "diagnostics") {
-    "info,jaxe=debug"
+    "info,vicity=debug"
 } else {
     "info"
 };
 
 pub fn init() {
-    let asked = std::env::var("JAXE_LOG").or_else(|_| std::env::var("RUST_LOG")).ok();
+    let asked = std::env::var("VICITY_LOG").or_else(|_| std::env::var("RUST_LOG")).ok();
     // A filter asked for lifts a release build's cap to debug: its counters' reports (pipelines, blobs) are debug.
     let cap = if asked.is_some() { CAP.max(LevelFilter::DEBUG) } else { CAP };
     let filter = asked.and_then(|v| EnvFilter::try_new(v).ok()).unwrap_or_else(|| EnvFilter::new(DEFAULT));

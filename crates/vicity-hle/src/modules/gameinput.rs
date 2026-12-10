@@ -4,7 +4,7 @@
 //! while none is connected, the keyboard drives one
 //! stand-in gamepad (`FALLBACK_BUTTONS`). The keyboard is a device of its own
 //! too. A poll thread turns host state into readings (a new one per change)
-//! and runs device callbacks on connect and disconnect. `JAXE_INPUT_SCRIPT`
+//! and runs device callbacks on connect and disconnect. `VICITY_INPUT_SCRIPT`
 //! plays a script of presses on host slot 0 (`script`).
 #![allow(non_snake_case)]
 // Title code calls these through the objects, passing pointers the real API
@@ -44,7 +44,7 @@ pub fn playstation_pad_present() -> bool {
 }
 
 /// Places the DualSense hooks (adaptive triggers and the PS5 rumble curve,
-/// `JAXE_DS_TRIGGERS`; audio haptics, `JAXE_DS_HAPTICS`), active while a
+/// `VICITY_DS_TRIGGERS`; audio haptics, `VICITY_DS_HAPTICS`), active while a
 /// PlayStation pad is connected unless switched otherwise. Before the title
 /// runs.
 pub fn install_dualsense_triggers() {
@@ -315,11 +315,11 @@ fn with_keys(pad: PadState, keys: &PadState) -> PadState {
     }
 }
 
-/// The performance panel's key, F3 (`jaxe_gpu::overlay::perf`): full panel, frame rate only, off; with Ctrl held it
-/// drops a mark in the performance log instead (`jaxe_gpu::perflog::mark`: where a bench run begins). F9 does nothing
+/// The performance panel's key, F3 (`vicity_gpu::overlay::perf`): full panel, frame rate only, off; with Ctrl held it
+/// drops a mark in the performance log instead (`vicity_gpu::perflog::mark`: where a bench run begins). F9 does nothing
 /// (it was the title's frame reset; players pressed it by mistake and asked for it gone: each reset made the title's
 /// targets again, VRAM and slow frames). Shift+2 copies the frame shown, panels included, to the clipboard
-/// (`jaxe_gpu::screenshot`). The title is given none of these keys.
+/// (`vicity_gpu::screenshot`). The title is given none of these keys.
 fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
     const F9: u8 = 0x78;
     const F3: u8 = 0x72;
@@ -331,9 +331,9 @@ fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
     if HELD.swap(held, Ordering::Relaxed) != held && held {
         // Ctrl: either one, or the generic code (0x11, 0xA2, 0xA3).
         if keys.iter().any(|k| matches!(k.virtual_key, 0x11 | 0xA2 | 0xA3)) {
-            jaxe_gpu::perflog::mark();
+            vicity_gpu::perflog::mark();
         } else {
-            jaxe_gpu::overlay::perf::toggle();
+            vicity_gpu::overlay::perf::toggle();
         }
     }
     let shift = keys.iter().any(|k| matches!(k.virtual_key, 0x10 | 0xA0 | 0xA1));
@@ -342,7 +342,7 @@ fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
     if !two {
         SWALLOW_TWO.store(false, Ordering::Relaxed);
     } else if shift && !was_two && !mnk::capturing_rebind() {
-        jaxe_gpu::screenshot::request();
+        vicity_gpu::screenshot::request();
         SWALLOW_TWO.store(true, Ordering::Relaxed);
     }
     let swallow_two = SWALLOW_TWO.load(Ordering::Relaxed);
@@ -351,14 +351,14 @@ fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
 }
 
 /// Diagnostics: F7 captures the next frame with its targets
-/// (`jaxe_gpu::capture::key`); F8, while the pass recorder is on
-/// (`jaxe_gpu::passrec`), starts or stops its continuous recording. The
+/// (`vicity_gpu::capture::key`); F8, while the pass recorder is on
+/// (`vicity_gpu::passrec`), starts or stops its continuous recording. The
 /// title is not given a key taken here.
 #[cfg(feature = "diagnostics")]
 fn record_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
     const KEYS: [u8; 2] = [0x76, 0x77];
     static HELD: [std::sync::atomic::AtomicBool; 2] = [const { std::sync::atomic::AtomicBool::new(false) }; 2];
-    let taken = [true, jaxe_gpu::passrec::on()];
+    let taken = [true, vicity_gpu::passrec::on()];
     for (i, key) in KEYS.into_iter().enumerate() {
         if !taken[i] {
             continue;
@@ -366,9 +366,9 @@ fn record_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
         let held = keys.iter().any(|k| k.virtual_key == key);
         if HELD[i].swap(held, Ordering::Relaxed) != held && held {
             if i == 0 {
-                jaxe_gpu::capture::key();
+                vicity_gpu::capture::key();
             } else {
-                jaxe_gpu::passrec::key();
+                vicity_gpu::passrec::key();
             }
         }
     }
@@ -437,11 +437,11 @@ fn menu_input(pads: [Option<PadState>; PADS], keys: Vec<KeyState>) -> ([Option<P
 }
 
 /// While the layer makes the title's pipelines the title gets pads at
-/// rest and no keys (`jaxe_gpu::pipeline::holding_input`): it stands at
+/// rest and no keys (`vicity_gpu::pipeline::holding_input`): it stands at
 /// its menu, and its world starts with a press made after the last
 /// pipeline. The layer's own menu and keys are served before this.
 fn held_at_menu((pads, keys): ([Option<PadState>; PADS], Vec<KeyState>)) -> ([Option<PadState>; PADS], Vec<KeyState>) {
-    if jaxe_gpu::pipeline::holding_input() {
+    if vicity_gpu::pipeline::holding_input() {
         (pads.map(|p| p.map(|_| PadState::default())), Vec::new())
     } else {
         (pads, keys)
@@ -505,6 +505,7 @@ fn kind(index: usize) -> u32 {
 impl Device {
     fn new(index: usize) -> Device {
         let mut id = [0; 32];
+        // The device id the title sees (and may keep with its own settings): from before the rename to ViCity, kept.
         id[..4].copy_from_slice(b"jaxe");
         id[31] = index as u8 + 1;
         let info = DeviceInfo {
@@ -709,11 +710,11 @@ impl Hub {
     /// A hub over the host's input, polled from now on.
     fn start(source: Box<dyn Source>) -> &'static Hub {
         let hub = Hub::new(source);
-        jaxe_gpu::on_every_report(stats::report);
-        jaxe_gpu::queue::on_present(stats::presented);
+        vicity_gpu::on_every_report(stats::report);
+        vicity_gpu::queue::on_present(stats::presented);
         hub.poll();
         std::thread::spawn(move || {
-            jaxe_tracy::thread_name("gameinput: poll");
+            vicity_tracy::thread_name("gameinput: poll");
             super::placement::title_thread();
             loop {
                 std::thread::sleep(POLL);
@@ -721,7 +722,7 @@ impl Hub {
             }
         });
         std::thread::spawn(move || {
-            jaxe_tracy::thread_name("gameinput: rumble");
+            vicity_tracy::thread_name("gameinput: rumble");
             loop {
                 std::thread::sleep(POLL);
                 hub.rumble();
@@ -753,7 +754,7 @@ impl Hub {
             let mut source = lock(&self.source);
             let wait = asked.elapsed();
             let mut pads: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
-            // `JAXE_TRAINER=1`: publish host pad buttons to a mod menu's shared page and hold menu buttons while open.
+            // `VICITY_TRAINER=1`: publish host pad buttons to a mod menu's shared page and hold menu buttons while open.
             let all_buttons = pads.iter().flatten().fold(0u32, |b, p| b | p.buttons);
             let held_by_trainer = menu_share::exchange(all_buttons);
             if held_by_trainer != 0 {
@@ -773,7 +774,7 @@ impl Hub {
         // a wheel or a remapper's virtual pad no longer leaves the real one unseen).
         let pads = joined(pads);
         let mut overlay = native_mouse::sample_overlay(&pads, &keys);
-        if jaxe_gpu::pipeline::holding_input() {
+        if vicity_gpu::pipeline::holding_input() {
             overlay.pad = PadState::default();
             overlay.lt_override = None;
             overlay.rt_override = None;
@@ -830,7 +831,7 @@ impl State {
         let mut events = std::mem::take(&mut self.pending);
         let any_pad = pads.iter().any(Option::is_some);
         let mnk_active = mnk::enabled() || native_mouse::native_mouse_enabled();
-        let typed = if crate::settings::menu_open() || jaxe_gpu::pipeline::holding_input() {
+        let typed = if crate::settings::menu_open() || vicity_gpu::pipeline::holding_input() {
             PadState::default()
         } else if mnk_active {
             native_mouse::fallback_for_seat(&keys, overlay.seat, overlay.cinematic)
@@ -1637,7 +1638,7 @@ mod host {
             EMPTY.call_once(|| {
                 empty_slots();
                 std::thread::spawn(|| {
-                    jaxe_tracy::thread_name("gameinput: empty slots");
+                    vicity_tracy::thread_name("gameinput: empty slots");
                     loop {
                         std::thread::sleep(EMPTY_SLOT_RECHECK);
                         empty_slots();
@@ -1741,7 +1742,7 @@ mod host {
 
 }
 
-/// `JAXE_TRAINER=1` (off by default): a page shared with a mod menu running inside the title
+/// `VICITY_TRAINER=1` (off by default): a page shared with a mod menu running inside the title
 /// (a mod menu). We publish the host pads' buttons there, and while the menu says it is
 /// open, the buttons that drive it (D-pad, A, B, LB, RB) are held back from the title, so they
 /// move the menu and not the game. The menu writes a heartbeat; one that stops (the menu gone)
@@ -1785,7 +1786,7 @@ mod menu_share {
         let page = unsafe { &*(at as *const Page) };
         page.version.store(1, Ordering::Relaxed);
         page.magic.store(MAGIC, Ordering::Release);
-        tracing::info!("trainer menu page mapped (JAXE_TRAINER=1)");
+        tracing::info!("trainer menu page mapped (VICITY_TRAINER=1)");
         Some(page)
     }
 

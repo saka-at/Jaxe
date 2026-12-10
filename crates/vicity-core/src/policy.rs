@@ -1,6 +1,6 @@
 //! Rule #1, enforced at runtime: game-derived data never lands in the repo.
 //!
-//! Everything jaxe produces from the user's files (converted assets,
+//! Everything ViCity produces from the user's files (converted assets,
 //! prepared images, shader caches, crash dumps) is as much "from the game"
 //! as the files themselves. Every tool that writes such output must call
 //! [`ensure_outside_repo`] on the destination first.
@@ -8,14 +8,14 @@
 use std::path::{Component, Path, PathBuf};
 
 /// Marker file at the root of the source tree.
-pub const ROOT_MARKER: &str = ".jaxe-root";
+pub const ROOT_MARKER: &str = ".vicity-root";
 
 /// The source tree this binary was compiled from. Only a developer build
 /// knows it: a release binary must not embed its build path, and the
-/// `.jaxe-root` marker check below still catches every source tree.
+/// `.vicity-root` marker check below still catches every source tree.
 #[cfg(debug_assertions)]
 fn compiled_workspace_root() -> Option<PathBuf> {
-    // crates/jaxe-core -> workspace root
+    // crates/vicity-core -> workspace root
     Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(".."))
 }
 
@@ -27,7 +27,7 @@ fn compiled_workspace_root() -> Option<PathBuf> {
 #[derive(Debug, thiserror::Error)]
 pub enum PolicyError {
     #[error(
-        "refusing to use {path} for game-derived data: it is inside the jaxe source tree \
+        "refusing to use {path} for game-derived data: it is inside the ViCity source tree \
          ({root}). Keep game files, caches and outputs outside the repository"
     )]
     InsideRepo { path: PathBuf, root: PathBuf },
@@ -38,7 +38,7 @@ pub enum PolicyError {
     },
 }
 
-/// Returns `Ok` only if `path` is outside every jaxe source tree.
+/// Returns `Ok` only if `path` is outside every ViCity source tree.
 ///
 /// `path` does not have to exist yet. Two checks are made:
 /// 1. it is not below the source tree this binary was built from;

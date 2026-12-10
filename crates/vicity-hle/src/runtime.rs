@@ -223,10 +223,10 @@ pub fn title() -> Title {
 /// a desktop process waits in 15.6 ms ticks unless it asks for finer ones,
 /// and Windows 11 drops that request while the window is hidden unless the
 /// process opts out. Process-wide, for the whole run.
-/// Parses `JAXE_TIMER_RES_US` (opt-in sub-millisecond Windows timer tick via
+/// Parses `VICITY_TIMER_RES_US` (opt-in sub-millisecond Windows timer tick via
 /// `NtSetTimerResolution`, off by default). Values are clamped to 500..=1000 us.
 fn requested_timer_res_100ns() -> Option<u32> {
-    let raw = std::env::var("JAXE_TIMER_RES_US").ok()?;
+    let raw = std::env::var("VICITY_TIMER_RES_US").ok()?;
     let us = raw.trim().parse::<u32>().ok()?;
     if us == 0 {
         return None;
@@ -275,7 +275,7 @@ pub fn use_console_timers() {
                     requested_us = desired / 10,
                     actual_us = current / 10,
                     status = format_args!("{status:#x}"),
-                    "timers: NtSetTimerResolution requested (JAXE_TIMER_RES_US)"
+                    "timers: NtSetTimerResolution requested (VICITY_TIMER_RES_US)"
                 );
             }
         }
@@ -283,7 +283,7 @@ pub fn use_console_timers() {
     ahead_of_other_programs();
 }
 
-/// `JAXE_PROCESS_PRIORITY`: whether the process runs above normal priority.
+/// `VICITY_PROCESS_PRIORITY`: whether the process runs above normal priority.
 /// Unset (or any other value): yes; `normal`, `0` or `off`: it keeps the
 /// priority it was started with.
 fn above_normal_from(value: Option<&str>) -> bool {
@@ -307,15 +307,15 @@ fn ahead_of_other_programs() {
     use windows_sys::Win32::System::Threading::{
         ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, SetPriorityClass,
     };
-    if !above_normal_from(std::env::var("JAXE_PROCESS_PRIORITY").ok().as_deref()) {
-        tracing::info!("process priority: as started (JAXE_PROCESS_PRIORITY=normal)");
+    if !above_normal_from(std::env::var("VICITY_PROCESS_PRIORITY").ok().as_deref()) {
+        tracing::info!("process priority: as started (VICITY_PROCESS_PRIORITY=normal)");
         return;
     }
     // SAFETY: a plain setting of our own process.
     let set = unsafe { SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS) } != 0;
     tracing::info!(
         set,
-        "process priority: above normal (JAXE_PROCESS_PRIORITY=normal leaves it as started)"
+        "process priority: above normal (VICITY_PROCESS_PRIORITY=normal leaves it as started)"
     );
 }
 

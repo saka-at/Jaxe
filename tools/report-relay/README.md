@@ -39,10 +39,10 @@ Needs Node.js and a Cloudflare account (free).
    `deploy` prints the Worker's address, like `https://vicity-report-relay.<account>.workers.dev`.
 3. Set that address, with `/v1/report` at its end, in both launchers: `REPORT_URL` in
    `launcher/src-tauri/src/reports.rs` and
-   `$ReportUrl = 'https://vicity-report-relay.<account>.workers.dev/v1/report'` in `release/jaxe.ps1`. While the latter is
+   `$ReportUrl = 'https://vicity-report-relay.<account>.workers.dev/v1/report'` in `release/vicity.ps1`. While the latter is
    empty the launcher shows no report setting or button and sends nothing.
 
-To try it before a release, start the launcher with the environment variable `JAXE_REPORT_URL` set to that address
+To try it before a release, start the launcher with the environment variable `VICITY_REPORT_URL` set to that address
 and use Tools > Send Feedback.
 
 ## Tester keys

@@ -1,5 +1,5 @@
 //! Panels of text the layer draws over the frame it presents: the settings
-//! menu (`jaxe_hle::settings`) in the middle, the performance panel
+//! menu (`vicity_hle::settings`) in the middle, the performance panel
 //! ([`perf`]) in the top left corner, and the pipelines' progress
 //! (`crate::pipeline`) in the middle of the top, each shown and hidden on
 //! its own.
@@ -229,7 +229,7 @@ impl Look {
     }
 }
 
-// jaxe's look, shared by the F10 menu and the F3 panel, as the launcher's: its Theme pick (JAXE_THEME): purple
+// ViCity's look, shared by the F10 menu and the F3 panel, as the launcher's: its Theme pick (VICITY_THEME): purple
 // (purple panels, magenta rim, sunset headings) or red (near-black panels, a red rim and headings).
 // Cyan values, orange figures fixed elsewhere, green "at once" in both.
 struct Palette {
@@ -267,7 +267,7 @@ const RED: Palette = Palette {
 
 fn palette() -> &'static Palette {
     static PICK: std::sync::OnceLock<&'static Palette> = std::sync::OnceLock::new();
-    PICK.get_or_init(|| match std::env::var("JAXE_THEME").ok().as_deref().map(str::trim) {
+    PICK.get_or_init(|| match std::env::var("VICITY_THEME").ok().as_deref().map(str::trim) {
         Some(t) if t.eq_ignore_ascii_case("red") => &RED,
         _ => &PURPLE,
     })
@@ -421,11 +421,11 @@ fn raster(panel: &Panel, look: Look) -> Picture {
         }
         y += rh;
     }
-    let is_zh_tw = jaxe_core::i18n::language() == "zh-TW";
+    let is_zh_tw = vicity_core::i18n::language() == "zh-TW";
     for (column, top, big, text, colour) in texts {
         let mut col = column;
         for c in text.chars() {
-            let cw = jaxe_core::i18n::char_width(c) as u32 * big;
+            let cw = vicity_core::i18n::char_width(c) as u32 * big;
             if col + cw > u32::from(panel.columns) {
                 break;
             }

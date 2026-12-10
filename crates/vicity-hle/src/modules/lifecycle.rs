@@ -2,7 +2,7 @@
 //! quitting it or launching a new game first suspends it (its suspend
 //! routines run, and it has a second to save) and then ends the process.
 //! Closing the title's window does the same here; a new launch then starts
-//! `jaxe` again, which waits for this process to be gone.
+//! `vicity` again, which waits for this process to be gone.
 #![allow(non_snake_case)]
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 #![allow(clippy::too_many_arguments)]
@@ -59,7 +59,7 @@ pub extern "system" fn UnregisterAppStateChangeNotification(registration: usize)
 }
 
 /// The window procedure a title window had before ours.
-const TITLE_PROC: PCWSTR = w!("jaxe.wndproc");
+const TITLE_PROC: PCWSTR = w!("vicity.wndproc");
 
 pub extern "system" fn CreateWindowExW(
     ex_style: u32,
@@ -219,7 +219,7 @@ fn hook(hwnd: HWND) {
         // procedure in front of it is the one that sees the mouse on the map and in menus (the wheel's zoom, drags,
         // hover, clicks), which a window of the layer's never passed on.
         if wm::GetParent(hwnd).is_null() && (wm::GetWindowLongPtrW(hwnd, wm::GWL_STYLE) as u32) & wm::WS_CHILD == 0 {
-            jaxe_gpu::note_title_window(hwnd);
+            vicity_gpu::note_title_window(hwnd);
         }
     }
     super::theme::apply(hwnd);
@@ -257,7 +257,7 @@ extern "system" fn window_proc(
     if message == wm::WM_SETTINGCHANGE {
         super::theme::apply_for_setting(hwnd, lparam);
     }
-    if jaxe_gpu::alt_enter(hwnd, message, wparam, lparam) {
+    if vicity_gpu::alt_enter(hwnd, message, wparam, lparam) {
         return 0;
     }
     // Fast path for high-polling-rate raw mouse packets (1000-8000 Hz) during
@@ -484,7 +484,7 @@ pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
     // Not on the calling thread: titles hand the suspend to their window
     // thread and wait for it inside the routine.
     std::thread::spawn(move || {
-        jaxe_tracy::thread_name("jaxe: title suspend routines");
+        vicity_tracy::thread_name("vicity: title suspend routines");
         super::placement::title_thread();
         for (_, routine, context) in suspend {
             routine(1, context as *mut c_void);
@@ -497,11 +497,11 @@ pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
     });
 }
 
-/// Set in the environment of a relaunched `jaxe`: an inherited handle
+/// Set in the environment of a relaunched `vicity`: an inherited handle
 /// of the process it replaces.
-const RELAUNCHED_FROM: &str = "JAXE_RELAUNCHED_FROM";
+const RELAUNCHED_FROM: &str = "VICITY_RELAUNCHED_FROM";
 
-/// Starts `jaxe` again with `args` (after the title has suspended); the
+/// Starts `vicity` again with `args` (after the title has suspended); the
 /// new process waits until this one has ended.
 pub(crate) fn relaunch(args: Vec<std::ffi::OsString>) {
     use windows_sys::Win32::Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE};
@@ -532,7 +532,7 @@ pub(crate) fn relaunch(args: Vec<std::ffi::OsString>) {
     }
 }
 
-/// In a relaunched `jaxe`: waits (30 s at most) for the process it
+/// In a relaunched `vicity`: waits (30 s at most) for the process it
 /// replaces to be gone, so the two never share the title's files.
 pub fn wait_for_previous() {
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
@@ -558,7 +558,7 @@ fn end() {
     // Pads left rumbling, or with stiff triggers, run on after the process.
     super::gameinput::shutdown();
     // Compiled host pipelines kept for the next run.
-    jaxe_gpu::pipeline::save_pipeline_cache();
+    vicity_gpu::pipeline::save_pipeline_cache();
     // SAFETY: ends this process, as the console ends a suspended title.
     unsafe { TerminateProcess(GetCurrentProcess(), 0) };
 }

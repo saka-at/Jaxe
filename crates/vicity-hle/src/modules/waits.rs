@@ -1,9 +1,9 @@
 //! The title's `Sleep`, passed to the host with the call's place in the
-//! title noted for the frame's waits (`jaxe_gpu::framewaits`): its
+//! title noted for the frame's waits (`vicity_gpu::framewaits`): its
 //! polls sleep where its render thread ends a frame and where one of its
 //! pools has run out, and only the place tells those apart.
 //!
-//! The optional `JAXE_WAIT_SPIN_US` setting (off by default) lets title-imported
+//! The optional `VICITY_WAIT_SPIN_US` setting (off by default) lets title-imported
 //! non-alertable single-object waits poll briefly before blocking in the kernel,
 //! reducing wake latency on short worker-job handoffs.
 #![allow(non_snake_case)]
@@ -34,16 +34,16 @@ extern "system" fn sleep_from(ms: u32, caller: usize) {
     let place = runtime::main_image().and_then(|base| caller.checked_sub(base)).unwrap_or(0);
     let ms = caps().iter().find(|c| c.0 == place).map_or(ms, |c| ms.min(c.1));
     // SAFETY: plain wait.
-    jaxe_gpu::framewaits::title_sleep(place, ms, || unsafe { windows_sys::Win32::System::Threading::Sleep(ms) });
+    vicity_gpu::framewaits::title_sleep(place, ms, || unsafe { windows_sys::Win32::System::Threading::Sleep(ms) });
 }
 
-/// Test switch `JAXE_SLEEP_CAP=0x25a595c:0,0x1e951bb:1`: the most milliseconds
+/// Test switch `VICITY_SLEEP_CAP=0x25a595c:0,0x1e951bb:1`: the most milliseconds
 /// a `Sleep` from each listed place in the title waits, to find which of the
 /// title's sleeps hold its frame back.
 fn caps() -> &'static [(usize, u32)] {
     static CAPS: std::sync::OnceLock<Vec<(usize, u32)>> = std::sync::OnceLock::new();
     CAPS.get_or_init(|| {
-        std::env::var("JAXE_SLEEP_CAP")
+        std::env::var("VICITY_SLEEP_CAP")
             .unwrap_or_default()
             .split(',')
             .filter_map(|e| {
@@ -54,14 +54,14 @@ fn caps() -> &'static [(usize, u32)] {
     })
 }
 
-/// Maximum spin window accepted from `JAXE_WAIT_SPIN_US`. Longer windows
+/// Maximum spin window accepted from `VICITY_WAIT_SPIN_US`. Longer windows
 /// show diminishing returns and can steal CPU time from worker threads.
 const MAX_WAIT_SPIN_US: u32 = 200;
 
 /// Poll cadence while a title wait is in its short spin window.
 const WAIT_POLL_INTERVAL: Duration = Duration::from_micros(1);
 
-/// Parses `JAXE_WAIT_SPIN_US`, keeping unset or malformed values disabled (0).
+/// Parses `VICITY_WAIT_SPIN_US`, keeping unset or malformed values disabled (0).
 fn parse_wait_spin_us(raw: Option<&str>) -> u32 {
     raw.and_then(|value| value.trim().parse::<u32>().ok())
         .unwrap_or(0)
@@ -72,7 +72,7 @@ fn parse_wait_spin_us(raw: Option<&str>) -> u32 {
 fn wait_spin_us() -> u32 {
     static SPIN_US: OnceLock<u32> = OnceLock::new();
     *SPIN_US.get_or_init(|| {
-        let raw = std::env::var("JAXE_WAIT_SPIN_US").ok();
+        let raw = std::env::var("VICITY_WAIT_SPIN_US").ok();
         let requested = raw.as_deref().and_then(|value| value.trim().parse::<u32>().ok());
         let spin_us = parse_wait_spin_us(raw.as_deref());
         if let Some(requested) = requested {
@@ -80,11 +80,11 @@ fn wait_spin_us() -> u32 {
                 tracing::warn!(
                     requested_us = requested,
                     max_us = MAX_WAIT_SPIN_US,
-                    "JAXE_WAIT_SPIN_US was clamped"
+                    "VICITY_WAIT_SPIN_US was clamped"
                 );
             }
         } else if raw.is_some() {
-            tracing::warn!("invalid JAXE_WAIT_SPIN_US; wait polling remains disabled");
+            tracing::warn!("invalid VICITY_WAIT_SPIN_US; wait polling remains disabled");
         }
         if spin_us != 0 {
             tracing::info!(

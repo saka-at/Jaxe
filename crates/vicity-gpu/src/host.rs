@@ -109,7 +109,7 @@ pub(crate) struct Host {
     /// The size of a render target descriptor, for the slots of the
     /// threads' own view heaps ([`TargetViews`]; the depth heap has one).
     rtv_size: u32,
-    /// With `JAXE_D3D12_DEBUG` set: the debug layer's messages.
+    /// With `VICITY_D3D12_DEBUG` set: the debug layer's messages.
     messages: Option<ID3D12InfoQueue>,
     presenter: Mutex<Option<Presenter>>,
     /// The adapter the device is on, for its memory budget
@@ -731,11 +731,11 @@ pub(crate) fn ram_idle_ms(available: Option<u64>, [normal, moderate, high]: [u64
 }
 
 /// The least free physical RAM, in MiB, for making new host copies on the card
-/// (`JAXE_HOST_RAM_FLOOR_MB`, default 768; `0` turns the gate off; ported from
+/// (`VICITY_HOST_RAM_FLOOR_MB`, default 768; `0` turns the gate off; ported from
 /// upstream, GPL-3.0-or-later).
 fn host_ram_floor_mb() -> u64 {
     static FLOOR: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *FLOOR.get_or_init(|| host_ram_floor_from(std::env::var("JAXE_HOST_RAM_FLOOR_MB").ok().as_deref()))
+    *FLOOR.get_or_init(|| host_ram_floor_from(std::env::var("VICITY_HOST_RAM_FLOOR_MB").ok().as_deref()))
 }
 
 fn host_ram_floor_from(value: Option<&str>) -> u64 {
@@ -844,15 +844,15 @@ fn sweep() {
     trim_empty_heaps_over_budget(now);
 }
 
-/// `JAXE_OVERBUDGET_RECLAIM=0` turns it off (on by default; ported from a fork of this layer,
+/// `VICITY_OVERBUDGET_RECLAIM=0` turns it off (on by default; ported from a fork of this layer,
 /// GPL-3.0-or-later): while the card's use is above its budget, the buffer
 /// pools give back every empty heap instead of keeping one spare per kind,
 /// at most every 5 s.
 fn trim_empty_heaps_over_budget(now: u64) {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let on = *ON.get_or_init(|| {
-        let on = !std::env::var("JAXE_OVERBUDGET_RECLAIM").is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false" | "no"));
-        tracing::info!(on, "card memory: empty buffer-pool heaps given back over the budget (JAXE_OVERBUDGET_RECLAIM)");
+        let on = !std::env::var("VICITY_OVERBUDGET_RECLAIM").is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false" | "no"));
+        tracing::info!(on, "card memory: empty buffer-pool heaps given back over the budget (VICITY_OVERBUDGET_RECLAIM)");
         on
     });
     if !on {
@@ -921,14 +921,14 @@ pub(crate) fn started() -> u64 {
     STARTED.load(Ordering::Acquire)
 }
 
-/// `JAXE_NOTE_BUFFERS=1`: whether host objects of 1 MiB or more are
+/// `VICITY_NOTE_BUFFERS=1`: whether host objects of 1 MiB or more are
 /// logged as they are made and as they go ([`note_buffer`], [`note_texture`]).
 fn notes_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("JAXE_NOTE_BUFFERS").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("VICITY_NOTE_BUFFERS").is_some_and(|v| v == "1"))
 }
 
-/// `JAXE_NOTE_BUFFERS=1`: a log line for each host buffer of 1 MiB or
+/// `VICITY_NOTE_BUFFERS=1`: a log line for each host buffer of 1 MiB or
 /// more as it is made (what it is for, its size, its address on the card),
 /// and one as the host destroys it ([`Gone`]), to name the objects whose
 /// memory a fault report's address lay in: the report lists every range
@@ -943,7 +943,7 @@ pub(crate) fn note_buffer(what: &'static str, buffer: &ID3D12Resource, size: u64
     Gone::attach(buffer, what, format!("size={size} at={at:#x}"));
 }
 
-/// `JAXE_NOTE_BUFFERS=1`: as [`note_buffer`], for a host texture of 1 MiB
+/// `VICITY_NOTE_BUFFERS=1`: as [`note_buffer`], for a host texture of 1 MiB
 /// or more (by the host's allocation size). D3D12 gives a texture no address
 /// on the card: the fault report names its range by the image's size, levels
 /// and format, so its line gives those.
@@ -1978,7 +1978,7 @@ fn start_note_tells_a_driver_that_has_not_come_back() {
 }
 
 /// What the runtime prints with the diagnostics report, after the GPU side's
-/// lines (`jaxe-hle`: the storage module's counts, the settings
+/// lines (`vicity-hle`: the storage module's counts, the settings
 /// manager's update), in the order they were added.
 static ON_REPORT: Mutex<Vec<fn()>> = Mutex::new(Vec::new());
 
@@ -1988,10 +1988,10 @@ pub fn on_report(report: fn()) {
 }
 
 /// What the runtime prints with each report in every build, release too
-/// (`jaxe-hle` gameinput's line).
+/// (`vicity-hle` gameinput's line).
 static ON_EVERY_REPORT: OnceLock<fn()> = OnceLock::new();
 
-/// Opt-in recording and submission hot-path fast paths (`JAXE_DRAW_FAST=1`,
+/// Opt-in recording and submission hot-path fast paths (`VICITY_DRAW_FAST=1`,
 /// off by default): calls cached `HostList::list7` directly instead of
 /// per-draw COM `QueryInterface` casts, combines pipeline+root keeps under
 /// one lock, and reuses the per-submission `sent_objects` set.
@@ -2000,11 +2000,11 @@ pub(crate) fn draw_fast() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = matches!(
-            std::env::var("JAXE_DRAW_FAST").ok().as_deref().map(str::trim),
+            std::env::var("VICITY_DRAW_FAST").ok().as_deref().map(str::trim),
             Some("1" | "on" | "ON" | "true" | "TRUE")
         );
         if on {
-            tracing::info!("gpu: cached list7 calls, paired keeps, and reused submit set enabled (JAXE_DRAW_FAST)");
+            tracing::info!("gpu: cached list7 calls, paired keeps, and reused submit set enabled (VICITY_DRAW_FAST)");
         }
         on
     })
@@ -2016,7 +2016,7 @@ pub fn on_every_report(report: fn()) {
 }
 
 /// What each of the layer's threads that does a frame's work beside the
-/// title's threads calls first (`jaxe-hle`'s placement: binds it where
+/// title's threads calls first (`vicity-hle`'s placement: binds it where
 /// the title's threads run).
 static ON_FRAME_THREAD: OnceLock<fn()> = OnceLock::new();
 
@@ -2051,7 +2051,7 @@ pub(crate) fn device_gone() -> bool {
 }
 
 /// Ends the run on a host GPU failure: what failed, the removal reason and
-/// the debug layer's first error, if any (`JAXE_D3D12_DEBUG=1` names
+/// the debug layer's first error, if any (`VICITY_D3D12_DEBUG=1` names
 /// the command, on a D3D12 that has the layer).
 pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
     FAILING.store(true, Ordering::SeqCst);
@@ -2075,14 +2075,14 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
                 text.push_str(&format!("; {note}"));
             }
         }
-        // JAXE_SHADER_OPT bit 4096: whether the programs the failure names have its form.
+        // VICITY_SHADER_OPT bit 4096: whether the programs the failure names have its form.
         if let Some(note) = crate::minmax_watch::note(&format!("{text} {}", removal_context())) {
             text.push_str(&format!("; {note}"));
         }
         match host.log_messages() {
             Some(first) => text.push_str(&format!("; debug layer: {first}")),
             None if host.messages.is_none() => text.push_str(
-                "; no debug layer messages (JAXE_D3D12_DEBUG=1, where the D3D12 has the layer; \
+                "; no debug layer messages (VICITY_D3D12_DEBUG=1, where the D3D12 has the layer; \
                  vkd3d-proton has none, and reports a fault in its own log with VKD3D_CONFIG=fault and \
                  VKD3D_DEBUG=err)",
             ),
@@ -2179,18 +2179,18 @@ fn create() -> windows::core::Result<Host> {
     unsafe {
         // The debug layer under its switch, in every build: a fault that
         // shows only at a release build's frame times is looked for there.
-        let debug = std::env::var_os("JAXE_D3D12_DEBUG").is_some();
+        let debug = std::env::var_os("VICITY_D3D12_DEBUG").is_some();
         if debug {
             let mut layer: Option<ID3D12Debug> = None;
             match D3D12GetDebugInterface(&mut layer) {
                 Ok(()) => layer.iter().for_each(|l| l.EnableDebugLayer()),
-                Err(e) => tracing::warn!(error = %e, "D3D12 debug layer: not available (JAXE_D3D12_DEBUG)"),
+                Err(e) => tracing::warn!(error = %e, "D3D12 debug layer: not available (VICITY_D3D12_DEBUG)"),
             }
-            // GPU-based validation (`JAXE_D3D12_GBV`): out-of-range
+            // GPU-based validation (`VICITY_D3D12_GBV`): out-of-range
             // descriptor heap indices and the like become messages naming
             // the command instead of page faults. Without state tracking
             // (directly indexed textures are not transitioned).
-            if std::env::var_os("JAXE_D3D12_GBV").is_some()
+            if std::env::var_os("VICITY_D3D12_GBV").is_some()
                 && let Some(l) = &layer
             {
                 if let Ok(d1) = l.cast::<ID3D12Debug1>() {
@@ -2201,7 +2201,7 @@ fn create() -> windows::core::Result<Host> {
                         D3D12_GPU_BASED_VALIDATION_FLAGS_DISABLE_STATE_TRACKING,
                     );
                 }
-                tracing::debug!("D3D12 debug layer: GPU-based validation on (JAXE_D3D12_GBV)");
+                tracing::debug!("D3D12 debug layer: GPU-based validation on (VICITY_D3D12_GBV)");
             }
         }
         // Device-removed data (the command that faulted, the faulting
@@ -2219,7 +2219,7 @@ fn create() -> windows::core::Result<Host> {
         let (device, dynamic_depth_bias) = create_host_device()?;
         // Whether a GPU hang ends the run or freezes the PC (read only).
         crate::tdr::log();
-        // A frame capture (`JAXE_FRAME_CAPTURE`) hooks the device before anything is made of it.
+        // A frame capture (`VICITY_FRAME_CAPTURE`) hooks the device before anything is made of it.
         crate::replay::record::from_env(&device);
         // The rest of the making takes a few ms where the driver is well ([`DeviceMade`]); timed from here,
         // after the capture hook (not the driver's time).
@@ -2250,30 +2250,30 @@ fn create() -> windows::core::Result<Host> {
         {
             crate::prof::init();
             tracing::info!(min = o1.WaveLaneCountMin, max = o1.WaveLaneCountMax, "host device: wave lanes");
-            // The widest wave the card runs, unless `JAXE_HOST_MAX_WAVE` (32 or 64, a width the
+            // The widest wave the card runs, unless `VICITY_HOST_MAX_WAVE` (32 or 64, a width the
             // card supports) picks another: 32 on a card of 32 and 64 (AMD RDNA) translates with
             // the forms tested on NVIDIA. (A black picture on AMD was the view
             // heap's size, `descriptor::host::probe_view_limit`, not this.)
-            let max = std::env::var("JAXE_HOST_MAX_WAVE")
+            let max = std::env::var("VICITY_HOST_MAX_WAVE")
                 .ok()
                 .and_then(|v| v.trim().parse::<u32>().ok())
                 .filter(|&n| n >= o1.WaveLaneCountMin && n <= o1.WaveLaneCountMax && n.is_power_of_two())
                 .unwrap_or(o1.WaveLaneCountMax);
             tracing::info!(lanes = max, "host device: shaders translated for waves of this many lanes");
-            jaxe_shader::emit::set_host_max_wave(max);
+            vicity_shader::emit::set_host_max_wave(max);
         }
         // Native 16-bit operations, for the translator's rounding of 16-bit float
-        // results where `JAXE_SHADER_OPT` asks for it (`jaxe_shader::emit::OPT_NATIVE_F16`).
+        // results where `VICITY_SHADER_OPT` asks for it (`vicity_shader::emit::OPT_NATIVE_F16`).
         let mut o4 = D3D12_FEATURE_DATA_D3D12_OPTIONS4::default();
         let native16 = device
             .CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS4, (&raw mut o4).cast(), size_of_val(&o4) as u32)
             .is_ok()
             && o4.Native16BitShaderOpsSupported.as_bool();
-        jaxe_shader::emit::set_host_native_16bit(native16);
+        vicity_shader::emit::set_host_native_16bit(native16);
         tracing::info!(
             native16,
-            asked = jaxe_shader::emit::shader_opt() & jaxe_shader::emit::OPT_NATIVE_F16 != 0,
-            "host device: native 16-bit operations; 16-bit float results rounded by the card where asked (JAXE_SHADER_OPT bit 128)"
+            asked = vicity_shader::emit::shader_opt() & vicity_shader::emit::OPT_NATIVE_F16 != 0,
+            "host device: native 16-bit operations; 16-bit float results rounded by the card where asked (VICITY_SHADER_OPT bit 128)"
         );
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
@@ -2300,12 +2300,12 @@ fn create() -> windows::core::Result<Host> {
             .and_then(|factory| factory.EnumAdapterByLuid::<IDXGIAdapter3>(device.GetAdapterLuid()))
             .ok();
         // AMD (VendorId 0x1002): the AMD-only translation workarounds (BVH builder
-        // atomic UAV fences, `jaxe_shader::emit::bvh_fences_enabled`); NVIDIA unaffected.
+        // atomic UAV fences, `vicity_shader::emit::bvh_fences_enabled`); NVIDIA unaffected.
         let is_amd = adapter
             .as_ref()
             .and_then(|a| a.GetDesc1().ok())
             .is_some_and(|d| d.VendorId == 0x1002);
-        jaxe_shader::emit::set_host_amd(is_amd);
+        vicity_shader::emit::set_host_amd(is_amd);
         // AMD RDNA 2 under Windows, by what its driver lacks: byte offset views
         // (`D3D12_OPTIONS22.CreateByteOffsetViewsSupported`, see `crate::byteviews`).
         let rdna2 = is_amd && {
@@ -2315,10 +2315,10 @@ fn create() -> windows::core::Result<Host> {
                 .is_err()
                 || options[1] == 0
         };
-        jaxe_shader::emit::set_host_rdna2(rdna2);
+        vicity_shader::emit::set_host_rdna2(rdna2);
         // Under Wine the AMD workarounds for AMD's Windows driver alone stay off
-        // (`jaxe_shader::emit::no_live_quads`, `coherent_views`).
-        jaxe_shader::emit::set_host_wine(on_wine());
+        // (`vicity_shader::emit::no_live_quads`, `coherent_views`).
+        vicity_shader::emit::set_host_wine(on_wine());
         // A driver that has not come back from a GPU failure of an earlier run
         // gives a device that is removed, or that takes seconds to make and is
         // removed at the first submission ([`start_note`]).
@@ -2337,23 +2337,23 @@ fn create() -> windows::core::Result<Host> {
         }
         if is_amd {
             tracing::info!(
-                bvh_fences = jaxe_shader::emit::bvh_fences_enabled(),
+                bvh_fences = vicity_shader::emit::bvh_fences_enabled(),
                 rdna2,
-                heap_first_lane = jaxe_shader::emit::heap_first_lane(),
-                no_live_quads = jaxe_shader::emit::no_live_quads(),
-                coherent_views = jaxe_shader::emit::coherent_views(),
-                mad64_carry_dwords = jaxe_shader::emit::mad64_carry_dwords(),
-                i64_compare_dwords = jaxe_shader::emit::i64_compare_dwords(),
-                heap_nonuniform = ?jaxe_shader::emit::heap_nonuniform_programs()
+                heap_first_lane = vicity_shader::emit::heap_first_lane(),
+                no_live_quads = vicity_shader::emit::no_live_quads(),
+                coherent_views = vicity_shader::emit::coherent_views(),
+                mad64_carry_dwords = vicity_shader::emit::mad64_carry_dwords(),
+                i64_compare_dwords = vicity_shader::emit::i64_compare_dwords(),
+                heap_nonuniform = ?vicity_shader::emit::heap_nonuniform_programs()
                     .iter()
                     .map(|h| format!("{h:016x}"))
                     .collect::<Vec<_>>(),
-                "host device: AMD GPU detected (AMD workarounds active; NVIDIA unaffected): heap indices read as one value for the wave (JAXE_HEAP_FIRST_LANE), killed pixels leave at the kill (JAXE_NO_LIVE_QUADS), views of compute programs that share data across barriers globally coherent (JAXE_COHERENT_VIEWS)"
+                "host device: AMD GPU detected (AMD workarounds active; NVIDIA unaffected): heap indices read as one value for the wave (VICITY_HEAP_FIRST_LANE), killed pixels leave at the kill (VICITY_NO_LIVE_QUADS), views of compute programs that share data across barriers globally coherent (VICITY_COHERENT_VIEWS)"
             );
         }
         tracing::info!(
             dynamic_depth_bias,
-            "host device: D3D12 device made (shadow pipelines' dynamic depth bias: JAXE_DYNAMIC_DEPTH_BIAS=0 turns it off)"
+            "host device: D3D12 device made (shadow pipelines' dynamic depth bias: VICITY_DYNAMIC_DEPTH_BIAS=0 turns it off)"
         );
         Ok(Host {
             dynamic_depth_bias,
@@ -2499,10 +2499,10 @@ fn enhanced_barriers(device: &ID3D12Device) -> windows::core::Result<bool> {
         device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS16, (&raw mut bias).cast(), size_of_val(&bias) as u32)
     };
     let usable = supported.is_ok() && bias.DynamicDepthBiasSupported.as_bool() && list.cast::<ID3D12GraphicsCommandList9>().is_ok();
-    Ok(usable && dynamic_depth_bias_allowed(std::env::var("JAXE_DYNAMIC_DEPTH_BIAS").ok().as_deref()))
+    Ok(usable && dynamic_depth_bias_allowed(std::env::var("VICITY_DYNAMIC_DEPTH_BIAS").ok().as_deref()))
 }
 
-/// Whether `JAXE_DYNAMIC_DEPTH_BIAS` leaves the shadow pipelines' dynamic depth
+/// Whether `VICITY_DYNAMIC_DEPTH_BIAS` leaves the shadow pipelines' dynamic depth
 /// bias on (`crate::pipeline::host`'s `host_raster`, `RSSetDepthBias` at the
 /// bind): unset or anything but `0`/`off`. With `0` every biased pipeline has
 /// its bias inside, as before v2026.12.08.5, which tells a driver's handling of
@@ -2659,7 +2659,7 @@ pub(crate) struct HostList {
     /// range a copy reads.
     notes: Mutex<Vec<Note>>,
     dirty: std::sync::atomic::AtomicU16,
-    /// With `JAXE_GPU_TIMING`: a GPU timestamp before each noted command
+    /// With `VICITY_GPU_TIMING`: a GPU timestamp before each noted command
     /// and at the end, and where they are read back.
     #[cfg(feature = "diagnostics")]
     stamps: OnceLock<Option<(ID3D12QueryHeap, ID3D12Resource)>>,
@@ -2831,6 +2831,8 @@ pub(crate) fn compile(
     let mut code: Option<ID3DBlob> = None;
     let mut errors: Option<ID3DBlob> = None;
     // SAFETY: the source and names live through the call; out pointers ours.
+    // The source's name ("jaxe") is from before the rename to ViCity, kept so the compiled code (and the pipelines
+    // cached for it) stays the same.
     let compiled = unsafe {
         D3DCompile(
             source.as_ptr().cast(),
@@ -3164,7 +3166,7 @@ fn record_twin_copy(
     }
 }
 
-/// Whether device-removed data is on (`JAXE_D3D12_DRED`, in every
+/// Whether device-removed data is on (`VICITY_D3D12_DRED`, in every
 /// build): the runtime keeps each list's commands by kind and how far the
 /// card came in it, and names what a faulting address lies in. A diagnostics
 /// build notes every command for it ([`HostList::note_op`]); a build
@@ -3173,7 +3175,7 @@ fn record_twin_copy(
 /// the card stood in.
 pub(crate) fn dred_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("JAXE_D3D12_DRED").is_some())
+    *ON.get_or_init(|| std::env::var_os("VICITY_D3D12_DRED").is_some())
 }
 
 /// Indirect mesh dispatches since the last frame line: the largest group
@@ -3195,12 +3197,12 @@ static CLAMP_NOTES: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atom
 static PRESENTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Whether each list of a submission runs and is timed on its own, slow
-/// ones logged with their commands (`JAXE_GPU_TIMING`, diagnostics
-/// builds; the commands are noted with `JAXE_D3D12_DRED` on).
+/// ones logged with their commands (`VICITY_GPU_TIMING`, diagnostics
+/// builds; the commands are noted with `VICITY_D3D12_DRED` on).
 #[cfg(feature = "diagnostics")]
 fn timing() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("JAXE_GPU_TIMING").is_some())
+    *ON.get_or_init(|| std::env::var_os("VICITY_GPU_TIMING").is_some())
 }
 
 /// [`timing`] for the other modules.
@@ -3245,7 +3247,7 @@ pub(crate) fn heap_kind(resource: &ID3D12Resource) -> String {
 /// Whether host objects are named: with device-removed data on, whose
 /// report names the allocations a page fault hit; with NVIDIA's Aftermath
 /// on (`crate::aftermath`, a build with the `aftermath` feature), whose dump names the resource a faulting
-/// address lay in, alive or destroyed; or with `JAXE_NAME_OBJECTS` set
+/// address lay in, alive or destroyed; or with `VICITY_NAME_OBJECTS` set
 /// (in every build), for a report taken outside the program: the same dump
 /// through Nsight's crash-dump monitor (under vkd3d-proton the names reach
 /// the driver only with `debug_utils` in `VKD3D_CONFIG`).
@@ -3260,7 +3262,7 @@ fn aftermath_wanted() -> bool {
 pub(crate) fn names_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        dred_on() || aftermath_wanted() || std::env::var_os("JAXE_NAME_OBJECTS").is_some()
+        dred_on() || aftermath_wanted() || std::env::var_os("VICITY_NAME_OBJECTS").is_some()
     })
 }
 
@@ -4208,7 +4210,7 @@ impl Drop for Deferred {
 }
 
 /// Whether a queue's submissions go to the card without a wait for each:
-/// always but in the timing run (`JAXE_GPU_TIMING`, which waits for
+/// always but in the timing run (`VICITY_GPU_TIMING`, which waits for
 /// every list on its own).
 ///
 /// Every submission was prepared, sent, waited for and copied back before
@@ -4307,10 +4309,10 @@ impl Drop for Deferred {
 /// when it runs, not when the list is submitted).
 pub(crate) fn late() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("JAXE_GPU_TIMING").is_none())
+    *ON.get_or_init(|| std::env::var_os("VICITY_GPU_TIMING").is_none())
 }
 
-/// `JAXE_SEND_AS_PREPARED`: a call's lists sent in groups, each once prepared.
+/// `VICITY_SEND_AS_PREPARED`: a call's lists sent in groups, each once prepared.
 pub(crate) mod sendprep;
 
 /// Told when something joins [`LINE`], for the thread that lands flights
@@ -5456,7 +5458,7 @@ static RECHECK: [std::sync::atomic::AtomicU64; 9] = [const { std::sync::atomic::
 /// [`refresh_late`]); and, with [`fill_late`], counts its fills that meet
 /// a flight's writes now.
 fn plan_card_order(runs: &[&HostList]) {
-    let _zone = jaxe_tracy::zone!("plan_card_order");
+    let _zone = vicity_tracy::zone!("plan_card_order");
     use std::sync::Arc;
     PLANNED.with(|p| p.borrow_mut().clear());
     CARD_COPIES.with(|c| c.borrow_mut().clear());
@@ -5882,7 +5884,7 @@ fn flying() -> bool {
 /// another host copy over the same bytes) and runs steps of ours that may
 /// read or write it anywhere; what the flights write is not there yet.
 fn late_blocked(runs: &[&HostList]) -> Option<usize> {
-    let _zone = jaxe_tracy::zone!("late_blocked");
+    let _zone = vicity_tracy::zone!("late_blocked");
     LINE_SNAP.with(|snap| {
         let mut snap = snap.borrow_mut();
         let (written, by_copy, _) = &mut *snap;
@@ -6213,7 +6215,7 @@ fn late_helper() {
             }
             line.poke = false;
         }
-        let _zone = jaxe_tracy::zone!("queues looked at after a landing");
+        let _zone = vicity_tracy::zone!("queues looked at after a landing");
         crate::queue::release_held(false, crate::queue::Releaser::Helper);
     }
 }
@@ -6223,16 +6225,16 @@ fn late_helper() {
 fn late_threads() {
     static HELPER: std::sync::Once = std::sync::Once::new();
     HELPER.call_once(|| {
-        if let Err(e) = std::thread::Builder::new().name("jaxe-late-wait".into()).spawn(late_helper) {
+        if let Err(e) = std::thread::Builder::new().name("vicity-late-wait".into()).spawn(late_helper) {
             tracing::warn!(error = %e, "submissions: no thread to look at what queues hold once flights land");
         }
         // Without it landed lists would never come back for reuse.
-        if let Err(e) = std::thread::Builder::new().name("jaxe-land".into()).spawn(lander) {
+        if let Err(e) = std::thread::Builder::new().name("vicity-land".into()).spawn(lander) {
             fail(format_args!("no thread to reset the lists of landed submissions: {e}"));
         }
         tracing::debug!("submissions: sent to the card without a wait for each, landed by a thread of their own");
         // Without it nothing would ever land.
-        if let Err(e) = std::thread::Builder::new().name("jaxe-relay".into()).spawn(relay_worker) {
+        if let Err(e) = std::thread::Builder::new().name("vicity-relay".into()).spawn(relay_worker) {
             fail(format_args!("no thread to land submissions sent ahead: {e}"));
         }
     });
@@ -6366,7 +6368,7 @@ fn relay_worker() {
 /// `Shadow::relay_merge`, which does not write the copy, and the ranges
 /// are not done with here (each flight's are, afterwards).
 fn relay_hand_back(back: &[Declared]) {
-    let _zone = jaxe_tracy::zone!("relay: hand back what shaders wrote");
+    let _zone = vicity_tracy::zone!("relay: hand back what shaders wrote");
     let mut work: Vec<(std::sync::Arc<crate::shadow::Shadow>, usize, usize)> = Vec::new();
     for (shadow, declared) in back {
         if shadow.carded() {
@@ -6747,7 +6749,7 @@ fn read_backs(list: &HostList) {
 /// After the card ran what declared `back`: what shaders wrote there goes
 /// into title memory, and the ranges are done with.
 fn hand_back(back: &[Declared]) {
-    let _zone = jaxe_tracy::zone!("hand back what shaders wrote");
+    let _zone = vicity_tracy::zone!("hand back what shaders wrote");
     // Every range first (the pieces that differ, found on several threads),
     // then the merges, in order. Each byte compared once: the world
     // declares dozens of views of its 174 MB heap that overlap almost
@@ -6980,7 +6982,7 @@ impl Host {
     /// A host list, open on one of this thread's allocators or closed on
     /// none.
     fn make_list(&self, open: bool, kind: usize) -> windows::core::Result<HostList> {
-        let _zone = jaxe_tracy::zone!("host list made");
+        let _zone = vicity_tracy::zone!("host list made");
         let (lease, list) = if open {
             let (lease, list) = crate::allocators::create(kind, &self.device)?;
             (Some(lease), list)
@@ -7038,12 +7040,12 @@ impl Host {
     }
 
     /// Whether the held-time threads (`card_clock_held`) and wait tracking
-    /// are needed (`tracing::Level::DEBUG` or `JAXE_CARD_CLOCK=1`).
+    /// are needed (`tracing::Level::DEBUG` or `VICITY_CARD_CLOCK=1`).
     fn card_clock_held_enabled() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
         *ON.get_or_init(|| {
             tracing::enabled!(tracing::Level::DEBUG)
-                || std::env::var_os("JAXE_CARD_CLOCK").is_some_and(|v| v == "1")
+                || std::env::var_os("VICITY_CARD_CLOCK").is_some_and(|v| v == "1")
         })
     }
 
@@ -7078,12 +7080,12 @@ impl Host {
             .as_ref()?;
         WATCH.call_once(|| {
             for queue in [crate::queues::GRAPHICS, crate::queues::COMPUTE] {
-                let name = format!("jaxe-card-clock-{}", crate::queues::name(queue));
+                let name = format!("vicity-card-clock-{}", crate::queues::name(queue));
                 if let Err(e) = std::thread::Builder::new().name(name).spawn(move || card_clock_watch(clock, queue)) {
                     tracing::warn!(error = %e, "card's clock: no thread; its idle times stay 0");
                 }
                 if Self::card_clock_held_enabled() {
-                    let name = format!("jaxe-card-clock-{}-held", crate::queues::name(queue));
+                    let name = format!("vicity-card-clock-{}-held", crate::queues::name(queue));
                     if let Err(e) = std::thread::Builder::new().name(name).spawn(move || card_clock_held(clock, queue)) {
                         tracing::warn!(error = %e, "card's clock: no thread; its held times stay 0");
                     }
@@ -7175,7 +7177,7 @@ impl Host {
     /// it back behind its writers, and no rule of the title's read so far
     /// orders a CPU write into it against that.
     fn small_send(&self, number: u64) {
-        let _zone = jaxe_tracy::zone!("small_send");
+        let _zone = vicity_tracy::zone!("small_send");
         let owned = if crate::shadow::owned_sends_waiting() { crate::shadow::owned_sends(number) } else { Vec::new() };
         if owned.is_empty() {
             return;
@@ -7532,7 +7534,7 @@ impl Host {
         to: &ID3D12Resource,
         copies: &[(&ID3D12Resource, u64, u64, u64)],
     ) {
-        let _zone = jaxe_tracy::zone!("copy_send_same");
+        let _zone = vicity_tracy::zone!("copy_send_same");
         self.copy_send_raw(
             number,
             copies.len(),
@@ -7559,7 +7561,7 @@ impl Host {
     /// and write (the upload buffers and the destinations) is the caller's
     /// to keep until then.
     pub(crate) fn copy_send(&self, number: u64, copies: &[CopyUp]) {
-        let _zone = jaxe_tracy::zone!("copy_send");
+        let _zone = vicity_tracy::zone!("copy_send");
         self.copy_send_raw(
             number,
             copies.len(),
@@ -7624,7 +7626,7 @@ impl Host {
     /// piece takes its chunks before its bytes are queued), and the copy
     /// queue goes behind them ([`Host::copies_behind_tiles`]).
     fn pieces_send(&self, number: u64) {
-        let _zone = jaxe_tracy::zone!("pieces_send");
+        let _zone = vicity_tracy::zone!("pieces_send");
         let copies = crate::pieces::take();
         if copies.is_empty() {
             return;
@@ -7654,7 +7656,7 @@ impl Host {
     fn texture_send(&self, number: u64) {
         use crate::mips::Op;
         use crate::texevents::Hosted;
-        let _zone = jaxe_tracy::zone!("texture_send");
+        let _zone = vicity_tracy::zone!("texture_send");
         struct Seen {
             hosted: std::sync::Arc<Hosted>,
             texture: ID3D12Resource,
@@ -8033,7 +8035,7 @@ impl Host {
                 for handle in drained.mirrors {
                     crate::descriptor::mirror_now(handle);
                 }
-                // (`JAXE_FILLED_LEVELS`) Slots whose texture's first level
+                // (`VICITY_FILLED_LEVELS`) Slots whose texture's first level
                 // with bytes changed.
                 for handle in drained.remakes {
                     crate::descriptor::remake(handle, crate::descriptor::host::By::Drain);
@@ -8086,7 +8088,7 @@ impl Host {
     /// where those do not hold a copy's write (`crate::barriers::bracket`),
     /// copies every upload in event order, and takes it back.
     fn object_send(&self, number: u64) {
-        let _zone = jaxe_tracy::zone!("object_send");
+        let _zone = vicity_tracy::zone!("object_send");
         let uploads = crate::texevents::take_objects();
         if uploads.is_empty() {
             return;
@@ -8345,7 +8347,7 @@ impl Host {
     /// then stores the hashes it makes (see [`flagged_pieces`] and
     /// `crate::shadow`'s notes on the relay).
     fn card_before(&self, runs: &[&HostList], flown: bool) -> Option<CardPlan> {
-        let _zone = jaxe_tracy::zone!("card_before: copies in the card's memory up");
+        let _zone = vicity_tracy::zone!("card_before: copies in the card's memory up");
         use std::sync::Arc;
         // The ranges this submission's shaders may write, per copy.
         thread_local! {
@@ -8797,7 +8799,7 @@ impl Host {
         // SAFETY: D3D12 objects and an event handle, used under the lock.
         unsafe impl Send for Own {}
         static OWN: Mutex<Option<Own>> = Mutex::new(None);
-        let _zone = jaxe_tracy::zone!("mips: a level read back");
+        let _zone = vicity_tracy::zone!("mips: a level read back");
         let mut own = OWN.lock().unwrap_or_else(|e| e.into_inner());
         if own.is_none() {
             let list = self.own_pair()?;
@@ -8838,7 +8840,7 @@ impl Host {
                 graphics.Signal(fence, sent)?;
                 self.card_sent(crate::queues::GRAPHICS);
                 fence.SetEventOnCompletion(sent, event)?;
-                let _waiting = jaxe_tracy::zone!("wait: the card (a level read back)");
+                let _waiting = vicity_tracy::zone!("wait: the card (a level read back)");
                 WaitForSingleObject(event, INFINITE);
                 Ok(())
             })()
@@ -8876,7 +8878,7 @@ impl Host {
     /// flights' own compare lists put them ([`Host::relay_card_inflight`]);
     /// only a landing that cannot take them from there fetches, as here.
     fn relay_card_back(&self, plans: &[&CardPlan], fetch: &mut Option<RelayFetch>) {
-        let _zone = jaxe_tracy::zone!("relay: card copies back");
+        let _zone = vicity_tracy::zone!("relay: card copies back");
         if inflight_fetch() {
             let landed = self.relay_card_inflight(plans);
             inflight_tickets_landed(plans);
@@ -8994,7 +8996,7 @@ impl Host {
                 drop(order);
                 self.card_sent(crate::queues::GRAPHICS);
                 fence.SetEventOnCompletion(sent, event)?;
-                let waiting = jaxe_tracy::zone!("wait: the card (card copies fetched)");
+                let waiting = vicity_tracy::zone!("wait: the card (card copies fetched)");
                 WaitForSingleObject(event, INFINITE);
                 drop(waiting);
                 Ok(after)
@@ -9082,7 +9084,7 @@ impl Host {
     /// the slots lands the old way for all its pieces, not only the ones
     /// left out.
     fn relay_card_inflight(&self, plans: &[&CardPlan]) -> bool {
-        let _zone = jaxe_tracy::zone!("relay: card copies fetched in flight");
+        let _zone = vicity_tracy::zone!("relay: card copies fetched in flight");
         use std::sync::Arc;
         type Piece = (Arc<crate::shadow::Shadow>, usize, usize, usize, u64);
         let mut pieces: Vec<Piece> = Vec::new();
@@ -9206,7 +9208,7 @@ impl Host {
     /// bottom-of-pipe writes and the fence signals behind it. Title memory
     /// is complete before the title is told anything.
     fn relay_land(&self, items: Vec<Late>, fetch: &mut Option<RelayFetch>) {
-        let _zone = jaxe_tracy::zone!("relay: land flights");
+        let _zone = vicity_tracy::zone!("relay: land flights");
         let landing = std::time::Instant::now();
         let _phase = crate::vmcalls::enter(crate::vmcalls::Phase::RelayLand);
         {
@@ -9371,7 +9373,7 @@ impl Host {
         submitted: &mut [u64; 2],
         seen: &mut std::collections::HashSet<(usize, usize, usize)>,
     ) {
-        let _zone = jaxe_tracy::zone!("card copies back");
+        let _zone = vicity_tracy::zone!("card copies back");
         if plan.ranges.is_empty() {
             return;
         }
@@ -10002,7 +10004,7 @@ impl Host {
         if !late() {
             return;
         }
-        let _zone = jaxe_tracy::zone!("settle: every flight landed", "why {why}");
+        let _zone = vicity_tracy::zone!("settle: every flight landed", "why {why}");
         let _phase = crate::vmcalls::enter(crate::vmcalls::Phase::RelayWait);
         relay_wait(why, |line| line.line.is_empty() && !line.settling);
     }
@@ -10520,7 +10522,7 @@ impl Host {
             working(was_working);
             return Some((submitted, sent));
         }
-        // Diagnostics: each list on its own, timed (`JAXE_GPU_TIMING`).
+        // Diagnostics: each list on its own, timed (`VICITY_GPU_TIMING`).
         #[cfg(feature = "diagnostics")]
         let groups: Vec<&[Option<ID3D12CommandList>]> = if timing() {
             firsts
@@ -10539,7 +10541,7 @@ impl Host {
         // Behind every copy the copy queue was sent so far, as above.
         self.behind_copies(crate::queues::GRAPHICS);
         for (i, group) in groups.iter().enumerate() {
-            let _zone = jaxe_tracy::zone!("synchronous submission: run and wait");
+            let _zone = vicity_tracy::zone!("synchronous submission: run and wait");
             let started = std::time::Instant::now();
             // SAFETY: closed lists; the fence and event are ours.
             unsafe {
@@ -10720,7 +10722,7 @@ impl Host {
         None
     }
 
-    /// With `JAXE_D3D12_DRED`: the faulting address and the allocations
+    /// With `VICITY_D3D12_DRED`: the faulting address and the allocations
     /// it lies in (by the names we give them) or the title memory copy just
     /// below it; for each list that did not finish, the command it stopped
     /// at and what the draws and dispatches in flight there run (the whole
@@ -11492,7 +11494,7 @@ impl HostList {
     /// fills done on the card ([`fill_late`]), if it has any. What it
     /// reads goes into `noted`.
     fn prelude(&self, noted: &mut PreludeNotes) -> Option<ID3D12CommandList> {
-        let _zone = jaxe_tracy::zone!("list prelude");
+        let _zone = vicity_tracy::zone!("list prelude");
         let fills = std::mem::take(&mut *self.card_fills.lock().unwrap_or_else(|e| e.into_inner()));
         noted.read.extend(fills.iter().map(|(_, _, shadow, _, _)| std::sync::Arc::as_ptr(shadow) as usize));
         if fills.is_empty() {
@@ -12130,7 +12132,7 @@ impl HostList {
                             budget = crate::indirect::BUDGET,
                             "indirect: a list's run spent its whole budget; a dispatch executed in parts after that \
                              point in it runs empty (said once a run of the layer; the debug frame line counts such \
-                             runs; JAXE_SPLIT_UNREAD=0 executes the programs nothing bounds as made, outside the budget)"
+                             runs; VICITY_SPLIT_UNREAD=0 executes the programs nothing bounds as made, outside the budget)"
                         );
                     });
                 }
@@ -12483,7 +12485,7 @@ impl HostList {
     fn run_deferred(&self, batch: &mut Batch, planned: &FastMap<usize, Planned>) {
         #[cfg(feature = "diagnostics")]
         use crate::copystat::{C, add};
-        let _zone = jaxe_tracy::zone!("steps of a list");
+        let _zone = vicity_tracy::zone!("steps of a list");
         #[cfg(feature = "diagnostics")]
         crate::texlevels::submitted(std::ptr::from_ref(self) as usize, started());
         {
@@ -12511,9 +12513,9 @@ impl HostList {
         self.card_closed.lock().unwrap_or_else(|e| e.into_inner()).clear();
         for step in &self.deferred().copies {
             // The profiler's zone of the step, by kind (fine zones).
-            let _zone = if jaxe_tracy::fine() {
-                use jaxe_tracy::location as at;
-                jaxe_tracy::Zone::at(match step {
+            let _zone = if vicity_tracy::fine() {
+                use vicity_tracy::location as at;
+                vicity_tracy::Zone::at(match step {
                     Step::Copy(..) => at!("step: title buffer copy"),
                     Step::Fill(..) => at!("step: fill of upload memory"),
                     Step::Refresh(..) => at!("step: refresh"),
@@ -12523,7 +12525,7 @@ impl HostList {
                     Step::GpuWrite(..) => at!("step: shader writes declared"),
                 })
             } else {
-                jaxe_tracy::Zone::off()
+                vicity_tracy::Zone::off()
             };
             // Timed only where it is counted (the CPU's copies, fills and
             // steps of ours): most steps are refreshes and shader-write
@@ -12753,7 +12755,7 @@ struct Gathered {
     to: usize,
     /// The ranges to bring up to date exactly (`Step::Exact`).
     exact: Vec<(usize, usize)>,
-    /// With `JAXE_ASK_WHY=1`: the plain refreshes (address, bytes, who
+    /// With `VICITY_ASK_WHY=1`: the plain refreshes (address, bytes, who
     /// asked) and the exact ones (`crate::askwhy`), in order.
     #[cfg(feature = "diagnostics")]
     members: Vec<(usize, usize, Ask)>,
@@ -12879,7 +12881,7 @@ impl Batch {
     }
 
     fn flush(&mut self) {
-        let _zone = jaxe_tracy::zone!("flush: refreshes");
+        let _zone = vicity_tracy::zone!("flush: refreshes");
         self.index.clear();
         let _phase = crate::vmcalls::enter(if self.refreshes.len() >= WIDE_FROM {
             crate::vmcalls::Phase::RefreshWide
@@ -12968,7 +12970,7 @@ impl Batch {
 /// tables to the region's end), which made copies run at 100-200 MB/s.
 #[track_caller]
 pub(crate) fn copy_mapped(dst: *mut u8, src: *const u8, len: usize, title_dst: bool) {
-    let _zone = jaxe_tracy::zone_fine!("copy of title memory");
+    let _zone = vicity_tracy::zone_fine!("copy of title memory");
     // A title copy to or from a piece's address (`crate::pieces`) is made
     // on the card (`crate::list` `copy_owned`); here it is refused.
     if title_dst && (crate::pieces::holds(dst as u64, len as u64) || crate::pieces::holds(src as u64, len as u64)) {
@@ -13042,7 +13044,7 @@ pub(crate) fn copy_mapped(dst: *mut u8, src: *const u8, len: usize, title_dst: b
 /// After a failed bulk read into host memory, skip contiguous holes. Never
 /// cache the query across copies: the title may remap the same address.
 fn read_sparse(src: *const u8, dst: *mut u8, len: usize) {
-    let _zone = jaxe_tracy::zone!("read around unmapped pages");
+    let _zone = vicity_tracy::zone!("read around unmapped pages");
     use windows_sys::Win32::System::Memory::{
         MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_NOACCESS, VirtualQuery,
     };
@@ -13132,7 +13134,7 @@ fn flights_of(line: &Line) -> Vec<&Flight> {
 /// pipelines (the title's programs it binds, and of the layer's own passes
 /// the host ray-tracing builds and position copies) and, for the
 /// first `noted` flights in a diagnostics build, the commands it noted
-/// (`JAXE_D3D12_DRED`). `what` heads every line; `error` says them as
+/// (`VICITY_D3D12_DRED`). `what` heads every line; `error` says them as
 /// errors, else as warnings.
 fn say_flights(flights: &[&Flight], what: &str, noted: usize, error: bool) {
     macro_rules! say {
@@ -13604,7 +13606,7 @@ struct Presenter {
     follow: crate::hdr::Follow,
 }
 
-/// The profiler's plots (`jaxe_tracy`), at each present: the frame's
+/// The profiler's plots (`vicity_tracy`), at each present: the frame's
 /// time and its share of counters, some of which the lines below take
 /// every second (`Second`) or every five (`Lines`, diagnostics builds).
 /// Each is read at every present and the difference plotted; a counter
@@ -13627,7 +13629,7 @@ impl Plots {
 
     fn read() -> [u64; PLOTTED] {
         let mut v = [0; PLOTTED];
-        if !jaxe_tracy::ON {
+        if !vicity_tracy::ON {
             return v;
         }
         v[0] = crate::draw::drawn();
@@ -13656,7 +13658,7 @@ impl Plots {
 
     /// A frame was presented: its plots.
     fn frame(&mut self) {
-        if !jaxe_tracy::ON {
+        if !vicity_tracy::ON {
             return;
         }
         let now = Plots::read();
@@ -13664,28 +13666,28 @@ impl Plots {
         self.last = now;
         let at = std::time::Instant::now();
         if let Some(before) = self.at.replace(at) {
-            jaxe_tracy::plot!("frame ms", (at - before).as_secs_f64() * 1e3);
+            vicity_tracy::plot!("frame ms", (at - before).as_secs_f64() * 1e3);
         }
-        jaxe_tracy::plot!("draws", d[0]);
-        jaxe_tracy::plot!("dispatches", d[1]);
-        jaxe_tracy::plot!("draws dropped", d[2]);
-        jaxe_tracy::plot!("pipelines being made", crate::pipeline::making() as f64);
-        jaxe_tracy::plot!("submissions", d[3]);
-        jaxe_tracy::plot!("submissions: preparing ms", d[4] / 1e3);
-        jaxe_tracy::plot!("submissions: waiting for the card ms", d[5] / 1e3);
-        jaxe_tracy::plot!("copies ms", d[6] / 1e3);
-        jaxe_tracy::plot!("copies MB", d[7] / 1e6);
-        jaxe_tracy::plot!("copying back ms", d[8] / 1e3);
-        jaxe_tracy::plot!("copying back MB", d[9] / 1e6);
+        vicity_tracy::plot!("draws", d[0]);
+        vicity_tracy::plot!("dispatches", d[1]);
+        vicity_tracy::plot!("draws dropped", d[2]);
+        vicity_tracy::plot!("pipelines being made", crate::pipeline::making() as f64);
+        vicity_tracy::plot!("submissions", d[3]);
+        vicity_tracy::plot!("submissions: preparing ms", d[4] / 1e3);
+        vicity_tracy::plot!("submissions: waiting for the card ms", d[5] / 1e3);
+        vicity_tracy::plot!("copies ms", d[6] / 1e3);
+        vicity_tracy::plot!("copies MB", d[7] / 1e6);
+        vicity_tracy::plot!("copying back ms", d[8] / 1e3);
+        vicity_tracy::plot!("copying back MB", d[9] / 1e6);
         #[cfg(feature = "diagnostics")]
         {
-            jaxe_tracy::plot!("title copies", d[10]);
-            jaxe_tracy::plot!("title copies MB", d[11] / 1e6);
-            jaxe_tracy::plot!("refreshes", d[12]);
-            jaxe_tracy::plot!("refreshes MB", d[13] / 1e6);
-            jaxe_tracy::plot!("list calls", d[14]);
-            jaxe_tracy::plot!("list calls ms", d[15] / 1e6);
-            jaxe_tracy::plot!("write-watch askings ms", d[16] / 1e3);
+            vicity_tracy::plot!("title copies", d[10]);
+            vicity_tracy::plot!("title copies MB", d[11] / 1e6);
+            vicity_tracy::plot!("refreshes", d[12]);
+            vicity_tracy::plot!("refreshes MB", d[13] / 1e6);
+            vicity_tracy::plot!("list calls", d[14]);
+            vicity_tracy::plot!("list calls ms", d[15] / 1e6);
+            vicity_tracy::plot!("write-watch askings ms", d[16] / 1e3);
         }
     }
 
@@ -13801,7 +13803,7 @@ impl Meter {
             crate::perflog::presented(us);
         }
         #[cfg(feature = "diagnostics")]
-        tracing::trace!(target: "jaxe_gpu::frame", token = crate::frame::current(), "present: counted");
+        tracing::trace!(target: "vicity_gpu::frame", token = crate::frame::current(), "present: counted");
         #[cfg(feature = "diagnostics")]
         crate::copystat::presented();
         self.frames += 1;
@@ -14026,7 +14028,7 @@ impl Meter {
                     fg.generated,
                     fg.multiplier,
                     fg.refresh_hz.map_or("refresh not known".to_owned(), |hz| format!("{hz:.2} Hz")),
-                    if fg.held { "held to refresh / multiplier (JAXE_FG_REFRESH_CAP)" } else { "not held" },
+                    if fg.held { "held to refresh / multiplier (VICITY_FG_REFRESH_CAP)" } else { "not held" },
                 );
             }
             #[cfg(feature = "diagnostics")]
@@ -14296,7 +14298,7 @@ impl Meter {
         *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some((hwnd.0 as usize, text));
         SETTER.call_once(|| {
             let _ = std::thread::Builder::new()
-                .name("jaxe-caption".into())
+                .name("vicity-caption".into())
                 .spawn(|| {
                     loop {
                         let next = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -14333,7 +14335,7 @@ impl Host {
         spaces: [u32; 2],
         frame: u64,
     ) -> Option<bool> {
-        let _zone = jaxe_tracy::zone!("present: copy and Present");
+        let _zone = vicity_tracy::zone!("present: copy and Present");
         // SAFETY: a live resource.
         let desc = unsafe { shown.texture.GetDesc() };
         let Some(viewed) = swap_format(desc.Format) else {
@@ -14806,7 +14808,7 @@ impl Host {
                 crate::capture::save_read_back(frame, &buffer, &footprint);
             }
             {
-                let _zone = jaxe_tracy::zone!("swap chain Present");
+                let _zone = vicity_tracy::zone!("swap chain Present");
                 let called = std::time::Instant::now();
                 crate::xefg::before_present();
                 crate::replay::record::present(&back, D3D12_RESOURCE_STATE_PRESENT);
@@ -14849,10 +14851,10 @@ impl Host {
                     std::mem::size_of::<windows::core::BOOL>() as u32,
                 )
             });
-            let no_tearing = std::env::var("JAXE_NO_TEARING")
+            let no_tearing = std::env::var("VICITY_NO_TEARING")
                 .ok()
                 .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"));
-            // JAXE_NO_TEARING=1 only: for 240Hz+ DSC monitors that show "No Signal" on Alt+Enter. Turning it off
+            // VICITY_NO_TEARING=1 only: for 240Hz+ DSC monitors that show "No Signal" on Alt+Enter. Turning it off
             // on its own whenever the swap chain was larger than the monitor (07.1) did so for nearly everyone
             // (the title's 4K picture on 1080p/1440p screens): composed presents, less smooth at the same fps.
             TEARING.store(!no_tearing && asked.is_ok() && tearing.as_bool(), Ordering::Relaxed);
@@ -14897,10 +14899,10 @@ impl Host {
                 windows::Win32::Foundation::WPARAM(0),
                 windows::Win32::Foundation::LPARAM(0),
             );
-            // Apply startup display mode (`JAXE_DISPLAY_MODE=borderless|fullscreen|windowed`)
+            // Apply startup display mode (`VICITY_DISPLAY_MODE=borderless|fullscreen|windowed`)
             // asynchronously via PostMessageW to the window thread so we never deadlock the
             // Win32 message loop from the render thread (Issue #31 & Wine PR #23).
-            let display_mode = std::env::var("JAXE_DISPLAY_MODE")
+            let display_mode = std::env::var("VICITY_DISPLAY_MODE")
                 .unwrap_or_default()
                 .trim()
                 .to_ascii_lowercase();
@@ -14944,10 +14946,10 @@ impl Host {
     }
 }
 
-/// The title's top-level window, as `jaxe-hle` hooked it at its creation ([`note_title_window`]); 0 before.
+/// The title's top-level window, as `vicity-hle` hooked it at its creation ([`note_title_window`]); 0 before.
 static TITLE_WINDOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// From `jaxe-hle`'s hook of the title's `CreateWindowEx`: the title's own top-level window, whose procedure ours
+/// From `vicity-hle`'s hook of the title's `CreateWindowEx`: the title's own top-level window, whose procedure ours
 /// runs in front of. The picture is shown there: the map's and menus' mouse (the wheel's zoom, drags, hover,
 /// clicks) is handled by that procedure only, and a window of ours passes none of it on.
 pub fn note_title_window(hwnd: *mut std::ffi::c_void) {
@@ -15624,7 +15626,7 @@ impl Host {
 
 /// For adapters without device-removed data (the software one): the last
 /// commands each list of the failed submission noted (with
-/// `JAXE_D3D12_DRED`).
+/// `VICITY_D3D12_DRED`).
 fn last_notes(runs: &[&HostList]) -> String {
     let mut text = String::new();
     for (i, r) in runs.iter().enumerate() {
@@ -15750,7 +15752,7 @@ pub(crate) fn transition(
 fn window(width: u32, height: u32) -> windows::core::Result<HWND> {
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::Builder::new()
-        .name("jaxe-window".into())
+        .name("vicity-window".into())
         .spawn(move || {
             let made = make_window(width, height);
             let ok = made.is_ok();
@@ -15766,7 +15768,7 @@ fn window(width: u32, height: u32) -> windows::core::Result<HWND> {
     Ok(HWND(hwnd as *mut _))
 }
 
-/// What a user close of our window does (`jaxe-hle`: the title suspends and the process ends).
+/// What a user close of our window does (`vicity-hle`: the title suspends and the process ends).
 static ON_CLOSE: OnceLock<fn()> = OnceLock::new();
 
 /// Sets what a user close of our window does.
@@ -15774,7 +15776,7 @@ pub fn set_on_close(close: fn()) {
     let _ = ON_CLOSE.set(close);
 }
 
-/// Whether the pointer shows over our window now (`jaxe-hle`: only in menus while not aiming with the mouse).
+/// Whether the pointer shows over our window now (`vicity-hle`: only in menus while not aiming with the mouse).
 static CURSOR_WANTED: OnceLock<fn() -> bool> = OnceLock::new();
 
 /// Sets whether the pointer shows over our window.
@@ -15820,7 +15822,7 @@ extern "system" fn window_proc(
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
-/// For the procedure of a window (the title's, through `jaxe-hle`, or
+/// For the procedure of a window (the title's, through `vicity-hle`, or
 /// ours), before anything else sees `message`: true if it is Alt+Enter in
 /// the window the picture is shown in, which then goes no further. The key
 /// switches that window between how it was and a borderless window over
@@ -15836,7 +15838,7 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
     if crate::display_awake::on_window_message(hwnd, message, wparam, SHOWN_IN.load(Ordering::Acquire)) {
         return true;
     }
-    // The startup display mode (`JAXE_DISPLAY_MODE`): borderless once, on the window's thread.
+    // The startup display mode (`VICITY_DISPLAY_MODE`): borderless once, on the window's thread.
     if message == WM_APP_BORDERLESS {
         if WINDOWED.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
             switch_borderless(HWND(hwnd));
@@ -15967,9 +15969,9 @@ fn switch_borderless(hwnd: HWND) {
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style & !edges);
         let m = monitor.rcMonitor;
         // The whole monitor: Windows hides the taskbar only for a window covering all of it (1px short left
-        // the taskbar on top for everyone, 07.1). JAXE_BORDERLESS_SHORT=1 keeps it 1px short for 240Hz+ DSC
+        // the taskbar on top for everyone, 07.1). VICITY_BORDERLESS_SHORT=1 keeps it 1px short for 240Hz+ DSC
         // monitors that show "No Signal" when DWM switches to independent flip.
-        let short = std::env::var("JAXE_BORDERLESS_SHORT")
+        let short = std::env::var("VICITY_BORDERLESS_SHORT")
             .ok()
             .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"));
         let borderless_h = if short { (m.bottom - m.top).saturating_sub(1) } else { m.bottom - m.top };
@@ -16024,7 +16026,7 @@ fn mark_fullscreen(hwnd: HWND, on: bool) {
 }
 
 fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
-    const CLASS: PCWSTR = w!("jaxe");
+    const CLASS: PCWSTR = w!("vicity");
     // SAFETY: registers our class once and creates a window of it.
     unsafe {
         let instance = GetModuleHandleW(None)?;
@@ -16047,7 +16049,7 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
-            w!("jaxe"),
+            w!("vicity"),
             WS_OVERLAPPEDWINDOW | WS_VISIBLE,
             CW_USEDEFAULT,
             CW_USEDEFAULT,

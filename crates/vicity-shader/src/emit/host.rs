@@ -62,14 +62,14 @@ fn err(e: windows::core::Error) -> String {
 }
 
 impl Host {
-    /// The default adapter, or WARP with `JAXE_WARP=1`.
+    /// The default adapter, or WARP with `VICITY_WARP=1`.
     pub fn new() -> Result<Self, String> {
-        let warp = std::env::var("JAXE_WARP").is_ok_and(|v| v == "1");
+        let warp = std::env::var("VICITY_WARP").is_ok_and(|v| v == "1");
         // SAFETY: plain D3D12/DXGI calls with valid out pointers.
         unsafe {
-            // `JAXE_D3D12_DEBUG`: the debug layer, whose messages a
+            // `VICITY_D3D12_DEBUG`: the debug layer, whose messages a
             // refused pipeline's error then carries.
-            if std::env::var_os("JAXE_D3D12_DEBUG").is_some() {
+            if std::env::var_os("VICITY_D3D12_DEBUG").is_some() {
                 let mut debug: Option<ID3D12Debug> = None;
                 if D3D12GetDebugInterface(&mut debug).is_ok()
                     && let Some(debug) = debug
@@ -257,13 +257,13 @@ impl Host {
             },
             ..Default::default()
         };
-        let _zone = jaxe_tracy::zone!("pipeline: create (compute)");
+        let _zone = vicity_tracy::zone!("pipeline: create (compute)");
         // SAFETY: the description points at live data.
         unsafe { self.device.CreateComputePipelineState(&desc) }.map_err(|e| self.explained(e))
     }
 
     /// The error with the debug layer's messages since the last call, if
-    /// the layer is on (`JAXE_D3D12_DEBUG`).
+    /// the layer is on (`VICITY_D3D12_DEBUG`).
     fn explained(&self, e: windows::core::Error) -> String {
         let mut text = err(e);
         let Ok(queue) = self.device.cast::<ID3D12InfoQueue>() else {
@@ -376,7 +376,7 @@ impl Host {
             desc.DSVFormat = DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
             desc.DepthStencilState.StencilEnable = true.into();
         }
-        let _zone = jaxe_tracy::zone!("pipeline: create (graphics)");
+        let _zone = vicity_tracy::zone!("pipeline: create (graphics)");
         // SAFETY: the description points at live data.
         let pso = unsafe { self.device.CreateGraphicsPipelineState(&desc) };
         pso.map_err(err)
@@ -488,7 +488,7 @@ impl Host {
             pPipelineStateSubobjectStream: (&raw mut stream).cast(),
         };
         let device: ID3D12Device2 = self.device.cast().map_err(err)?;
-        let _zone = jaxe_tracy::zone!("pipeline: create (mesh)");
+        let _zone = vicity_tracy::zone!("pipeline: create (mesh)");
         // SAFETY: the stream points at live data and outlives the call.
         unsafe { device.CreatePipelineState(&desc) }.map_err(err)
     }

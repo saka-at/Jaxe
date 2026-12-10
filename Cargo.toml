@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/*", "tools/jaxe-replay"]
+members = ["crates/*", "apps/*", "tools/vicity-replay"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,20 +11,20 @@ publish = false
 
 [workspace.dependencies]
 # Internal crates
-jaxe-core = { path = "crates/jaxe-core" }
-jaxe-pe = { path = "crates/jaxe-pe" }
-jaxe-loader = { path = "crates/jaxe-loader" }
-jaxe-hle = { path = "crates/jaxe-hle" }
-jaxe-gpu = { path = "crates/jaxe-gpu" }
-jaxe-shader = { path = "crates/jaxe-shader" }
-jaxe-formats = { path = "crates/jaxe-formats" }
-jaxe-pipeline = { path = "crates/jaxe-pipeline" }
-jaxe-game = { path = "crates/jaxe-game" }
-jaxe-tracy = { path = "crates/jaxe-tracy" }
-# Co-op (two players, JAXE_COOP): plain shared types, co-op itself, and the part of it the program keeps.
-jaxe-abi = { path = "crates/jaxe-abi" }
-jaxe-coop = { path = "crates/jaxe-coop" }
-jaxe-coop-shell = { path = "crates/jaxe-coop-shell" }
+vicity-core = { path = "crates/vicity-core" }
+vicity-pe = { path = "crates/vicity-pe" }
+vicity-loader = { path = "crates/vicity-loader" }
+vicity-hle = { path = "crates/vicity-hle" }
+vicity-gpu = { path = "crates/vicity-gpu" }
+vicity-shader = { path = "crates/vicity-shader" }
+vicity-formats = { path = "crates/vicity-formats" }
+vicity-pipeline = { path = "crates/vicity-pipeline" }
+vicity-game = { path = "crates/vicity-game" }
+vicity-tracy = { path = "crates/vicity-tracy" }
+# Co-op (two players, VICITY_COOP): plain shared types, co-op itself, and the part of it the program keeps.
+vicity-abi = { path = "crates/vicity-abi" }
+vicity-coop = { path = "crates/vicity-coop" }
+vicity-coop-shell = { path = "crates/vicity-coop-shell" }
 
 # External crates
 anyhow = "1.0.104"
@@ -50,7 +50,7 @@ libdeflate-sys = "=1.26.1"
 walkdir = "2.5.1"
 # Opus decoding for the console's audio decoder (BSD-3-Clause, pure Rust).
 opus-pure = "0.2.4"
-# The `jaxe` binary's global allocator (MIT; Microsoft's mimalloc v3, a static
+# The `vicity` binary's global allocator (MIT; Microsoft's mimalloc v3, a static
 # library built as C++ with the host compiler, no `malloc` override).
 mimalloc = { version = "0.1.52", default-features = false }
 
@@ -77,19 +77,19 @@ opt-level = 2
 
 [profile.release]
 debug = "line-tables-only"
-# Across crates: every title call enters `jaxe-hle` and crosses into
-# `jaxe-gpu`, and without this nothing is inlined over that line.
+# Across crates: every title call enters `vicity-hle` and crosses into
+# `vicity-gpu`, and without this nothing is inlined over that line.
 lto = "fat"
 codegen-units = 1
 
 # The development build: release code generation plus the `diagnostics`
-# feature (`cargo build --profile diag -p jaxe --features diagnostics`),
+# feature (`cargo build --profile diag -p vicity --features diagnostics`),
 # kept in its own folder so it does not evict the plain release build.
 [profile.diag]
 inherits = "release"
 
 # The profiling build: release code generation plus the `tracy` feature
-# (`cargo build --profile tracy -p jaxe --features tracy`), in its own
+# (`cargo build --profile tracy -p vicity --features tracy`), in its own
 # folder beside release and diag.
 [profile.tracy]
 inherits = "release"

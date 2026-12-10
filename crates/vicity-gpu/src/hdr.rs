@@ -1,4 +1,4 @@
-//! HDR10 presentation (`JAXE_HDR=1`): queries the host display's HDR luminance
+//! HDR10 presentation (`VICITY_HDR=1`): queries the host display's HDR luminance
 //! via `IDXGIOutput6::GetDesc1` for `XDisplayTryEnableHdrMode` and configures
 //! the swap chain color space (`DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020`).
 //!
@@ -16,7 +16,7 @@
 //! The settings' `hdr`, `hdr_paper_white` and `hdr_peak_nits` rows (F10 and
 //! `settings.ini`) ask for the same things as the variables. A variable
 //! wins over its row, and that is decided in one place for all three:
-//! `jaxe_hle::settings` gives the `ask_*` functions here the variable's
+//! `vicity_hle::settings` gives the `ask_*` functions here the variable's
 //! value where one is set, else the row's. What was asked is then taken
 //! first for all three ([`hdr_wanted`], [`nits_wanted`]); the variable is
 //! read here only with nothing asked (a value the settings do not take).
@@ -169,16 +169,16 @@ impl Display {
 }
 
 /// Whether HDR10 output was opted in, by the settings' `hdr` row or
-/// `JAXE_HDR=1` (the variable through the settings, or read here with
+/// `VICITY_HDR=1` (the variable through the settings, or read here with
 /// nothing asked).
 pub fn hdr_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    let env_on = *ON.get_or_init(|| std::env::var("JAXE_HDR").is_ok_and(|v| asked_on(&v)));
+    let env_on = *ON.get_or_init(|| std::env::var("VICITY_HDR").is_ok_and(|v| asked_on(&v)));
     hdr_wanted(HDR_ASKED.load(Ordering::Relaxed), env_on)
 }
 
-/// Whether a `JAXE_HDR` value asks for HDR: `1`, with spaces around it left
-/// out (`set JAXE_HDR=1 && jaxe.exe` in cmd leaves `1 `).
+/// Whether a `VICITY_HDR` value asks for HDR: `1`, with spaces around it left
+/// out (`set VICITY_HDR=1 && vicity-engine.exe` in cmd leaves `1 `).
 fn asked_on(value: &str) -> bool {
     value.trim() == "1"
 }
@@ -189,11 +189,11 @@ pub fn hdr_active() -> bool {
 }
 
 /// SDR UI paper white brightness in nits on an HDR10 output: what the
-/// settings ask (the `hdr_paper_white` row, or `JAXE_HDR_PAPER_WHITE`
+/// settings ask (the `hdr_paper_white` row, or `VICITY_HDR_PAPER_WHITE`
 /// through it), else the variable (80..=500), else 150.
 pub fn paper_white() -> f32 {
     static NITS: OnceLock<Option<f32>> = OnceLock::new();
-    let env = *NITS.get_or_init(|| env_nits(std::env::var("JAXE_HDR_PAPER_WHITE").ok().as_deref(), PAPER_WHITE_RANGE));
+    let env = *NITS.get_or_init(|| env_nits(std::env::var("VICITY_HDR_PAPER_WHITE").ok().as_deref(), PAPER_WHITE_RANGE));
     nits_wanted(asked_nits(PAPER_WHITE_ASKED.load(Ordering::Relaxed)), env).unwrap_or(PAPER_WHITE_DEFAULT)
 }
 
@@ -214,7 +214,7 @@ fn output_desc() -> Option<DXGI_OUTPUT_DESC1> {
 }
 
 /// Host display HDR luminance `[min, max, max_full_frame]` in nits when
-/// `JAXE_HDR=1` and the Windows display is in HDR mode.
+/// `VICITY_HDR=1` and the Windows display is in HDR mode.
 pub fn display_info() -> Option<[f32; 3]> {
     static INFO: OnceLock<Option<[f32; 3]>> = OnceLock::new();
     *INFO.get_or_init(|| {
@@ -226,7 +226,7 @@ pub fn display_info() -> Option<[f32; 3]> {
             return None;
         };
         tracing::info!(
-            asked_by = if HDR_ASKED.load(Ordering::Relaxed) == 2 { "the settings (the hdr row, or JAXE_HDR through it)" } else { "JAXE_HDR" },
+            asked_by = if HDR_ASKED.load(Ordering::Relaxed) == 2 { "the settings (the hdr row, or VICITY_HDR through it)" } else { "VICITY_HDR" },
             color_space = d.ColorSpace.0,
             min_nits = d.MinLuminance,
             max_nits = d.MaxLuminance,
@@ -240,7 +240,7 @@ pub fn display_info() -> Option<[f32; 3]> {
             );
             return None;
         }
-        let env_max = env_nits(std::env::var("JAXE_HDR_MAX_NITS").ok().as_deref(), MAX_NITS_RANGE);
+        let env_max = env_nits(std::env::var("VICITY_HDR_MAX_NITS").ok().as_deref(), MAX_NITS_RANGE);
         let override_max = nits_wanted(asked_nits(MAX_NITS_ASKED.load(Ordering::Relaxed)), env_max);
         let min = if d.MinLuminance > 0.0 && d.MinLuminance.is_finite() {
             d.MinLuminance
@@ -579,8 +579,8 @@ mod tests {
 
     #[test]
     fn the_paper_white_is_150_with_nothing_asked_or_set_and_follows_the_row_at_once() {
-        // `JAXE_HDR_PAPER_WHITE` is not set in the tests.
-        if std::env::var_os("JAXE_HDR_PAPER_WHITE").is_some() {
+        // `VICITY_HDR_PAPER_WHITE` is not set in the tests.
+        if std::env::var_os("VICITY_HDR_PAPER_WHITE").is_some() {
             return;
         }
         ask_paper_white(None);

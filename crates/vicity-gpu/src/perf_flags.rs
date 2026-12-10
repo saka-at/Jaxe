@@ -19,13 +19,13 @@ pub(crate) fn env_bool(cell: &OnceLock<bool>, var: &str, label: &str) -> bool {
 #[inline]
 pub(crate) fn fast_heap_tables() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    env_bool(&ON, "JAXE_FAST_HEAP_TABLES", "fast heap table cache")
+    env_bool(&ON, "VICITY_FAST_HEAP_TABLES", "fast heap table cache")
 }
 
 /// Deduplicate and coalesce redundant `D3D12_GLOBAL_BARRIER` entries within a
-/// single title `Barrier()` call (`JAXE_BARRIER_DEDUP=0` turns it off).
+/// single title `Barrier()` call (`VICITY_BARRIER_DEDUP=0` turns it off).
 #[inline]
 pub(crate) fn barrier_dedup() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    env_bool(&ON, "JAXE_BARRIER_DEDUP", "global barrier deduplication")
+    env_bool(&ON, "VICITY_BARRIER_DEDUP", "global barrier deduplication")
 }

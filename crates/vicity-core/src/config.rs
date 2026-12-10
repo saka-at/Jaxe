@@ -9,13 +9,13 @@ use crate::policy::ensure_outside_repo;
 
 #[derive(Debug, Default, Clone)]
 pub struct Config {
-    /// The user's dump of the title (`JAXE_GAME_DIR`).
+    /// The user's dump of the title (`VICITY_GAME_DIR`).
     pub game_dir: Option<PathBuf>,
-    /// Root for all derived data (`JAXE_CACHE_DIR`). Always outside the
+    /// Root for all derived data (`VICITY_CACHE_DIR`). Always outside the
     /// repository.
     pub cache_dir: PathBuf,
     /// What titles write and must keep, persistent local storage
-    /// (`JAXE_DATA_DIR`). Never inside the cache, which may be deleted at
+    /// (`VICITY_DATA_DIR`). Never inside the cache, which may be deleted at
     /// any time.
     pub data_dir: PathBuf,
 }
@@ -24,9 +24,9 @@ impl Config {
     /// Loads configuration from the environment.
     pub fn load() -> Result<Self> {
         let env_path = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-        let cache_dir = env_path("JAXE_CACHE_DIR").map_or_else(|| default_dir("cache"), Ok)?;
-        let data_dir = env_path("JAXE_DATA_DIR").map_or_else(|| default_dir("data"), Ok)?;
-        Ok(Config { game_dir: env_path("JAXE_GAME_DIR"), cache_dir, data_dir })
+        let cache_dir = env_path("VICITY_CACHE_DIR").map_or_else(|| default_dir("cache"), Ok)?;
+        let data_dir = env_path("VICITY_DATA_DIR").map_or_else(|| default_dir("data"), Ok)?;
+        Ok(Config { game_dir: env_path("VICITY_GAME_DIR"), cache_dir, data_dir })
     }
 
     /// Returns `<cache>/<sub>`, creating it, after checking that it is outside the source tree.
@@ -47,12 +47,12 @@ fn subdir(root: &Path, sub: &str) -> Result<PathBuf> {
     Ok(dir)
 }
 
-/// `%LOCALAPPDATA%/jaxe/<name>` (elsewhere the XDG or home cache).
+/// `%LOCALAPPDATA%/vicity/<name>` (elsewhere the XDG or home cache).
 fn default_dir(name: &str) -> Result<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA")
         .or_else(|| std::env::var_os("XDG_CACHE_HOME"))
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .context("cannot determine a user directory; set JAXE_CACHE_DIR and JAXE_DATA_DIR")?;
-    Ok(base.join("jaxe").join(name))
+        .context("cannot determine a user directory; set VICITY_CACHE_DIR and VICITY_DATA_DIR")?;
+    Ok(base.join("vicity").join(name))
 }

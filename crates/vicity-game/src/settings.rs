@@ -1,5 +1,5 @@
 //! The title's graphics settings the layer offers the player (the
-//! settings file and the menu over the game, `jaxe_hle::settings`):
+//! settings file and the menu over the game, `vicity_hle::settings`):
 //! where each lies in the title's settings block, its type, the values
 //! offered, and when a change reaches the picture.
 //!
@@ -28,54 +28,54 @@ pub enum Target {
     /// A field of the title's settings block, at this offset.
     Field { at: usize, kind: Kind },
     /// The render size while an upscaler of ours answers the title's, as
-    /// a part of the output size (`apps/jaxe` `fsr_render_size`).
+    /// a part of the output size (`apps/vicity` `fsr_render_size`).
     UpscalerScale,
-    /// The driver's low latency mode (`jaxe_gpu::reflex`): 0 off, 1 on,
+    /// The driver's low latency mode (`vicity_gpu::reflex`): 0 off, 1 on,
     /// 2 on with boost.
     Reflex,
-    /// What answers the title's upscaler (`jaxe_gpu::dlss`): 0 the
+    /// What answers the title's upscaler (`vicity_gpu::dlss`): 0 the
     /// title's own, 1 DLSS, 2 FSR.
     Upscaler,
-    /// The upscaled picture's sharpening (`jaxe_gpu::sharpen`): 0 off
+    /// The upscaled picture's sharpening (`vicity_gpu::sharpen`): 0 off
     /// to 1.
     Sharpening,
-    /// Live exposure brightness offset in EV (`jaxe_gpu::planes`): -2.0 to +2.0.
+    /// Live exposure brightness offset in EV (`vicity_gpu::planes`): -2.0 to +2.0.
     Exposure,
-    /// The window as a borderless one over its monitor (`jaxe_gpu::host::ask_borderless`):
+    /// The window as a borderless one over its monitor (`vicity_gpu::host::ask_borderless`):
     /// 0 off, 1 on.
     Borderless,
     /// The pictures frame generation makes to each of the title's frames
-    /// (`jaxe_gpu::dlssfg`): 0 none, 1 to 3.
+    /// (`vicity_gpu::dlssfg`): 0 none, 1 to 3.
     FrameGeneration,
-    /// What generates them (`jaxe_gpu::dlssfg`): 1 DLSS, 2 FSR.
+    /// What generates them (`vicity_gpu::dlssfg`): 1 DLSS, 2 FSR.
     FrameGenerator,
     /// The levels below the title's choice every streamed texture is asked
-    /// for (`jaxe_gpu::cardmem` `ask_texture_drop`): 0 to 2.
+    /// for (`vicity_gpu::cardmem` `ask_texture_drop`): 0 to 2.
     TextureDetail,
-    /// The title's first-person view (`jaxe_hle::firstperson`): 0 off,
+    /// The title's first-person view (`vicity_hle::firstperson`): 0 off,
     /// 1 on.
     FirstPerson,
     /// Display language for the layer's menu, overlay and advisor
-    /// (`jaxe_core::i18n`): index into `LANGUAGE_TAGS`, or `None` for auto.
+    /// (`vicity_core::i18n`): index into `LANGUAGE_TAGS`, or `None` for auto.
     Language,
     /// The gameplay camera's horizontal field of view at 16:9 in one view,
-    /// degrees (`jaxe_hle::fov`); default the title's own.
+    /// degrees (`vicity_hle::fov`); default the title's own.
     Fov(FovView),
-    /// The title's vignette (`jaxe_hle::screenfx`, and at start the final
-    /// pass's replacement, `jaxe_gpu::shader_replace`): 0 left out, 1 drawn.
+    /// The title's vignette (`vicity_hle::screenfx`, and at start the final
+    /// pass's replacement, `vicity_gpu::shader_replace`): 0 left out, 1 drawn.
     Vignette,
-    /// The title's film grain (`jaxe_hle::screenfx`): 0 left out, 1 as the
+    /// The title's film grain (`vicity_hle::screenfx`): 0 left out, 1 as the
     /// title draws it.
     FilmGrain,
-    /// The title's lens flares (`jaxe_hle::screenfx`): 0 left out, 1 as
+    /// The title's lens flares (`vicity_hle::screenfx`): 0 left out, 1 as
     /// the title draws them.
     LensFlares,
-    /// HDR10 output (`jaxe_gpu::hdr`): 0 off, 1 on.
+    /// HDR10 output (`vicity_gpu::hdr`): 0 off, 1 on.
     HdrOutput,
-    /// The SDR parts' brightness on an HDR10 output, nits (`jaxe_gpu::hdr`).
+    /// The SDR parts' brightness on an HDR10 output, nits (`vicity_gpu::hdr`).
     HdrPaperWhite,
     /// The display's peak brightness as the title is told it, nits
-    /// (`jaxe_gpu::hdr`).
+    /// (`vicity_gpu::hdr`).
     HdrPeakNits,
     /// A size, two u32 fields of the title's settings block: the width at
     /// `width_at`, the height at `height_at`. Its choices' values are
@@ -102,8 +102,8 @@ impl Target {
             Target::TextureDetail => Some("full"),
             Target::Language => Some("English"),
             Target::FirstPerson => Some("off"),
-            // The launcher's Vignette switch (`JAXE_VIGNETTE`) decides: off unless it says on.
-            Target::Vignette => Some("as JAXE_VIGNETTE says, else off"),
+            // The launcher's Vignette switch (`VICITY_VIGNETTE`) decides: off unless it says on.
+            Target::Vignette => Some("as VICITY_VIGNETTE says, else off"),
             Target::FilmGrain | Target::LensFlares => Some("on"),
             Target::HdrOutput => Some("off"),
             Target::HdrPaperWhite => Some("150"),
@@ -312,7 +312,7 @@ pub const SETTINGS: &[Setting] = &[
             c("zh-TW", 6.0),
         ],
         when: When::Now,
-        env: Some("JAXE_LANGUAGE"),
+        env: Some("VICITY_LANGUAGE"),
     },
     Setting {
         key: "resolution",
@@ -335,7 +335,7 @@ pub const SETTINGS: &[Setting] = &[
             c("1280x720", size(1280, 720)),
         ],
         when: When::Start("the title makes its window and back buffers at this size once, at start"),
-        env: Some("JAXE_RESOLUTION"),
+        env: Some("VICITY_RESOLUTION"),
     },
     Setting {
         key: "frame_rate",
@@ -349,7 +349,7 @@ pub const SETTINGS: &[Setting] = &[
         // 0: no cap (the title then paces by its sync interval, at the display's refresh with 1).
         choices: &[c("0", 0.0), c("30", 30.0), c("40", 40.0), c("60", 60.0)],
         when: When::Now,
-        env: Some("JAXE_FRAME_RATE"),
+        env: Some("VICITY_FRAME_RATE"),
     },
     Setting {
         key: "upscaler",
@@ -359,7 +359,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Upscaler,
         choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0), c("xess", 3.0)],
         when: When::Reset,
-        env: Some("JAXE_UPSCALER"),
+        env: Some("VICITY_UPSCALER"),
     },
     Setting {
         key: "upscaler_mode",
@@ -374,7 +374,7 @@ pub const SETTINGS: &[Setting] = &[
             c("ultra performance", 1.0 / 3.0),
         ],
         when: When::Reset,
-        env: Some("JAXE_UPSCALER_SCALE"),
+        env: Some("VICITY_UPSCALER_SCALE"),
     },
     Setting {
         key: "upscaler_sharpening",
@@ -396,7 +396,7 @@ pub const SETTINGS: &[Setting] = &[
             c("1", 1.0),
         ],
         when: When::Now,
-        env: Some("JAXE_SHARPENING"),
+        env: Some("VICITY_SHARPENING"),
     },
     Setting {
         key: "exposure",
@@ -420,7 +420,7 @@ pub const SETTINGS: &[Setting] = &[
             c("+2.0", 2.0),
         ],
         when: When::Now,
-        env: Some("JAXE_EXPOSURE"),
+        env: Some("VICITY_EXPOSURE"),
     },
     Setting {
         key: "borderless",
@@ -430,7 +430,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Borderless,
         choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Now,
-        env: Some("JAXE_BORDERLESS"),
+        env: Some("VICITY_BORDERLESS"),
     },
     Setting {
         key: "frame_generation",
@@ -440,7 +440,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::FrameGeneration,
         choices: &[c("off", 0.0), c("2x", 1.0), c("3x", 2.0), c("4x", 3.0)],
         when: When::Now,
-        env: Some("JAXE_FRAME_GENERATION"),
+        env: Some("VICITY_FRAME_GENERATION"),
     },
     Setting {
         key: "frame_generator",
@@ -450,7 +450,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::FrameGenerator,
         choices: &[c("dlss", 1.0), c("fsr", 2.0), c("mv", 3.0)],
         when: When::Now,
-        env: Some("JAXE_FRAME_GENERATOR"),
+        env: Some("VICITY_FRAME_GENERATOR"),
     },
     Setting {
         key: "reflex",
@@ -460,7 +460,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Reflex,
         choices: &[c("off", 0.0), c("on", 1.0), c("boost", 2.0)],
         when: When::Now,
-        env: Some("JAXE_REFLEX"),
+        env: Some("VICITY_REFLEX"),
     },
     Setting {
         key: "texture_detail",
@@ -470,7 +470,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::TextureDetail,
         choices: &[c("full", 0.0), c("1 level down", 1.0), c("2 levels down", 2.0)],
         when: When::Now,
-        env: Some("JAXE_TEXTURE_DETAIL"),
+        env: Some("VICITY_TEXTURE_DETAIL"),
     },
     Setting {
         key: "first_person",
@@ -480,7 +480,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::FirstPerson,
         choices: SWITCH,
         when: When::Now,
-        env: Some("JAXE_FIRST_PERSON"),
+        env: Some("VICITY_FIRST_PERSON"),
     },
     // Ported from larp (GPL-3.0-or-later), commit cd23ba3: the four views' fields of view.
     fov("fov_third_on_foot", "FOV: third person, on foot", "Width of the view behind the character on foot, in horizontal degrees at 16:9. Default is the title's own. Game build 1.0.2.1 only. Exact for the title's normal view; where its camera is wider or tighter, so is yours.", FovView::ThirdOnFoot),
@@ -492,12 +492,12 @@ pub const SETTINGS: &[Setting] = &[
         key: "vignette",
         page: Page::Picture,
         label: "Vignette",
-        about: "The darkened corners and edges of the picture. Off removes them at once; on draws the title's own (from the next start if this run started without). Default follows the launcher's Vignette switch (JAXE_VIGNETTE): off unless it says on.",
+        about: "The darkened corners and edges of the picture. Off removes them at once; on draws the title's own (from the next start if this run started without). Default follows the launcher's Vignette switch (VICITY_VIGNETTE): off unless it says on.",
         target: Target::Vignette,
         choices: SWITCH,
         when: When::Now,
-        // `JAXE_VIGNETTE` is the default's, not a value that fixes the row
-        // (`jaxe_hle::settings` `vignette_drawn`).
+        // `VICITY_VIGNETTE` is the default's, not a value that fixes the row
+        // (`vicity_hle::settings` `vignette_drawn`).
         env: None,
     },
     Setting {
@@ -528,7 +528,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::HdrOutput,
         choices: SWITCH,
         when: When::Start("the display is told to the title, and the swap chain's colour space chosen, once at start"),
-        env: Some("JAXE_HDR"),
+        env: Some("VICITY_HDR"),
     },
     Setting {
         key: "hdr_paper_white",
@@ -538,7 +538,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::HdrPaperWhite,
         choices: PAPER_WHITE,
         when: When::Now,
-        env: Some("JAXE_HDR_PAPER_WHITE"),
+        env: Some("VICITY_HDR_PAPER_WHITE"),
     },
     Setting {
         key: "hdr_peak_nits",
@@ -548,7 +548,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::HdrPeakNits,
         choices: PEAK_NITS,
         when: When::Start("the display is told to the title, and the swap chain's colour space chosen, once at start"),
-        env: Some("JAXE_HDR_MAX_NITS"),
+        env: Some("VICITY_HDR_MAX_NITS"),
     },
     Setting {
         key: "scaling_mode",
@@ -777,7 +777,7 @@ mod picture_row_tests {
             let s = option(key);
             assert_eq!(s.target, target);
             assert_eq!(s.when, When::Now);
-            // The menu and the file only: `JAXE_VIGNETTE` decides the
+            // The menu and the file only: `VICITY_VIGNETTE` decides the
             // vignette's default without fixing the row.
             assert_eq!(s.env, None, "{key}");
             assert_eq!(s.choices, SWITCH);
@@ -790,17 +790,17 @@ mod picture_row_tests {
     #[test]
     fn the_hdr_rows_take_their_variables_and_keep_the_paper_white_of_150_and_the_launchers_200() {
         let hdr = option("hdr");
-        assert_eq!((hdr.target, hdr.env, hdr.choices), (Target::HdrOutput, Some("JAXE_HDR"), SWITCH));
+        assert_eq!((hdr.target, hdr.env, hdr.choices), (Target::HdrOutput, Some("VICITY_HDR"), SWITCH));
         assert!(matches!(hdr.when, When::Start(_)));
         let white = option("hdr_paper_white");
-        assert_eq!((white.target, white.env, white.when), (Target::HdrPaperWhite, Some("JAXE_HDR_PAPER_WHITE"), When::Now));
+        assert_eq!((white.target, white.env, white.when), (Target::HdrPaperWhite, Some("VICITY_HDR_PAPER_WHITE"), When::Now));
         assert_eq!(Target::HdrPaperWhite.layer_default(), Some("150"));
         for nits in [150.0, 200.0] {
             assert!(white.choices.iter().any(|c| c.value == nits), "{nits} is a choice");
         }
         assert!(white.choices.iter().all(|c| (80.0..=500.0).contains(&c.value)));
         let peak = option("hdr_peak_nits");
-        assert_eq!((peak.target, peak.env), (Target::HdrPeakNits, Some("JAXE_HDR_MAX_NITS")));
+        assert_eq!((peak.target, peak.env), (Target::HdrPeakNits, Some("VICITY_HDR_MAX_NITS")));
         assert!(matches!(peak.when, When::Start(_)));
         assert!(peak.choices.iter().all(|c| (200.0..=10_000.0).contains(&c.value)));
         for s in [white, peak] {

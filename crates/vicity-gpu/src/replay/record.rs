@@ -1,6 +1,6 @@
 //! The recorder: what the host layer makes and records with D3D12, seen at
 //! the D3D12 boundary (`super::hook`), and one frame of it written down
-//! (`super::snap`). On with `JAXE_FRAME_CAPTURE` only (see [`Settings`]);
+//! (`super::snap`). On with `VICITY_FRAME_CAPTURE` only (see [`Settings`]);
 //! without it nothing is hooked, and the layer pays one check a present.
 //!
 //! From the device's creation on it keeps what objects were made from and
@@ -59,27 +59,27 @@ pub enum At {
 }
 
 impl Settings {
-    /// From `JAXE_FRAME_CAPTURE`: unset, empty, `0` or `off` is off (the
+    /// From `VICITY_FRAME_CAPTURE`: unset, empty, `0` or `off` is off (the
     /// default); `1` or `on` captures on the capture key; `<seconds>`
     /// captures that long after the device was made, `f<n>` at the n-th
-    /// present. `JAXE_FRAME_CAPTURE_FRAMES=<n>` captures n frames in a row,
-    /// `JAXE_FRAME_CAPTURE_ALWAYS=1` records lists from the start. None if
+    /// present. `VICITY_FRAME_CAPTURE_FRAMES=<n>` captures n frames in a row,
+    /// `VICITY_FRAME_CAPTURE_ALWAYS=1` records lists from the start. None if
     /// off, or if the install has no `logs` folder to write to.
     pub fn from_env() -> Option<Settings> {
-        let at = parse_at(&std::env::var("JAXE_FRAME_CAPTURE").ok()?)?;
+        let at = parse_at(&std::env::var("VICITY_FRAME_CAPTURE").ok()?)?;
         let exe = std::env::current_exe().ok();
         let Some(folder) = captures_folder(exe.as_deref()) else {
             tracing::warn!(
-                "JAXE_FRAME_CAPTURE: no capture is taken: captures go only to the install's logs folder \
+                "VICITY_FRAME_CAPTURE: no capture is taken: captures go only to the install's logs folder \
                  (<install>/logs), and there is none beside this program"
             );
             return None;
         };
-        let frames = std::env::var("JAXE_FRAME_CAPTURE_FRAMES")
+        let frames = std::env::var("VICITY_FRAME_CAPTURE_FRAMES")
             .ok()
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or(1);
-        let always = std::env::var_os("JAXE_FRAME_CAPTURE_ALWAYS").is_some_and(|v| v == "1");
+        let always = std::env::var_os("VICITY_FRAME_CAPTURE_ALWAYS").is_some_and(|v| v == "1");
         Some(Settings {
             folder,
             at,
@@ -89,7 +89,7 @@ impl Settings {
     }
 }
 
-/// When to capture, from `JAXE_FRAME_CAPTURE`'s value; None is off.
+/// When to capture, from `VICITY_FRAME_CAPTURE`'s value; None is off.
 fn parse_at(text: &str) -> Option<At> {
     let text = text.trim();
     match text.to_ascii_lowercase().as_str() {
@@ -107,7 +107,7 @@ fn parse_at(text: &str) -> Option<At> {
 }
 
 /// `logs\frame-captures` of the install the program `exe` is in (it lies
-/// in a folder of the install's, as `jaxe-coop`'s statistics find it): only
+/// in a folder of the install's, as `vicity-coop`'s statistics find it): only
 /// if the install has a `logs` folder, and not in a Git checkout, so a
 /// capture never lands in a repository.
 fn captures_folder(exe: Option<&Path>) -> Option<PathBuf> {
@@ -3088,8 +3088,8 @@ mod tests {
 
     #[test]
     fn captures_go_only_to_an_installs_logs_folder() {
-        let at = std::env::temp_dir().join(format!("jaxe-capture-folder-{}", std::process::id()));
-        let exe = at.join("bin").join("jaxe.exe");
+        let at = std::env::temp_dir().join(format!("vicity-capture-folder-{}", std::process::id()));
+        let exe = at.join("bin").join("vicity-engine.exe");
         std::fs::create_dir_all(at.join("bin")).expect("folder");
         assert_eq!(captures_folder(Some(&exe)), None, "no logs folder");
         assert_eq!(captures_folder(None), None);

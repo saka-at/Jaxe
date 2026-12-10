@@ -2,7 +2,7 @@
 //! itself: the third of [`crate::dlssfg`]'s generators (`mv`), beside
 //! NVIDIA's and AMD's. It needs neither vendor's runtime, so it runs on any
 //! card. Experimental: offered at 2x only ([`MOST`]), and never chosen
-//! unless named (`JAXE_FRAME_GENERATOR=mv`).
+//! unless named (`VICITY_FRAME_GENERATOR=mv`).
 //!
 //! Ported from the `mvfg` generator of larp and Darner (forks of this
 //! layer, GPL-3.0-or-later), which ported it from a PS5 frame generator of
@@ -34,7 +34,7 @@
 //! first context is made ([`crate::host::compile`], cs_5_1); a failure there
 //! makes no context, and [`crate::dlssfg`] says why.
 //!
-//! `JAXE_MV_FG_OFF`: rules of the shader turned off for comparing, names
+//! `VICITY_MV_FG_OFF`: rules of the shader turned off for comparing, names
 //! separated by commas (`nogap`, `noedge`, `noshade`, `nocore`, `noboth`,
 //! `nofringe`), and `mvflip` for vectors that point the other way.
 
@@ -86,7 +86,7 @@ const F_HDR: u32 = 2;
 const F_SHOW_B: u32 = 4;
 const F_INTERFACE: u32 = 512;
 
-/// The shader's flag bits for the rules named in `list` (`JAXE_MV_FG_OFF`).
+/// The shader's flag bits for the rules named in `list` (`VICITY_MV_FG_OFF`).
 fn rules_off(list: &str) -> u32 {
     list.split(',')
         .map(str::trim)
@@ -103,18 +103,18 @@ fn rules_off(list: &str) -> u32 {
         .fold(0, |flags, flag| flags | flag)
 }
 
-/// The rules turned off by `JAXE_MV_FG_OFF`, as the shader's flag bits.
+/// The rules turned off by `VICITY_MV_FG_OFF`, as the shader's flag bits.
 fn switches() -> u32 {
     static FLAGS: OnceLock<u32> = OnceLock::new();
     *FLAGS.get_or_init(|| {
-        let Ok(list) = std::env::var("JAXE_MV_FG_OFF") else {
+        let Ok(list) = std::env::var("VICITY_MV_FG_OFF") else {
             return 0;
         };
         let flags = rules_off(&list);
         if flags != 0 {
             tracing::info!(
                 flags = format_args!("{flags:#x}"),
-                "MV frame generation: rules off by JAXE_MV_FG_OFF={list}"
+                "MV frame generation: rules off by VICITY_MV_FG_OFF={list}"
             );
         }
         flags

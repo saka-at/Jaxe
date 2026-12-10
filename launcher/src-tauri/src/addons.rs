@@ -1,6 +1,6 @@
 //! What a start puts beside the engine: the mod menu (VISE), multiplayer
 //! (sixm), OptiScaler, the ultrawide mod, Intel XeSS, NVIDIA DLSS, Apex ANR,
-//! and old mods taken out. Ports of the same functions in `jaxe.ps1`: the
+//! and old mods taken out. Ports of the same functions in `vicity.ps1`: the
 //! same pinned downloads and hashes, the same files in the same places, so an
 //! install works the same from either launcher.
 
@@ -47,7 +47,7 @@ fn write_line(p: &Path, v: &str) -> std::io::Result<()> {
 /// script. Menyoo's dxgi.dll goes only where it is the launcher's copy.
 pub fn remove_old_mods(d: &Dirs) {
     let dll = d.bin.join("dxgi.dll");
-    let mark = d.bin.join("menyooStuff").join("jaxe-copy.txt");
+    let mark = d.bin.join("menyooStuff").join("vicity-copy.txt");
     let have = fetch::sha256(&dll);
     let reference = if mark.is_file() {
         read_trim(&mark)
@@ -608,7 +608,7 @@ pub fn set_optiscaler(d: &Dirs, opti: Option<&Opti>) -> OptiState {
     let src = d.root.join("optiscaler");
     let dll = d.bin.join("winmm.dll");
     let ini = d.bin.join("OptiScaler.ini");
-    let mark = d.bin.join("OptiScaler.jaxe");
+    let mark = d.bin.join("OptiScaler.vicity");
     if opti.is_some() && exists(&ini) && !exists(&mark) {
         return OptiState::Theirs;
     }

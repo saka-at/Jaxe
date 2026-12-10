@@ -1,29 +1,29 @@
 //! Co-op's settings, from the environment (the co-op launch scripts set them), else
 //! from co-op's own `settings.ini` ([`crate::control::Settings`]), else the defaults.
-//! Everything is off without `JAXE_COOP=1` or a `start` in that file.
+//! Everything is off without `VICITY_COOP=1` or a `start` in that file.
 //!
 //! | variable | values | default |
 //! |---|---|---|
-//! | `JAXE_COOP` | `1`/`on`; `standby` (loaded, no socket until the menu hosts or joins) | off, or `start` of [`crate::control`]'s `settings.ini` |
-//! | `JAXE_COOP_ROLE` | `host`, `guest` | `host` |
-//! | `JAXE_COOP_PEER` | the host's `address[:port]` (guest) | none |
-//! | `JAXE_COOP_PORT` | the host's UDP port | 7790 |
-//! | `JAXE_COOP_BIND` | the local address to bind | `0.0.0.0`; `127.0.0.1` for a guest of a loopback host |
-//! | `JAXE_COOP_NAME` | up to 16 bytes | `player` |
-//! | `JAXE_COOP_GHOST` | `on`, `off` (off: nothing is created in the world) | `on` |
-//! | `JAXE_COOP_PUPPET` | `task` (walks and runs there, placed only when over 3 m off), `warp` (placed every frame, no walk cycle) | `task` |
-//! | `JAXE_COOP_TIME` | `on`, `off`: the guest takes the host's clock | `on` |
-//! | `JAXE_COOP_ADOPT` | `on`, `off`: the guest's own people on foot and empty vehicles are kept as copies to use, not removed (needs the pool) | `off` |
-//! | `JAXE_COOP_RECKON` | `on`, `off`: dead reckoning: the crowd, the player and their vehicle are sent only when the other end's guess of where they are (run on from the last one sent) is off, or now and then | `on` |
-//! | `JAXE_COOP_FOLLOW` | `on`, `off`: the guest follows the host's missions: held still (the status says why) while the host's screen is faded out, a cutscene plays or a character switch runs, then put beside the host if more than 60 m away; also when the host jumps more than 200 m at once | `on` |
-//! | `JAXE_COOP_OWN` | `on`, `off`: crowd ownership by zone: each player sends the crowd within 60 m of them (the host's where both are), shows the other's and removes its own game's in the other's zone (not tried on two PCs yet) | `off` |
-//! | `JAXE_COOP_BLIPS` | `on`, `off`: the other player as a dot on the minimap and the pause map | `on` |
-//! | `JAXE_COOP_POOL` | `on`, `off`: crowd copies no longer needed are kept for the next of their model; off since the game crashed within minutes with it on (2026-12-06) | `off` |
-//! | `JAXE_COOP_CROWD` | `on`, `off`: the guest's own crowd gives way to the host's when the players are near | `on` |
-//! | `JAXE_COOP_WEATHER` | `type`, `state`, `off`: the guest takes the host's weather (`state`: both weathers and the blend) | `state` |
-//! | `JAXE_COOP_DIR` | folder of `addresses.tsv` (and `natives.tsv`, for the debug port) | `coop\` in the package |
-//! | `JAXE_COOP_TRACE` | names of `natives.tsv`, comma separated (eight at most): the title's own calls of them are logged | off |
-//! | `JAXE_COOP_DEBUG` | `1` (port 7791) or a port: the command port of [`crate::debug`], loopback only; with it the player is put in the debug zone and gets no wanted level | off |
+//! | `VICITY_COOP` | `1`/`on`; `standby` (loaded, no socket until the menu hosts or joins) | off, or `start` of [`crate::control`]'s `settings.ini` |
+//! | `VICITY_COOP_ROLE` | `host`, `guest` | `host` |
+//! | `VICITY_COOP_PEER` | the host's `address[:port]` (guest) | none |
+//! | `VICITY_COOP_PORT` | the host's UDP port | 7790 |
+//! | `VICITY_COOP_BIND` | the local address to bind | `0.0.0.0`; `127.0.0.1` for a guest of a loopback host |
+//! | `VICITY_COOP_NAME` | up to 16 bytes | `player` |
+//! | `VICITY_COOP_GHOST` | `on`, `off` (off: nothing is created in the world) | `on` |
+//! | `VICITY_COOP_PUPPET` | `task` (walks and runs there, placed only when over 3 m off), `warp` (placed every frame, no walk cycle) | `task` |
+//! | `VICITY_COOP_TIME` | `on`, `off`: the guest takes the host's clock | `on` |
+//! | `VICITY_COOP_ADOPT` | `on`, `off`: the guest's own people on foot and empty vehicles are kept as copies to use, not removed (needs the pool) | `off` |
+//! | `VICITY_COOP_RECKON` | `on`, `off`: dead reckoning: the crowd, the player and their vehicle are sent only when the other end's guess of where they are (run on from the last one sent) is off, or now and then | `on` |
+//! | `VICITY_COOP_FOLLOW` | `on`, `off`: the guest follows the host's missions: held still (the status says why) while the host's screen is faded out, a cutscene plays or a character switch runs, then put beside the host if more than 60 m away; also when the host jumps more than 200 m at once | `on` |
+//! | `VICITY_COOP_OWN` | `on`, `off`: crowd ownership by zone: each player sends the crowd within 60 m of them (the host's where both are), shows the other's and removes its own game's in the other's zone (not tried on two PCs yet) | `off` |
+//! | `VICITY_COOP_BLIPS` | `on`, `off`: the other player as a dot on the minimap and the pause map | `on` |
+//! | `VICITY_COOP_POOL` | `on`, `off`: crowd copies no longer needed are kept for the next of their model; off since the game crashed within minutes with it on (2026-12-06) | `off` |
+//! | `VICITY_COOP_CROWD` | `on`, `off`: the guest's own crowd gives way to the host's when the players are near | `on` |
+//! | `VICITY_COOP_WEATHER` | `type`, `state`, `off`: the guest takes the host's weather (`state`: both weathers and the blend) | `state` |
+//! | `VICITY_COOP_DIR` | folder of `addresses.tsv` (and `natives.tsv`, for the debug port) | `coop\` in the package |
+//! | `VICITY_COOP_TRACE` | names of `natives.tsv`, comma separated (eight at most): the title's own calls of them are logged | off |
+//! | `VICITY_COOP_DEBUG` | `1` (port 7791) or a port: the command port of [`crate::debug`], loopback only; with it the player is put in the debug zone and gets no wanted level | off |
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
 
@@ -102,7 +102,7 @@ pub(crate) fn peer(text: &str, default_port: u16) -> Result<SocketAddr, String> 
         .to_socket_addrs()
         .ok()
         .and_then(|mut found| found.next())
-        .ok_or_else(|| format!("JAXE_COOP_PEER: {text:?} is not an address"))
+        .ok_or_else(|| format!("VICITY_COOP_PEER: {text:?} is not an address"))
 }
 
 impl Config {
@@ -110,22 +110,22 @@ impl Config {
     /// cannot be used.
     pub fn from(get: &dyn Fn(&str) -> Option<String>) -> Result<Self, String> {
         let text = |name: &str| get(name).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
-        let port = match text("JAXE_COOP_PORT") {
-            Some(v) => v.parse::<u16>().ok().filter(|&p| p != 0).ok_or(format!("JAXE_COOP_PORT: {v:?} is not a port"))?,
+        let port = match text("VICITY_COOP_PORT") {
+            Some(v) => v.parse::<u16>().ok().filter(|&p| p != 0).ok_or(format!("VICITY_COOP_PORT: {v:?} is not a port"))?,
             None => DEFAULT_PORT,
         };
-        let role = match text("JAXE_COOP_ROLE").map(|v| v.to_ascii_lowercase()).as_deref() {
+        let role = match text("VICITY_COOP_ROLE").map(|v| v.to_ascii_lowercase()).as_deref() {
             None | Some("host") => Role::Host,
             Some("guest") => Role::Guest,
-            Some(other) => return Err(format!("JAXE_COOP_ROLE: {other:?} is neither host nor guest")),
+            Some(other) => return Err(format!("VICITY_COOP_ROLE: {other:?} is neither host nor guest")),
         };
-        let host = match (role, text("JAXE_COOP_PEER")) {
+        let host = match (role, text("VICITY_COOP_PEER")) {
             (Role::Guest, Some(v)) => Some(peer(&v, port)?),
-            (Role::Guest, None) => return Err("JAXE_COOP_PEER: a guest needs the host's address".into()),
+            (Role::Guest, None) => return Err("VICITY_COOP_PEER: a guest needs the host's address".into()),
             (Role::Host, _) => None,
         };
-        let bind_ip = match text("JAXE_COOP_BIND") {
-            Some(v) => v.parse::<IpAddr>().map_err(|_| format!("JAXE_COOP_BIND: {v:?} is not an address"))?,
+        let bind_ip = match text("VICITY_COOP_BIND") {
+            Some(v) => v.parse::<IpAddr>().map_err(|_| format!("VICITY_COOP_BIND: {v:?} is not an address"))?,
             None => match host {
                 Some(h) if h.ip().is_loopback() => h.ip(),
                 Some(SocketAddr::V6(_)) => IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED),
@@ -134,37 +134,37 @@ impl Config {
         };
         // The host's port is the one guests are told; a guest's can be any.
         let bind = SocketAddr::new(bind_ip, if role == Role::Host { port } else { 0 });
-        let puppet = match text("JAXE_COOP_PUPPET").map(|v| v.to_ascii_lowercase()).as_deref() {
+        let puppet = match text("VICITY_COOP_PUPPET").map(|v| v.to_ascii_lowercase()).as_deref() {
             None | Some("task") => Puppet::Task,
             Some("warp") => Puppet::Warp,
-            Some(other) => return Err(format!("JAXE_COOP_PUPPET: {other:?} is neither warp nor task")),
+            Some(other) => return Err(format!("VICITY_COOP_PUPPET: {other:?} is neither warp nor task")),
         };
-        let weather = match text("JAXE_COOP_WEATHER").map(|v| v.to_ascii_lowercase()).as_deref() {
+        let weather = match text("VICITY_COOP_WEATHER").map(|v| v.to_ascii_lowercase()).as_deref() {
             // State by default: with type, the guest's own cycle blended on to its next
             // weather and was set back every 10 s (seen: 73 sets in 12 minutes); the
             // whole state (both weathers and the blend) holds (seen in the game).
             Some("type") => Weather::Type,
             None | Some("state" | "on") => Weather::State,
             Some("off") => Weather::Off,
-            Some(other) => return Err(format!("JAXE_COOP_WEATHER: {other:?} is not type, state or off")),
+            Some(other) => return Err(format!("VICITY_COOP_WEATHER: {other:?} is not type, state or off")),
         };
         Ok(Self {
             role,
             host,
             bind,
-            name: shown_name(role, text("JAXE_COOP_NAME").as_deref().unwrap_or("")),
-            ghost: switch_or(text("JAXE_COOP_GHOST").as_deref(), true),
+            name: shown_name(role, text("VICITY_COOP_NAME").as_deref().unwrap_or("")),
+            ghost: switch_or(text("VICITY_COOP_GHOST").as_deref(), true),
             puppet,
-            time: switch_or(text("JAXE_COOP_TIME").as_deref(), true),
-            pool: switch_or(text("JAXE_COOP_POOL").as_deref(), false),
-            reckon: switch_or(text("JAXE_COOP_RECKON").as_deref(), true),
-            blips: switch_or(text("JAXE_COOP_BLIPS").as_deref(), true),
-            follow: switch_or(text("JAXE_COOP_FOLLOW").as_deref(), true),
-            own: switch_or(text("JAXE_COOP_OWN").as_deref(), false),
-            adopt: switch_or(text("JAXE_COOP_ADOPT").as_deref(), false),
+            time: switch_or(text("VICITY_COOP_TIME").as_deref(), true),
+            pool: switch_or(text("VICITY_COOP_POOL").as_deref(), false),
+            reckon: switch_or(text("VICITY_COOP_RECKON").as_deref(), true),
+            blips: switch_or(text("VICITY_COOP_BLIPS").as_deref(), true),
+            follow: switch_or(text("VICITY_COOP_FOLLOW").as_deref(), true),
+            own: switch_or(text("VICITY_COOP_OWN").as_deref(), false),
+            adopt: switch_or(text("VICITY_COOP_ADOPT").as_deref(), false),
             weather,
-            crowd: switch_or(text("JAXE_COOP_CROWD").as_deref(), true),
-            speech: switch_or(text("JAXE_COOP_SPEECH").as_deref(), false),
+            crowd: switch_or(text("VICITY_COOP_CROWD").as_deref(), true),
+            speech: switch_or(text("VICITY_COOP_SPEECH").as_deref(), false),
         })
     }
 
@@ -215,19 +215,19 @@ mod tests {
 
     #[test]
     fn a_guest_needs_the_hosts_address() {
-        assert!(config(&[("JAXE_COOP_ROLE", "guest")]).unwrap_err().contains("JAXE_COOP_PEER"));
-        let c = config(&[("JAXE_COOP_ROLE", "Guest"), ("JAXE_COOP_PEER", "203.0.113.9")]).unwrap();
+        assert!(config(&[("VICITY_COOP_ROLE", "guest")]).unwrap_err().contains("VICITY_COOP_PEER"));
+        let c = config(&[("VICITY_COOP_ROLE", "Guest"), ("VICITY_COOP_PEER", "203.0.113.9")]).unwrap();
         assert_eq!(c.host, Some("203.0.113.9:7790".parse().unwrap()));
         assert_eq!(c.bind, "0.0.0.0:0".parse().unwrap());
-        let c = config(&[("JAXE_COOP_ROLE", "guest"), ("JAXE_COOP_PEER", "203.0.113.9:9000"), ("JAXE_COOP_PORT", "8000")]).unwrap();
+        let c = config(&[("VICITY_COOP_ROLE", "guest"), ("VICITY_COOP_PEER", "203.0.113.9:9000"), ("VICITY_COOP_PORT", "8000")]).unwrap();
         assert_eq!(c.host, Some("203.0.113.9:9000".parse().unwrap()));
-        let c = config(&[("JAXE_COOP_ROLE", "guest"), ("JAXE_COOP_PEER", "[2001:db8::1]:9000")]).unwrap();
+        let c = config(&[("VICITY_COOP_ROLE", "guest"), ("VICITY_COOP_PEER", "[2001:db8::1]:9000")]).unwrap();
         assert_eq!(c.bind, "[::]:0".parse().unwrap());
     }
 
     #[test]
     fn a_guest_of_a_loopback_host_binds_loopback() {
-        let c = config(&[("JAXE_COOP_ROLE", "guest"), ("JAXE_COOP_PEER", "127.0.0.1"), ("JAXE_COOP_PORT", "7791")]).unwrap();
+        let c = config(&[("VICITY_COOP_ROLE", "guest"), ("VICITY_COOP_PEER", "127.0.0.1"), ("VICITY_COOP_PORT", "7791")]).unwrap();
         assert_eq!(c.host, Some("127.0.0.1:7791".parse().unwrap()));
         assert_eq!(c.bind, "127.0.0.1:0".parse().unwrap());
     }
@@ -235,24 +235,24 @@ mod tests {
     #[test]
     fn the_rest_is_read_and_checked() {
         let c = config(&[
-            ("JAXE_COOP_BIND", "127.0.0.1"),
-            ("JAXE_COOP_PORT", "7800"),
-            ("JAXE_COOP_NAME", " Ann "),
-            ("JAXE_COOP_GHOST", "off"),
-            ("JAXE_COOP_PUPPET", "warp"),
-            ("JAXE_COOP_TIME", "0"),
-            ("JAXE_COOP_WEATHER", "state"),
+            ("VICITY_COOP_BIND", "127.0.0.1"),
+            ("VICITY_COOP_PORT", "7800"),
+            ("VICITY_COOP_NAME", " Ann "),
+            ("VICITY_COOP_GHOST", "off"),
+            ("VICITY_COOP_PUPPET", "warp"),
+            ("VICITY_COOP_TIME", "0"),
+            ("VICITY_COOP_WEATHER", "state"),
         ])
         .unwrap();
         assert_eq!(c.bind, "127.0.0.1:7800".parse().unwrap());
         assert_eq!((c.name.as_str(), c.ghost, c.puppet, c.time, c.weather), ("Ann", false, Puppet::Warp, false, Weather::State));
         for (name, value) in [
-            ("JAXE_COOP_ROLE", "server"),
-            ("JAXE_COOP_PORT", "0"),
-            ("JAXE_COOP_PORT", "70000"),
-            ("JAXE_COOP_BIND", "here"),
-            ("JAXE_COOP_PUPPET", "fly"),
-            ("JAXE_COOP_WEATHER", "sunny"),
+            ("VICITY_COOP_ROLE", "server"),
+            ("VICITY_COOP_PORT", "0"),
+            ("VICITY_COOP_PORT", "70000"),
+            ("VICITY_COOP_BIND", "here"),
+            ("VICITY_COOP_PUPPET", "fly"),
+            ("VICITY_COOP_WEATHER", "sunny"),
         ] {
             assert!(config(&[(name, value)]).unwrap_err().starts_with(name), "{name}={value}");
         }

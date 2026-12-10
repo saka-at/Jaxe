@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use jaxe_abi::panel::Panel;
+use vicity_abi::panel::Panel;
 use windows_sys::Win32::Foundation::{FILETIME, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, ClientToScreen, CreateCompatibleDC, CreateDIBSection,
@@ -156,7 +156,7 @@ fn run(quit: Arc<AtomicBool>, ready: mpsc::Sender<Option<u32>>) {
             &mut module,
         );
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros());
-        let class = wide(&format!("jaxe-coop-overlay-{}-{stamp:x}-{}", GetCurrentProcessId(), LOADS.fetch_add(1, Ordering::Relaxed)));
+        let class = wide(&format!("vicity-coop-overlay-{}-{stamp:x}-{}", GetCurrentProcessId(), LOADS.fetch_add(1, Ordering::Relaxed)));
         let wc = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(procedure),

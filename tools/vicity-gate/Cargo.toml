@@ -1,15 +1,15 @@
 [package]
-name = "jaxe-gate"
+name = "vicity-gate"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Judges a run's log (PASS, FAIL or ERROR, with the numbers) and compares runs in A/B pairs; tools/gate/gate.ps1 makes the runs"
 publish = false
 
-# Not part of jaxe's workspace: it reads logs and links nothing of the layer,
+# Not part of ViCity's workspace: it reads logs and links nothing of the layer,
 # so it builds in seconds and a change to it rebuilds nothing else.
 [workspace]
 
 [[bin]]
-name = "jaxe-gate"
+name = "vicity-gate"
 path = "src/main.rs"

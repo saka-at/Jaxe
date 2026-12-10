@@ -24,7 +24,7 @@
 //! was made for is worked out again under the lock before it is cut
 //! (`Feed`).
 //!
-//! Diagnostics builds, `JAXE_HEAP_CHECK=1`: the feed keeps a model in
+//! Diagnostics builds, `VICITY_HEAP_CHECK=1`: the feed keeps a model in
 //! the PC's memory of every byte it queued, the first fill's included, and
 //! at each flip ([`flipped`]) compares title memory with it over the heap's
 //! range but the transient pool ([`transient_pool`]), whose pages of
@@ -138,7 +138,7 @@ pub(crate) fn feeding(start: u64, len: u64) -> bool {
             start,
             len,
             "the heap events' hooks, the title's statements that a range of the heap is written, are not all in \
-             for this build (`apps/jaxe` `heap_events`)",
+             for this build (`apps/vicity` `heap_events`)",
         );
         return false;
     }
@@ -256,12 +256,12 @@ pub fn transient_pool(range: (usize, usize)) {
     TRANSIENT[1].store(range.1 as u64, Ordering::Relaxed);
 }
 
-/// `JAXE_HEAP_CHECK=1` (diagnostics builds): the check of what went up
+/// `VICITY_HEAP_CHECK=1` (diagnostics builds): the check of what went up
 /// against title memory, at each flip and at each list's submission.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn check_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("JAXE_HEAP_CHECK").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("VICITY_HEAP_CHECK").is_some_and(|v| v == "1"))
 }
 
 fn feed() -> std::sync::MutexGuard<'static, Feed> {
@@ -492,7 +492,7 @@ pub(crate) fn fill(shadow: &Arc<Shadow>, mapped: Option<Mapped>) -> bool {
         #[cfg(feature = "diagnostics")]
         if check_on() {
             tracing::debug!(
-                "the fed graphics heap's check (JAXE_HEAP_CHECK=1): title memory against what went up, at each flip and at \
+                "the fed graphics heap's check (VICITY_HEAP_CHECK=1): title memory against what went up, at each flip and at \
                  each list's submission over the ranges its binds read"
             );
         }
@@ -1688,7 +1688,7 @@ fn lie_line(frames: f64) {
         return;
     }
     tracing::info!(
-        "the fed graphics heap's copies by where they lie (JAXE_CARD_TIMES), per frame: {:.1} sends of {:.1} copies; sorted by where they go in their send, each against the furthest byte those before it reach: {:.1} begin          before it, {:.1} at it ({:.1} of them with their upload pieces touching too), {:.1} within {LIE_NEAR} bytes          behind it ({:.0} bytes between), {:.1} within {LIE_CLOSE} ({:.1} KB between), {:.1} further; the first of          each send and those further make {:.1} blocks",
+        "the fed graphics heap's copies by where they lie (VICITY_CARD_TIMES), per frame: {:.1} sends of {:.1} copies; sorted by where they go in their send, each against the furthest byte those before it reach: {:.1} begin          before it, {:.1} at it ({:.1} of them with their upload pieces touching too), {:.1} within {LIE_NEAR} bytes          behind it ({:.0} bytes between), {:.1} within {LIE_CLOSE} ({:.1} KB between), {:.1} further; the first of          each send and those further make {:.1} blocks",
         c[0],
         c[1],
         c[2],
@@ -1775,15 +1775,15 @@ pub(crate) fn send(host: &crate::host::Host, number: u64) {
     });
 }
 
-/// Parses `JAXE_FEED_DIRECT` (off by default).
+/// Parses `VICITY_FEED_DIRECT` (off by default).
 fn direct_switch(value: Option<&str>) -> bool {
     matches!(value.map(str::trim), Some("1" | "on" | "ON" | "true" | "TRUE"))
 }
 
-/// Whether `JAXE_FEED_DIRECT=1` is requested, read once.
+/// Whether `VICITY_FEED_DIRECT=1` is requested, read once.
 fn direct_asked() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| direct_switch(std::env::var("JAXE_FEED_DIRECT").ok().as_deref()))
+    *ON.get_or_init(|| direct_switch(std::env::var("VICITY_FEED_DIRECT").ok().as_deref()))
 }
 
 /// Whether the fed heap should be placed in a `GPU_UPLOAD` heap and mapped
@@ -1796,7 +1796,7 @@ pub(crate) fn direct_wanted(gpu_upload_supported: bool) -> bool {
         static SAID: std::sync::Once = std::sync::Once::new();
         SAID.call_once(|| {
             tracing::info!(
-                "the fed graphics heap: JAXE_FEED_DIRECT asked for, but the host has no D3D12 GPU upload heaps; fed through copies"
+                "the fed graphics heap: VICITY_FEED_DIRECT asked for, but the host has no D3D12 GPU upload heaps; fed through copies"
             );
         });
     }
@@ -1934,7 +1934,7 @@ fn fill_direct(shadow: &Arc<Shadow>, start: usize, end: usize, mapped: Mapped) -
     DIRECT.store(mapped.keep(), Ordering::Release);
     drop(feed);
     tracing::info!(
-        "the title's graphics heap {start:#x}+{:#x}: one buffer in a GPU upload heap, {} MB, written straight from title          memory at the title's announcements (JAXE_FEED_DIRECT); nothing queued, nothing copied at submissions",
+        "the title's graphics heap {start:#x}+{:#x}: one buffer in a GPU upload heap, {} MB, written straight from title          memory at the title's announcements (VICITY_FEED_DIRECT); nothing queued, nothing copied at submissions",
         end - start,
         megabytes
     );

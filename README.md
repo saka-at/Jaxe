@@ -190,7 +190,7 @@ Nothing is uploaded, and none of the game's files is changed.
 3. **Things pop in late:** that is **System › Shader compiles in play** on **Smooth**, the default: the game does
    not wait for a shader it meets for the first time. **Complete** waits instead, so nothing is missing, but the
    game stutters until every shader is compiled.
-4. **`bin\jaxe.exe` is gone:** your antivirus may have put it in quarantine. Restore it and allow the folder.
+4. **`bin\vicity-engine.exe` is gone:** your antivirus may have put it in quarantine. Restore it and allow the folder.
 5. **Send it to us.** After a crash the launcher asks whether to send a report, and **Tools › Send feedback** works
    at any time. A report holds your card, processor, memory and Windows version, the build's version, your profile,
    the crash line, and the newest logs and settings (always with a crash report; with feedback only if you leave
@@ -204,11 +204,11 @@ Nothing is uploaded, and none of the game's files is changed.
 
 | What | Where |
 |---|---|
-| Settings | `jaxe.ini` in the install folder |
+| Settings | `vicity.ini` in the install folder |
 | Logs | `logs\` in the install folder (`run-*.log`, `settings-*.txt`) |
 | Saves and the game's own settings | `data\<title id>\` in the install folder |
-| Mods | `mods\` in the install folder (also read: `bin\mods` and `%LOCALAPPDATA%\jaxe\mods`) |
-| Shader cache | `%LOCALAPPDATA%\jaxe\cache`, or the folder named by `CacheDir` in `jaxe.ini` |
+| Mods | `mods\` in the install folder (also read: `bin\mods` and `%LOCALAPPDATA%\vicity\mods`) |
+| Shader cache | `%LOCALAPPDATA%\vicity\cache`, or the folder named by `CacheDir` in `vicity.ini` |
 | Files an update replaced | `.vicity-update\previous` in the install folder |
 
 An update keeps your settings, saves, mods, caches and logs.
@@ -220,10 +220,10 @@ An update keeps your settings, saves, mods, caches and logs.
 
 Almost everything is a setting in the launcher. For the rest, **System › Advanced switches** takes `NAME=value`
 pairs separated by `;`, for example `CAPTION=detail ; FRAME_RATE=60`. They are applied last, over every other
-setting. A name also works with `VICITY_` or `JAXE_` before it, in any letter case (`CAPTION`, `VICITY_CAPTION` and
-`JAXE_CAPTION` are one switch; the later one given wins). A variable set outside the launcher (a shortcut, a
-console) needs the prefix, `VICITY_CAPTION` or `JAXE_CAPTION`: the engine reads no names without one from the
-environment, where names like `RT`, `HDR` or `DUMPS` belong to other programs too, and when both are set the `JAXE_`
+setting. A name also works with `VICITY_` or `VICITY_` before it, in any letter case (`CAPTION`, `VICITY_CAPTION` and
+`VICITY_CAPTION` are one switch; the later one given wins). A variable set outside the launcher (a shortcut, a
+console) needs the prefix, `VICITY_CAPTION` or `VICITY_CAPTION`: the engine reads no names without one from the
+environment, where names like `RT`, `HDR` or `DUMPS` belong to other programs too, and when both are set the `VICITY_`
 one wins. The ones asked for most:
 
 | Switch | Values | What it does |
@@ -267,11 +267,11 @@ You need Windows, the Visual Studio C++ build tools, and a current Windows SDK (
 itself. All commands start in the repository's folder.
 
 ```powershell
-# the engine  ->  target\release\jaxe.exe  and  target\shader-replace
-cargo build --release -p jaxe
+# the engine  ->  target\release\vicity-engine.exe  and  target\shader-replace
+cargo build --release -p vicity
 
 # the same on mimalloc instead of the system's heap (measured: more memory, no frame rate gained)
-cargo build --release -p jaxe --features mimalloc
+cargo build --release -p vicity --features mimalloc
 
 # the launcher  ->  launcher\src-tauri\target\release\vicity.exe   (needs Node.js and pnpm)
 cd launcher
@@ -284,9 +284,9 @@ A full install also holds files that are not built here: the Direct3D 12 runtime
 versions, checks each against its SHA-256, and makes a complete package of your build in `target\package` (the same
 script makes the releases). To try a build in an existing install instead, put:
 
-- `target\release\jaxe.exe` into `bin\`
+- `target\release\vicity-engine.exe` into `bin\`
 - the folder `target\shader-replace` into `bin\` too (the engine does not start without its replacement shaders)
-- `vicity.exe` beside `jaxe.ps1`
+- `vicity.exe` beside `vicity.ps1`
 
 ```powershell
 cargo test --workspace --no-fail-fast                          # the engine's tests
@@ -298,20 +298,20 @@ cd launcher; pnpm install; pnpm build; cd src-tauri; cargo test    # the launche
 
 | Path | What it holds |
 |---|---|
-| `apps/jaxe` | The program itself: start-up, the Direct3D 12 runtime it brings, mods loading |
-| `crates/jaxe-core` | What every part shares: where your files live (never inside the repository), translations |
-| `crates/jaxe-pe`, `jaxe-loader` | Reading the console program and running its code inside our process |
-| `crates/jaxe-hle` | The console's system calls, answered on Windows (input, audio, storage) |
-| `crates/jaxe-gpu` | The console's graphics on Direct3D 12: upscalers, frame generation, HDR, the window |
-| `crates/jaxe-shader` | The console's shaders turned into shaders for your card |
-| `crates/jaxe-formats`, `jaxe-pipeline` | The console's data formats, and converting game data on your PC |
-| `crates/jaxe-game` | Everything that belongs to one game: its formats and the hooks in its code |
-| `crates/jaxe-coop`, `jaxe-coop-shell`, `jaxe-abi` | Two-player co-op (see `crates/jaxe-coop/FRAMEWORK.md`) |
+| `apps/vicity` | The program itself: start-up, the Direct3D 12 runtime it brings, mods loading |
+| `crates/vicity-core` | What every part shares: where your files live (never inside the repository), translations |
+| `crates/vicity-pe`, `vicity-loader` | Reading the console program and running its code inside our process |
+| `crates/vicity-hle` | The console's system calls, answered on Windows (input, audio, storage) |
+| `crates/vicity-gpu` | The console's graphics on Direct3D 12: upscalers, frame generation, HDR, the window |
+| `crates/vicity-shader` | The console's shaders turned into shaders for your card |
+| `crates/vicity-formats`, `vicity-pipeline` | The console's data formats, and converting game data on your PC |
+| `crates/vicity-game` | Everything that belongs to one game: its formats and the hooks in its code |
+| `crates/vicity-coop`, `vicity-coop-shell`, `vicity-abi` | Two-player co-op (see `crates/vicity-coop/FRAMEWORK.md`) |
 | `launcher` | The ViCity launcher (Tauri 2: Rust and TypeScript) |
 | `release` | The classic PowerShell launcher and the bundled OptiScaler |
-| `tools/gate`, `tools/jaxe-gate` | Unattended test runs that judge a build: PASS, FAIL or ERROR, with frame rates |
-| `tools/jaxe-replay` | Plays one captured frame back outside the game, to study a graphics fault |
-| `tools/jaxe-bench-plugin`, `crates/jaxe-tracy` | Measuring: a benchmark plugin and the Tracy profiler's hook |
+| `tools/gate`, `tools/vicity-gate` | Unattended test runs that judge a build: PASS, FAIL or ERROR, with frame rates |
+| `tools/vicity-replay` | Plays one captured frame back outside the game, to study a graphics fault |
+| `tools/vicity-bench-plugin`, `crates/vicity-tracy` | Measuring: a benchmark plugin and the Tracy profiler's hook |
 | `tools/report-relay` | The small web service that carries crash reports and feedback to the team |
 | `shaders/replace` | Hand-written replacement shaders |
 | `locales` | The engine's translations |
@@ -340,8 +340,8 @@ of GPL-3.0 code. Parts from others keep their own licences:
 | Part | From | How it gets to you |
 |---|---|---|
 | OptiScaler, MFG Unlocker | OptiScaler (GPL-3.0), dashdogy/MFG-Unlocker (MIT) | In this repository, under `release/optiscaler` |
-| D3D12 Memory Allocator | AMD GPUOpen (MIT) | Source in `crates/jaxe-gpu/d3d12ma` |
-| NVIDIA Image Scaling | NVIDIA (MIT) | Source in `crates/jaxe-gpu/src/nis` |
+| D3D12 Memory Allocator | AMD GPUOpen (MIT) | Source in `crates/vicity-gpu/d3d12ma` |
+| NVIDIA Image Scaling | NVIDIA (MIT) | Source in `crates/vicity-gpu/src/nis` |
 | AMD FidelityFX (FSR) | AMD | In the package (`bin\fsr`), loaded when the game runs |
 | Direct3D 12 Agility SDK | Microsoft | In the package (`bin\D3D12`) |
 | SDL3 | The SDL project (zlib) | In the package (`bin\SDL3.dll`), for game pads |

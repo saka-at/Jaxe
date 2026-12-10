@@ -817,7 +817,7 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
     // it (0x460, 0x464 to 0x8c8). On AMD cards this pipeline lost the device: an RX 7900 XT hung
     // minutes into play (0x887A0006, the pipeline in the submission that hung, three runs), an
     // RX 9070 XT lost it eight seconds in while the pipeline was being made (0x887A0020, two
-    // runs); left out (JAXE_LEAVE_OUT=64ea0f3428db6a24) a 15-minute drive ran clean, and some
+    // runs); left out (VICITY_LEAVE_OUT=64ea0f3428db6a24) a 15-minute drive ran clean, and some
     // trees lost their leaves. The lookup is the one part of the program that its twin with the
     // same mesh, inputs and views (d3bf7d8dc468a3d7, drawn without a loss) does not have. The
     // branch to it is taken out: the program always goes the title's own way with the flag
@@ -860,7 +860,7 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
     },
     // The same as 59b1ba494f18c894's rule just above, in the programs of its family a scan of a player's pipeline
     // cache found with it (an alpha-test discard, then `s_wqm_b64 s[4:5], sN` / `s_and_b64 exec, s[0:1], s[4:5]`, then
-    // waterfall loops jaxe refused as "a waterfall loop whose retry does not keep the lanes still waiting", left as
+    // waterfall loops vicity refused as "a waterfall loop whose retry does not keep the lanes still waiting", left as
     // loops of wave operations). On an RX 7900 XT the card hung ~18 s and was lost (0x887A0006) with b8ca32a6899b87fb
     // (beside 59b1ba494f18c894 in the same list) among the work in flight. With the live lanes alone (`s_mov_b64` in
     // place of `s_wqm_b64`) every one of their waterfall loops is proven (checked program by program); the cost is

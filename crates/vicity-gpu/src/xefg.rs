@@ -1,5 +1,5 @@
-//! Intel XeSS frame generation (`JAXE_XESS_FG=<2..4>`, the multiplier: 2x to 4x, within what the card offers) from
-//! Intel's `libxess_fg.dll` and `libxell.dll` in `JAXE_XESS_PATH`. Unlike [`crate::dlssfg`], whose own pacer shows
+//! Intel XeSS frame generation (`VICITY_XESS_FG=<2..4>`, the multiplier: 2x to 4x, within what the card offers) from
+//! Intel's `libxess_fg.dll` and `libxell.dll` in `VICITY_XESS_PATH`. Unlike [`crate::dlssfg`], whose own pacer shows
 //! the frames it generates, XeSS FG is a swap chain: Intel's proxy is made in place of ours ([`swap_chain`]) and
 //! generates and paces the frames itself at each present. It needs Intel's latency library (XeLL) beside it, whose
 //! markers carry each frame's present id.
@@ -138,10 +138,10 @@ struct Api {
 static API: OnceLock<Result<Api, String>> = OnceLock::new();
 static VERSION: OnceLock<String> = OnceLock::new();
 
-/// The multiplier asked for (`JAXE_XESS_FG`: 2 to 4; anything else: off).
+/// The multiplier asked for (`VICITY_XESS_FG`: 2 to 4; anything else: off).
 fn asked() -> u32 {
     static ASKED: OnceLock<u32> = OnceLock::new();
-    *ASKED.get_or_init(|| std::env::var("JAXE_XESS_FG").ok().and_then(|v| v.trim().trim_end_matches(['x', 'X']).parse().ok()).filter(|n| (2..=4).contains(n)).unwrap_or(0))
+    *ASKED.get_or_init(|| std::env::var("VICITY_XESS_FG").ok().and_then(|v| v.trim().trim_end_matches(['x', 'X']).parse().ok()).filter(|n| (2..=4).contains(n)).unwrap_or(0))
 }
 
 /// XeSS frame generation is asked for in this run (the upscaler dispatch then gathers its inputs).
@@ -175,7 +175,7 @@ pub(crate) fn status() -> Option<(String, u32)> {
 
 fn load() -> Result<Api, String> {
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
-    let dir = std::env::var("JAXE_XESS_PATH").ok().filter(|p| !p.trim().is_empty()).ok_or("JAXE_XESS_PATH unset")?;
+    let dir = std::env::var("VICITY_XESS_PATH").ok().filter(|p| !p.trim().is_empty()).ok_or("VICITY_XESS_PATH unset")?;
     let open = |name: &str| -> Result<_, String> {
         let path = format!(r"{}\{name}", dir.trim_end_matches(['\\', '/']));
         let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
@@ -326,9 +326,9 @@ pub(crate) fn swap_chain(
     let mut props = Properties::default();
     // SAFETY: a made context and room for the answer.
     unsafe { (api.properties)(fg, &mut props) };
-    // `JAXE_XESS_FG_UNCAPPED=1` (the launcher's OptiScaler picks): the multiplier asked is set beyond the card's
+    // `VICITY_XESS_FG_UNCAPPED=1` (the launcher's OptiScaler picks): the multiplier asked is set beyond the card's
     // own limit; OptiScaler's XeFG takes it (its MFG unlock).
-    let uncapped = std::env::var_os("JAXE_XESS_FG_UNCAPPED").is_some_and(|v| v == "1");
+    let uncapped = std::env::var_os("VICITY_XESS_FG_UNCAPPED").is_some_and(|v| v == "1");
     let interpolated = if uncapped { asked() - 1 } else { (asked() - 1).min(props.max_supported_interpolations.max(1)) };
     // SAFETY: as above.
     let set = unsafe { (api.set_interpolated)(fg, interpolated) };

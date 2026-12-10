@@ -3,7 +3,7 @@
 //! The title's trace programs are D3D12 inline ray tracing compiled for the console: each
 //! query is a walk of the console's own structure format, inlined into the program. The
 //! programs listed here by hash have such a walk replaced, at decode time, by synthetic instructions that the lowering turns into a host ray query on a host
-//! structure the layer builds (`jaxe-gpu` `rt`). Everything else of the program is
+//! structure the layer builds (`vicity-gpu` `rt`). Everything else of the program is
 //! translated as before; a program not listed, or one whose code does not pass every check
 //! below, is translated with its walks.
 //!
@@ -3055,7 +3055,7 @@ fn drop_unreachable(blocks: &mut Vec<Block>) {
 /// `p`, the program in `c`, with its sites substituted when it is listed and every check
 /// passes; the outcome is logged by program.
 pub fn substituted(c: &crate::Container, native: &crate::NativeProgram, p: &Program) -> Option<Program> {
-    let _zone = jaxe_tracy::zone!("shader: ray-query sites");
+    let _zone = vicity_tracy::zone!("shader: ray-query sites");
     let hash = super::by_hash::hash(c);
     match plan(hash, native, p)? {
         Err(why) => {

@@ -1411,7 +1411,7 @@ pub(crate) mod tests {
             static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let path =
-                std::env::temp_dir().join(format!("jaxe-replay-{what}-{}-{n}", std::process::id()));
+                std::env::temp_dir().join(format!("vicity-replay-{what}-{}-{n}", std::process::id()));
             let _ = std::fs::remove_dir_all(&path);
             std::fs::create_dir_all(&path).unwrap();
             Temp(path)

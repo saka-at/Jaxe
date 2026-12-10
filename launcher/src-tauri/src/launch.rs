@@ -1,6 +1,6 @@
 //! What a start uses: the engine's environment, its command line, the game's
 //! own settings and a one-line summary, from the saved settings and the PC.
-//! A port of `jaxe.ps1` Get-Launch (and Get-Profile, Get-ThemeHex,
+//! A port of `vicity.ps1` Get-Launch (and Get-Profile, Get-ThemeHex,
 //! Get-UltrawideSize), kept line for line so both launchers start the game the
 //! same way; `tests::parity` checks it against the script itself.
 //!
@@ -13,7 +13,7 @@ use serde::Serialize;
 use crate::hardware::Hardware;
 use crate::settings::Entries;
 
-/// `jaxe.ps1` `$Defaults`: the settings a start reads, with their defaults.
+/// `vicity.ps1` `$Defaults`: the settings a start reads, with their defaults.
 pub const DEFAULTS: &[(&str, &str)] = &[
     ("GameDir", ""),
     ("Profile", "Auto"),
@@ -86,7 +86,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("D_hdr_peak_nits", "Profile"),
 ];
 
-/// The settings as `jaxe.ps1` Load-Settings holds them: every default, with
+/// The settings as `vicity.ps1` Load-Settings holds them: every default, with
 /// the file's value over it for the keys it knows (others are not read).
 #[derive(Clone, Debug)]
 pub struct Settings(Vec<(String, String)>);
@@ -180,9 +180,9 @@ pub struct Ctx {
     pub monitor_height: u32,
     /// The primary display's refresh in Hz (0: not known), for frame generation's note.
     pub monitor_hz: u32,
-    /// `version.txt` as it is (JAXE_RELEASE).
+    /// `version.txt` as it is (VICITY_RELEASE).
     pub release: String,
-    /// Where the ultrawide mod is (JAXE_ULTRAWIDE_DLL).
+    /// Where the ultrawide mod is (VICITY_ULTRAWIDE_DLL).
     pub ultrawide_dll: String,
 }
 
@@ -198,12 +198,12 @@ fn starts(a: &str, prefix: &str) -> bool {
 
 /// The game's AMD workarounds the AMD crash fix sets (each `0` or `1`; unset, the game picks by card).
 const AMD_FIXES: [&str; 3] = [
-    "JAXE_HEAP_FIRST_LANE",
-    "JAXE_NO_LIVE_QUADS",
-    "JAXE_COHERENT_VIEWS",
+    "VICITY_HEAP_FIRST_LANE",
+    "VICITY_NO_LIVE_QUADS",
+    "VICITY_COHERENT_VIEWS",
 ];
 
-/// Whether the graphics card is AMD's, by its name (`-match 'AMD|Radeon'` in jaxe.ps1).
+/// Whether the graphics card is AMD's, by its name (`-match 'AMD|Radeon'` in vicity.ps1).
 fn is_amd(gpu: &str) -> bool {
     let up = gpu.to_ascii_uppercase();
     up.contains("AMD") || up.contains("RADEON")
@@ -372,9 +372,9 @@ pub fn profile(hw: &Hardware, s: &Settings) -> String {
         return p.to_owned();
     }
     if hw.vram_gb < 12 || hw.ram_gb < 24 {
-        "Low end".into() // i18n-ignore: a setting's value (checked against jaxe.ps1)
+        "Low end".into() // i18n-ignore: a setting's value (checked against vicity.ps1)
     } else {
-        "High end".into() // i18n-ignore: a setting's value (checked against jaxe.ps1)
+        "High end".into() // i18n-ignore: a setting's value (checked against vicity.ps1)
     }
 }
 
@@ -396,7 +396,7 @@ pub fn ultrawide_size(pick: &str, ctx: &Ctx) -> Option<String> {
 }
 
 /// The engine's own frame generation from the game's motion vectors (any card), marked experimental.
-const MV_2X: &str = "MV 2x (experimental)"; // i18n-ignore: a setting's value (checked against jaxe.ps1)
+const MV_2X: &str = "MV 2x (experimental)"; // i18n-ignore: a setting's value (checked against vicity.ps1)
 
 /// "XeSS 3x (OptiScaler)" -> 3: the digit in `<prefix> <d>x<suffix>`.
 fn fg_count(pick: &str, prefix: &str, suffix: &str) -> Option<u32> {
@@ -413,7 +413,7 @@ fn fg_count(pick: &str, prefix: &str, suffix: &str) -> Option<u32> {
 }
 
 /// A display shows at most its refresh: the engine holds the game to refresh / multiplier while frame generation
-/// presents (`jaxe-gpu`'s `fgrate`; `JAXE_FG_REFRESH_CAP=0` off), so 2x on 60 Hz runs the game at 30 and shows 60.
+/// presents (`vicity-gpu`'s `fgrate`; `VICITY_FG_REFRESH_CAP=0` off), so 2x on 60 Hz runs the game at 30 and shows 60.
 /// The summary's note when that applies: frame generation picked, the refresh known and the frame-rate cap (`rate`,
 /// none: uncapped) above refresh / multiplier.
 fn refresh_note(fg_pick: &str, rate: &str, switch: &str, hz: u32) -> Option<String> {
@@ -452,26 +452,26 @@ fn refresh_note(fg_pick: &str, rate: &str, switch: &str, hz: u32) -> Option<Stri
     let shown_hz = (mhz + 500) / 1000;
     Some(
         if ["0", "off", "false"].iter().any(|v| is(switch.trim(), v)) {
-            format!(", more than this {shown_hz} Hz display shows (FG_REFRESH_CAP=0)") // i18n-ignore: the summary (checked against jaxe.ps1)
+            format!(", more than this {shown_hz} Hz display shows (FG_REFRESH_CAP=0)") // i18n-ignore: the summary (checked against vicity.ps1)
         } else {
             format!(
-                ", game held to {} fps on this {shown_hz} Hz display", // i18n-ignore: the summary (checked against jaxe.ps1)
+                ", game held to {} fps on this {shown_hz} Hz display", // i18n-ignore: the summary (checked against vicity.ps1)
                 (mhz / n + 500) / 1000
             )
         },
     )
 }
 
-/// The engine's name of an Advanced switch typed as `NAME`, `VICITY_NAME` or `JAXE_NAME`, in any letter case:
-/// `JAXE_NAME` (`Get-SwitchName`). The field passes no other variable through, so every name gets the prefix.
+/// The engine's name of an Advanced switch typed as `NAME`, `VICITY_NAME` or `VICITY_NAME`, in any letter case:
+/// `VICITY_NAME` (`Get-SwitchName`). The field passes no other variable through, so every name gets the prefix.
 /// None for a prefix with nothing after it.
 pub fn switch_name(k: &str) -> Option<String> {
     let k = k.to_ascii_uppercase();
     let rest = k
-        .strip_prefix("JAXE_")
+        .strip_prefix("VICITY_")
         .or_else(|| k.strip_prefix("VICITY_"))
         .unwrap_or(&k);
-    (!rest.is_empty()).then(|| format!("JAXE_{rest}"))
+    (!rest.is_empty()).then(|| format!("VICITY_{rest}"))
 }
 
 /// One Advanced switch, `<name>=value` with a name of ASCII letters, digits and `_`: the engine's name and the value.
@@ -487,15 +487,15 @@ fn switch(kv: &str) -> Option<(String, &str)> {
     Some((switch_name(k)?, v.trim()))
 }
 
-/// Whether an entry of the switches sets `JAXE_INPUT_SCRIPT` (the Tune benchmark's scripted pad presses).
+/// Whether an entry of the switches sets `VICITY_INPUT_SCRIPT` (the Tune benchmark's scripted pad presses).
 pub fn is_input_script(kv: &str) -> bool {
-    switch(kv).is_some_and(|(k, _)| k == "JAXE_INPUT_SCRIPT")
+    switch(kv).is_some_and(|(k, _)| k == "VICITY_INPUT_SCRIPT")
 }
 
 /// `Get-Launch`.
 pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     let prof = profile(hw, s);
-    let low = is(&prof, "Low end"); // i18n-ignore: a setting's value (checked against jaxe.ps1)
+    let low = is(&prof, "Low end"); // i18n-ignore: a setting's value (checked against vicity.ps1)
     let ultra = is(&prof, "Ultra");
     let mut e = Env::default();
     let mut opti = None;
@@ -529,7 +529,7 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
         }
     };
     let mut console = unstar(&pick(s.get("Console"), "Series X", "Series S")).to_owned();
-    // i18n-ignore-start: setting values (checked against jaxe.ps1)
+    // i18n-ignore-start: setting values (checked against vicity.ps1)
     if is(&console, "Ultra PC") {
         console = "Series X".into();
     }
@@ -566,11 +566,11 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
         uq = "Quality".into();
     }
     if ultra && is(s.get("UpscaleQuality"), "Profile") {
-        uq = "Ultra Quality".into(); // i18n-ignore: a setting's value (checked against jaxe.ps1)
+        uq = "Ultra Quality".into(); // i18n-ignore: a setting's value (checked against vicity.ps1)
     }
     let fg30 = is(&rate, "30 game, 60 shown");
     e.set(
-        "JAXE_FRAME_RATE",
+        "VICITY_FRAME_RATE",
         if is(&rate, "Uncapped") {
             "0".to_owned()
         } else if fg30 {
@@ -585,7 +585,7 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
         s.get("FrameGen").to_owned()
     };
     if let Some(uw) = ultrawide_size(s.get("Ultrawide"), ctx) {
-        e.set("JAXE_ULTRAWIDE_DLL", ctx.ultrawide_dll.clone());
+        e.set("VICITY_ULTRAWIDE_DLL", ctx.ultrawide_dll.clone());
         res = format!("{uw} ultrawide");
     } else if !is(&res, "Game") {
         let r = match res.to_ascii_lowercase().as_str() {
@@ -595,10 +595,10 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
             "720p" => "1280x720",
             _ => "1920x1080",
         };
-        e.set("JAXE_RESOLUTION", r);
+        e.set("VICITY_RESOLUTION", r);
     }
     if ["DLSS", "FSR", "XeSS"].iter().any(|u| is(&up, u)) {
-        e.set("JAXE_UPSCALER", up.to_lowercase());
+        e.set("VICITY_UPSCALER", up.to_lowercase());
         if !is(&uq, "Game") {
             let scale = match uq.to_ascii_lowercase().as_str() {
                 "native" => "1.0",
@@ -608,10 +608,10 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
                 "ultra performance" => "0.3333",
                 _ => "0.5",
             };
-            e.set("JAXE_UPSCALER_SCALE", scale);
+            e.set("VICITY_UPSCALER_SCALE", scale);
         }
     } else {
-        e.set("JAXE_UPSCALER", "off");
+        e.set("VICITY_UPSCALER", "off");
     }
     game.insert(
         "scaling_mode".into(),
@@ -623,12 +623,12 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     } else {
         &["fsr", "xess"]
     };
-    if !is(&fg_pick, "Off") && !fg_ups.iter().any(|u| is(e.val("JAXE_UPSCALER"), u)) {
+    if !is(&fg_pick, "Off") && !fg_ups.iter().any(|u| is(e.val("VICITY_UPSCALER"), u)) {
         let native = is(&up, "Off");
-        e.set("JAXE_UPSCALER", "fsr");
+        e.set("VICITY_UPSCALER", "fsr");
         up = "FSR".into();
         if native {
-            e.set("JAXE_UPSCALER_SCALE", "1.0");
+            e.set("VICITY_UPSCALER_SCALE", "1.0");
             uq = "Native".into();
         }
     }
@@ -637,69 +637,69 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     }
     let fsr31 = starts(s.get("FsrVersion"), "3.1") && hw.family == "RDNA4";
     if is(&fg_pick, "FSR 2x") {
-        e.set("JAXE_FRAME_GENERATION", "2x");
-        e.set("JAXE_FRAME_GENERATOR", "fsr");
+        e.set("VICITY_FRAME_GENERATION", "2x");
+        e.set("VICITY_FRAME_GENERATOR", "fsr");
         game.insert("frame_generation".into(), "2x".into());
         game.insert("frame_generator".into(), "fsr".into());
         if hw.family != "RDNA4" {
-            e.set("JAXE_FSR_FG_VERSION", "3.1");
+            e.set("VICITY_FSR_FG_VERSION", "3.1");
         }
     } else if is(&fg_pick, MV_2X) {
         // The engine's own frame generation from the game's motion vectors and depth, on any card
-        // (crates/jaxe-gpu/src/mvfg.rs); experimental, 2x only.
-        e.set("JAXE_FRAME_GENERATION", "2x");
-        e.set("JAXE_FRAME_GENERATOR", "mv");
+        // (crates/vicity-gpu/src/mvfg.rs); experimental, 2x only.
+        e.set("VICITY_FRAME_GENERATION", "2x");
+        e.set("VICITY_FRAME_GENERATOR", "mv");
         game.insert("frame_generation".into(), "2x".into());
         game.insert("frame_generator".into(), "mv".into());
     } else if let Some(n) = fg_count(&fg_pick, "XeSS", " (OptiScaler)") {
-        e.set("JAXE_XESS_FG", n.to_string());
-        e.set("JAXE_XESS_FG_UNCAPPED", "1");
+        e.set("VICITY_XESS_FG", n.to_string());
+        e.set("VICITY_XESS_FG_UNCAPPED", "1");
         opti = Some(Opti {
             mode: "xefg".into(),
             count: n,
-            upscaler: e.val("JAXE_UPSCALER").to_owned(),
+            upscaler: e.val("VICITY_UPSCALER").to_owned(),
             fsr31,
         });
     } else if let Some(n) = fg_count(&fg_pick, "ANR", " (OptiScaler)") {
-        e.set("JAXE_FRAME_GENERATION", format!("{n}x"));
-        e.set("JAXE_FRAME_GENERATOR", "dlss");
+        e.set("VICITY_FRAME_GENERATION", format!("{n}x"));
+        e.set("VICITY_FRAME_GENERATOR", "dlss");
         game.insert("frame_generation".into(), format!("{n}x"));
         game.insert("frame_generator".into(), "dlss".into());
-        e.set("JAXE_REFLEX", "off");
-        e.set("JAXE_FG_LABEL", "ANR");
+        e.set("VICITY_REFLEX", "off");
+        e.set("VICITY_FG_LABEL", "ANR");
         opti = Some(Opti {
             mode: "anr".into(),
             count: n,
-            upscaler: e.val("JAXE_UPSCALER").to_owned(),
+            upscaler: e.val("VICITY_UPSCALER").to_owned(),
             fsr31,
         });
     } else if let Some(n) = fg_count(&fg_pick, "XeSS", "") {
-        e.set("JAXE_XESS_FG", n.to_string());
+        e.set("VICITY_XESS_FG", n.to_string());
     }
     let fv = s.get("FsrVersion");
     let fb = fv.as_bytes();
     if fb.len() >= 3 && fb[0].is_ascii_digit() && fb[1] == b'.' && fb[2].is_ascii_digit() {
-        e.set("JAXE_FSR_VERSION", &fv[..3]);
-        if is(e.val("JAXE_FRAME_GENERATOR"), "fsr") {
-            e.set("JAXE_FSR_FG_VERSION", &fv[..3]);
+        e.set("VICITY_FSR_VERSION", &fv[..3]);
+        if is(e.val("VICITY_FRAME_GENERATOR"), "fsr") {
+            e.set("VICITY_FSR_FG_VERSION", &fv[..3]);
         }
     }
     let window = s.get("Window");
     if starts(window, "Borderless (") {
-        e.set("JAXE_DISPLAY_MODE", "borderless");
-        e.set("JAXE_BORDERLESS_SHORT", "1");
-        e.set("JAXE_NO_TEARING", "1");
+        e.set("VICITY_DISPLAY_MODE", "borderless");
+        e.set("VICITY_BORDERLESS_SHORT", "1");
+        e.set("VICITY_NO_TEARING", "1");
     } else {
-        e.set("JAXE_DISPLAY_MODE", window.to_lowercase());
+        e.set("VICITY_DISPLAY_MODE", window.to_lowercase());
     }
     e.set(
-        "JAXE_BORDERLESS",
+        "VICITY_BORDERLESS",
         if is(window, "Windowed") { "0" } else { "1" },
     );
-    // i18n-ignore-start: setting values (checked against jaxe.ps1)
+    // i18n-ignore-start: setting values (checked against vicity.ps1)
     let controls = s.get("Controls");
     e.set(
-        "JAXE_CONTROLS",
+        "VICITY_CONTROLS",
         if is(controls, "Mouse and keyboard") {
             "mnk"
         } else if is(controls, "Controller only") {
@@ -709,20 +709,20 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
         },
     );
     if is(controls, "Controller only") {
-        e.set("JAXE_MNK", "0");
+        e.set("VICITY_MNK", "0");
     }
     let prompts = s.get("Prompts");
     if is(prompts, "Keyboard") {
-        e.set("JAXE_PROMPTS", "keys");
+        e.set("VICITY_PROMPTS", "keys");
     } else if is(prompts, "PlayStation") {
-        e.set("JAXE_PROMPTS", "playstation");
+        e.set("VICITY_PROMPTS", "playstation");
     } else if is(prompts, "Xbox") {
-        e.set("JAXE_PROMPTS", "xbox");
+        e.set("VICITY_PROMPTS", "xbox");
     } else if is(controls, "Mouse and keyboard") {
-        e.set("JAXE_PROMPTS", "keys");
+        e.set("VICITY_PROMPTS", "keys");
     }
     if is(s.get("AntiLag"), "On") && (is(&fg_pick, "Off") || is(&fg_pick, "FSR 2x")) {
-        e.set("JAXE_ANTILAG2", "1");
+        e.set("VICITY_ANTILAG2", "1");
     }
     // AMD crash fix, on an AMD card only: the game's three AMD workarounds (AMD_FIXES), whose defaults it picks by
     // card (the first on every AMD card, the other two on every AMD card outside Wine), and exact mesh counts. Auto:
@@ -737,55 +737,55 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
             for k in AMD_FIXES {
                 e.set(k, "1");
             }
-            e.set("JAXE_MESH_COUNTS", "exact");
+            e.set("VICITY_MESH_COUNTS", "exact");
         } else if is(crash_fix, "Auto") && hw.family == "RDNA2" {
-            e.set("JAXE_MESH_COUNTS", "exact");
+            e.set("VICITY_MESH_COUNTS", "exact");
         }
     }
     // i18n-ignore-end
     if is(s.get("CrashData"), "On") {
-        e.set("JAXE_D3D12_DRED", "1");
+        e.set("VICITY_D3D12_DRED", "1");
     }
     if is(s.get("Overlay"), "On") {
-        e.set("JAXE_PERF_OVERLAY", "1");
+        e.set("VICITY_PERF_OVERLAY", "1");
     }
     let fg = s.get("FrameGen");
     if !fg.is_empty() && !is(fg, "Off") {
-        e.set("JAXE_EVEN_PACING", "1");
+        e.set("VICITY_EVEN_PACING", "1");
     }
     if is(s.get("Compile"), "Smooth") {
-        e.set("JAXE_PIPELINE_SMOOTH", "1");
+        e.set("VICITY_PIPELINE_SMOOTH", "1");
     }
-    e.set("JAXE_SHADER_OPT", "200959");
-    e.set("JAXE_FEED_DIRECT", "1");
+    e.set("VICITY_SHADER_OPT", "200959");
+    e.set("VICITY_FEED_DIRECT", "1");
     if hw.vram_gb < 12 {
-        e.set("JAXE_LOAD_RESET", "0");
+        e.set("VICITY_LOAD_RESET", "0");
     }
     if is(s.get("FirstPerson"), "On") {
-        e.set("JAXE_FIRST_PERSON", "on");
+        e.set("VICITY_FIRST_PERSON", "on");
     }
     if is(s.get("Ultimate"), "Off") {
-        e.set("JAXE_OWNED_ADDONS", "0");
+        e.set("VICITY_OWNED_ADDONS", "0");
     }
     if is(s.get("Mods"), "Off") {
-        e.set("JAXE_NO_MODS", "1");
+        e.set("VICITY_NO_MODS", "1");
     }
     let theme = s.get("Theme");
     let (accent, bg) = theme_hex(theme);
     if ["Red", "Santos", "Gold"].iter().any(|t| is(theme, t)) {
-        e.set("JAXE_THEME", "red");
+        e.set("VICITY_THEME", "red");
     }
-    e.set("JAXE_THEME_ACCENT", accent);
-    e.set("JAXE_THEME_BG", bg);
-    e.set("JAXE_RELEASE", ctx.release.trim());
+    e.set("VICITY_THEME_ACCENT", accent);
+    e.set("VICITY_THEME_BG", bg);
+    e.set("VICITY_RELEASE", ctx.release.trim());
     if is(s.get("Vignette"), "On") {
-        e.set("JAXE_VIGNETTE", "on");
+        e.set("VICITY_VIGNETTE", "on");
     }
     if is(s.get("DepthOfField"), "On") {
-        e.set("JAXE_DOF", "on");
+        e.set("VICITY_DOF", "on");
     }
     if is(s.get("Hdr"), "On") {
-        e.set("JAXE_HDR", "1");
+        e.set("VICITY_HDR", "1");
         // Menus and HUD at 200 nits, in the game's settings file (its F10 row stays free to change it live);
         // the Detail page's pick over it.
         game.entry("hdr_paper_white".into())
@@ -793,40 +793,40 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     } else {
         // Off is said too: the game's F10 HDR row would otherwise keep an `on` from the settings file
         // while this switch shows Off (the row then says the launcher sets it).
-        e.set("JAXE_HDR", "0");
+        e.set("VICITY_HDR", "0");
     }
     // Ray tracing Off (experimental, not yet seen on screen): no host ray tracing, and the layer's ambient estimate
     // in place of the ray-traced indirect light. Only this exact pick: an older "Off" does nothing.
-    let rt_off = is(s.get("RayTracing"), "Off (experimental)"); // i18n-ignore: a setting's value (checked against jaxe.ps1)
+    let rt_off = is(s.get("RayTracing"), "Off (experimental)"); // i18n-ignore: a setting's value (checked against vicity.ps1)
     if rt_off {
-        e.set("JAXE_RT", "off");
-        e.set("JAXE_AMBIENT", "0.8");
+        e.set("VICITY_RT", "off");
+        e.set("VICITY_AMBIENT", "0.8");
     }
     if low && hw.threads < 12 {
-        e.set("JAXE_PRELOAD_THREADS", "medium");
+        e.set("VICITY_PRELOAD_THREADS", "medium");
     }
     let ct = s.get("CompileThreads");
     if is(ct, "Max") {
-        e.set("JAXE_PRELOAD_THREADS", "max");
+        e.set("VICITY_PRELOAD_THREADS", "max");
     } else if is(ct, "Fewer") {
-        e.set("JAXE_PRELOAD_THREADS", "medium");
+        e.set("VICITY_PRELOAD_THREADS", "medium");
     } else if is(ct, "Few") {
-        e.set("JAXE_PRELOAD_THREADS", "low");
+        e.set("VICITY_PRELOAD_THREADS", "low");
     }
     // The game window's caption names the profile (and a Detail preset) after the console: the engine cannot know
-    // them (crates/jaxe-gpu/src/caption.rs). Before the Advanced switches, which may give their own.
+    // them (crates/vicity-gpu/src/caption.rs). Before the Advanced switches, which may give their own.
     let mut note = prof.clone();
     if preset.is_some() {
         note.push_str(&format!(", {} detail", unstar(s.get("DetailPreset"))));
     }
-    e.set("JAXE_CAPTION_NOTE", note);
+    e.set("VICITY_CAPTION_NOTE", note);
     let extra = s.get("Extra");
     for kv in extra.split(';') {
         if let Some((k, v)) = switch(kv) {
             e.set(&k, v);
         }
     }
-    e.remove("JAXE_COOP");
+    e.remove("VICITY_COOP");
     let mut cmd = vec![
         "--console".to_owned(),
         if is(&console, "Series S") {
@@ -838,9 +838,9 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     ];
     let sb = s.get("StreamBudget");
     if is(sb, "Auto") && hw.vram_gb < 10 {
-        e.set("JAXE_STREAM_AUTO", "1");
+        e.set("VICITY_STREAM_AUTO", "1");
         e.set(
-            "JAXE_STREAM_FLOOR_MB",
+            "VICITY_STREAM_FLOOR_MB",
             if is(&console, "Series S") {
                 "2000"
             } else {
@@ -861,7 +861,7 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     }
     // Testing: CARD_BUDGET_MB=<MB> in the switches runs the game as if the card's budget were that.
     let mb: String = e
-        .get("JAXE_CARD_BUDGET_MB")
+        .get("VICITY_CARD_BUDGET_MB")
         .unwrap_or_default()
         .chars()
         .take_while(char::is_ascii_digit)
@@ -889,8 +889,8 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     }
     if let Some(note) = refresh_note(
         &fg_pick,
-        e.val("JAXE_FRAME_RATE"),
-        e.val("JAXE_FG_REFRESH_CAP"),
+        e.val("VICITY_FRAME_RATE"),
+        e.val("VICITY_FG_REFRESH_CAP"),
         ctx.monitor_hz,
     ) {
         sum.push_str(&note);
@@ -901,13 +901,13 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     if is(s.get("ModMenu"), "On") {
         sum.push_str(", mod menu");
     }
-    if !e.val("JAXE_ANTILAG2").is_empty() {
+    if !e.val("VICITY_ANTILAG2").is_empty() {
         sum.push_str(", Anti-Lag 2");
     } else if is(s.get("AntiLag"), "On") {
-        sum.push_str(", Anti-Lag 2 OFF (it works with frame gen Off or FSR 2x only)"); // i18n-ignore: the summary (checked against jaxe.ps1)
+        sum.push_str(", Anti-Lag 2 OFF (it works with frame gen Off or FSR 2x only)"); // i18n-ignore: the summary (checked against vicity.ps1)
     }
     if rt_off {
-        sum.push_str(", ray tracing off (experimental)"); // i18n-ignore: the summary (checked against jaxe.ps1)
+        sum.push_str(", ray tracing off (experimental)"); // i18n-ignore: the summary (checked against vicity.ps1)
     }
     Plan {
         profile: prof,
@@ -952,10 +952,10 @@ mod tests {
                 &Ctx::default(),
             );
             [
-                "JAXE_HEAP_FIRST_LANE",
-                "JAXE_NO_LIVE_QUADS",
-                "JAXE_COHERENT_VIEWS",
-                "JAXE_MESH_COUNTS",
+                "VICITY_HEAP_FIRST_LANE",
+                "VICITY_NO_LIVE_QUADS",
+                "VICITY_COHERENT_VIEWS",
+                "VICITY_MESH_COUNTS",
             ]
             .map(|k| p.env.get(k).map(str::to_owned))
         };
@@ -1003,9 +1003,9 @@ mod tests {
             },
         );
         assert_eq!(p.profile, "High end");
-        assert_eq!(p.env.get("JAXE_UPSCALER"), Some("fsr"));
-        assert_eq!(p.env.get("JAXE_UPSCALER_SCALE"), Some("0.6667"));
-        assert_eq!(p.env.get("JAXE_RESOLUTION"), Some("1920x1080"));
+        assert_eq!(p.env.get("VICITY_UPSCALER"), Some("fsr"));
+        assert_eq!(p.env.get("VICITY_UPSCALER_SCALE"), Some("0.6667"));
+        assert_eq!(p.env.get("VICITY_RESOLUTION"), Some("1920x1080"));
         assert_eq!(p.cmd, ["--console", "series-x"]);
         assert_eq!(p.game["motion_blur"], "off");
         assert_eq!(p.game["lod_scale"], "default");
@@ -1016,7 +1016,7 @@ mod tests {
         let hw = hw("AMD Radeon RX 9070 XT", "RDNA4", false, 16, 32, 16);
         let off = plan(&hw, &settings(&[]), &Ctx::default());
         assert_eq!(
-            off.env.get("JAXE_HDR"),
+            off.env.get("VICITY_HDR"),
             Some("0"),
             "Off is final over the game's F10 row"
         );
@@ -1030,9 +1030,9 @@ mod tests {
             assert!(!off.game.contains_key(k), "{k}: Profile writes nothing");
         }
         let on = plan(&hw, &settings(&[("Hdr", "On")]), &Ctx::default());
-        assert_eq!(on.env.get("JAXE_HDR"), Some("1"));
+        assert_eq!(on.env.get("VICITY_HDR"), Some("1"));
         // Not a variable any more: it would fix the game's F10 row.
-        assert_eq!(on.env.get("JAXE_HDR_PAPER_WHITE"), None);
+        assert_eq!(on.env.get("VICITY_HDR_PAPER_WHITE"), None);
         assert_eq!(on.game["hdr_paper_white"], "200");
         let picked = plan(
             &hw,
@@ -1067,8 +1067,8 @@ mod tests {
             ("Off (experimental)", true),
         ] {
             let p = plan(&amd, &settings(&[("RayTracing", pick)]), &Ctx::default());
-            assert_eq!(p.env.get("JAXE_RT"), off.then_some("off"), "{pick}");
-            assert_eq!(p.env.get("JAXE_AMBIENT"), off.then_some("0.8"), "{pick}");
+            assert_eq!(p.env.get("VICITY_RT"), off.then_some("off"), "{pick}");
+            assert_eq!(p.env.get("VICITY_AMBIENT"), off.then_some("0.8"), "{pick}");
             assert_eq!(p.summary.contains("ray tracing off"), off, "{pick}");
             assert_eq!(p.cmd, ["--console", "series-x"], "{pick}");
         }
@@ -1077,11 +1077,11 @@ mod tests {
             &amd,
             &settings(&[
                 ("RayTracing", "Off (experimental)"),
-                ("Extra", "JAXE_AMBIENT=0.5"),
+                ("Extra", "VICITY_AMBIENT=0.5"),
             ]),
             &Ctx::default(),
         );
-        assert_eq!(p.env.get("JAXE_AMBIENT"), Some("0.5"));
+        assert_eq!(p.env.get("VICITY_AMBIENT"), Some("0.5"));
     }
 
     #[test]
@@ -1090,15 +1090,15 @@ mod tests {
             &hw("NVIDIA GeForce RTX 5050", "Other", true, 8, 16, 12),
             &settings(&[
                 ("StreamBudget", "4000 MB"),
-                ("Extra", "JAXE_FOO=1 ; JAXE_COOP=1;JAXE_CARD_BUDGET_MB=7000"),
+                ("Extra", "VICITY_FOO=1 ; VICITY_COOP=1;VICITY_CARD_BUDGET_MB=7000"),
             ]),
             &Ctx::default(),
         );
         assert_eq!(p.profile, "Low end");
-        assert_eq!(p.env.get("JAXE_UPSCALER"), Some("dlss"));
-        assert_eq!(p.env.get("JAXE_FOO"), Some("1"));
-        assert_eq!(p.env.get("JAXE_COOP"), None);
-        assert_eq!(p.env.get("JAXE_STREAM_AUTO"), None);
+        assert_eq!(p.env.get("VICITY_UPSCALER"), Some("dlss"));
+        assert_eq!(p.env.get("VICITY_FOO"), Some("1"));
+        assert_eq!(p.env.get("VICITY_COOP"), None);
+        assert_eq!(p.env.get("VICITY_STREAM_AUTO"), None);
         assert_eq!(
             p.cmd,
             [
@@ -1171,7 +1171,7 @@ mod tests {
         let note = |pairs: &[(&str, &str)]| {
             plan(&amd, &settings(pairs), &Ctx::default())
                 .env
-                .val("JAXE_CAPTION_NOTE")
+                .val("VICITY_CAPTION_NOTE")
                 .to_owned()
         };
         assert_eq!(note(&[("Profile", "High end")]), "High end");
@@ -1191,7 +1191,7 @@ mod tests {
         );
         // An Advanced switch gives its own.
         assert_eq!(
-            note(&[("Profile", "High end"), ("Extra", "JAXE_CAPTION_NOTE=Mine")]),
+            note(&[("Profile", "High end"), ("Extra", "VICITY_CAPTION_NOTE=Mine")]),
             "Mine"
         );
         assert_eq!(
@@ -1204,33 +1204,33 @@ mod tests {
     fn switch_spellings() {
         let amd = hw("AMD Radeon RX 9070 XT", "RDNA4", false, 16, 32, 16);
         let env = |extra: &str| plan(&amd, &settings(&[("Extra", extra)]), &Ctx::default()).env;
-        // Three spellings of one switch, in any letter case: the engine's JAXE_ name.
+        // Three spellings of one switch, in any letter case: the engine's VICITY_ name.
         for extra in [
             "CAPTION=detail",
             "VICITY_CAPTION=detail",
-            "JAXE_CAPTION=detail",
+            "VICITY_CAPTION=detail",
             " caption= detail ",
             "Vicity_Caption=detail",
         ] {
             let e = env(extra);
-            assert_eq!(e.get("JAXE_CAPTION"), Some("detail"), "{extra:?}");
+            assert_eq!(e.get("VICITY_CAPTION"), Some("detail"), "{extra:?}");
             assert!(
                 e.0.iter().all(|(k, _)| *k == k.to_ascii_uppercase()),
                 "{extra:?}"
             );
         }
         // The later of two spellings wins.
-        let e = env("CAPTION=one; JAXE_CAPTION=two ;vicity_caption=three");
-        assert_eq!(e.get("JAXE_CAPTION"), Some("three"));
-        assert_eq!(e.0.iter().filter(|(k, _)| is(k, "JAXE_CAPTION")).count(), 1);
+        let e = env("CAPTION=one; VICITY_CAPTION=two ;vicity_caption=three");
+        assert_eq!(e.get("VICITY_CAPTION"), Some("three"));
+        assert_eq!(e.0.iter().filter(|(k, _)| is(k, "VICITY_CAPTION")).count(), 1);
         // Over the launcher's own value, in any spelling.
-        assert_eq!(env("AMBIENT=0.5").get("JAXE_AMBIENT"), Some("0.5"));
-        assert_eq!(env("upscaler=xess").get("JAXE_UPSCALER"), Some("xess"));
+        assert_eq!(env("AMBIENT=0.5").get("VICITY_AMBIENT"), Some("0.5"));
+        assert_eq!(env("upscaler=xess").get("VICITY_UPSCALER"), Some("xess"));
         // One prefix is taken off, not two; a prefix alone or a name that is not one is dropped.
-        assert_eq!(env("VICITY_JAXE_X=1").get("JAXE_JAXE_X"), Some("1"));
-        assert_eq!(env("JAXE_VICITY_X=1").get("JAXE_VICITY_X"), Some("1"));
+        assert_eq!(env("VICITY_VICITY_X=1").get("VICITY_VICITY_X"), Some("1"));
+        assert_eq!(env("VICITY_VICITY_X=1").get("VICITY_VICITY_X"), Some("1"));
         for bad in [
-            "JAXE_=1",
+            "VICITY_=1",
             "VICITY_=1",
             "=1",
             "A B=1",
@@ -1250,16 +1250,16 @@ mod tests {
         assert_eq!(p.cmd[p.cmd.len() - 2..], ["--card-budget", "7000"]);
         // The Tune benchmark's switch, in every spelling.
         for kv in [
-            "JAXE_INPUT_SCRIPT=x",
+            "VICITY_INPUT_SCRIPT=x",
             " input_script=x",
             "Vicity_Input_Script=x",
         ] {
             assert!(is_input_script(kv), "{kv:?}");
         }
         for kv in [
-            "JAXE_INPUT_SCRIPTS=x",
+            "VICITY_INPUT_SCRIPTS=x",
             "INPUT_SCRIPT",
-            "JAXE_JAXE_INPUT_SCRIPT=x",
+            "VICITY_VICITY_INPUT_SCRIPT=x",
         ] {
             assert!(!is_input_script(kv), "{kv:?}");
         }
@@ -1273,17 +1273,17 @@ mod tests {
             &settings(&[("FrameGen", "ANR 3x (OptiScaler)"), ("Upscaler", "Off")]),
             &Ctx::default(),
         );
-        assert_eq!(p.env.get("JAXE_FRAME_GENERATION"), Some("3x"));
-        assert_eq!(p.env.get("JAXE_UPSCALER"), Some("fsr"));
-        assert_eq!(p.env.get("JAXE_UPSCALER_SCALE"), Some("1.0"));
+        assert_eq!(p.env.get("VICITY_FRAME_GENERATION"), Some("3x"));
+        assert_eq!(p.env.get("VICITY_UPSCALER"), Some("fsr"));
+        assert_eq!(p.env.get("VICITY_UPSCALER_SCALE"), Some("1.0"));
         assert_eq!(p.opti.as_ref().map(|o| o.mode.as_str()), Some("anr"));
         let p = plan(
             &amd,
             &settings(&[("FrameRate", "30 game, 60 shown")]),
             &Ctx::default(),
         );
-        assert_eq!(p.env.get("JAXE_XESS_FG"), Some("2"));
-        assert_eq!(p.env.get("JAXE_FRAME_RATE"), Some("30"));
+        assert_eq!(p.env.get("VICITY_XESS_FG"), Some("2"));
+        assert_eq!(p.env.get("VICITY_FRAME_RATE"), Some("30"));
         assert!(p.summary.contains("+ XeSS 2x frame gen"));
         // The engine's own (experimental): 2x, from whichever upscaler of the engine's is on.
         let p = plan(
@@ -1291,30 +1291,30 @@ mod tests {
             &settings(&[("FrameGen", "MV 2x (experimental)"), ("Upscaler", "XeSS")]),
             &Ctx::default(),
         );
-        assert_eq!(p.env.get("JAXE_FRAME_GENERATION"), Some("2x"));
-        assert_eq!(p.env.get("JAXE_FRAME_GENERATOR"), Some("mv"));
-        assert_eq!(p.env.get("JAXE_UPSCALER"), Some("xess"));
+        assert_eq!(p.env.get("VICITY_FRAME_GENERATION"), Some("2x"));
+        assert_eq!(p.env.get("VICITY_FRAME_GENERATOR"), Some("mv"));
+        assert_eq!(p.env.get("VICITY_UPSCALER"), Some("xess"));
         assert_eq!(
             p.game.get("frame_generator").map(String::as_str),
             Some("mv")
         );
         assert!(p.opti.is_none());
-        assert!(p.env.get("JAXE_FSR_FG_VERSION").is_none());
+        assert!(p.env.get("VICITY_FSR_FG_VERSION").is_none());
         let p = plan(
             &amd,
             &settings(&[("FrameGen", "MV 2x (experimental)"), ("Upscaler", "Off")]),
             &Ctx::default(),
         );
-        assert_eq!(p.env.get("JAXE_UPSCALER"), Some("fsr"));
-        assert_eq!(p.env.get("JAXE_UPSCALER_SCALE"), Some("1.0"));
+        assert_eq!(p.env.get("VICITY_UPSCALER"), Some("fsr"));
+        assert_eq!(p.env.get("VICITY_UPSCALER_SCALE"), Some("1.0"));
         // DLSS is kept as the upscaler that gives it its inputs, as for FSR 2x.
         let p = plan(
             &hw("NVIDIA GeForce RTX 4070", "Other", true, 12, 32, 16),
             &settings(&[("FrameGen", "MV 2x (experimental)"), ("Upscaler", "DLSS")]),
             &Ctx::default(),
         );
-        assert_eq!(p.env.get("JAXE_UPSCALER"), Some("dlss"));
-        assert_eq!(p.env.get("JAXE_FRAME_GENERATOR"), Some("mv"));
+        assert_eq!(p.env.get("VICITY_UPSCALER"), Some("dlss"));
+        assert_eq!(p.env.get("VICITY_FRAME_GENERATOR"), Some("mv"));
     }
 
     #[test]

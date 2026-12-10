@@ -1,10 +1,10 @@
-//! Full Mouse & Keyboard support for `jaxe` (`JAXE_CONTROLS=auto|mnk|pad`).
+//! Full Mouse & Keyboard support for `vicity` (`VICITY_CONTROLS=auto|mnk|pad`).
 //!
 //! - Raw Input (`WM_INPUT`) mouse look mapped smoothly to the right analog stick
 //! - Mouse buttons: LMB = Right Trigger (Shoot/Gas), RMB = Left Trigger (Aim/Brake),
 //!   MMB = Right Stick Click, XButton1 = LB, XButton2 = RB
-//! - Scroll wheel (`WM_MOUSEWHEEL`) for weapon/radio cycling (`JAXE_WHEEL_SENS`, `JAXE_WHEEL_SCROLL_INVERT`)
-//! - Natural PC keybinds + customizable `controls.ini` beside `jaxe`
+//! - Scroll wheel (`WM_MOUSEWHEEL`) for weapon/radio cycling (`VICITY_WHEEL_SENS`, `VICITY_WHEEL_SCROLL_INVERT`)
+//! - Natural PC keybinds + customizable `controls.ini` beside `vicity`
 //! - Auto cursor capture on window click (when in `mnk` mode or no controller used),
 //!   auto release on focus loss, `F10` menu open, or `Alt+Tab`
 
@@ -28,7 +28,7 @@ pub enum ControlsMode {
 pub fn controls_mode() -> ControlsMode {
     static MODE: OnceLock<ControlsMode> = OnceLock::new();
     *MODE.get_or_init(|| {
-        let v = std::env::var("JAXE_CONTROLS")
+        let v = std::env::var("VICITY_CONTROLS")
             .unwrap_or_default()
             .trim()
             .to_ascii_lowercase();
@@ -180,21 +180,21 @@ fn key_held(keys: &[KeyState], vk: u8) -> bool {
 fn load_config() -> &'static Bindings {
     static CONFIG: OnceLock<Bindings> = OnceLock::new();
     CONFIG.get_or_init(|| {
-        let mut sens = std::env::var("JAXE_MOUSE_SENS")
+        let mut sens = std::env::var("VICITY_MOUSE_SENS")
             .ok()
             .and_then(|s| s.trim().parse::<f32>().ok())
             .filter(|v| v.is_finite() && *v > 0.05)
             .unwrap_or(1.0);
-        let mut invert_y = std::env::var("JAXE_MOUSE_INVERT_Y")
+        let mut invert_y = std::env::var("VICITY_MOUSE_INVERT_Y")
             .is_ok_and(|v| v.trim() == "1");
-        let mut wheel_inv = std::env::var("JAXE_WHEEL_SCROLL_INVERT")
+        let mut wheel_inv = std::env::var("VICITY_WHEEL_SCROLL_INVERT")
             .is_ok_and(|v| v.trim() == "1");
-        let mut auto_center = std::env::var("JAXE_VEHICLE_AUTO_CENTER")
+        let mut auto_center = std::env::var("VICITY_VEHICLE_AUTO_CENTER")
             .map_or(true, |v| v.trim() != "0");
 
         let mut custom: HashMap<String, String> = HashMap::new();
         let mut candidates: Vec<std::path::PathBuf> = Vec::new();
-        if let Ok(explicit) = std::env::var("JAXE_CONTROLS_INI") {
+        if let Ok(explicit) = std::env::var("VICITY_CONTROLS_INI") {
             let trimmed = explicit.trim();
             if !trimmed.is_empty() {
                 candidates.push(std::path::PathBuf::from(trimmed));
@@ -263,7 +263,7 @@ fn load_config() -> &'static Bindings {
             vec![default]
         };
 
-        // Supports both jaxe controls.ini names (sprint, jump, enter_vehicle, ...)
+        // Supports both ViCity controls.ini names (sprint, jump, enter_vehicle, ...)
         // and another GPL-3.0 project bindings.ini names (A, X, Y, B, LB, RB, LS, RS, Menu, View, DpadUp, MoveUp, ...),
         // including comma-separated multi-key binds (e.g. `A = Shift, Enter`).
         let mut buttons: Vec<(u8, u32)> = Vec::new();
@@ -574,7 +574,7 @@ fn smooth_mouse_stick(dx: f32, dy: f32, sens: f32, invert_y: bool) -> (f32, f32)
     ((vx * gain).clamp(-1.0, 1.0), (vy * gain).clamp(-1.0, 1.0))
 }
 
-/// Builds a `PadState` from PC Mouse & Keyboard when `JAXE_CONTROLS=mnk` or mouse is captured.
+/// Builds a `PadState` from PC Mouse & Keyboard when `VICITY_CONTROLS=mnk` or mouse is captured.
 pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     let cfg = load_config();
     let on = |vk: u8| -> f32 {

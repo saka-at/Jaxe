@@ -13,11 +13,11 @@
 //! Checked 2026-12-06 for upstream 17f7c2f, 2c7209f, 841b670, 5da0942 and
 //! 5ed69ae (CPU time of the translator) on v2026.12.06.15: every program
 //! of the title's `shaders.rpf` (26,084) translated by the release and by
-//! this build (`jaxe translate` with `JAXE_EMIT_DUMP`), the 25,692 files
+//! this build (`vicity-engine translate` with `VICITY_EMIT_DUMP`), the 25,692 files
 //! emitted byte-identical. `lib.rs`: only [`crate::sources`] changed.
 //!
 //! Checked again 2026-12-07 after the rebase to v2026.12.07.1, with the
-//! min/max bits (1024, 2048) of `JAXE_SHADER_OPT` added: with the variable
+//! min/max bits (1024, 2048) of `VICITY_SHADER_OPT` added: with the variable
 //! unset, the release and this build translated `shaders.rpf` to the same
 //! 25,692 files, byte for byte.
 
@@ -79,9 +79,9 @@ const KEPT: &[Kept] = &[
 /// The text the key takes for the file at `path` (under `src`), whose text
 /// is `text`.
 pub(crate) fn keyed(path: &str, text: &'static str) -> &'static str {
-    // With `JAXE_SHADER_OPT` bit 4096 the lowering keys by its own text: its translations
+    // With `VICITY_SHADER_OPT` bit 4096 the lowering keys by its own text: its translations
     // are made again with each change to it, and so are the ones cached before the host
-    // named the programs that have the bit's form (`jaxe-gpu`'s `minmax_watch`).
+    // named the programs that have the bit's form (`vicity-gpu`'s `minmax_watch`).
     if path == "emit/lower.rs" && crate::emit::shader_opt() & crate::emit::OPT_MINMAX_EQUAL != 0 {
         return text;
     }
@@ -124,14 +124,14 @@ mod tests {
         assert_eq!(keyed("bvh.rs", crate::OWN_SOURCES[0].1), crate::OWN_SOURCES[0].1);
     }
 
-    /// With `JAXE_KEY_SOURCES_DUMP=<file>`: writes what the key hashes of
+    /// With `VICITY_KEY_SOURCES_DUMP=<file>`: writes what the key hashes of
     /// the sources (each text's length, little-endian u64, then the text,
-    /// as `jaxe-gpu` `shader_cache` hashes them), to compare with the
+    /// as `vicity-gpu` `shader_cache` hashes them), to compare with the
     /// upstream release's files.
     #[test]
     #[ignore]
     fn dump_keyed_sources() {
-        let Some(path) = std::env::var_os("JAXE_KEY_SOURCES_DUMP") else { return };
+        let Some(path) = std::env::var_os("VICITY_KEY_SOURCES_DUMP") else { return };
         let mut out = Vec::new();
         for text in crate::sources() {
             out.extend_from_slice(&(text.len() as u64).to_le_bytes());

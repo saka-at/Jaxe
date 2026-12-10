@@ -16,13 +16,13 @@
 //!
 //! So the pair is copied where the view is, right after the prepare
 //! ([`prepared`]), and the build's two reads are pointed at the copy
-//! ([`read`]). The hooks: `apps/jaxe` `hooks.rs` `rain_height_range`;
-//! their table: `jaxe_game::hooks::RainHeightRange`.
+//! ([`read`]). The hooks: `apps/vicity` `hooks.rs` `rain_height_range`;
+//! their table: `vicity_game::hooks::RainHeightRange`.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-use jaxe_game::hooks::RainHeightRange;
+use vicity_game::hooks::RainHeightRange;
 
 static TABLE: OnceLock<&'static RainHeightRange> = OnceLock::new();
 /// The top and the bottom as the phase had them at its last prepare (the
@@ -34,7 +34,7 @@ static RANGE: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 pub fn hooked(table: &'static RainHeightRange) {
     if TABLE.set(table).is_ok() {
         #[cfg(feature = "diagnostics")]
-        jaxe_gpu::on_report(count::report);
+        vicity_gpu::on_report(count::report);
     }
 }
 

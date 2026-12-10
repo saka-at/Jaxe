@@ -1,7 +1,7 @@
 //! The gameplay camera's field of view: the settings' four `fov_*` rows
 //! (third and first person, on foot and in a vehicle). Ported from larp
 //! (GPL-3.0-or-later), commit cd23ba3; the hook's addresses come from the
-//! table of the build (`jaxe_game::hooks::FieldOfView`), where the player
+//! table of the build (`vicity_game::hooks::FieldOfView`), where the player
 //! sits from `crate::mousehook`.
 //!
 //! The title keeps the frame of the camera it renders (matrix, then the
@@ -22,9 +22,9 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
-use jaxe_game::hooks::FieldOfView;
-use jaxe_game::settings::FovView;
-use jaxe_loader::callhook::{self, Regs};
+use vicity_game::hooks::FieldOfView;
+use vicity_game::settings::FovView;
+use vicity_loader::callhook::{self, Regs};
 
 /// The title's normal gameplay field of view, vertical degrees: third person
 /// on foot (49.6 read in play). First person reads about 54 on foot and 43 in
@@ -198,7 +198,7 @@ unsafe extern "C" fn making_viewport(regs: *mut Regs) {
 }
 
 /// Redirects the call that makes the main viewport, with the table of the
-/// build the image is (its hash, `jaxe_game::hooks`): the call's bytes are
+/// build the image is (its hash, `vicity_game::hooks`): the call's bytes are
 /// compared before anything is written.
 ///
 /// # Safety
@@ -229,7 +229,7 @@ mod tests {
 
     #[test]
     fn the_titles_normal_view_becomes_the_width_chosen_from_80_to_120() {
-        for chosen in jaxe_game::settings::FOV.iter().map(|c| c.value as f32) {
+        for chosen in vicity_game::settings::FOV.iter().map(|c| c.value as f32) {
             let made = widened(TITLE_VERTICAL, factor_of(chosen));
             assert!((horizontal_at_16_by_9(made) - chosen).abs() < 0.01, "{chosen}: {made}");
         }
@@ -275,7 +275,7 @@ mod tests {
     #[test]
     fn a_cinematic_or_cutscene_director_is_not_gameplay() {
         let t = FieldOfView {
-            viewport_call: jaxe_game::hooks::CallSite { rva: 0, bytes: [0; 5] },
+            viewport_call: vicity_game::hooks::CallSite { rva: 0, bytes: [0; 5] },
             viewport_from_frame: 0,
             frame_fov_at: 0x50,
             gameplay_director: 0x00,

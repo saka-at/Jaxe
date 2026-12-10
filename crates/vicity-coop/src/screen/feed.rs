@@ -2,9 +2,9 @@
 //! the overlay's present hook): its status in the top right corner, the other player's
 //! name over their head and its notices under the status, sliding in and out past the
 //! right edge. The overlay's places are
-//! `jaxe_hle::coopui`'s; what goes in them is the panels' and the menu's (this folder).
+//! `vicity_hle::coopui`'s; what goes in them is the panels' and the menu's (this folder).
 //!
-//! The panels go to a [`Sink`]: jaxe's overlay places through [`crate::host`] (the
+//! The panels go to a [`Sink`]: ViCity's overlay places through [`crate::host`] (the
 //! present calls [`tick`]), or co-op's own windows ([`super::window`], whose thread calls
 //! [`tick_into`] and the present's [`tick`] then does nothing).
 //!
@@ -16,7 +16,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::host::{self, Place};
-use jaxe_abi::panel::{Band, Panel, Row, Span, Tone};
+use vicity_abi::panel::{Band, Panel, Row, Span, Tone};
 
 /// The name tag: its text and where its bottom centre goes (fractions of the output from
 /// its top left).
@@ -73,7 +73,7 @@ pub trait Sink {
     fn slide(&mut self, off: f32);
 }
 
-/// jaxe's overlay places.
+/// ViCity's overlay places.
 struct HostSink;
 
 impl Sink for HostSink {
@@ -115,7 +115,7 @@ pub fn set_feed(feed: Feed) {
     let _ = FEED.set(feed);
 }
 
-/// One present: asks the feed and shows, moves or hides the panels in jaxe's overlay
+/// One present: asks the feed and shows, moves or hides the panels in ViCity's overlay
 /// places to match; nothing while co-op's own windows show them.
 pub fn tick() {
     if !super::window::active() {
@@ -129,7 +129,7 @@ pub fn tick_into(sink: &mut dyn Sink) {
 }
 
 /// Forgets what was shown, so that the next tick shows everything again (into the other
-/// sink, after a switch); hides what jaxe's places show when `hide_host`.
+/// sink, after a switch); hides what ViCity's places show when `hide_host`.
 pub(crate) fn reset(hide_host: bool) {
     let mut shown = SHOWN.lock().unwrap_or_else(|e| e.into_inner());
     if hide_host {

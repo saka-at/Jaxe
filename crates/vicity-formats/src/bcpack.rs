@@ -13,7 +13,7 @@
 //! kept in `bcpack-tables.bin` beside this file ([`Tables::builtin`]).
 //!
 //! Where the CPU has AVX2 the lanes run in `bcpack/avx2.rs` (same output;
-//! `JAXE_BCPACK_AVX2=0` keeps the scalar lanes).
+//! `VICITY_BCPACK_AVX2=0` keeps the scalar lanes).
 
 use std::fmt;
 
@@ -40,7 +40,7 @@ const LOW: u32 = 1 << 24;
 /// Input bytes per schedule round.
 const ROUND_BYTES: usize = 8;
 
-/// The tables jaxe ships with (see [`Tables::parse`]).
+/// The tables ViCity ships with (see [`Tables::parse`]).
 const BUILTIN: &[u8] = include_bytes!("bcpack-tables.bin");
 
 /// What decides this decoder's output: its source and its tables. The
@@ -136,7 +136,7 @@ impl Reader<'_> {
 }
 
 impl Tables {
-    /// The tables jaxe ships with.
+    /// The tables ViCity ships with.
     pub fn builtin() -> Result<Tables, Error> {
         Tables::parse(BUILTIN)
     }
@@ -289,14 +289,14 @@ impl Tables {
     }
 }
 
-/// `JAXE_BCPACK_OLD_BC7=1`: read the BC7 dictionary's indices as before the
+/// `VICITY_BCPACK_OLD_BC7=1`: read the BC7 dictionary's indices as before the
 /// fix (skip the word after the widths, 31 indices), for an A/B. Off by
 /// default: that reading differs from the console's decoder.
 pub fn old_bc7_reading() -> bool {
-    std::env::var_os("JAXE_BCPACK_OLD_BC7").is_some_and(|v| v == "1")
+    std::env::var_os("VICITY_BCPACK_OLD_BC7").is_some_and(|v| v == "1")
 }
 
-/// `JAXE_BCPACK_AVX2=0` keeps [`decode`] on the scalar lanes; by default
+/// `VICITY_BCPACK_AVX2=0` keeps [`decode`] on the scalar lanes; by default
 /// they run on AVX2 where the CPU has it. For the log: `AVX2` or `scalar`.
 pub fn lanes_in_use() -> &'static str {
     if avx2_on() { "AVX2" } else { "scalar" }
@@ -1242,7 +1242,7 @@ mod tests {
     /// The BC7 dictionary as the console's decoder reads it: the word after
     /// the widths is pixel 0's index (the widths again in all entries but the
     /// first), so set 1 holds only the spilled 32nd word. The old reading
-    /// (`JAXE_BCPACK_OLD_BC7=1`) is the same words one pixel earlier.
+    /// (`VICITY_BCPACK_OLD_BC7=1`) is the same words one pixel earlier.
     #[test]
     fn bc7_dictionary_indices_line_up() {
         let (new, old) = (
@@ -1511,7 +1511,7 @@ mod tests {
 
     /// Scalar against AVX2, the lanes alone and whole decodes, on synthetic
     /// streams in the shipped tables (no title data):
-    /// `cargo test --release -p jaxe-formats bcpack_avx2_speed -- --ignored --nocapture`.
+    /// `cargo test --release -p vicity-formats bcpack_avx2_speed -- --ignored --nocapture`.
     #[cfg(target_arch = "x86_64")]
     #[test]
     #[ignore = "benchmark"]

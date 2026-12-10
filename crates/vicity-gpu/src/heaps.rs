@@ -275,7 +275,7 @@ fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
 }
 
 /// Releases every empty heap across all buffer pools instead of keeping one
-/// spare per kind (`JAXE_OVERBUDGET_RECLAIM`, the card over its budget).
+/// spare per kind (`VICITY_OVERBUDGET_RECLAIM`, the card over its budget).
 /// Ported from a fork of this layer, GPL-3.0-or-later.
 pub(crate) fn trim_empty() -> (usize, u64) {
     let mut released = Vec::new();

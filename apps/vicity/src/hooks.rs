@@ -1,19 +1,19 @@
 //! Hooks in the title's own code, placed before it runs: the table for
-//! the build is `jaxe_game::hooks`, the detours are the loader's, and
+//! the build is `vicity_game::hooks`, the detours are the loader's, and
 //! what a hook learns goes to the graphics side.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Patches the title's constant buffer uploads in the image at `base` to
 /// allocate on 256 bytes of the transient pool, if it is a build we have
-/// them for (`jaxe_game::hooks::Hooks::constant_alignments`): a table's
+/// them for (`vicity_game::hooks::Hooks::constant_alignments`): a table's
 /// constant view in the fed graphics heap is then on 256 bytes of its card
 /// buffer, and bound where it is with no copy where no heap view reads it
-/// (`jaxe_gpu`'s `draw::table_constants`). Without them such a view is
+/// (`vicity_gpu`'s `draw::table_constants`). Without them such a view is
 /// copied into the list's scratch memory there, as any view off 256 bytes
 /// is. Call before the title runs.
 pub fn constant_uploads(blake3_hex: &str, base: usize) {
-    let Some(hooks) = jaxe_game::hooks::hooks(blake3_hex).filter(|h| !h.constant_alignments.is_empty()) else {
+    let Some(hooks) = vicity_game::hooks::hooks(blake3_hex).filter(|h| !h.constant_alignments.is_empty()) else {
         tracing::warn!("hook: none for this build (constant buffer uploads): tables' constant views are copied");
         return;
     };
@@ -24,7 +24,7 @@ pub fn constant_uploads(blake3_hex: &str, base: usize) {
         // `base`, and no title code runs yet; `mov r8d, 10h` becomes
         // `mov r8d, 100h`.
         .filter(|&&rva| match unsafe {
-            jaxe_loader::patch(base + rva, &[0x41, 0xB8, 0x10, 0, 0, 0], &[0x41, 0xB8, 0, 1, 0, 0])
+            vicity_loader::patch(base + rva, &[0x41, 0xB8, 0x10, 0, 0, 0], &[0x41, 0xB8, 0, 1, 0, 0])
         } {
             Ok(()) => true,
             Err(e) => {
@@ -81,7 +81,7 @@ pub fn ui_pool_for_resolution(blake3_hex: &str, base: usize, series_s: bool, (w,
         )
     };
     // SAFETY: verified retail build hash and exact stock opcode bytes before patching.
-    match unsafe { jaxe_loader::patch(base + rva, &expected, &replacement) } {
+    match unsafe { vicity_loader::patch(base + rva, &expected, &replacement) } {
         Ok(()) => {
             tracing::info!(
                 width = w,
@@ -139,7 +139,7 @@ const WC_HEAP: u64 = 0xF000_0000;
 /// the most the title's count holds, since its page allocation turns the
 /// count into bytes with a 32-bit `shl 16` (4 GiB less one page). The
 /// pages are a reserved section never committed
-/// (`jaxe_hle::alias_pool_pages`), so the count costs addresses, not
+/// (`vicity_hle::alias_pool_pages`), so the count costs addresses, not
 /// memory. 2 GiB (0x8000) was not enough for Series X at 3840x2160 with
 /// every quality option at ultra: the placer wanted 0x975D0000 bytes and
 /// broke on every start. Ported from a fork of this layer
@@ -152,20 +152,20 @@ static WC_HEAP_FREE: AtomicUsize = AtomicUsize::new(0);
 
 /// In place of `xmem_extheap_alloc_vfn(allocator, size, align)`: the
 /// function as it was, then the pages of what it handed out are committed
-/// if the allocator is the write-combined heap's (`jaxe_gpu::wcdemand`).
+/// if the allocator is the write-combined heap's (`vicity_gpu::wcdemand`).
 extern "system" fn wc_heap_alloc(allocator: u64, size: u64, align: u64) -> u64 {
     // SAFETY: the function as it was, with its arguments.
     let original: extern "system" fn(u64, u64, u64) -> u64 =
         unsafe { std::mem::transmute(WC_HEAP_ALLOC.load(Ordering::Acquire)) };
     let at = original(allocator, size, align);
-    jaxe_hle::wcdemand::allocated(allocator as usize, at as usize, size as usize);
+    vicity_hle::wcdemand::allocated(allocator as usize, at as usize, size as usize);
     at
 }
 
 /// In place of `xmem_extheap_free_vfn(allocator, address)`: the pages only
 /// this allocation holds are given back, then the function as it was.
 extern "system" fn wc_heap_free(allocator: u64, at: u64) -> u64 {
-    jaxe_hle::wcdemand::freeing(allocator as usize, at as usize);
+    vicity_hle::wcdemand::freeing(allocator as usize, at as usize);
     // SAFETY: the function as it was, with its arguments; its `rax` is passed back.
     let original: extern "system" fn(u64, u64) -> u64 =
         unsafe { std::mem::transmute(WC_HEAP_FREE.load(Ordering::Acquire)) };
@@ -173,7 +173,7 @@ extern "system" fn wc_heap_free(allocator: u64, at: u64) -> u64 {
 }
 
 /// Where `slot_ensure` was, and the title's lock functions and the range
-/// allocator's lock token, as addresses (`jaxe_game::hooks::RangeAllocator`).
+/// allocator's lock token, as addresses (`vicity_game::hooks::RangeAllocator`).
 static SLOT_ENSURE: AtomicUsize = AtomicUsize::new(0);
 static RANGE_LOCK: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 
@@ -198,10 +198,10 @@ extern "system" fn slot_ensuring(owner: u64, size: u64, slot: u64) -> u64 {
 }
 
 /// Detours the title's range allocator's `slot_ensure` to run under the
-/// allocator's lock (`jaxe_game::hooks::RangeAllocator`), in the image at
+/// allocator's lock (`vicity_game::hooks::RangeAllocator`), in the image at
 /// `base`, if it is a build we have it for. Call before the title runs.
 pub fn range_allocator(blake3_hex: &str, base: usize) {
-    let Some(r) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.range_allocator) else {
+    let Some(r) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.range_allocator) else {
         return;
     };
     for (i, rva) in [r.lock_fn, r.unlock_fn, r.lock].into_iter().enumerate() {
@@ -210,34 +210,34 @@ pub fn range_allocator(blake3_hex: &str, base: usize) {
     let f = r.slot_ensure;
     // SAFETY: the table is for this exact image (its hash), mapped at `base`;
     // `detour` compares the entry's bytes; no title code runs yet.
-    match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, slot_ensuring as *const () as usize, &SLOT_ENSURE) } {
+    match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, slot_ensuring as *const () as usize, &SLOT_ENSURE) } {
         Ok(()) => tracing::info!("hook: range allocator's slot_ensure at title+{:#x} runs under its lock", f.rva),
         Err(e) => tracing::warn!("hook: range allocator's slot_ensure at title+{:#x} not placed: {e}; its race can hang the title", f.rva),
     }
 }
 
 /// Gives the title's write-combined heap and its alias pool room past the
-/// console's (`jaxe_game::hooks::Capacities`), in the image at `base`,
+/// console's (`vicity_game::hooks::Capacities`), in the image at `base`,
 /// if it is a build we have them for. Both are sized for the console's
 /// memory, by the model the title sees, and the title stops at a break
 /// when its render targets do not fit: at the render sizes and quality
 /// options this host is given they do not (the pool's placer wanted 811
 /// and 1293 MiB of its 710; the heap had no range for a target of the
 /// output's size). Here neither size is memory: the heap is a reservation
-/// committed as the title allocates from it (`jaxe_gpu::wcdemand`), and
+/// committed as the title allocates from it (`vicity_gpu::wcdemand`), and
 /// the pool's pages are a section never committed, its targets and buffers
-/// on the card only (`jaxe_gpu::regions`).
+/// on the card only (`vicity_gpu::regions`).
 ///
 /// The pool's page numbers lie in a table in the image with room for 1 GiB
 /// of pages, so the table moves to memory of ours near the image and the
 /// four instructions that address it are aimed there; without that the
 /// pool keeps the console's size. Call before the title runs.
 pub fn capacities(blake3_hex: &str, base: usize) {
-    let Some(c) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.capacities.as_ref()) else {
+    let Some(c) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.capacities.as_ref()) else {
         tracing::warn!("hook: none for this build (capacities): the write-combined heap and the alias pool are the console's");
         return;
     };
-    jaxe_hle::title_wc_heap(base + c.wc_heap_allocator);
+    vicity_hle::title_wc_heap(base + c.wc_heap_allocator);
     // The heap committed as it is used: both entries hooked, or the heap
     // stays the title's own commit (at the size patched below).
     let entries = [
@@ -255,7 +255,7 @@ pub fn capacities(blake3_hex: &str, base: usize) {
             // entries compared above, and no title code runs yet. The alloc's detour goes
             // first: alone it commits pages that are committed already.
             let placed = entries.iter().all(|&(name, f, hook, original)| {
-                match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+                match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
                     Ok(()) => true,
                     Err(e) => {
                         tracing::warn!("hook: {name} at title+{:#x} not placed: {e}", f.rva);
@@ -264,7 +264,7 @@ pub fn capacities(blake3_hex: &str, base: usize) {
                 }
             });
             if placed {
-                jaxe_hle::wcdemand::arm(base + c.wc_heap_allocator);
+                vicity_hle::wcdemand::arm(base + c.wc_heap_allocator);
                 tracing::debug!("hook: write-combined heap reserved, committed as the title allocates from it");
             }
         }
@@ -277,7 +277,7 @@ pub fn capacities(blake3_hex: &str, base: usize) {
     // bound is checked (the allocator's u32 offsets).
     let refused = |what: &str, rva: usize, why: Refused, limit: u64| match why {
         Refused::Code => {
-            let e = jaxe_loader::DetourError::OtherCode(base + rva);
+            let e = vicity_loader::DetourError::OtherCode(base + rva);
             tracing::warn!("hook: {what} at title+{rva:#x} not patched: {e}");
         }
         Refused::Value(found) => tracing::warn!(
@@ -298,7 +298,7 @@ pub fn capacities(blake3_hex: &str, base: usize) {
             let done = if found == wanted {
                 Ok(())
             } else {
-                unsafe { jaxe_loader::patch(base + rva, &found.to_le_bytes(), &wanted.to_le_bytes()) }
+                unsafe { vicity_loader::patch(base + rva, &found.to_le_bytes(), &wanted.to_le_bytes()) }
             };
             match done {
                 Ok(()) => {
@@ -352,7 +352,7 @@ pub fn capacities(blake3_hex: &str, base: usize) {
     // Under 0x10000 by the bound above.
     let alias_pages = found.iter().flatten().map(|&(_, wanted)| wanted as u32).fold(ALIAS_PAGES, u32::max);
 
-    let table = match jaxe_loader::near_data(base + c.alias_page_table, alias_pages as usize * 8) {
+    let table = match vicity_loader::near_data(base + c.alias_page_table, alias_pages as usize * 8) {
         Ok(table) => table,
         Err(e) => {
             tracing::warn!("hook: alias pool not enlarged: {e}");
@@ -371,7 +371,7 @@ pub fn capacities(blake3_hex: &str, base: usize) {
     let mut moved = 0;
     for &(rva, head) in &c.alias_page_table_uses {
         let done = match (lea(rva, head, image), lea(rva, head, table)) {
-            (Some(old), Some(new)) => unsafe { jaxe_loader::patch(base + rva, &old, &new) }.map_err(|e| e.to_string()),
+            (Some(old), Some(new)) => unsafe { vicity_loader::patch(base + rva, &old, &new) }.map_err(|e| e.to_string()),
             _ => Err("the table of ours is out of reach".to_owned()),
         };
         if let Err(e) = done {
@@ -385,7 +385,7 @@ pub fn capacities(blake3_hex: &str, base: usize) {
         for &(rva, head) in &c.alias_page_table_uses[..moved] {
             if let (Some(old), Some(new)) = (lea(rva, head, image), lea(rva, head, table)) {
                 // SAFETY: as above; the bytes written a moment ago.
-                let _ = unsafe { jaxe_loader::patch(base + rva, &new, &old) };
+                let _ = unsafe { vicity_loader::patch(base + rva, &new, &old) };
             }
         }
         return;
@@ -404,7 +404,7 @@ pub fn capacities(blake3_hex: &str, base: usize) {
             if found == alias_pages {
                 return true;
             }
-            match unsafe { jaxe_loader::patch(base + rva, &code(opcode, found), &code(opcode, alias_pages)) } {
+            match unsafe { vicity_loader::patch(base + rva, &code(opcode, found), &code(opcode, alias_pages)) } {
                 Ok(()) => true,
                 Err(e) => {
                     tracing::warn!("hook: alias pool page count at title+{rva:#x} not patched: {e}");
@@ -414,7 +414,7 @@ pub fn capacities(blake3_hex: &str, base: usize) {
         })
         .count();
     if pages > 0 {
-        jaxe_hle::alias_pool_pages(alias_pages as usize);
+        vicity_hle::alias_pool_pages(alias_pages as usize);
     }
     if c.alias_pages.iter().zip(&found).any(|(&(_, _, count), found)| found.is_some_and(|(f, _)| f != u64::from(count))) {
         tracing::info!(
@@ -515,11 +515,11 @@ static VERTEX_FILLS: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 static WINDOW_GLOBALS: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 
 /// The pager's windows as the title's globals hold them now.
-fn pager_windows() -> jaxe_hle::streamed::Windows {
+fn pager_windows() -> vicity_hle::streamed::Windows {
     // SAFETY: the title's globals, eight bytes each, in its mapped image
     // (their addresses were stored before any detour could run).
     let read = |i: usize| unsafe { (WINDOW_GLOBALS[i].load(Ordering::Relaxed) as *const usize).read_volatile() };
-    jaxe_hle::streamed::Windows { cpu: read(0), size: read(1), gpu: read(2) }
+    vicity_hle::streamed::Windows { cpu: read(0), size: read(1), gpu: read(2) }
 }
 
 /// The physical chunks of a resource map as the title lays it out: counts
@@ -544,7 +544,7 @@ unsafe fn physical_chunks(map: *const u8) -> Vec<(usize, usize)> {
 }
 
 /// In place of `xmem_pager_writeback_ranges_if_unaliased_q(map)`, with the
-/// layer's allocator in the pager's place (`jaxe_gpu::pager`): the map's
+/// layer's allocator in the pager's place (`vicity_gpu::pager`): the map's
 /// physical chunks are final. The title's function does nothing else on a
 /// console with a GPU, and with the pager's windows one it writes the
 /// chunks' cache lines back, which is the console's concern and not the
@@ -553,7 +553,7 @@ unsafe fn physical_chunks(map: *const u8) -> Vec<(usize, usize)> {
 extern "system" fn chunks_placed(map: *const u8) {
     // SAFETY: the map the title passed, alive for this call.
     let chunks = unsafe { physical_chunks(map) };
-    jaxe_hle::streamed::placed(pager_windows(), &chunks);
+    vicity_hle::streamed::placed(pager_windows(), &chunks);
 }
 
 /// In place of `xmem_stream_free_single_chunk_q(address, size,
@@ -565,11 +565,11 @@ extern "system" fn chunk_released(address: u64, size: u64, is_physical: u64) -> 
         unsafe { std::mem::transmute(RELEASE.load(Ordering::Acquire)) };
     // A byte, in the low byte of its register.
     if is_physical & 0xff != 0 {
-        jaxe_hle::streamed::released(
+        vicity_hle::streamed::released(
             pager_windows(),
             address as usize,
             size as usize,
-            jaxe_hle::streamed::Release::Chunk,
+            vicity_hle::streamed::Release::Chunk,
         );
     }
     original(address, size, is_physical)
@@ -589,7 +589,7 @@ extern "system" fn map_released(manager: usize, map: *const u8) -> u64 {
     let windows = pager_windows();
     for (address, size) in chunks {
         if address != 0 && (whole || size < 0x801) {
-            jaxe_hle::streamed::released(windows, address, size, jaxe_hle::streamed::Release::InMap);
+            vicity_hle::streamed::released(windows, address, size, vicity_hle::streamed::Release::InMap);
         }
     }
     original(manager, map)
@@ -598,7 +598,7 @@ extern "system" fn map_released(manager: usize, map: *const u8) -> u64 {
 /// In place of one of the three functions that write the vertices of a
 /// vertex-buffer editor copy (`fn(owner, ...)`): the function itself, then
 /// the bytes of the vertex buffer of the copy the owner now shows are final
-/// (`jaxe_gpu::streamed::filled`). The buffer has no resource of the API
+/// (`vicity_gpu::streamed::filled`). The buffer has no resource of the API
 /// (bind 9: `gbuf_wants_d3d_resource` is false), so its range is read from
 /// the title's buffer object.
 fn vertex_copy_filled<const N: usize>(owner: u64, b: u64, c: u64, d: u64) -> u64 {
@@ -620,7 +620,7 @@ fn vertex_copy_filled<const N: usize>(owner: u64, b: u64, c: u64, d: u64) -> u64
             (buffer.memory, buffer.len)
         }
     };
-    jaxe_hle::streamed::filled(pager_windows(), memory, len);
+    vicity_hle::streamed::filled(pager_windows(), memory, len);
     result
 }
 
@@ -638,10 +638,10 @@ extern "system" fn vertex_copy_filled_2(owner: u64, b: u64, c: u64, d: u64) -> u
 
 /// Detours the streaming pager's placement and releases of chunks in the
 /// image at `base`, if it is a build we have them for: what they say makes
-/// physical chunks final for the host copies (`jaxe_gpu::streamed`).
+/// physical chunks final for the host copies (`vicity_gpu::streamed`).
 /// Call before the title runs.
 pub fn streamed_final(blake3_hex: &str, base: usize) {
-    let Some(chunks) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.streamed) else {
+    let Some(chunks) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.streamed) else {
         tracing::warn!("hook: none for this build (streamed chunks): no streamed chunk is final");
         return;
     };
@@ -649,7 +649,7 @@ pub fn streamed_final(blake3_hex: &str, base: usize) {
         slot.store(base + rva, Ordering::Relaxed);
     }
     // The vertex copies' fills: without them a vertex copy's piece keeps
-    // the bytes it had when it was made (`jaxe_gpu::pieces::filled`).
+    // the bytes it had when it was made (`vicity_gpu::pieces::filled`).
     let fills = [
         ("gbuf_vertex_copy_fill_q", vertex_copy_filled_0 as *const () as usize),
         ("gbuf_vertex_copy_fill_from_editor_q", vertex_copy_filled_1 as *const () as usize),
@@ -658,7 +658,7 @@ pub fn streamed_final(blake3_hex: &str, base: usize) {
     for (((name, hook), f), original) in fills.into_iter().zip(&chunks.vertex_copy_fills).zip(&VERTEX_FILLS) {
         // SAFETY: the table is for this exact image (its hash), mapped at
         // `base`, and no title code runs yet.
-        match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+        match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} (streamed chunks)", f.rva),
             Err(e) => tracing::warn!(
                 "hook: {name} at title+{:#x} not placed: {e}; vertex copies it fills keep the bytes \
@@ -676,7 +676,7 @@ pub fn streamed_final(blake3_hex: &str, base: usize) {
     for (name, f, hook, original) in detours {
         // SAFETY: the table is for this exact image (its hash), mapped at
         // `base`, and no title code runs yet.
-        match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+        match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} (streamed chunks)", f.rva),
             Err(e) => {
                 tracing::warn!(
@@ -691,7 +691,7 @@ pub fn streamed_final(blake3_hex: &str, base: usize) {
     let f = &chunks.place;
     // SAFETY: as above; the function is replaced for good (its entry is
     // compared first).
-    match unsafe { jaxe_loader::replace(base + f.rva, f.entry, chunks_placed as *const () as usize) } {
+    match unsafe { vicity_loader::replace(base + f.rva, f.entry, chunks_placed as *const () as usize) } {
         Ok(()) => tracing::debug!(
             "hook: xmem_pager_writeback_ranges_if_unaliased_q at title+{:#x} replaced (streamed chunks)",
             f.rva
@@ -719,7 +719,7 @@ struct PagerGlobals {
     window_b: usize,
     prereserved: usize,
     prereserved_size: usize,
-    readback: jaxe_game::hooks::ReadbackCalls,
+    readback: vicity_game::hooks::ReadbackCalls,
     base: usize,
 }
 
@@ -732,7 +732,7 @@ fn pager_globals() -> &'static PagerGlobals {
 /// overrides the argument as in the title's code), in the title's window's
 /// address range (XMem flags 0x21: from 4 GiB to 2^40), published as both
 /// windows; no pool, no pool view, no queue. Beside it, by the same call,
-/// the range of the pieces' addresses (`jaxe_gpu::pieces`), of the
+/// the range of the pieces' addresses (`vicity_gpu::pieces`), of the
 /// same size: reserved, never backed. 0 if the windows are set already, or
 /// the arena cannot be reserved (said).
 extern "system" fn pager_init(window_size: u64, _pool_size: u64) -> u64 {
@@ -747,18 +747,18 @@ extern "system" fn pager_init(window_size: u64, _pool_size: u64) -> u64 {
     const MEM_RESERVE: u32 = 0x2000;
     const PAGE_READWRITE: u32 = 4;
     let arena =
-        jaxe_hle::modules::xmem::XMemVirtualAlloc(std::ptr::null_mut(), size, MEM_RESERVE, 0x21, PAGE_READWRITE);
+        vicity_hle::modules::xmem::XMemVirtualAlloc(std::ptr::null_mut(), size, MEM_RESERVE, 0x21, PAGE_READWRITE);
     if arena.is_null() {
-        jaxe_hle::pager::not_reserved(size);
+        vicity_hle::pager::not_reserved(size);
         return 0;
     }
-    jaxe_hle::pager::open(arena as usize, size);
+    vicity_hle::pager::open(arena as usize, size);
     let pieces =
-        jaxe_hle::modules::xmem::XMemVirtualAlloc(std::ptr::null_mut(), size, MEM_RESERVE, 0x21, PAGE_READWRITE);
+        vicity_hle::modules::xmem::XMemVirtualAlloc(std::ptr::null_mut(), size, MEM_RESERVE, 0x21, PAGE_READWRITE);
     if pieces.is_null() {
-        jaxe_hle::pieces::not_reserved(size);
+        vicity_hle::pieces::not_reserved(size);
     } else {
-        jaxe_hle::pieces::open(pieces as usize, size);
+        vicity_hle::pieces::open(pieces as usize, size);
     }
     // SAFETY: the title's globals, as above; no title thread reads them
     // before the init returns.
@@ -773,13 +773,13 @@ extern "system" fn pager_init(window_size: u64, _pool_size: u64) -> u64 {
 /// In place of `xmem_pager_alloc_resource_map(cmds, map)`.
 extern "system" fn pager_alloc_map(_cmds: usize, map: *mut u8) -> u64 {
     // SAFETY: the title's resource map, alive for the call.
-    u64::from(unsafe { jaxe_hle::pager::alloc_map(map) })
+    u64::from(unsafe { vicity_hle::pager::alloc_map(map) })
 }
 
 /// In place of `xmem_pager_free_resource_map(cmds, map)`.
 extern "system" fn pager_free_map(_cmds: usize, map: *mut u8) {
     // SAFETY: as above.
-    unsafe { jaxe_hle::pager::free_map(map) }
+    unsafe { vicity_hle::pager::free_map(map) }
 }
 
 /// In place of `xmem_pager_span_encode(address, size)`: no span of pool
@@ -906,16 +906,16 @@ extern "system" fn readback_dest(item: *mut u8) -> u64 {
 }
 
 /// Replaces the streaming pager's entry points in the image at `base` with
-/// the layer's allocator (`jaxe_gpu::pager`). All or none: every entry
+/// the layer's allocator (`vicity_gpu::pager`). All or none: every entry
 /// is compared before the first is written. The layer serves streamed
 /// memory only through the allocator, so a build with no table, or an
 /// image whose entries are not the code the table names, is an error that
 /// stops the run. Call before the title runs, and before
 /// [`streamed_final`], which follows it.
 /// `budget`: the pool budget the launch asked for in the title's place, in
-/// bytes (`jaxe_gpu::pager`, `lower_budget`).
+/// bytes (`vicity_gpu::pager`, `lower_budget`).
 pub fn stream_pager(blake3_hex: &str, base: usize, budget: Option<u64>) -> Result<(), String> {
-    let Some(p) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.stream_pager) else {
+    let Some(p) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.stream_pager) else {
         return Err("no table of the streaming pager's entry points for this build (stream pager): the layer serves \
                     streamed memory only through its allocator in the pager's place"
             .into());
@@ -947,8 +947,8 @@ pub fn stream_pager(blake3_hex: &str, base: usize, budget: Option<u64>) -> Resul
         readback: p.readback_calls,
         base,
     });
-    jaxe_hle::pager::install(
-        jaxe_hle::pager::Title {
+    vicity_hle::pager::install(
+        vicity_hle::pager::Title {
             lock: base + p.lock,
             lock_fn: base + p.lock_fn,
             unlock_fn: base + p.unlock_fn,
@@ -959,13 +959,13 @@ pub fn stream_pager(blake3_hex: &str, base: usize, budget: Option<u64>) -> Resul
             categories: base + p.categories,
             pause: base + p.pause,
         },
-        jaxe_hle::modules::dstorage::destination_in_flight,
+        vicity_hle::modules::dstorage::destination_in_flight,
         budget,
     );
     for (name, f, hook) in replacements {
         // SAFETY: the table is for this exact image (its hash), mapped at
         // `base`, its entries compared above, and no title code runs yet.
-        match unsafe { jaxe_loader::replace(base + f.rva, f.entry, hook) } {
+        match unsafe { vicity_loader::replace(base + f.rva, f.entry, hook) } {
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} replaced (stream pager)", f.rva),
             // With some replaced and not all, hand-outs and releases would
             // go to two allocators.
@@ -985,17 +985,17 @@ static PHASE_NAMES: std::sync::OnceLock<Vec<(&'static str, &'static str)>> = std
 
 /// In place of the title's call of a render phase: the same call, with the
 /// phase named to the layer for as long as it records
-/// (`jaxe_hle::cardzones::title_records`), and a zone on this thread.
+/// (`vicity_hle::cardzones::title_records`), and a zone on this thread.
 extern "system" fn phase_invoke(phase: usize) -> u64 {
     // SAFETY: the address the detour stored, of the function's moved start.
     let original: extern "system" fn(usize) -> u64 = unsafe { std::mem::transmute(PHASE_INVOKE.load(Ordering::Acquire)) };
     // SAFETY: the title's record of the phase, which it is about to read.
     let id = unsafe { ((phase + PHASE_ID.load(Ordering::Relaxed)) as *const u32).read_unaligned() };
     let names = PHASE_NAMES.get().and_then(|names| names.get(id as usize)).copied();
-    let _zone = jaxe_tracy::Zone::named(names.map_or("title records a phase", |n| n.1));
-    let before = jaxe_hle::cardzones::title_records(names.map(|n| n.0));
+    let _zone = vicity_tracy::Zone::named(names.map_or("title records a phase", |n| n.1));
+    let before = vicity_hle::cardzones::title_records(names.map(|n| n.0));
     let result = original(phase);
-    jaxe_hle::cardzones::title_records(before);
+    vicity_hle::cardzones::title_records(before);
     result
 }
 
@@ -1004,11 +1004,11 @@ extern "system" fn phase_invoke(phase: usize) -> u64 {
 /// so the zones of the card's time are grouped by the phase whose work
 /// they are. Call before the title runs.
 pub fn render_phases(blake3_hex: &str, base: usize) {
-    if !jaxe_tracy::ON {
+    if !vicity_tracy::ON {
         return;
     }
     const WITHOUT: &str = "the zones of the card's time are not grouped by the title's phases";
-    let Some(phases) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.render_phases) else {
+    let Some(phases) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.render_phases) else {
         tracing::warn!("hook: none for this build (render phases): {WITHOUT}");
         return;
     };
@@ -1028,7 +1028,7 @@ pub fn render_phases(blake3_hex: &str, base: usize) {
     let f = phases.invoke;
     // SAFETY: the table is for this exact image (its hash), mapped at
     // `base`, and no title code runs yet.
-    match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, phase_invoke as *const () as usize, &PHASE_INVOKE) } {
+    match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, phase_invoke as *const () as usize, &PHASE_INVOKE) } {
         Ok(()) => tracing::debug!("hook: frame_render_phase_invoke at title+{:#x} (render phases)", f.rva),
         Err(e) => tracing::warn!("hook: frame_render_phase_invoke at title+{:#x} not placed: {e}; {WITHOUT} (render phases)", f.rva),
     }
@@ -1040,23 +1040,23 @@ static PHASES_CREATE: AtomicUsize = AtomicUsize::new(0);
 /// In place of `frame_render_phases_create()`: the function, which ends
 /// with the title's own wait for all its pipeline jobs, then the layer's
 /// wait for the host pipelines of what it created
-/// (`jaxe_gpu::pipeline`, `make::wait_until_all_made`).
+/// (`vicity_gpu::pipeline`, `make::wait_until_all_made`).
 extern "system" fn phases_created() -> u64 {
     // SAFETY: the function as it was; it takes no argument.
     let original: extern "system" fn() -> u64 = unsafe { std::mem::transmute(PHASES_CREATE.load(Ordering::Acquire)) };
     let result = original();
-    jaxe_hle::modules::d3d12x::wait_until_all_made();
+    vicity_hle::modules::d3d12x::wait_until_all_made();
     after_load_reset();
     result
 }
 
 /// After the title built its render phases (a loading screen's end): its frame reset once, 5 s later, at most once a
 /// minute, as an F10 change of a restart-list option does. Some starts have flickering shadows or lights after a
-/// load that such a reset cures. `JAXE_LOAD_RESET=0` turns it off.
+/// load that such a reset cures. `VICITY_LOAD_RESET=0` turns it off.
 fn after_load_reset() {
     use std::sync::atomic::AtomicU64;
     static LAST: AtomicU64 = AtomicU64::new(0);
-    if std::env::var_os("JAXE_LOAD_RESET").is_some_and(|v| v == "0") {
+    if std::env::var_os("VICITY_LOAD_RESET").is_some_and(|v| v == "0") {
         return;
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -1064,9 +1064,9 @@ fn after_load_reset() {
         return;
     }
     LAST.store(now, Ordering::Relaxed);
-    let _ = std::thread::Builder::new().name("jaxe load reset".into()).spawn(|| {
+    let _ = std::thread::Builder::new().name("vicity load reset".into()).spawn(|| {
         std::thread::sleep(std::time::Duration::from_secs(5));
-        jaxe_hle::settings::reset_frame("after a load");
+        vicity_hle::settings::reset_frame("after a load");
     });
 }
 
@@ -1076,13 +1076,13 @@ fn after_load_reset() {
 /// are made. Call before the title runs.
 pub fn render_phases_create(blake3_hex: &str, base: usize) {
     const WITHOUT: &str = "a first run's world starts while its pipelines are still being made";
-    let Some(f) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.render_phases_create) else {
+    let Some(f) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.render_phases_create) else {
         tracing::warn!("hook: none for this build (frame_render_phases_create): {WITHOUT}");
         return;
     };
     // SAFETY: the table is for this exact image (its hash), mapped at
     // `base`, and no title code runs yet.
-    match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, phases_created as *const () as usize, &PHASES_CREATE) } {
+    match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, phases_created as *const () as usize, &PHASES_CREATE) } {
         Ok(()) => tracing::debug!("hook: frame_render_phases_create at title+{:#x} (held until every pipeline is made)", f.rva),
         Err(e) => tracing::warn!("hook: frame_render_phases_create at title+{:#x} not placed: {e}; {WITHOUT}", f.rva),
     }
@@ -1093,15 +1093,15 @@ static INGAME_TICK: AtomicUsize = AtomicUsize::new(0);
 
 /// In place of `frame_game_state_ingame_tick_q(state)`: the function,
 /// between the driver's sleep with the start of a frame's simulation and
-/// that simulation's end (`jaxe_gpu::reflex`).
+/// that simulation's end (`vicity_gpu::reflex`).
 extern "system" fn ingame_ticking(state: usize) -> usize {
     // SAFETY: the function as it was; its caller passes the state alone.
     let original: extern "system" fn(usize) -> usize = unsafe { std::mem::transmute(INGAME_TICK.load(Ordering::Acquire)) };
-    jaxe_hle::reflex::tick_begin();
-    // AMD Anti-Lag 2 (JAXE_ANTILAG2=1): the driver's hold, before the frame's simulation reads input.
-    jaxe_hle::antilag::frame_start();
+    vicity_hle::reflex::tick_begin();
+    // AMD Anti-Lag 2 (VICITY_ANTILAG2=1): the driver's hold, before the frame's simulation reads input.
+    vicity_hle::antilag::frame_start();
     let result = original(state);
-    jaxe_hle::reflex::tick_end();
+    vicity_hle::reflex::tick_end();
     result
 }
 
@@ -1110,14 +1110,14 @@ static POST_FRAME_TOKEN: AtomicUsize = AtomicUsize::new(0);
 
 /// In place of `frame_post_frame_token(token)`, which the render thread
 /// calls as it begins a frame: the frame takes its number
-/// (`jaxe_gpu::reflex`), a change of upscaler not yet taken asks for the
-/// title's frame reset (`jaxe_gpu::dlss` `render_frame_begins`), then
+/// (`vicity_gpu::reflex`), a change of upscaler not yet taken asks for the
+/// title's frame reset (`vicity_gpu::dlss` `render_frame_begins`), then
 /// the function, which posts the item the submit thread runs.
 extern "system" fn frame_token_posting(token: u64) -> u64 {
     // SAFETY: the function as it was.
     let original: extern "system" fn(u64) -> u64 = unsafe { std::mem::transmute(POST_FRAME_TOKEN.load(Ordering::Acquire)) };
-    jaxe_hle::reflex::frame_posted(token);
-    jaxe_hle::dlss::render_frame_begins();
+    vicity_hle::reflex::frame_posted(token);
+    vicity_hle::dlss::render_frame_begins();
     original(token)
 }
 
@@ -1129,7 +1129,7 @@ extern "system" fn frame_token_posting(token: u64) -> u64 {
 /// (the third place, the frame heaps' flip, is a heap event's hook). Call
 /// before the title runs.
 pub fn reflex(blake3_hex: &str, base: usize) {
-    let hooks = jaxe_game::hooks::hooks(blake3_hex);
+    let hooks = vicity_game::hooks::hooks(blake3_hex);
     const NO_TICK: &str = "Reflex's markers have no simulation and its sleep is not called";
     const NO_POST: &str = "no present carries its tick's frame number, and a change of upscaler waits for the next start";
     let places = [
@@ -1143,11 +1143,11 @@ pub fn reflex(blake3_hex: &str, base: usize) {
         };
         // SAFETY: the table is for this exact image (its hash), mapped at
         // `base`, and no title code runs yet.
-        match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, replacement, original) } {
+        match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, replacement, original) } {
             Ok(()) => {
                 tracing::debug!("hook: {name} at title+{:#x} (Reflex)", f.rva);
                 if std::ptr::eq(original, &POST_FRAME_TOKEN) {
-                    jaxe_hle::dlss::render_thread_hooked();
+                    vicity_hle::dlss::render_thread_hooked();
                 }
             }
             Err(e) => tracing::warn!("hook: {name} at title+{:#x} not placed: {e}; {without}", f.rva),
@@ -1176,7 +1176,7 @@ thread_local! {
 /// written this frame. The first thread rewrites the table and sets the
 /// byte; the others wait, find the byte set and bind the address alone, so
 /// no thread rewrites a table that another already records draws from
-/// (`jaxe_game::hooks::GlobalTables`). A bind that finds the byte set
+/// (`vicity_game::hooks::GlobalTables`). A bind that finds the byte set
 /// takes no lock: the byte is set after the last entry is written.
 ///
 /// The title takes no lock here: two threads that find the byte clear both
@@ -1184,7 +1184,7 @@ thread_local! {
 /// slot's state as the null view and then puts a view of a fresh copy
 /// there. The console's card reads the entries when the lists run, after
 /// every rewrite; the layer reads them as each draw is recorded
-/// (`jaxe_gpu` `table_lists`), where a draw on one thread met another
+/// (`vicity_gpu` `table_lists`), where a draw on one thread met another
 /// thread's rewrite and read that entry as null for one frame.
 fn global_table_bound<const N: usize>(context: u64, block: u64) -> u64 {
     // SAFETY: the function as it was, two integer arguments.
@@ -1234,7 +1234,7 @@ extern "system" fn global_table_bound_compute(context: u64, block: u64) -> u64 {
 /// from it meanwhile. Call before the title runs.
 pub fn global_tables(blake3_hex: &str, base: usize) {
     const WITHOUT: &str = "threads that record may rewrite a shared table of views while another reads it";
-    let Some(tables) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.global_tables) else {
+    let Some(tables) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.global_tables) else {
         tracing::warn!("hook: none for this build (global tables): {WITHOUT}");
         return;
     };
@@ -1247,7 +1247,7 @@ pub fn global_tables(blake3_hex: &str, base: usize) {
     for (((name, hook), f), original) in binds.into_iter().zip(&tables.binds).zip(&GLOBAL_TABLE_BINDS) {
         // SAFETY: the table is for this exact image (its hash), mapped at
         // `base`, and no title code runs yet.
-        match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+        match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} (global tables)", f.rva),
             Err(e) => tracing::warn!("hook: {name} at title+{:#x} not placed: {e}; {WITHOUT} (global tables)", f.rva),
         }
@@ -1260,14 +1260,14 @@ static TABLE_FILLS: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 /// In place of a descriptor table fill `fn(binding block, layout, table)`:
 /// the function fills the table, then the layer is told the table and its
 /// layout, for the bind that follows on this thread
-/// (`jaxe_gpu::tablefill`).
+/// (`vicity_gpu::tablefill`).
 fn table_filled<const N: usize>(block: u64, layout: u64, table: u64) -> u64 {
     // SAFETY: the function as it was, three integer arguments; it returns
     // nothing, and `rax` is passed back as it comes.
     let original: extern "system" fn(u64, u64, u64) -> u64 =
         unsafe { std::mem::transmute(TABLE_FILLS[N].load(Ordering::Acquire)) };
     let result = original(block, layout, table);
-    jaxe_hle::tablefill::filled(table, layout);
+    vicity_hle::tablefill::filled(table, layout);
     result
 }
 
@@ -1287,11 +1287,11 @@ extern "system" fn table_filled_compute(block: u64, layout: u64, table: u64) -> 
 /// other way to a table's contents. Call before the title runs.
 pub fn descriptor_tables(blake3_hex: &str, base: usize) {
     const WITHOUT: &str = "every draw or dispatch that reads a transient descriptor table is dropped";
-    let Some(tables) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.descriptor_tables) else {
+    let Some(tables) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.descriptor_tables) else {
         tracing::error!("hook: none for this build (descriptor table fills): {WITHOUT}");
         return;
     };
-    jaxe_hle::tablefill::persistent_tables(
+    vicity_hle::tablefill::persistent_tables(
         base + tables.objects,
         tables.count,
         base + tables.made,
@@ -1305,7 +1305,7 @@ pub fn descriptor_tables(blake3_hex: &str, base: usize) {
     for (((name, hook), f), original) in fills.into_iter().zip(&tables.fills).zip(&TABLE_FILLS) {
         // SAFETY: the table is for this exact image (its hash), mapped at
         // `base`, and no title code runs yet.
-        match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+        match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} (descriptor tables)", f.rva),
             Err(e) => tracing::error!("hook: {name} at title+{:#x} not placed: {e}; {WITHOUT}", f.rva),
         }
@@ -1331,18 +1331,18 @@ static OBJECT_RINGS: [AtomicUsize; 1] = [const { AtomicUsize::new(0) }; 1];
 static WATCHED_RINGS: [(AtomicUsize, AtomicUsize); 2] = [const { (AtomicUsize::new(0), AtomicUsize::new(0)) }; 2];
 
 /// A title buffer's fields the write-combined heap's events need, as
-/// `jaxe_game::hooks::WcHeapWrites` lays them out, and its bind flags
+/// `vicity_game::hooks::WcHeapWrites` lays them out, and its bind flags
 /// (+0xE, two bytes) for the diagnostics.
 ///
 /// # Safety
 /// `resource` is a resource object the title passed to one of its
 /// functions, alive for the call.
-pub(crate) unsafe fn resource_at(resource: *const u8) -> jaxe_hle::wcheap::Resource {
+pub(crate) unsafe fn resource_at(resource: *const u8) -> vicity_hle::wcheap::Resource {
     // SAFETY: by the contract, the object's header.
     unsafe {
         let count = resource.add(8).cast::<u32>().read_unaligned() as usize;
         let stride = (resource.add(0xC).cast::<u16>().read_unaligned() & 0xFFF) as usize;
-        jaxe_hle::wcheap::Resource {
+        vicity_hle::wcheap::Resource {
             mem_flags: resource.add(0x10).cast::<u16>().read_unaligned(),
             bind: resource.add(0xE).cast::<u16>().read_unaligned(),
             memory: resource.add(0x18).cast::<u64>().read_unaligned() as usize,
@@ -1356,11 +1356,11 @@ pub(crate) unsafe fn resource_at(resource: *const u8) -> jaxe_hle::wcheap::Resou
 /// # Safety
 /// `lock` is a lock the title passed to one of its functions, alive for
 /// the call; its resource, if not null, is alive too.
-pub(crate) unsafe fn lock_at(lock: *const u8) -> jaxe_hle::wcheap::Lock {
+pub(crate) unsafe fn lock_at(lock: *const u8) -> vicity_hle::wcheap::Lock {
     // SAFETY: by the contract, the lock's 64 bytes and its resource.
     unsafe {
         let resource = lock.add(0x30).cast::<u64>().read_unaligned() as *const u8;
-        jaxe_hle::wcheap::Lock {
+        vicity_hle::wcheap::Lock {
             ptr: lock.cast::<u64>().read_unaligned() as usize,
             size: lock.add(0x18).cast::<u32>().read_unaligned() as usize,
             mode: lock.add(0x3C).read(),
@@ -1414,7 +1414,7 @@ fn watched_ring_locked(ring: usize, lock: *const u8) {
                 }
             }
             let counter = ring_at.add(0x20).cast::<u64>().read_unaligned();
-            jaxe_hle::wcheap::watched_ring_locked(name.load(Ordering::Relaxed), ring, member, members, count, counter);
+            vicity_hle::wcheap::watched_ring_locked(name.load(Ordering::Relaxed), ring, member, members, count, counter);
         }
         return;
     }
@@ -1430,17 +1430,17 @@ extern "system" fn tex_unlocking(lock: *mut u8) -> u64 {
         unsafe { std::mem::transmute(TEX_UNLOCK.load(Ordering::Acquire)) };
     // SAFETY: the lock the title passed, alive for this call.
     let l = unsafe { lock_at(lock) };
-    jaxe_hle::wcheap::unlocking(l);
-    jaxe_hle::texevents::unlocking(Some(l.mode));
+    vicity_hle::wcheap::unlocking(l);
+    vicity_hle::texevents::unlocking(Some(l.mode));
     let result = original(lock);
-    jaxe_hle::texevents::unlocking(None);
+    vicity_hle::texevents::unlocking(None);
     result
 }
 
 /// In place of `gbuf_release(buffer)`: a buffer on borrowed memory is told
 /// released (one that owns its memory is told by `gbuf_release_parts`,
 /// which this calls) and a buffer over streamed memory ended, its piece
-/// with it (`jaxe_gpu::pieces`: this is where the title ends a buffer
+/// with it (`vicity_gpu::pieces`: this is where the title ends a buffer
 /// object's resource, from every class's destructor and for an object it
 /// makes again); then the function runs.
 extern "system" fn buffer_released(buffer: *const u8) -> u64 {
@@ -1449,8 +1449,8 @@ extern "system" fn buffer_released(buffer: *const u8) -> u64 {
         unsafe { std::mem::transmute(BUFFER_RELEASE.load(Ordering::Acquire)) };
     // SAFETY: the buffer the title passed, alive for this call.
     let resource = unsafe { resource_at(buffer) };
-    jaxe_hle::pieces::ended(buffer as usize, resource.memory);
-    jaxe_hle::wcheap::buffer_releasing(resource);
+    vicity_hle::pieces::ended(buffer as usize, resource.memory);
+    vicity_hle::wcheap::buffer_releasing(resource);
     original(buffer)
 }
 
@@ -1460,9 +1460,9 @@ extern "system" fn ring_filled(ring: *mut u8, flags: u32, factory: *const u8) ->
     // SAFETY: as above, three arguments; `rax` passed back.
     let original: extern "system" fn(*mut u8, u32, *const u8) -> u64 =
         unsafe { std::mem::transmute(RING_FILL.load(Ordering::Acquire)) };
-    jaxe_hle::wcheap::ring_filling(true);
+    vicity_hle::wcheap::ring_filling(true);
     let result = original(ring, flags, factory);
-    jaxe_hle::wcheap::ring_filling(false);
+    vicity_hle::wcheap::ring_filling(false);
     result
 }
 
@@ -1474,9 +1474,9 @@ extern "system" fn taken_rings_made<const N: usize>(a: u64, b: u64, c: u64, d: u
     // SAFETY: the function as it was; `rax` passed back.
     let original: extern "system" fn(u64, u64, u64, u64) -> u64 =
         unsafe { std::mem::transmute(TAKEN_RINGS[N].load(Ordering::Acquire)) };
-    jaxe_hle::wcheap::taken_rings_making(true);
+    vicity_hle::wcheap::taken_rings_making(true);
     let result = original(a, b, c, d);
-    jaxe_hle::wcheap::taken_rings_making(false);
+    vicity_hle::wcheap::taken_rings_making(false);
     result
 }
 
@@ -1488,9 +1488,9 @@ extern "system" fn object_rings_made<const N: usize>(a: u64, b: u64, c: u64, d: 
     // SAFETY: the function as it was; `rax` passed back.
     let original: extern "system" fn(u64, u64, u64, u64) -> u64 =
         unsafe { std::mem::transmute(OBJECT_RINGS[N].load(Ordering::Acquire)) };
-    jaxe_hle::wcheap::object_rings_making(true);
+    vicity_hle::wcheap::object_rings_making(true);
     let result = original(a, b, c, d);
-    jaxe_hle::wcheap::object_rings_making(false);
+    vicity_hle::wcheap::object_rings_making(false);
     result
 }
 
@@ -1503,7 +1503,7 @@ extern "system" fn buffer_parts_released(parts: *const u8) -> u64 {
     // SAFETY: the parts record the title passed, alive for this call.
     let (memory, cpu_kind) =
         unsafe { (parts.add(0x18).cast::<u64>().read_unaligned() as usize, parts.add(0x10).read()) };
-    jaxe_hle::wcheap::released(memory, cpu_kind);
+    vicity_hle::wcheap::released(memory, cpu_kind);
     original(parts)
 }
 
@@ -1512,9 +1512,9 @@ extern "system" fn buffer_parts_released(parts: *const u8) -> u64 {
 /// a build we have them for, and has the replacements of `tex_lock` and
 /// `gbuf_create_resource` tell their events (`crate::pieces`): what they
 /// say makes buffers there final for the host copies
-/// (`jaxe_gpu::wcheap`). Call before the title runs.
+/// (`vicity_gpu::wcheap`). Call before the title runs.
 pub fn wcheap_final(blake3_hex: &str, base: usize) {
-    let Some(writes) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.wcheap) else {
+    let Some(writes) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.wcheap) else {
         tracing::warn!("hook: none for this build (write-combined heap): nothing in the write-combined heap is final");
         return;
     };
@@ -1533,7 +1533,7 @@ pub fn wcheap_final(blake3_hex: &str, base: usize) {
     for (i, (name, f, hook, original)) in detours.into_iter().enumerate() {
         // SAFETY: the table is for this exact image (its hash), mapped at
         // `base`, and no title code runs yet.
-        match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+        match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} (write-combined heap)", f.rva),
             Err(e) => {
                 tracing::warn!(
@@ -1559,7 +1559,7 @@ pub fn wcheap_final(blake3_hex: &str, base: usize) {
     ];
     for ((f, hook), original) in writes.taken_rings.iter().zip(hooks).zip(&TAKEN_RINGS) {
         // SAFETY: as above.
-        match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+        match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
             Ok(()) => tracing::debug!("hook: a creation of taken rings at title+{:#x} (write-combined heap)", f.rva),
             Err(e) => tracing::warn!(
                 "hook: a creation of taken rings at title+{:#x} not placed: {e}; its rings' members are \
@@ -1574,7 +1574,7 @@ pub fn wcheap_final(blake3_hex: &str, base: usize) {
     let hooks = [object_rings_made::<0> as *const () as usize];
     for ((f, hook), original) in writes.object_rings.iter().zip(hooks).zip(&OBJECT_RINGS) {
         // SAFETY: as above.
-        match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+        match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
             Ok(()) => tracing::debug!("hook: a creation of object rings at title+{:#x} (write-combined heap)", f.rva),
             Err(e) => tracing::warn!(
                 "hook: a creation of object rings at title+{:#x} not placed: {e}; its rings' members are \
@@ -1591,8 +1591,8 @@ pub fn wcheap_final(blake3_hex: &str, base: usize) {
             global.store(base + rva, Ordering::Relaxed);
             name.store(rva, Ordering::Relaxed);
         }
-        jaxe_hle::wcheap::watch_rings(jaxe_hle::wcheap::RingWatch {
-            tls_index: jaxe_loader::title_tls_index(),
+        vicity_hle::wcheap::watch_rings(vicity_hle::wcheap::RingWatch {
+            tls_index: vicity_loader::title_tls_index(),
             flags_at: watched.thread_flags,
             flags_mask: watched.thread_mask,
             live_counter: base + watched.live_counter,
@@ -1601,7 +1601,7 @@ pub fn wcheap_final(blake3_hex: &str, base: usize) {
         let f = &writes.ring_lock;
         let hook = ring_locked as *const () as usize;
         // SAFETY: as above.
-        match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, &RING_LOCK) } {
+        match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, &RING_LOCK) } {
             Ok(()) => tracing::debug!("hook: gbuf_ring_lock_write at title+{:#x} (write-combined heap, diagnostics)", f.rva),
             Err(e) => tracing::debug!(
                 "hook: gbuf_ring_lock_write at title+{:#x} not placed: {e}; the watched rings' line is empty \
@@ -1611,16 +1611,16 @@ pub fn wcheap_final(blake3_hex: &str, base: usize) {
         }
     }
     // The release of a buffer on borrowed memory: without it no such
-    // buffer is registered (`jaxe_gpu::wcheap::created_borrowed`), and
+    // buffer is registered (`vicity_gpu::wcheap::created_borrowed`), and
     // a piece ends only when its object is made again or the allocator
     // takes its memory back (so too where a failure above left this
     // unplaced).
     let f = &writes.buffer_release;
     let hook = buffer_released as *const () as usize;
     // SAFETY: as above.
-    match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, &BUFFER_RELEASE) } {
+    match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, &BUFFER_RELEASE) } {
         Ok(()) => {
-            jaxe_hle::wcheap::borrowed_releases_seen();
+            vicity_hle::wcheap::borrowed_releases_seen();
             tracing::debug!("hook: gbuf_release at title+{:#x} (write-combined heap; a piece's end)", f.rva);
         }
         Err(e) => tracing::warn!(
@@ -1640,7 +1640,7 @@ static UPSCALER_CAPS: AtomicUsize = AtomicUsize::new(0);
 /// not a Series S, FidelityFX (7) under the same condition on the caps as
 /// its Series S branch (0x40), read after the call (it fills them on first
 /// use), while the settings have DLSS or FSR as the title last took them
-/// (`jaxe_gpu::dlss` `answers`). FidelityFX is then answered by that.
+/// (`vicity_gpu::dlss` `answers`). FidelityFX is then answered by that.
 extern "system" fn upscaler_mode_picked() -> u32 {
     // SAFETY: what the detour stored before this could be reached: the
     // function as it was, which takes nothing and returns the mode in eax.
@@ -1648,19 +1648,19 @@ extern "system" fn upscaler_mode_picked() -> u32 {
     let picked = original();
     // SAFETY: the title's global, a byte in its mapped image.
     let caps = unsafe { (UPSCALER_CAPS.load(Ordering::Relaxed) as *const u8).read_volatile() };
-    let answered = if picked == 6 && caps & 0x40 != 0 && jaxe_hle::dlss::answers() { 7 } else { picked };
-    jaxe_hle::dlss::mode_picked(picked, answered);
+    let answered = if picked == 6 && caps & 0x40 != 0 && vicity_hle::dlss::answers() { 7 } else { picked };
+    vicity_hle::dlss::mode_picked(picked, answered);
     answered
 }
 
 /// The title's viewport records, as addresses ([`camera_source`]).
-static VIEWPORTS: std::sync::OnceLock<(jaxe_game::hooks::Viewports, usize, u32)> = std::sync::OnceLock::new();
+static VIEWPORTS: std::sync::OnceLock<(vicity_game::hooks::Viewports, usize, u32)> = std::sync::OnceLock::new();
 
 /// The calling thread's block of the title's static thread-local data.
 /// The title's code reads it as slot 0 of the thread's TLS array (it was
 /// built as the process's executable); the loader maps the title as a
 /// library with a TLS index of its own and redirects those loads
-/// (`jaxe_loader::title_tls_index`), so code of ours that does what a
+/// (`vicity_loader::title_tls_index`), so code of ours that does what a
 /// title function does takes the block from that index. Slot 0 is another
 /// module's block: a write at a title offset there lands past its end, in
 /// whatever the heap put behind it.
@@ -1668,7 +1668,7 @@ pub(crate) fn title_tls_block() -> usize {
     let array: usize;
     // SAFETY: reads the TEB's pointer to the calling thread's TLS array.
     unsafe { std::arch::asm!("mov {}, gs:[0x58]", out(reg) array, options(nostack, readonly, preserves_flags)) };
-    let index = jaxe_loader::title_tls_index().unwrap_or(0) as usize;
+    let index = vicity_loader::title_tls_index().unwrap_or(0) as usize;
     // SAFETY: the array has a slot for every TLS index of the process.
     unsafe { ((array + index * 8) as *const usize).read() }
 }
@@ -1676,9 +1676,9 @@ pub(crate) fn title_tls_block() -> usize {
 /// The camera of the frame the calling thread draws, from the title's
 /// viewport record: the one `pass_postfx_chain_q` takes its upscaler's
 /// planes and field of view from, picked as it picks it (by the thread's
-/// flags). For frame generation (`jaxe_gpu::dlssfg`), which checks it
+/// flags). For frame generation (`vicity_gpu::dlssfg`), which checks it
 /// against the dispatch.
-fn camera() -> Option<jaxe_hle::dlssfg::Camera> {
+fn camera() -> Option<vicity_hle::dlssfg::Camera> {
     let (v, base, tls_index) = VIEWPORTS.get()?;
     let array: usize;
     // SAFETY: reads the TEB's pointer to the calling thread's TLS array.
@@ -1703,21 +1703,21 @@ fn camera() -> Option<jaxe_hle::dlssfg::Camera> {
         let record = base + v.table + index as usize * v.record;
         let matrix = ((record + v.camera) as *const [[f32; 4]; 4]).read_volatile();
         let [near, far, fov_degrees, aspect] = ((record + v.perspective) as *const [f32; 4]).read_volatile();
-        Some(jaxe_hle::dlssfg::Camera { matrix, near, far, fov_degrees, aspect })
+        Some(vicity_hle::dlssfg::Camera { matrix, near, far, fov_degrees, aspect })
     }
 }
 
 /// Gives frame generation the title's camera, if this build's viewport
 /// records are known; false if not. Call before the title runs.
 pub fn camera_source(blake3_hex: &str, base: usize) -> bool {
-    let Some(viewports) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.viewports) else {
+    let Some(viewports) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.viewports) else {
         return false;
     };
-    let Some(tls_index) = jaxe_loader::title_tls_index() else {
+    let Some(tls_index) = vicity_loader::title_tls_index() else {
         return false;
     };
     let _ = VIEWPORTS.set((viewports, base, tls_index));
-    jaxe_hle::dlssfg::set_camera_source(camera);
+    vicity_hle::dlssfg::set_camera_source(camera);
     true
 }
 
@@ -1728,11 +1728,11 @@ static FSR_RENDER_SIZE: AtomicUsize = AtomicUsize::new(0);
 static RESET_SIZES: AtomicUsize = AtomicUsize::new(0);
 
 /// In place of `frame_reset_cb_output_render_size()`: what the settings ask
-/// of the upscaler is taken (`jaxe_gpu::dlss` `resetting`), then the function
+/// of the upscaler is taken (`vicity_gpu::dlss` `resetting`), then the function
 /// itself, which asks the upscaler's pick and render size, as does every
 /// callback of the reset after it.
 extern "system" fn reset_sizes() {
-    jaxe_hle::dlss::resetting();
+    vicity_hle::dlss::resetting();
     // SAFETY: what the detour stored before this could be reached: the
     // function as it was, which takes nothing and returns nothing.
     let original: extern "system" fn() = unsafe { std::mem::transmute(RESET_SIZES.load(Ordering::Acquire)) };
@@ -1746,7 +1746,7 @@ extern "system" fn reset_sizes() {
 /// both consoles, its Series S branch here too) and whose render targets
 /// the title's write-combined heap has no room for.
 /// The render size on the path DLSS or FSR answers is the part of the output size
-/// the settings ask for, on the title's grid (`jaxe_gpu::dlss`
+/// the settings ask for, on the title's grid (`vicity_gpu::dlss`
 /// `render_size`); the title's own on its consoles is 0.6667, DLSS Quality.
 extern "system" fn fsr_render_size(fsr: usize, width: *mut i32, height: *mut i32, out_width: i32, out_height: i32) -> i32 {
     type Original = extern "system" fn(usize, *mut i32, *mut i32, i32, i32) -> i32;
@@ -1754,7 +1754,7 @@ extern "system" fn fsr_render_size(fsr: usize, width: *mut i32, height: *mut i32
     // function as it was.
     let original: Original = unsafe { std::mem::transmute(FSR_RENDER_SIZE.load(Ordering::Acquire)) };
     original(fsr, width, height, out_width, out_height);
-    let (w, h) = jaxe_hle::dlss::render_size(out_width, out_height);
+    let (w, h) = vicity_hle::dlss::render_size(out_width, out_height);
     // SAFETY: the two results the title's function has just written.
     unsafe {
         width.write(w);
@@ -1764,24 +1764,24 @@ extern "system" fn fsr_render_size(fsr: usize, width: *mut i32, height: *mut i32
 }
 
 /// Detours the title's upscaler pick in the image at `base` so that the
-/// FidelityFX path is taken (`JAXE_UPSCALER`), and that path's render size;
+/// FidelityFX path is taken (`VICITY_UPSCALER`), and that path's render size;
 /// false if not placed, which leaves the pick as it was. Call before the
 /// title runs.
-pub fn upscaler_mode(base: usize, mode: &jaxe_game::hooks::UpscalerMode) -> bool {
+pub fn upscaler_mode(base: usize, mode: &vicity_game::hooks::UpscalerMode) -> bool {
     UPSCALER_CAPS.store(base + mode.caps, Ordering::Relaxed);
     // The render size first: the path is not taken without it.
     let f = &mode.render_size;
     let entry = fsr_render_size as *const () as usize;
     // SAFETY: the table is for this exact image (its hash), mapped at
     // `base`, and no title code runs yet.
-    match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, entry, &FSR_RENDER_SIZE) } {
+    match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, entry, &FSR_RENDER_SIZE) } {
         Ok(()) => tracing::debug!(
-            "hook: frame_upscaler_fsr_render_size at title+{:#x} (JAXE_UPSCALER): the settings' part of the output size",
+            "hook: frame_upscaler_fsr_render_size at title+{:#x} (VICITY_UPSCALER): the settings' part of the output size",
             f.rva
         ),
         Err(e) => {
             println!("dlss           not used: frame_upscaler_fsr_render_size at title+{:#x} not placed: {e}", f.rva);
-            jaxe_hle::dlss::not_used("a hook of the title's upscaler was not placed");
+            vicity_hle::dlss::not_used("a hook of the title's upscaler was not placed");
             return false;
         }
     }
@@ -1789,10 +1789,10 @@ pub fn upscaler_mode(base: usize, mode: &jaxe_game::hooks::UpscalerMode) -> bool
     let entry = upscaler_mode_picked as *const () as usize;
     // SAFETY: the table is for this exact image (its hash), mapped at
     // `base`, and no title code runs yet.
-    match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, entry, &PICK_MODE) } {
+    match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, entry, &PICK_MODE) } {
         Ok(()) => {
             tracing::debug!(
-                "hook: frame_upscaler_pick_mode at title+{:#x} (JAXE_UPSCALER): the FidelityFX path, answered by DLSS or FSR",
+                "hook: frame_upscaler_pick_mode at title+{:#x} (VICITY_UPSCALER): the FidelityFX path, answered by DLSS or FSR",
                 f.rva
             );
             // The frame reset last: a change of the settings while the
@@ -1800,11 +1800,11 @@ pub fn upscaler_mode(base: usize, mode: &jaxe_game::hooks::UpscalerMode) -> bool
             let f = &mode.reset_sizes;
             let entry = reset_sizes as *const () as usize;
             // SAFETY: as above.
-            match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, entry, &RESET_SIZES) } {
+            match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, entry, &RESET_SIZES) } {
                 Ok(()) => {
-                    jaxe_hle::dlss::reset_hooked(base + mode.reset_request);
+                    vicity_hle::dlss::reset_hooked(base + mode.reset_request);
                     tracing::debug!(
-                        "hook: frame_reset_cb_output_render_size at title+{:#x} (JAXE_UPSCALER): the settings' \
+                        "hook: frame_reset_cb_output_render_size at title+{:#x} (VICITY_UPSCALER): the settings' \
                          upscaler and render size taken at the title's frame reset",
                         f.rva
                     );
@@ -1819,7 +1819,7 @@ pub fn upscaler_mode(base: usize, mode: &jaxe_game::hooks::UpscalerMode) -> bool
         }
         Err(e) => {
             println!("dlss           not used: frame_upscaler_pick_mode at title+{:#x} not placed: {e}", f.rva);
-            jaxe_hle::dlss::not_used("a hook of the title's upscaler was not placed");
+            vicity_hle::dlss::not_used("a hook of the title's upscaler was not placed");
             false
         }
     }
@@ -1830,10 +1830,10 @@ static BVH_ALLOC: AtomicUsize = AtomicUsize::new(0);
 static BVH_FREE: AtomicUsize = AtomicUsize::new(0);
 
 /// In place of `xmem_alloc_wc_256_or_break(size)`: a host buffer's card address
-/// (`jaxe_gpu::bvh::structure_block`), or what the function as it was makes, a block of the
+/// (`vicity_gpu::bvh::structure_block`), or what the function as it was makes, a block of the
 /// write-combined heap.
 extern "system" fn bvh_alloc(size: u64) -> u64 {
-    jaxe_hle::bvh::structure_block(size, |size| {
+    vicity_hle::bvh::structure_block(size, |size| {
         // SAFETY: the function as it was, which takes the size and returns the address.
         let original: extern "system" fn(u64) -> u64 =
             unsafe { std::mem::transmute(BVH_ALLOC.load(Ordering::Acquire)) };
@@ -1842,12 +1842,12 @@ extern "system" fn bvh_alloc(size: u64) -> u64 {
 }
 
 /// In place of `xmem_free_bvh(memory)`: the layer ends what it holds at the address
-/// (`jaxe_gpu::bvh::structure_freed`), then the function as it was gives the memory back
+/// (`vicity_gpu::bvh::structure_freed`), then the function as it was gives the memory back
 /// unless it was a buffer of the layer's. The function returns nothing (it ends in jumps to
 /// the two frees, or returns what a test left in `rax`; the callers read in the database call
 /// it for nothing back), so 0 stands for it when it does not run.
 extern "system" fn bvh_freed(memory: u64) -> u64 {
-    if !jaxe_hle::bvh::structure_freed(memory) {
+    if !vicity_hle::bvh::structure_freed(memory) {
         return 0;
     }
     // SAFETY: the function as it was, which takes the address; its `rax` is passed back.
@@ -1856,13 +1856,13 @@ extern "system" fn bvh_freed(memory: u64) -> u64 {
 }
 
 /// Detours `xmem_alloc_wc_256_or_break` and `xmem_free_bvh` in the image at `base`, both or
-/// neither (both entries compared first), and gives `jaxe_gpu::bvh` the structure arena's
+/// neither (both entries compared first), and gives `vicity_gpu::bvh` the structure arena's
 /// global and the allocation-failure counts. True when both are in place: only then may the
 /// builder's imports be hooked (`run.rs` `bvh_builder`), so that the title's structure memory
 /// is the layer's buffers exactly when the layer builds the title's structures. Until the
 /// imports are hooked the detours run the functions as they were. Call before the title runs.
 pub fn bvh_memory(blake3_hex: &str, base: usize) -> bool {
-    let hooks = jaxe_game::hooks::hooks(blake3_hex);
+    let hooks = vicity_game::hooks::hooks(blake3_hex);
     let (Some(alloc), Some(free), Some(arena)) =
         (hooks.and_then(|h| h.bvh_alloc), hooks.and_then(|h| h.bvh_free), hooks.and_then(|h| h.bvh_arena))
     else {
@@ -1877,7 +1877,7 @@ pub fn bvh_memory(blake3_hex: &str, base: usize) -> bool {
         tracing::warn!("hook: {name} at title+{:#x} is not the code the table names", f.rva);
         return false;
     }
-    jaxe_hle::bvh::arena_at(base + arena, hooks.and_then(|h| h.bvh_alloc_fail).map(|rva| base + rva));
+    vicity_hle::bvh::arena_at(base + arena, hooks.and_then(|h| h.bvh_alloc_fail).map(|rva| base + rva));
     let placed = [
         ("xmem_alloc_wc_256_or_break", alloc, bvh_alloc as *const () as usize, &BVH_ALLOC),
         ("xmem_free_bvh", free, bvh_freed as *const () as usize, &BVH_FREE),
@@ -1886,7 +1886,7 @@ pub fn bvh_memory(blake3_hex: &str, base: usize) -> bool {
         // SAFETY: the table is for this exact image (its hash), mapped at `base`, its entry
         // compared above, and no title code runs yet. A detour placed before the other fails
         // runs the function as it was until the imports are hooked, which they then are not.
-        match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+        match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} (host ray tracing)", f.rva),
             Err(e) => {
                 tracing::warn!("hook: {name} at title+{:#x} not placed: {e}", f.rva);
@@ -1904,16 +1904,16 @@ static VIEW_POOL_FREE: AtomicUsize = AtomicUsize::new(0);
 /// slot is no texture's any more; the slot's record is made to read as no
 /// view and the slot is held back from the title's pool until no list in
 /// flight can name it, when the function as it was pushes it
-/// (`jaxe_gpu::slotfree`); then the layer is told that the slot holds no
-/// view (`jaxe_gpu::descriptor`). The function's `rax` was its
+/// (`vicity_gpu::slotfree`); then the layer is told that the slot holds no
+/// view (`vicity_gpu::descriptor`). The function's `rax` was its
 /// compare-and-exchange's leftover, which no caller reads:
 /// `desc_view_free_slot` and `gbuf_release_parts` return nothing, and
 /// `desc_view_free_slot_nocheck` leaves `rax` as it came when the view has
 /// no slot.
 extern "system" fn view_pool_freed(slot: u64) -> u64 {
-    jaxe_hle::view_slot_freeing(slot);
-    jaxe_hle::slotfree::defer(slot);
-    jaxe_hle::view_slot_freed(slot);
+    vicity_hle::view_slot_freeing(slot);
+    vicity_hle::slotfree::defer(slot);
+    vicity_hle::view_slot_freed(slot);
     0
 }
 
@@ -1922,15 +1922,15 @@ extern "system" fn view_pool_freed(slot: u64) -> u64 {
 /// no device call does. Call before the title runs.
 pub fn view_pool_free(blake3_hex: &str, base: usize) {
     const WITHOUT: &str = "a freed view slot is found by the sweep of the buffer views picked by index";
-    let Some(f) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.view_pool_free) else {
+    let Some(f) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.view_pool_free) else {
         tracing::warn!("hook: none for this build (desc_view_pool_free): {WITHOUT}");
         return;
     };
     // SAFETY: the table is for this exact image (its hash), mapped at `base`, and no title
     // code runs yet.
-    match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, view_pool_freed as *const () as usize, &VIEW_POOL_FREE) } {
+    match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, view_pool_freed as *const () as usize, &VIEW_POOL_FREE) } {
         Ok(()) => {
-            jaxe_hle::slotfree::placed(VIEW_POOL_FREE.load(Ordering::Acquire));
+            vicity_hle::slotfree::placed(VIEW_POOL_FREE.load(Ordering::Acquire));
             tracing::debug!("hook: desc_view_pool_free at title+{:#x} (freed view slots, held back from the pool)", f.rva);
         }
         Err(e) => tracing::warn!("hook: desc_view_pool_free at title+{:#x} not placed: {e}; {WITHOUT}", f.rva),
@@ -1938,9 +1938,9 @@ pub fn view_pool_free(blake3_hex: &str, base: usize) {
 }
 
 /// In place of `tex_stream_band_from_thresholds(d2, thresholds, n, scale)`:
-/// the title's band (`jaxe_game::hooks` `Hooks::stream_band` has its
+/// the title's band (`vicity_game::hooks` `Hooks::stream_band` has its
 /// rule), less the levels the texture detail asks for
-/// (`jaxe_hle::cardmem::texture_drop`), at least 0.
+/// (`vicity_hle::cardmem::texture_drop`), at least 0.
 ///
 /// The title asks for a texture's levels by band, one mip level a band, 3
 /// the finest, from its distance against thresholds four times apart (two
@@ -1965,7 +1965,7 @@ extern "system" fn stream_band(d2: f32, thresholds: *const f32, n: u32, scale: f
         thresholds.iter().position(|&t| t > x).unwrap_or(n as usize)
     };
     let band = 3u32.saturating_sub(i as u32);
-    band.saturating_sub(jaxe_hle::cardmem::texture_drop())
+    band.saturating_sub(vicity_hle::cardmem::texture_drop())
 }
 
 /// Replaces the title's band choice of streamed textures in the image at
@@ -1973,15 +1973,15 @@ extern "system" fn stream_band(d2: f32, thresholds: *const f32, n: u32, scale: f
 /// detail of the menu then takes effect. Call before the title runs.
 pub fn stream_band_choice(blake3_hex: &str, base: usize) {
     const WITHOUT: &str = "the texture detail option does nothing";
-    let Some(f) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.stream_band) else {
+    let Some(f) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.stream_band) else {
         tracing::warn!("hook: none for this build (tex_stream_band_from_thresholds): {WITHOUT}");
         return;
     };
     // SAFETY: the table is for this exact image (its hash), mapped at `base`, its entry compared by
     // the call; the replacement has the function's signature and no title code runs yet.
-    match unsafe { jaxe_loader::replace(base + f.rva, f.entry, stream_band as *const () as usize) } {
+    match unsafe { vicity_loader::replace(base + f.rva, f.entry, stream_band as *const () as usize) } {
         Ok(()) => {
-            jaxe_hle::cardmem::texture_drop_placed();
+            vicity_hle::cardmem::texture_drop_placed();
             tracing::debug!("hook: tex_stream_band_from_thresholds at title+{:#x} replaced (texture detail)", f.rva);
         }
         Err(e) => tracing::warn!("hook: tex_stream_band_from_thresholds at title+{:#x} not replaced: {e}; {WITHOUT}", f.rva),
@@ -1996,13 +1996,13 @@ static SETTINGS_UPDATE: AtomicUsize = AtomicUsize::new(0);
 static SETTINGS_ASK: AtomicUsize = AtomicUsize::new(0);
 
 /// In place of `frame_settings_mgr_apply(manager, settings, flag)`: the
-/// layer's settings go into the block (`jaxe_hle::settings`), then the
+/// layer's settings go into the block (`vicity_hle::settings`), then the
 /// function applies it. Every reader of the settings reads them from the
 /// block this makes current.
 extern "system" fn settings_applied(manager: usize, settings: usize, flag: u32) -> u64 {
     // SAFETY: the title's settings block, 0x6F8 bytes, which it is about to
     // read whole on this thread.
-    unsafe { jaxe_hle::settings::applying(settings as *mut u8) };
+    unsafe { vicity_hle::settings::applying(settings as *mut u8) };
     // SAFETY: the function as it was, with its own arguments.
     let original: extern "system" fn(usize, usize, u32) -> u64 =
         unsafe { std::mem::transmute(SETTINGS_APPLY.load(Ordering::Acquire)) };
@@ -2010,12 +2010,12 @@ extern "system" fn settings_applied(manager: usize, settings: usize, flag: u32) 
 }
 
 /// In place of `frame_settings_mgr_update(manager)`, in a diagnostics
-/// build: counted (`jaxe_hle::settings`). The function takes its one
+/// build: counted (`vicity_hle::settings`). The function takes its one
 /// argument in rcx and returns in al.
 #[cfg(feature = "diagnostics")]
 extern "system" fn settings_updated(manager: usize) -> u64 {
     // SAFETY: the title's settings manager.
-    unsafe { jaxe_hle::settings::updating(manager) };
+    unsafe { vicity_hle::settings::updating(manager) };
     // SAFETY: the function as it was, with its argument.
     let original: extern "system" fn(usize) -> u64 = unsafe { std::mem::transmute(SETTINGS_UPDATE.load(Ordering::Acquire)) };
     original(manager)
@@ -2024,12 +2024,12 @@ extern "system" fn settings_updated(manager: usize) -> u64 {
 /// In place of `frame_settings_mgr_needs_update(manager)`, the condition
 /// of the update's node: a change of the layer's settings that takes
 /// effect in this run goes to the manager's set first
-/// (`jaxe_hle::settings::asking`), then the condition answers with what
+/// (`vicity_hle::settings::asking`), then the condition answers with what
 /// the set left pending. One argument in rcx; `al` returned.
 extern "system" fn settings_asked(manager: usize) -> u64 {
     // SAFETY: the title's settings manager, at the entry of its update's
     // condition.
-    unsafe { jaxe_hle::settings::asking(manager) };
+    unsafe { vicity_hle::settings::asking(manager) };
     // SAFETY: the function as it was, with its argument.
     let original: extern "system" fn(usize) -> u64 = unsafe { std::mem::transmute(SETTINGS_ASK.load(Ordering::Acquire)) };
     original(manager)
@@ -2040,31 +2040,31 @@ static RAIN_PREPARE: AtomicUsize = AtomicUsize::new(0);
 
 /// In place of `pass_rain_collision_render_prepare_q(phase)`: the function
 /// copies the phase's view for its depth draws, then the layer copies the
-/// height range that goes with that view (`jaxe_hle::rainrange`).
+/// height range that goes with that view (`vicity_hle::rainrange`).
 extern "system" fn rain_collision_prepared(phase: usize) -> u64 {
     // SAFETY: the function as it was, with its own argument.
     let original: extern "system" fn(usize) -> u64 = unsafe { std::mem::transmute(RAIN_PREPARE.load(Ordering::Acquire)) };
     let result = original(phase);
     // SAFETY: the rain collision phase object, whose prepare this is.
-    unsafe { jaxe_hle::rainrange::prepared(phase) };
+    unsafe { vicity_hle::rainrange::prepared(phase) };
     result
 }
 
 /// In place of `pass_rain_collision_phase_get()` at the height map build's
 /// two calls: the load after each reads the copy's top or bottom.
 extern "system" fn rain_height_range_read() -> usize {
-    jaxe_hle::rainrange::read()
+    vicity_hle::rainrange::read()
 }
 
 /// Detours the rain collision phase's prepare and retargets the height
 /// map build's two reads of the phase's height range in the image at
 /// `base`, if it is a build we have them for: the build then turns a
 /// frame's depth into heights with the range that depth was drawn with,
-/// not with what the next tick has made of it (`jaxe_hle::rainrange`).
+/// not with what the next tick has made of it (`vicity_hle::rainrange`).
 /// Call before the title runs.
 pub fn rain_height_range(blake3_hex: &str, base: usize) {
     const WITHOUT: &str = "the height map's build reads the range as the tick leaves it (heights off for a frame when it changes)";
-    let Some(r) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.rain_height_range.as_ref()) else {
+    let Some(r) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.rain_height_range.as_ref()) else {
         tracing::warn!("hook: none for this build (rain height range): {WITHOUT}");
         return;
     };
@@ -2075,12 +2075,12 @@ pub fn rain_height_range(blake3_hex: &str, base: usize) {
             return;
         }
     }
-    jaxe_hle::rainrange::hooked(r);
+    vicity_hle::rainrange::hooked(r);
     let f = &r.prepare;
     // SAFETY: the table is for this exact image (its hash), mapped at `base`, and no title
     // code runs yet.
     match unsafe {
-        jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, rain_collision_prepared as *const () as usize, &RAIN_PREPARE)
+        vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, rain_collision_prepared as *const () as usize, &RAIN_PREPARE)
     } {
         Ok(()) => tracing::debug!("hook: pass_rain_collision_render_prepare_q at title+{:#x} (the height range copied with the view)", f.rva),
         Err(e) => {
@@ -2091,7 +2091,7 @@ pub fn rain_height_range(blake3_hex: &str, base: usize) {
     for site in &r.reads {
         // SAFETY: a direct call of this exact image, compared above; the hook has the called
         // function's signature; no title code runs yet.
-        match unsafe { jaxe_loader::call_site(base + site.rva, &site.bytes, rain_height_range_read as *const () as usize) } {
+        match unsafe { vicity_loader::call_site(base + site.rva, &site.bytes, rain_height_range_read as *const () as usize) } {
             Ok(()) => tracing::debug!("hook: the height map build's call at title+{:#x} reads the copied height range", site.rva),
             Err(e) => panic!(
                 "the height map build's call at title+{:#x} not changed after it was compared: {e}; its two reads would \
@@ -2104,12 +2104,12 @@ pub fn rain_height_range(blake3_hex: &str, base: usize) {
 
 /// Detours the title's settings apply and its settings manager's update
 /// in the image at `base`, if it is a build we have them for: the layer's
-/// settings (the settings file and the menu, `jaxe_hle::settings`,
-/// among them the frame-rate cap of `JAXE_FRAME_RATE`) reach the title
+/// settings (the settings file and the menu, `vicity_hle::settings`,
+/// among them the frame-rate cap of `VICITY_FRAME_RATE`) reach the title
 /// at its own points. Call before the title runs, after the settings are
 /// loaded.
 pub fn settings(blake3_hex: &str, base: usize) {
-    let Some(m) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.settings.as_ref()) else {
+    let Some(m) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.settings.as_ref()) else {
         tracing::warn!("hook: none for this build (frame_settings_mgr_apply): the title's settings are not changed");
         return;
     };
@@ -2117,7 +2117,7 @@ pub fn settings(blake3_hex: &str, base: usize) {
     // SAFETY: the table is for this exact image (its hash), mapped at `base`, and no title
     // code runs yet.
     match unsafe {
-        jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, settings_applied as *const () as usize, &SETTINGS_APPLY)
+        vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, settings_applied as *const () as usize, &SETTINGS_APPLY)
     } {
         Ok(()) => tracing::debug!("hook: frame_settings_mgr_apply at title+{:#x} (settings)", f.rva),
         Err(e) => {
@@ -2128,7 +2128,7 @@ pub fn settings(blake3_hex: &str, base: usize) {
     let f = &m.needs_update;
     // SAFETY: as above.
     let live = match unsafe {
-        jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, settings_asked as *const () as usize, &SETTINGS_ASK)
+        vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, settings_asked as *const () as usize, &SETTINGS_ASK)
     } {
         Ok(()) => {
             tracing::debug!("hook: frame_settings_mgr_needs_update at title+{:#x} (settings changed while the title runs)", f.rva);
@@ -2144,7 +2144,7 @@ pub fn settings(blake3_hex: &str, base: usize) {
         let f = &m.update;
         // SAFETY: as above.
         match unsafe {
-            jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, settings_updated as *const () as usize, &SETTINGS_UPDATE)
+            vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, settings_updated as *const () as usize, &SETTINGS_UPDATE)
         } {
             Ok(()) => tracing::debug!("hook: frame_settings_mgr_update at title+{:#x} (counted)", f.rva),
             Err(e) => tracing::debug!("settings: frame_settings_mgr_update at title+{:#x} not placed: {e}; its calls are not counted", f.rva),
@@ -2153,32 +2153,32 @@ pub fn settings(blake3_hex: &str, base: usize) {
     // The title's LOD global, from the code that copies the block's lod_scale into it.
     // SAFETY: the table is for this exact image (its hash), mapped at `base`; 16 bytes of its code.
     let code = unsafe { std::slice::from_raw_parts((base + m.lod_scale_store) as *const u8, 16) };
-    if code[..12] == jaxe_game::hooks::LOD_SCALE_STORE {
+    if code[..12] == vicity_game::hooks::LOD_SCALE_STORE {
         let disp = i32::from_le_bytes([code[12], code[13], code[14], code[15]]);
-        jaxe_hle::settings::watch_lod_scale((base + m.lod_scale_store + 16).wrapping_add_signed(disp as isize));
+        vicity_hle::settings::watch_lod_scale((base + m.lod_scale_store + 16).wrapping_add_signed(disp as isize));
     } else {
         tracing::warn!("settings: the lod_scale store at title+{:#x} is not the code the table names: the LOD scale is not watched", m.lod_scale_store);
     }
-    jaxe_hle::settings::hooked(m, live);
+    vicity_hle::settings::hooked(m, live);
 }
 
 /// The title's camera selector as it was, the accessor of the object that
 /// holds the view mode, and the mode's offset in it
-/// (`jaxe_game::hooks::FirstPerson`).
+/// (`vicity_game::hooks::FirstPerson`).
 static FIRST_PERSON_SELECT: AtomicUsize = AtomicUsize::new(0);
 static FIRST_PERSON_STATE: AtomicUsize = AtomicUsize::new(0);
 static FIRST_PERSON_MODE_AT: AtomicUsize = AtomicUsize::new(0);
 
 /// At the entry of the title's camera selector, on its camera thread: the
 /// view mode is held at first person or given back
-/// (`jaxe_hle::firstperson`).
+/// (`vicity_hle::firstperson`).
 extern "C" fn first_person_selecting() {
     // SAFETY: the title's own accessor, which takes no arguments, called on the camera thread
     // as the title calls it.
     let state = unsafe { std::mem::transmute::<usize, extern "C" fn() -> usize>(FIRST_PERSON_STATE.load(Ordering::Acquire)) }();
     if state != 0 {
         // SAFETY: the live object whose view mode the title's own test reads.
-        unsafe { jaxe_hle::firstperson::selecting((state + FIRST_PERSON_MODE_AT.load(Ordering::Acquire)) as *mut u32) };
+        unsafe { vicity_hle::firstperson::selecting((state + FIRST_PERSON_MODE_AT.load(Ordering::Acquire)) as *mut u32) };
     }
 }
 
@@ -2231,7 +2231,7 @@ extern "C" fn first_person_select() {
 /// menu's row, F7) then switches the title's first-person view. Call
 /// before the title runs.
 pub fn first_person(blake3_hex: &str, base: usize) {
-    let Some(p) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.first_person.as_ref()) else {
+    let Some(p) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.first_person.as_ref()) else {
         tracing::warn!("hook: none for this build (camera selector): the first-person option does nothing");
         return;
     };
@@ -2241,7 +2241,7 @@ pub fn first_person(blake3_hex: &str, base: usize) {
     // SAFETY: the table is for this exact image (its hash), mapped at `base`, and no title
     // code runs yet; the hook keeps the selector's registers and stack.
     match unsafe {
-        jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, first_person_select as *const () as usize, &FIRST_PERSON_SELECT)
+        vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, first_person_select as *const () as usize, &FIRST_PERSON_SELECT)
     } {
         Ok(()) => tracing::debug!("hook: the camera selector at title+{:#x} (first-person view, F7 or the menu)", f.rva),
         Err(e) => tracing::warn!("hook: the camera selector at title+{:#x} not placed: {e}; the first-person option does nothing", f.rva),
@@ -2251,16 +2251,16 @@ pub fn first_person(blake3_hex: &str, base: usize) {
 /// Redirects the call that makes the main viewport from the camera frame,
 /// if the image at `base` is a build we have it for: the four `fov_*`
 /// options (the settings file, the menu's rows) then widen the gameplay
-/// camera's field of view (`jaxe_hle::fov`; ported from larp,
+/// camera's field of view (`vicity_hle::fov`; ported from larp,
 /// GPL-3.0-or-later, commit cd23ba3). Call before the title runs.
 pub fn field_of_view(blake3_hex: &str, base: usize) {
-    let Some(t) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.field_of_view.as_ref()) else {
+    let Some(t) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.field_of_view.as_ref()) else {
         tracing::warn!("hook: none for this build (field of view): the FOV options do nothing");
         return;
     };
     // SAFETY: the table is for this exact image (its hash), mapped at `base`, and no title code runs yet; the
     // call's bytes are compared before they are written.
-    match unsafe { jaxe_hle::fov::install(t, base) } {
+    match unsafe { vicity_hle::fov::install(t, base) } {
         Ok(()) => tracing::debug!("hook: the viewport's call at title+{:#x} (the FOV options)", t.viewport_call.rva),
         Err(e) => tracing::warn!("hook: the viewport's call at title+{:#x} not placed: {e}; the FOV options do nothing", t.viewport_call.rva),
     }
@@ -2269,16 +2269,16 @@ pub fn field_of_view(blake3_hex: &str, base: usize) {
 /// Redirects the call that builds the post-processing settings, if the
 /// image at `base` is a build we have it for: the `vignette`, `film_grain`
 /// and `lens_flares` options then leave those effects out while the title
-/// runs (`jaxe_hle::screenfx`; ported from larp, GPL-3.0-or-later, commits
+/// runs (`vicity_hle::screenfx`; ported from larp, GPL-3.0-or-later, commits
 /// b55f492, be515ff and 0154d7f). Call before the title runs.
 pub fn screen_effects(blake3_hex: &str, base: usize) {
-    let Some(t) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.screen_effects.as_ref()) else {
+    let Some(t) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.screen_effects.as_ref()) else {
         tracing::warn!("hook: none for this build (screen effects): the vignette, film grain and lens flares options do nothing while the game runs");
         return;
     };
     // SAFETY: the table is for this exact image (its hash), mapped at `base`, and no title code runs yet; the
     // call's bytes are compared before they are written.
-    match unsafe { jaxe_hle::screenfx::install(t, base) } {
+    match unsafe { vicity_hle::screenfx::install(t, base) } {
         Ok(()) => tracing::debug!("hook: the post-processing build's call at title+{:#x} (vignette, film grain, lens flares)", t.build_call.rva),
         Err(e) => tracing::warn!(
             "hook: the post-processing build's call at title+{:#x} not placed: {e}; the vignette, film grain and lens flares options do nothing while the game runs",
@@ -2287,7 +2287,7 @@ pub fn screen_effects(blake3_hex: &str, base: usize) {
     }
 }
 
-/// `JAXE_TURN_LIMIT=0` removes the title's per-frame camera turn clamp, so
+/// `VICITY_TURN_LIMIT=0` removes the title's per-frame camera turn clamp, so
 /// motion vectors stay true in fast turns for upscalers and frame generation
 /// (ported from SAS 1.4.2, GPL-3.0-or-later). Kept by default, as in Jaxe
 /// v2026.12.10.1 (ported from there): with it removed players saw the world
@@ -2297,22 +2297,22 @@ pub fn screen_effects(blake3_hex: &str, base: usize) {
 /// turn, so the upscaler and frame generation reproject such frames less
 /// exactly (a trail at edges in fast mouse flicks).
 pub fn camera_turn_limit(blake3_hex: &str, base: usize) {
-    let Some(l) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.camera_turn_limit.as_ref()) else {
+    let Some(l) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.camera_turn_limit.as_ref()) else {
         tracing::warn!("hook: none for this build (camera turn limit): fast-turn motion vectors stay clamped");
         return;
     };
-    if !turn_clamp_removed(std::env::var_os("JAXE_TURN_LIMIT").as_deref()) {
-        tracing::info!("hook: camera turn-rate clamp kept (the title's own; JAXE_TURN_LIMIT=0 removes it)");
+    if !turn_clamp_removed(std::env::var_os("VICITY_TURN_LIMIT").as_deref()) {
+        tracing::info!("hook: camera turn-rate clamp kept (the title's own; VICITY_TURN_LIMIT=0 removes it)");
         return;
     }
     // SAFETY: exact build image mapped at `base`, before title code runs; `patch` checks `l.old`.
-    match unsafe { jaxe_loader::patch(base + l.rva, l.old, l.new) } {
+    match unsafe { vicity_loader::patch(base + l.rva, l.old, l.new) } {
         Ok(()) => tracing::info!("hook: motion vectors follow the camera through fast turns (title+{:#x})", l.rva),
         Err(e) => tracing::warn!("hook: camera turn-rate clamp at title+{:#x} not patched: {e}", l.rva),
     }
 }
 
-/// Whether `JAXE_TURN_LIMIT` (its value, if set) asks for the camera turn clamp to be removed: only `0` does.
+/// Whether `VICITY_TURN_LIMIT` (its value, if set) asks for the camera turn clamp to be removed: only `0` does.
 fn turn_clamp_removed(v: Option<&std::ffi::OsStr>) -> bool {
     v.is_some_and(|v| v == "0")
 }
@@ -2334,29 +2334,29 @@ mod turn_limit_tests {
 
 /// The title's fence wait as it was (`fence_wait`).
 static FENCE_WAIT: AtomicUsize = AtomicUsize::new(0);
-/// The image's default fence comparison (`jaxe_game::hooks::FenceWait::default_compare`).
+/// The image's default fence comparison (`vicity_game::hooks::FenceWait::default_compare`).
 static FENCE_COMPARE: AtomicUsize = AtomicUsize::new(0);
 
-/// With `JAXE_TITLE_FENCE_WAIT=1`: the title's own wait for a fence, which
+/// With `VICITY_TITLE_FENCE_WAIT=1`: the title's own wait for a fence, which
 /// spins on the fence's memory, blocks instead until a signal of ours moves
-/// the value (`jaxe_hle::fence::wait_on_value`, woken by `fence::set`) or a
+/// the value (`vicity_hle::fence::wait_on_value`, woken by `fence::set`) or a
 /// millisecond passes. Off by default. Ported from larp (`apps/larp`
 /// `hooks.rs` `fence_wait`, `LARP_OPT_FENCE_WAIT`, GPL-3.0-or-later),
 /// re-implemented here. Call before the title runs.
 pub fn fence_wait(blake3_hex: &str, base: usize) {
-    if !std::env::var_os("JAXE_TITLE_FENCE_WAIT").is_some_and(|v| v == "1") {
+    if !std::env::var_os("VICITY_TITLE_FENCE_WAIT").is_some_and(|v| v == "1") {
         return;
     }
-    let Some(hook) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.fence_wait) else {
+    let Some(hook) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.fence_wait) else {
         tracing::warn!("hook: none for this build (title fence wait): the title spins on its fences");
         return;
     };
     FENCE_COMPARE.store(base + hook.default_compare, Ordering::Relaxed);
-    jaxe_hle::fence::wake_title_waits();
+    vicity_hle::fence::wake_title_waits();
     let f = hook.wait;
     // SAFETY: this build's entry and signature are known, and the title has not started yet.
-    match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, title_fence_wait as *const () as usize, &FENCE_WAIT) } {
-        Ok(()) => tracing::info!("hook: the title's fence wait blocks (JAXE_TITLE_FENCE_WAIT=1)"),
+    match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, title_fence_wait as *const () as usize, &FENCE_WAIT) } {
+        Ok(()) => tracing::info!("hook: the title's fence wait blocks (VICITY_TITLE_FENCE_WAIT=1)"),
         Err(e) => tracing::warn!("hook: title fence wait at title+{:#x} not detoured: {e}", f.rva),
     }
 }
@@ -2397,7 +2397,7 @@ extern "system" fn title_fence_wait(fence: *const std::ffi::c_void, expected: u6
     let mut seen = value.load(Ordering::Acquire);
     for spin in 0..=64 {
         // The value of a removed device, or the run's end: the title's own wait decides.
-        if seen == u64::MAX || jaxe_hle::fence::waits_ended() {
+        if seen == u64::MAX || vicity_hle::fence::waits_ended() {
             return original();
         }
         if fence_reached(seen, expected) {
@@ -2410,9 +2410,9 @@ extern "system" fn title_fence_wait(fence: *const std::ffi::c_void, expected: u6
     }
     loop {
         // SAFETY: as above.
-        unsafe { jaxe_hle::fence::wait_on_value(value, seen, 1) };
+        unsafe { vicity_hle::fence::wait_on_value(value, seen, 1) };
         seen = value.load(Ordering::Acquire);
-        if seen == u64::MAX || jaxe_hle::fence::waits_ended() {
+        if seen == u64::MAX || vicity_hle::fence::waits_ended() {
             return original();
         }
         if fence_reached(seen, expected) {
@@ -2422,7 +2422,7 @@ extern "system" fn title_fence_wait(fence: *const std::ffi::c_void, expected: u6
 }
 
 /// Mip streaming's decisions as they were, for the diagnostics counts
-/// (`jaxe_gpu::texevents::mips`): add entry, eligible, lower caps,
+/// (`vicity_gpu::texevents::mips`): add entry, eligible, lower caps,
 /// records' expiry, handle release, record init, owner band (the swap-in's
 /// count is taken by its replacement, `crate::mips`).
 #[cfg(feature = "diagnostics")]
@@ -2442,7 +2442,7 @@ unsafe fn mip_original<F: Copy>(i: usize) -> F {
 /// (0 added, 1 the job's pages, 2 its ring) passed back.
 #[cfg(feature = "diagnostics")]
 extern "system" fn mip_add_entry(job: u64, texinfo: u64, target: u64, prio: u64) -> u64 {
-    use jaxe_hle::texevents::mips;
+    use vicity_hle::texevents::mips;
     // SAFETY: the function as it was (`mip_counts`).
     let original: extern "system" fn(u64, u64, u64, u64) -> u64 = unsafe { mip_original(0) };
     let queued = mips::queued(texinfo as usize);
@@ -2459,7 +2459,7 @@ extern "system" fn mip_eligible(class: u64, slot: u64, job: u64, target: u64, fo
     // SAFETY: the function as it was (`mip_counts`).
     let original: extern "system" fn(u64, u64, u64, u64, u64) -> u64 = unsafe { mip_original(1) };
     let result = original(class, slot, job, target, force);
-    jaxe_hle::texevents::mips::eligible(
+    vicity_hle::texevents::mips::eligible(
         class as u32,
         slot as u16,
         job as usize,
@@ -2484,7 +2484,7 @@ extern "system" fn mip_lower_caps(saved: u64, shortfall: u64, lo: u64, hi: u64) 
     };
     let before = read();
     let result = original(saved, shortfall, lo, hi);
-    jaxe_hle::texevents::mips::lowered(shortfall as i64, read().wrapping_sub(before));
+    vicity_hle::texevents::mips::lowered(shortfall as i64, read().wrapping_sub(before));
     result
 }
 
@@ -2494,9 +2494,9 @@ extern "system" fn mip_lower_caps(saved: u64, shortfall: u64, lo: u64, hi: u64) 
 extern "system" fn mip_expire(map: u64) -> u64 {
     // SAFETY: the function as it was (`mip_counts`).
     let original: extern "system" fn(u64) -> u64 = unsafe { mip_original(3) };
-    jaxe_hle::texevents::mips::expiring(true);
+    vicity_hle::texevents::mips::expiring(true);
     let result = original(map);
-    jaxe_hle::texevents::mips::expiring(false);
+    vicity_hle::texevents::mips::expiring(false);
     result
 }
 
@@ -2508,7 +2508,7 @@ extern "system" fn mip_release(handle: u64) -> u64 {
     let original: extern "system" fn(u64) -> u64 = unsafe { mip_original(4) };
     // SAFETY: the title's handle dword, alive through its own call.
     if handle != 0 && unsafe { (handle as *const u32).read_unaligned() } & 0x1FFF_FFFF != 0 {
-        jaxe_hle::texevents::mips::released();
+        vicity_hle::texevents::mips::released();
     }
     original(handle)
 }
@@ -2519,7 +2519,7 @@ extern "system" fn mip_release(handle: u64) -> u64 {
 extern "system" fn mip_record_init(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64) -> u64 {
     // SAFETY: the function as it was (`mip_counts`).
     let original: extern "system" fn(u64, u64, u64, u64, u64, u64, u64) -> u64 = unsafe { mip_original(5) };
-    jaxe_hle::texevents::mips::record_made();
+    vicity_hle::texevents::mips::record_made();
     original(a, b, c, d, e, f, g)
 }
 
@@ -2531,21 +2531,21 @@ extern "system" fn mip_set_band(owner: u64, band: u64) -> u64 {
     let original: extern "system" fn(u64, u64) -> u64 = unsafe { mip_original(6) };
     // SAFETY: the title's owner, alive through its own call.
     let old = if owner != 0 { (unsafe { (owner as *const u8).add(13).read() } >> 4) & 7 } else { 4 };
-    jaxe_hle::texevents::mips::band_set(old, band as u8);
+    vicity_hle::texevents::mips::band_set(old, band as u8);
     original(owner, band)
 }
 
 /// Diagnostics builds: detours mip streaming's decisions and the stream
 /// records' life in the image at `base`, if it is a build we have them
 /// for, for the counts that follow each mip slot and the stream memory's
-/// state (`jaxe_gpu::texevents::mips`). Call before the title runs.
+/// state (`vicity_gpu::texevents::mips`). Call before the title runs.
 #[cfg(feature = "diagnostics")]
 pub fn mip_counts(blake3_hex: &str, base: usize) {
-    let Some(m) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.mip_counts) else {
+    let Some(m) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.mip_counts) else {
         tracing::debug!("hook: none for this build (mip counts): mip slots are not followed");
         return;
     };
-    jaxe_hle::texevents::mips::hooked(jaxe_hle::texevents::mips::Globals {
+    vicity_hle::texevents::mips::hooked(vicity_hle::texevents::mips::Globals {
         slots: base + m.slots,
         classes: base + m.classes,
         limits: base + m.limits,
@@ -2560,7 +2560,7 @@ pub fn mip_counts(blake3_hex: &str, base: usize) {
         mip_bias: base + m.mip_bias,
         motion: base + m.motion,
     });
-    let detours: [(&str, &jaxe_game::hooks::Function, usize); 7] = [
+    let detours: [(&str, &vicity_game::hooks::Function, usize); 7] = [
         ("tex_mip_job_add_entry_q", &m.add_entry, mip_add_entry as *const () as usize),
         ("tex_mip_request_eligible_q", &m.eligible, mip_eligible as *const () as usize),
         ("tex_stream_budget_lower_caps", &m.lower_caps, mip_lower_caps as *const () as usize),
@@ -2572,7 +2572,7 @@ pub fn mip_counts(blake3_hex: &str, base: usize) {
     for (i, (name, f, hook)) in detours.into_iter().enumerate() {
         // SAFETY: the table is for this exact image (its hash), mapped at
         // `base`, and no title code runs yet.
-        match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, &MIP_COUNTS[i]) } {
+        match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, &MIP_COUNTS[i]) } {
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} (mip counts)", f.rva),
             Err(e) => tracing::debug!("hook: {name} at title+{:#x} not placed: {e} (mip counts)", f.rva),
         }
@@ -2580,19 +2580,19 @@ pub fn mip_counts(blake3_hex: &str, base: usize) {
 }
 
 /// `tex_bink_writeback_frame_planes` as it was, and where its player's
-/// fields are (`jaxe_game::hooks::VideoPlanes`).
+/// fields are (`vicity_game::hooks::VideoPlanes`).
 static WRITEBACK: AtomicUsize = AtomicUsize::new(0);
 static VIDEO_FIELDS: [AtomicUsize; 9] = [const { AtomicUsize::new(0) }; 9];
 
 /// In place of `tex_bink_writeback_frame_planes(player)`: the function
 /// itself (it only writes cache lines back), then, as it decides, the
 /// present planes of the set just decoded are told to the texture events
-/// (`jaxe_gpu::texevents::video_written`) with their window-A pointers,
+/// (`vicity_gpu::texevents::video_written`) with their window-A pointers,
 /// or why it did nothing. Wrapped: one argument in rcx, nothing read above
 /// its return address; the other argument registers are passed on as they
 /// come and `rax` is passed back.
 extern "system" fn planes_written_back(player: u64, b: u64, c: u64, d: u64) -> u64 {
-    use jaxe_hle::texevents::VideoSkip;
+    use vicity_hle::texevents::VideoSkip;
     // SAFETY: the function as it was.
     let original: extern "system" fn(u64, u64, u64, u64) -> u64 =
         unsafe { std::mem::transmute(WRITEBACK.load(Ordering::Acquire)) };
@@ -2608,17 +2608,17 @@ extern "system" fn planes_written_back(player: u64, b: u64, c: u64, d: u64) -> u
     // offsets are the build's (`VideoPlanes`).
     let (no_textures, state) = unsafe { (p.add(no_textures_at).read(), p.add(state_at).read()) };
     if no_textures != 0 {
-        jaxe_hle::texevents::video_skipped(VideoSkip::NoTextures);
+        vicity_hle::texevents::video_skipped(VideoSkip::NoTextures);
         return result;
     }
     if usize::from(state) != playing {
-        jaxe_hle::texevents::video_skipped(VideoSkip::NotPlaying);
+        vicity_hle::texevents::video_skipped(VideoSkip::NotPlaying);
         return result;
     }
     // SAFETY: as above.
     let set = unsafe { p.add(set_at).cast::<u32>().read_unaligned() };
     if set as usize >= sets {
-        jaxe_hle::texevents::video_skipped(VideoSkip::SetIndex);
+        vicity_hle::texevents::video_skipped(VideoSkip::SetIndex);
         return result;
     }
     let mut present = Vec::with_capacity(planes);
@@ -2632,7 +2632,7 @@ extern "system" fn planes_written_back(player: u64, b: u64, c: u64, d: u64) -> u
             present.push((plane as u32, buffer as usize));
         }
     }
-    jaxe_hle::texevents::video_written(pager_windows(), player as usize, set, &present);
+    vicity_hle::texevents::video_written(pager_windows(), player as usize, set, &present);
     result
 }
 
@@ -2641,10 +2641,10 @@ extern "system" fn planes_written_back(player: u64, b: u64, c: u64, d: u64) -> u
 /// windows are known (`streamed_final` placed its detours: the plane
 /// pointers are window-A addresses): each plane of the set just decoded
 /// goes up whole into the host textures at its window-B address
-/// (`jaxe_gpu::texevents`). Call after `streamed_final`, before the
+/// (`vicity_gpu::texevents`). Call after `streamed_final`, before the
 /// title runs.
 pub fn video_planes(blake3_hex: &str, base: usize) {
-    let Some(v) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.video_planes) else {
+    let Some(v) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.video_planes) else {
         tracing::warn!("hook: none for this build (video planes): video planes get no statement of their write-back (texture events)");
         return;
     };
@@ -2673,7 +2673,7 @@ pub fn video_planes(blake3_hex: &str, base: usize) {
     // SAFETY: the table is for this exact image (its hash), mapped at
     // `base`, and no title code runs yet.
     match unsafe {
-        jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, planes_written_back as *const () as usize, &WRITEBACK)
+        vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, planes_written_back as *const () as usize, &WRITEBACK)
     } {
         Ok(()) => tracing::debug!("hook: tex_bink_writeback_frame_planes at title+{:#x} (texture events)", f.rva),
         Err(e) => tracing::warn!(
@@ -2787,11 +2787,11 @@ extern "system" fn speech_prepare_with_dsp(owner: usize, slot: usize, a3: usize)
 /// Call before the title runs.
 #[cfg(feature = "diagnostics")]
 pub fn speech(blake3_hex: &str, base: usize) {
-    let Some(s) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.speech) else {
+    let Some(s) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.speech) else {
         tracing::warn!("hook: none for this build (speech): no speech lines are logged");
         return;
     };
-    let hooks: [(&str, jaxe_game::hooks::Function, usize, &AtomicUsize); 3] = [
+    let hooks: [(&str, vicity_game::hooks::Function, usize, &AtomicUsize); 3] = [
         ("aud_speech_line_play_q", s.line_play, speech_line_play as *const () as usize, &LINE_PLAY),
         ("aud_speech_prepare_sound_q", s.prepare_sound, speech_prepare_sound as *const () as usize, &PREPARE_SOUND),
         ("aud_speech_prepare_with_dsp_q", s.prepare_with_dsp, speech_prepare_with_dsp as *const () as usize, &PREPARE_WITH_DSP),
@@ -2799,7 +2799,7 @@ pub fn speech(blake3_hex: &str, base: usize) {
     for (name, f, hook, original) in hooks {
         // SAFETY: the table is for this exact image (its hash), mapped at
         // `base`, and no title code runs yet.
-        match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+        match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} (speech lines)", f.rva),
             Err(e) => tracing::warn!("hook: {name} at title+{:#x} not placed: {e} (speech lines)", f.rva),
         }

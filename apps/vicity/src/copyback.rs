@@ -1,7 +1,7 @@
 //! The title's functions that make its CPU's view of a texture the card
 //! writes, replaced whole at their boundary, the title's lines in the
 //! title's order, with the texture's readback buffer of the layer's where
-//! the title took the texture's own memory (`jaxe_gpu::copyback::buffers`,
+//! the title took the texture's own memory (`vicity_gpu::copyback::buffers`,
 //! whose comment says what a buffer is, when it is filled and released).
 //!
 //! On the console the card and the CPU share the texture's memory, and the
@@ -33,7 +33,7 @@
 //! A buffer the layer cannot make is said and stops the process: there is
 //! no memory of the title's behind these addresses to fall back on.
 //! In diagnostics builds the water's samplers and the query step judge the
-//! buffers they read (`jaxe_gpu::copyback` `check`); in a release build
+//! buffers they read (`vicity_gpu::copyback` `check`); in a release build
 //! no reader is detoured.
 
 use std::sync::OnceLock;
@@ -41,8 +41,8 @@ use std::sync::OnceLock;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use jaxe_game::hooks::{CopyBack, Function};
-use jaxe_hle::copyback::buffers::{self, Case};
+use vicity_game::hooks::{CopyBack, Function};
+use vicity_hle::copyback::buffers::{self, Case};
 
 /// The table of the build and where the image is.
 struct At {
@@ -305,7 +305,7 @@ extern "system" fn query_item_create(item: u64, layout: u64) -> u64 {
 extern "system" fn query_target(_memory: u64, resource: u64) -> u64 {
     let address = buffer_of(resource as usize, Case::QueryTarget);
     #[cfg(feature = "diagnostics")]
-    jaxe_hle::copyback::check::read_buffer(address as usize);
+    vicity_hle::copyback::check::read_buffer(address as usize);
     address
 }
 
@@ -448,7 +448,7 @@ static SET_A_SAMPLE: AtomicUsize = AtomicUsize::new(0);
 /// judges the read of the views' buffers.
 #[cfg(feature = "diagnostics")]
 extern "system" fn region_sampled(query: u64, out: u64, xy: u64, d: u64) -> u64 {
-    jaxe_hle::copyback::check::read_views(query as usize);
+    vicity_hle::copyback::check::read_views(query as usize);
     // SAFETY: the function as it was; the fourth register is passed as found.
     let original: extern "system" fn(u64, u64, u64, u64) -> u64 =
         unsafe { std::mem::transmute(REGION_SAMPLE.load(Ordering::Acquire)) };
@@ -470,8 +470,8 @@ extern "system" fn set_b_sampled(kind: u64, cells: u64, count: u64, out: u64) ->
         for r in 0..records {
             let record = t.g(first) + slot * stride + r * b.record;
             let cpus = b.pointers.map(|p| get::<usize>(record + p));
-            jaxe_hle::copyback::check::read_water(
-                jaxe_hle::copyback::check::WaterSet::B,
+            vicity_hle::copyback::check::read_water(
+                vicity_hle::copyback::check::WaterSet::B,
                 &cpus,
                 Some(get::<u32>(record + b.written) == 1),
             );
@@ -494,8 +494,8 @@ extern "system" fn set_a_sampled(entry: u64, xy: u64, a: u64, b: u64) -> u64 {
             // SAFETY: the title's query entry, which the function reads.
             *cpu = unsafe { get::<usize>(entry as usize + p) };
         }
-        jaxe_hle::copyback::check::read_water(
-            jaxe_hle::copyback::check::WaterSet::A,
+        vicity_hle::copyback::check::read_water(
+            vicity_hle::copyback::check::WaterSet::A,
             &cpus[..pointers.len().min(8)],
             None,
         );
@@ -514,7 +514,7 @@ extern "system" fn set_a_sampled(entry: u64, xy: u64, a: u64, b: u64) -> u64 {
 /// the run. In diagnostics builds the check's read points are detoured. Call before the title runs, after
 /// [`crate::mips::install`].
 pub fn install(blake3_hex: &str, base: usize) -> Result<(), String> {
-    let Some(c) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.copy_back) else {
+    let Some(c) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.copy_back) else {
         return Err("no table of the copies back's functions for this build (copies back): the textures the card \
                     writes and the CPU reads by address are served only through their readback buffers"
             .into());
@@ -551,7 +551,7 @@ pub fn install(blake3_hex: &str, base: usize) -> Result<(), String> {
     let _ = AT.set(At { c, base });
     // SAFETY: a direct call of this exact image, compared above; the hook
     // has the called function's signature; no title code runs yet.
-    match unsafe { jaxe_loader::call_site(base + site.rva, &site.bytes, query_target as *const () as usize) } {
+    match unsafe { vicity_loader::call_site(base + site.rva, &site.bytes, query_target as *const () as usize) } {
         Ok(()) => tracing::debug!(
             "hook: the water query step's call of tex_cpu_address_of_q at title+{:#x} calls the layer (copies back)",
             site.rva
@@ -561,7 +561,7 @@ pub fn install(blake3_hex: &str, base: usize) -> Result<(), String> {
     for (name, f, hook) in replacements {
         // SAFETY: the table is for this exact image (its hash), mapped at
         // `base`, its entries compared above, and no title code runs yet.
-        match unsafe { jaxe_loader::replace(base + f.rva, f.entry, hook) } {
+        match unsafe { vicity_loader::replace(base + f.rva, f.entry, hook) } {
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} replaced (copies back)", f.rva),
             Err(e) => panic!(
                 "{name} at title+{:#x} not replaced after its entry was compared: {e}; the copies back would be half \
@@ -580,7 +580,7 @@ pub fn install(blake3_hex: &str, base: usize) -> Result<(), String> {
         ];
         for (name, f, hook, original) in detours {
             // SAFETY: as above.
-            match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+            match unsafe { vicity_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
                 Ok(()) => tracing::debug!("hook: {name} at title+{:#x} (copies back checked)", f.rva),
                 Err(e) => tracing::debug!("hook: {name} at title+{:#x} not placed: {e} (copies back checked)", f.rva),
             }

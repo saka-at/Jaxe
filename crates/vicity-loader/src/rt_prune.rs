@@ -1,8 +1,8 @@
-//! Ray-tracing work that finds nothing, left out with host ray tracing off: `JAXE_RT_PRUNE=1`
-//! with `JAXE_RT=off` (off by default; experimental, not seen on screen).
+//! Ray-tracing work that finds nothing, left out with host ray tracing off: `VICITY_RT_PRUNE=1`
+//! with `VICITY_RT=off` (off by default; experimental, not seen on screen).
 //!
-//! With `JAXE_RT=off` the layer drops the dispatches of the programs that trace rays
-//! (`jaxe-gpu`'s `rt`), but the title still takes ray tracing to be on (its "is ray tracing
+//! With `VICITY_RT=off` the layer drops the dispatches of the programs that trace rays
+//! (`vicity-gpu`'s `rt`), but the title still takes ray tracing to be on (its "is ray tracing
 //! on" function, +0x4fd8550, returns 1 on Series X): every frame it still sorts the rays' hits
 //! into material bins and runs a loop of indirect dispatches over the bins, none of which has
 //! a hit; makes and walks the world radiance cache's ray-traced passes; and lights its tiled
@@ -187,15 +187,15 @@ pub const SITES: [Site; 15] = [
     ),
 ];
 
-/// Whether the sites are asked for: `JAXE_RT_PRUNE=1` (or `on`) with `JAXE_RT=off` (the same
-/// switch `jaxe-gpu`'s `rt` reads); said when only the first is set.
+/// Whether the sites are asked for: `VICITY_RT_PRUNE=1` (or `on`) with `VICITY_RT=off` (the same
+/// switch `vicity-gpu`'s `rt` reads); said when only the first is set.
 pub fn asked() -> bool {
-    let prune = std::env::var("JAXE_RT_PRUNE")
+    let prune = std::env::var("VICITY_RT_PRUNE")
         .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on"));
-    let rt_off = std::env::var("JAXE_RT").is_ok_and(|v| v.trim().eq_ignore_ascii_case("off"));
+    let rt_off = std::env::var("VICITY_RT").is_ok_and(|v| v.trim().eq_ignore_ascii_case("off"));
     if prune && !rt_off {
         tracing::info!(
-            "JAXE_RT_PRUNE: left out, host ray tracing is on (it applies only with JAXE_RT=off)"
+            "VICITY_RT_PRUNE: left out, host ray tracing is on (it applies only with VICITY_RT=off)"
         );
     }
     prune && rt_off
@@ -248,7 +248,7 @@ unsafe fn write_site(base: usize, site: &Site) -> Patched {
 pub unsafe fn apply(base: usize, size: usize, hash: &blake3::Hash, sites: &[Site]) -> Vec<Patched> {
     if !hash.to_hex().starts_with(crate::hooks::BUILD_1_0_2_1) {
         tracing::warn!(
-            "JAXE_RT_PRUNE: left out, the title is not the build its sites are of (1.0.2.1)"
+            "VICITY_RT_PRUNE: left out, the title is not the build its sites are of (1.0.2.1)"
         );
         return Vec::new();
     }
@@ -259,7 +259,7 @@ pub unsafe fn apply(base: usize, size: usize, hash: &blake3::Hash, sites: &[Site
         .collect();
     let whole = checked.iter().all(Result::is_ok);
     if !whole {
-        tracing::warn!("JAXE_RT_PRUNE: left out, not every site is as expected (none changed)");
+        tracing::warn!("VICITY_RT_PRUNE: left out, not every site is as expected (none changed)");
     }
     let done: Vec<Patched> = sites
         .iter()
@@ -274,8 +274,8 @@ pub unsafe fn apply(base: usize, size: usize, hash: &blake3::Hash, sites: &[Site
             let offset = format_args!("{:#x}", site.patch_at);
             match done {
                 Patched::Done => {}
-                Patched::Differs => tracing::warn!(site = %offset, what = site.what, "JAXE_RT_PRUNE: a site left alone, its bytes are not the ones expected"),
-                Patched::Failed(why) => tracing::warn!(site = %offset, what = site.what, why, "JAXE_RT_PRUNE: a site not changed"),
+                Patched::Differs => tracing::warn!(site = %offset, what = site.what, "VICITY_RT_PRUNE: a site left alone, its bytes are not the ones expected"),
+                Patched::Failed(why) => tracing::warn!(site = %offset, what = site.what, why, "VICITY_RT_PRUNE: a site not changed"),
             }
             done
         })
@@ -284,7 +284,7 @@ pub unsafe fn apply(base: usize, size: usize, hash: &blake3::Hash, sites: &[Site
     tracing::info!(
         changed,
         of = sites.len(),
-        "JAXE_RT_PRUNE: the title's ray-tracing work that finds nothing is left out (experimental)"
+        "VICITY_RT_PRUNE: the title's ray-tracing work that finds nothing is left out (experimental)"
     );
     done
 }
@@ -388,11 +388,11 @@ mod tests {
         }
     }
 
-    /// On the title's executable (`JAXE_RT_PRUNE_TEST=<game_scarlett_master.exe>`): its BLAKE3 is
+    /// On the title's executable (`VICITY_RT_PRUNE_TEST=<game_scarlett_master.exe>`): its BLAKE3 is
     /// the build's, and every site's window is there, at the file offset of its image offset.
     #[test]
     fn the_sites_are_in_the_titles_executable() {
-        let Some(path) = std::env::var_os("JAXE_RT_PRUNE_TEST") else {
+        let Some(path) = std::env::var_os("VICITY_RT_PRUNE_TEST") else {
             return;
         };
         let exe = std::fs::read(path).unwrap();

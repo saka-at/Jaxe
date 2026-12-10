@@ -1,4 +1,4 @@
-# jaxe-coop: how it is built
+# vicity-coop: how it is built
 
 Two games, each running its own world, kept looking like one. This page says what
 each part is for and how a new synced thing is added. The measured facts behind the
@@ -47,7 +47,7 @@ hit, the driver being aimed at, or being pulled out.
 
 Reusing copies (`pool`: parked frozen, hidden, under the ground, then taken by the next
 entry of the model) and keeping the guest's own crowd as copies (`adopt`) are built but
-**off** (`JAXE_COOP_POOL`, `JAXE_COOP_ADOPT`). With the pool on, the guest crashed in the
+**off** (`VICITY_COOP_POOL`, `VICITY_COOP_ADOPT`). With the pool on, the guest crashed in the
 game's own code within 1 to 5 minutes, in 3 runs out of 3. With it off, it ran 6 minutes
 cleanly, twice. Making copies costs little: 390 were made in 6 minutes with none failed,
 at about 0.3 ms a tick for the whole crowd.
@@ -57,16 +57,16 @@ at about 0.3 ms a tick for the whole crowd.
 What co-op shows (status, the other player's name tag, notices) is panels built in
 `src/screen` from `ui.rs` and `control.rs`, handed to a sink by `screen/feed.rs`. The
 default, `overlay=auto`, is the program's places where it has them (`Host::has_places`:
-the shell says so; jaxe's does) and co-op's own windows where it does not:
+the shell says so; ViCity's does) and co-op's own windows where it does not:
 
-- **jaxe's overlay places** (`overlay=host`): the program draws the panels inside the
+- **ViCity's overlay places** (`overlay=host`): the program draws the panels inside the
   game's picture and calls `feed::tick` at each present.
 - **Co-op's own windows** (`overlay=window` in `settings.ini`, or `set overlay window`):
   `screen/window` draws them itself, for a fork with no overlay places. One thread of
   co-op's makes a layered, click-through, never active window per panel, owned by the
   game's window, and runs the feed itself (16 ms frames while the tag or a notice moves,
   100 ms otherwise, 250 ms while the game is minimised; the present's tick then does
-  nothing). A panel is drawn (a copy of jaxe's renderer, `window/raster.rs`) only when it
+  nothing). A panel is drawn (a copy of ViCity's renderer, `window/raster.rs`) only when it
   changes; the tag's window is only moved when the tag moves. The windows are put back
   just above the game's if it is raised over them. In exclusive fullscreen they cannot
   show. The live reload ends the thread and its windows before the DLL is unloaded
@@ -75,7 +75,7 @@ the shell says so; jaxe's does) and co-op's own windows where it does not:
 **Co-op's menu** (`screen/window/menu.rs`, window mode): F7 while the game has the
 keyboard (or `open` on the debug port's `menu` command) opens a window of its own over
 the game's that takes the keyboard until Esc, F7 or the game taking it back (the mouse
-passes through: jaxe reads it raw for the camera from any window of the game's process,
+passes through: ViCity reads it raw for the camera from any window of the game's process,
 so a menu of the same process cannot keep it from the camera). On top,
 the state in large letters with the other player and their ping, and the ping of the
 last 15 s as bars; under it four tabs: Session (host, join an address typed or from the

@@ -1,5 +1,5 @@
 //! The title's first-person view, which no control of its reaches
-//! (`jaxe_game::hooks::FirstPerson`): the settings' `first_person`, its
+//! (`vicity_game::hooks::FirstPerson`): the settings' `first_person`, its
 //! row of the menu, or F7.
 //!
 //! The title's own test for that view is true when its view mode is 2; its
@@ -7,7 +7,7 @@
 //! on, the mode is kept at 2 from the selector's entry ([`selecting`]),
 //! which runs on the title's camera thread; switched off, the value found
 //! there is put back. A short black cut, as when the title changes view.
-//! The hook: `apps/jaxe` `hooks.rs` `first_person`.
+//! The hook: `apps/vicity` `hooks.rs` `first_person`.
 //!
 //! The view button (V, or the pad's View) cycles the title's camera
 //! distances and first person after them ([`view`]): when a press wraps the
@@ -36,7 +36,7 @@ fn epoch() -> Instant {
 
 fn mode_test() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("JAXE_VIEW_MODE_TEST").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| std::env::var("VICITY_VIEW_MODE_TEST").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// A mode written once at the next selection (`u32::MAX`: none).
@@ -85,7 +85,7 @@ pub fn on() -> bool {
 pub unsafe fn selecting(mode: *mut u32) {
     // SAFETY: the caller's view mode.
     let now = unsafe { mode.read_unaligned() };
-    // Test switch `JAXE_VIEW_MODE_TEST=1`: from 180 s after start the mode is set to 0, 1, 2, ... 6, 15 s each, and
+    // Test switch `VICITY_VIEW_MODE_TEST=1`: from 180 s after start the mode is set to 0, 1, 2, ... 6, 15 s each, and
     // every change of the title's own is said, to learn which values are its camera distances.
     if mode_test() {
         static SEEN: AtomicU32 = AtomicU32::new(u32::MAX);

@@ -18,8 +18,8 @@ pub(crate) mod stage;
 /// heap (`host::probe_view_limit`), the heap's null slot and the end of the
 /// title's slots.
 pub fn translate_as_host(null_slot: u32) {
-    jaxe_shader::emit::set_view_heap_limit(null_slot);
-    jaxe_shader::emit::set_view_title_limit(host::title_end(null_slot.saturating_add(1)));
+    vicity_shader::emit::set_view_heap_limit(null_slot);
+    vicity_shader::emit::set_view_title_limit(host::title_end(null_slot.saturating_add(1)));
 }
 
 const HEAP_IIDS: [Iid; 4] = [
@@ -849,12 +849,12 @@ fn mip_words(shape: u32, handle: u64) -> [u32; 2] {
 /// Kept for the run they took 16.7 GB after 70 minutes and the frame time
 /// doubled, which is the slowdown and the stuttering sound after long play.
 /// A descriptor names the view it was written with for a frame or a few, so
-/// the oldest of a million are long out of use. `JAXE_OWNERLESS_VIEWS=<n>`
+/// the oldest of a million are long out of use. `VICITY_OWNERLESS_VIEWS=<n>`
 /// keeps `n` (0: all, as before).
 fn ownerless_cap() -> usize {
     static CAP: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *CAP.get_or_init(|| {
-        std::env::var("JAXE_OWNERLESS_VIEWS")
+        std::env::var("VICITY_OWNERLESS_VIEWS")
             .ok()
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or(1 << 20)
@@ -1289,18 +1289,18 @@ pub(crate) fn writing(handle: u64) -> Writing {
 /// Default spin iterations in [`read_record`] before sleeping 1 ms.
 const DEFAULT_READ_SPINS: u32 = 32;
 
-/// Opt-in spin budget for [`read_record`] (`JAXE_READ_RECORD_SPINS`, default 32).
+/// Opt-in spin budget for [`read_record`] (`VICITY_READ_RECORD_SPINS`, default 32).
 /// Raising this (e.g. to 2048) avoids 1 ms kernel sleeps when recording threads
 /// collide briefly with unpreempted descriptor writes in the same stripe.
 fn read_record_spins() -> u32 {
     static SPINS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *SPINS.get_or_init(|| {
-        let spins = std::env::var("JAXE_READ_RECORD_SPINS")
+        let spins = std::env::var("VICITY_READ_RECORD_SPINS")
             .ok()
             .and_then(|v| v.trim().parse::<u32>().ok())
             .map_or(DEFAULT_READ_SPINS, |n| n.clamp(1, 65_536));
         if spins != DEFAULT_READ_SPINS {
-            tracing::info!(spins, "descriptor: read_record spin budget set (JAXE_READ_RECORD_SPINS)");
+            tracing::info!(spins, "descriptor: read_record spin budget set (VICITY_READ_RECORD_SPINS)");
         }
         spins
     })
@@ -1610,7 +1610,7 @@ fn words<const N: usize>(desc: *const [u32; N]) -> Option<[u32; N]> {
 
 /// Device method.
 pub(crate) extern "system" fn create_cbv(_: This, desc: *const [u32; 4], handle: u64) {
-    let _zone = jaxe_tracy::zone_fine!("views: the title creates a view");
+    let _zone = vicity_tracy::zone_fine!("views: the title creates a view");
     if let Some([lo, hi, size, _]) = words(desc) {
         let address = u64::from(lo) | u64::from(hi) << 32;
         record(handle, View::Constant(address, size));
@@ -1624,7 +1624,7 @@ pub(crate) extern "system" fn create_srv(
     desc: *const [u32; 10],
     handle: u64,
 ) {
-    let _zone = jaxe_tracy::zone_fine!("views: the title creates a view");
+    let _zone = vicity_tracy::zone_fine!("views: the title creates a view");
     record(handle, View::Shader(resource as usize, words(desc)));
 }
 
@@ -1636,7 +1636,7 @@ pub(crate) extern "system" fn create_uav(
     desc: *const [u32; 10],
     handle: u64,
 ) {
-    let _zone = jaxe_tracy::zone_fine!("views: the title creates a view");
+    let _zone = vicity_tracy::zone_fine!("views: the title creates a view");
     let view = View::Unordered(resource as usize, counter as usize, words(desc));
     record(handle, view);
 }
@@ -1650,7 +1650,7 @@ pub(crate) extern "system" fn create_placed_srv(
     desc: *const [u32; 16],
     handle: u64,
 ) {
-    let _zone = jaxe_tracy::zone_fine!("views: the title creates a view");
+    let _zone = vicity_tracy::zone_fine!("views: the title creates a view");
     if let (Some(resource), Some(desc)) = (words(resource), words(desc)) {
         let resource = crate::resource::placed_desc_key(&resource);
         let desc = normalize_placed_desc(false, &desc);
@@ -1740,7 +1740,7 @@ pub(crate) extern "system" fn create_placed_uav(
     desc: *const [u32; 16],
     handle: u64,
 ) {
-    let _zone = jaxe_tracy::zone_fine!("views: the title creates a view");
+    let _zone = vicity_tracy::zone_fine!("views: the title creates a view");
     if let (Some(resource), Some(desc)) = (words(resource), words(desc)) {
         let resource = crate::resource::placed_desc_key(&resource);
         let desc = normalize_placed_desc(true, &desc);
@@ -1792,7 +1792,7 @@ pub(crate) extern "system" fn create_sampler_x(_: This, desc: *const [u32; 27], 
 
 /// Device method: `count` descriptors of `kind` from `src` to `dst`.
 pub(crate) extern "system" fn copy_simple(_: This, count: u32, dst: u64, src: u64, kind: u32) {
-    let _zone = jaxe_tracy::zone_fine!("views: the title copies views");
+    let _zone = vicity_tracy::zone_fine!("views: the title copies views");
     let step = u64::from(increment(kind).unwrap_or(0));
     let len = u64::from(count) * step;
     if dst != 0 && src != 0 {
@@ -1829,7 +1829,7 @@ pub(crate) extern "system" fn copy(
     src_sizes: *const u32,
     kind: u32,
 ) {
-    let _zone = jaxe_tracy::zone_fine!("views: the title copies views");
+    let _zone = vicity_tracy::zone_fine!("views: the title copies views");
     let Some(step) = increment(kind) else {
         return;
     };

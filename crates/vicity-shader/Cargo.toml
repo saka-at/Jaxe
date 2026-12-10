@@ -1,5 +1,5 @@
 [package]
-name = "jaxe-shader"
+name = "vicity-shader"
 description = "Xbox shader containers (DXBC/DXIL + precompiled GFX10) to host shaders."
 version.workspace = true
 edition.workspace = true
@@ -12,7 +12,7 @@ thiserror.workspace = true
 zlib-rs.workspace = true
 # Keys of the rules for single programs (`emit::by_hash`).
 blake3.workspace = true
-jaxe-tracy.workspace = true
+vicity-tracy.workspace = true
 windows-sys = { workspace = true, features = ["Win32_System_LibraryLoader"] }
 windows = { workspace = true, optional = true, features = [
     "Win32_Foundation",

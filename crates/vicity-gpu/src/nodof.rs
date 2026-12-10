@@ -1,4 +1,4 @@
-//! The title's depth of field off (the default; `JAXE_DOF=on` keeps it): the programs that work out a
+//! The title's depth of field off (the default; `VICITY_DOF=on` keeps it): the programs that work out a
 //! pixel's circle of confusion end with a clamp to 23 pixels, `v_med3_f32 coc, x, low, 23.0`, `low` being
 //! -23.0 (`s_mov_b32 low, -23.0` earlier) or 0 where one side only is wanted. Each such clamp becomes
 //! `v_mov_b32 coc, 0` and two `s_nop` (the same three dwords): every pixel is in focus and the blur passes
@@ -12,15 +12,15 @@
 
 use std::sync::OnceLock;
 
-use jaxe_shader::{Container, FourCC, HwStage, gfx10};
+use vicity_shader::{Container, FourCC, HwStage, gfx10};
 
-/// Whether depth of field is taken out (unless `JAXE_DOF=on`).
+/// Whether depth of field is taken out (unless `VICITY_DOF=on`).
 fn off() -> bool {
     static OFF: OnceLock<bool> = OnceLock::new();
     *OFF.get_or_init(|| {
-        let keep = std::env::var("JAXE_DOF").is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "on" | "1"));
+        let keep = std::env::var("VICITY_DOF").is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "on" | "1"));
         if !keep {
-            tracing::info!("depth of field: off (JAXE_DOF=on keeps it)");
+            tracing::info!("depth of field: off (VICITY_DOF=on keeps it)");
         }
         !keep
     })
@@ -62,8 +62,8 @@ pub(crate) fn container(bytes: &[u8], hash: &str) -> Vec<u8> {
     if !off() || !PROGRAMS.contains(&hash) {
         return out;
     }
-    // A copy of each for study (`JAXE_DOF_DUMP=<folder>`): the archive keeps most of them compressed.
-    if let Some(dir) = std::env::var_os("JAXE_DOF_DUMP") {
+    // A copy of each for study (`VICITY_DOF_DUMP=<folder>`): the archive keeps most of them compressed.
+    if let Some(dir) = std::env::var_os("VICITY_DOF_DUMP") {
         let _ = std::fs::create_dir_all(&dir);
         let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{hash}.dxbc")), bytes);
     }
@@ -118,7 +118,7 @@ fn repack(container: &mut [u8]) -> usize {
         let Some(mut code) = inflate(&blob[XBCH_HEADER..XBCH_HEADER + packed], unpacked) else { continue };
         // The programs in the inflated blob, each patched where its code lies.
         let mut words = Vec::new();
-        if let Ok(programs) = jaxe_shader::native_programs(&rebuilt(blob, &code)) {
+        if let Ok(programs) = vicity_shader::native_programs(&rebuilt(blob, &code)) {
             for p in programs.iter().filter(|p| matches!(p.stage, HwStage::Ps | HwStage::Cs)) {
                 let found = clamps(&p.code);
                 if found.is_empty() || p.code.len() < 16 {
@@ -233,11 +233,11 @@ mod tests {
         assert!(PROGRAMS.iter().all(|h| h.len() == 16 && h.bytes().all(|c| c.is_ascii_hexdigit())));
     }
 
-    /// On dumped containers (`JAXE_DOF_TEST=<folder>`): each repacked, read back by the shader crate's own
+    /// On dumped containers (`VICITY_DOF_TEST=<folder>`): each repacked, read back by the shader crate's own
     /// reader, and no clamp left where some were.
     #[test]
     fn dumped_containers_repack() {
-        let Some(dir) = std::env::var_os("JAXE_DOF_TEST") else { return };
+        let Some(dir) = std::env::var_os("VICITY_DOF_TEST") else { return };
         let mut total = 0;
         for e in std::fs::read_dir(dir).unwrap() {
             let path = e.unwrap().path();
@@ -255,6 +255,6 @@ mod tests {
 
     fn programs(bytes: &[u8]) -> Vec<Vec<u8>> {
         let c = Container::parse(bytes).unwrap();
-        jaxe_shader::native_programs(c.part(FourCC::DXIL).unwrap().data).unwrap().into_iter().map(|p| p.code).collect()
+        vicity_shader::native_programs(c.part(FourCC::DXIL).unwrap().data).unwrap().into_iter().map(|p| p.code).collect()
     }
 }

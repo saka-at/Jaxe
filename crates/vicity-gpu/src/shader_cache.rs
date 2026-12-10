@@ -2,11 +2,11 @@
 //! cache folder, keyed by the container's content, by the translator
 //! that translated it (the BLAKE3 of its sources and settings, [`build`]),
 //! and by the rules by hash that apply to the container's program
-//! (`jaxe_shader::emit::rules_for`), so a changed translator never serves
+//! (`vicity_shader::emit::rules_for`), so a changed translator never serves
 //! an old translation, one that did not change keeps its translations
 //! through a rebuild, and a rule by hash edited, added or removed translates
 //! again only the programs it applies to. Entries go through
-//! `jaxe-pipeline`'s content-addressed cache, which writes them
+//! `vicity-pipeline`'s content-addressed cache, which writes them
 //! atomically; an entry that does not read back is translated again.
 //!
 //! The entry is our own encoding of [`HostShader`]: a field added to it
@@ -17,10 +17,10 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use jaxe_pipeline::{Cache, Converter};
-use jaxe_shader::emit::{HostShader, StaticSampler, UserData};
-use jaxe_shader::resource::RootIndexedView;
-use jaxe_shader::{HwStage, RootType};
+use vicity_pipeline::{Cache, Converter};
+use vicity_shader::emit::{HostShader, StaticSampler, UserData};
+use vicity_shader::resource::RootIndexedView;
+use vicity_shader::{HwStage, RootType};
 
 static CACHE: OnceLock<Cache> = OnceLock::new();
 static HITS: AtomicU64 = AtomicU64::new(0);
@@ -42,23 +42,23 @@ pub(crate) fn counts() -> (u64, u64) {
 }
 
 /// What identifies this translator: the BLAKE3 of its sources
-/// (`jaxe_shader::sources`: the rules by hash are not among them, each
+/// (`vicity_shader::sources`: the rules by hash are not among them, each
 /// program's key takes its own, [`cached`]), of this file (the entries' encoding), of
 /// the package version, and of the translation settings it runs with (the loop limit, the view heap's null slot and the
 /// end of the title's slots there, the clean-up passes and the AMD lowering switches, and every
-/// `JAXE_` switch a translation reads, `jaxe_shader::SWITCHES`).
+/// `VICITY_` switch a translation reads, `vicity_shader::SWITCHES`).
 pub(crate) fn build() -> &'static [u8; 32] {
     static BUILD: OnceLock<[u8; 32]> = OnceLock::new();
     BUILD.get_or_init(|| {
-        let limit = jaxe_shader::emit::loop_limit();
-        if limit != jaxe_shader::emit::DEFAULT_LOOP_LIMIT {
+        let limit = vicity_shader::emit::loop_limit();
+        if limit != vicity_shader::emit::DEFAULT_LOOP_LIMIT {
             tracing::info!(
                 limit,
-                "JAXE_SHADER_LOOP_LIMIT: translated loops stop sooner"
+                "VICITY_SHADER_LOOP_LIMIT: translated loops stop sooner"
             );
         }
         let mut hash = blake3::Hasher::new();
-        for source in jaxe_shader::sources().iter().copied().chain([include_str!("shader_cache.rs")]) {
+        for source in vicity_shader::sources().iter().copied().chain([include_str!("shader_cache.rs")]) {
             hash.update(&(source.len() as u64).to_le_bytes());
             hash.update(source.as_bytes());
         }
@@ -69,33 +69,33 @@ pub(crate) fn build() -> &'static [u8; 32] {
         // host's own regions, `descriptor/host.rs`): a translation cached
         // with another clamp must not be served.
         crate::descriptor::host::probe_view_limit();
-        hash.update(&jaxe_shader::emit::view_heap_limit().to_le_bytes());
-        hash.update(&jaxe_shader::emit::view_title_limit().to_le_bytes());
+        hash.update(&vicity_shader::emit::view_heap_limit().to_le_bytes());
+        hash.update(&vicity_shader::emit::view_title_limit().to_le_bytes());
         // And whether the host runs waves of 32 (wave64 programs are made
         // for them then) and whether the AMD workarounds are active (their
         // defaults follow the host, which their variables do not show).
         hash.update(&[
-            u8::from(jaxe_shader::emit::host_uses_wave32()),
-            u8::from(jaxe_shader::emit::bvh_fences_enabled()),
-            u8::from(jaxe_shader::emit::heap_first_lane()),
-            u8::from(jaxe_shader::emit::no_live_quads()),
-            u8::from(jaxe_shader::emit::coherent_views()),
+            u8::from(vicity_shader::emit::host_uses_wave32()),
+            u8::from(vicity_shader::emit::bvh_fences_enabled()),
+            u8::from(vicity_shader::emit::heap_first_lane()),
+            u8::from(vicity_shader::emit::no_live_quads()),
+            u8::from(vicity_shader::emit::coherent_views()),
         ]);
         // And the 64-bit compares on dwords: their default follows the host
         // (AMD), which their variables do not show.
         hash.update(&[
-            u8::from(jaxe_shader::emit::mad64_carry_dwords()),
-            u8::from(jaxe_shader::emit::i64_compare_dwords()),
+            u8::from(vicity_shader::emit::mad64_carry_dwords()),
+            u8::from(vicity_shader::emit::i64_compare_dwords()),
         ]);
         // And the programs whose heap indices are marked non-uniform: their default list
-        // depends on the host (RDNA 2), not only on JAXE_HEAP_NONUNIFORM.
-        for program in jaxe_shader::emit::heap_nonuniform_programs() {
+        // depends on the host (RDNA 2), not only on VICITY_HEAP_NONUNIFORM.
+        for program in vicity_shader::emit::heap_nonuniform_programs() {
             hash.update(&program.to_le_bytes());
         }
         // So are the switches a translation reads: without them here a
         // run with a translator switch set is served the translations an
         // earlier run of the same executable cached with the switch unset.
-        for name in jaxe_shader::SWITCHES {
+        for name in vicity_shader::SWITCHES {
             hash.update(name.as_bytes());
             hash.update(b"=");
             if let Some(value) = std::env::var_os(name) {
@@ -104,18 +104,18 @@ pub(crate) fn build() -> &'static [u8; 32] {
             hash.update(&[0]);
         }
         // And which clean-up passes ran over the translated code, with the
-        // AMD lowering switches as this host takes them (JAXE_LOOP_EXIT,
-        // JAXE_JOIN_EDGES: bits of their own, `jaxe_shader::emit::lowering_key`;
+        // AMD lowering switches as this host takes them (VICITY_LOOP_EXIT,
+        // VICITY_JOIN_EDGES: bits of their own, `vicity_shader::emit::lowering_key`;
         // their default follows the host, which their variables do not show).
-        let lowering = jaxe_shader::emit::lowering_key();
+        let lowering = vicity_shader::emit::lowering_key();
         if lowering != 0 {
             tracing::info!(
-                loop_exit = jaxe_shader::emit::loop_exit(),
-                join_edges = jaxe_shader::emit::join_edges(),
-                "AMD lowering switches on (JAXE_LOOP_EXIT; JAXE_JOIN_EDGES, for the classified light gathers only)"
+                loop_exit = vicity_shader::emit::loop_exit(),
+                join_edges = vicity_shader::emit::join_edges(),
+                "AMD lowering switches on (VICITY_LOOP_EXIT; VICITY_JOIN_EDGES, for the classified light gathers only)"
             );
         }
-        hash.update(&(jaxe_shader::emit::shader_opt() | lowering).to_le_bytes());
+        hash.update(&(vicity_shader::emit::shader_opt() | lowering).to_le_bytes());
         *hash.finalize().as_bytes()
     })
 }
@@ -123,15 +123,15 @@ pub(crate) fn build() -> &'static [u8; 32] {
 /// The translation of a console shader container, from the cache when
 /// there is one.
 pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
-    let translate = |c: &[u8]| jaxe_shader::emit::translate(c).map_err(|e| e.to_string());
+    let translate = |c: &[u8]| vicity_shader::emit::translate(c).map_err(|e| e.to_string());
     translation(container, "shader.dxil", translate)
 }
 
 /// The quad mask variant of a pixel program's translation
-/// (`jaxe_shader::emit::translate_quad_masked`), from the cache when there
+/// (`vicity_shader::emit::translate_quad_masked`), from the cache when there
 /// is one: an entry of its own, beside the program's translation.
 pub(crate) fn host_shader_quad_masked(container: &[u8]) -> Result<HostShader, String> {
-    let translate = |c: &[u8]| jaxe_shader::emit::translate_quad_masked(c).map_err(|e| e.to_string());
+    let translate = |c: &[u8]| vicity_shader::emit::translate_quad_masked(c).map_err(|e| e.to_string());
     translation(container, "shader-quad-mask.dxil", translate)
 }
 
@@ -145,9 +145,9 @@ fn translation(
             cache,
             id,
             build(),
-            jaxe_shader::emit::host_uses_wave32(),
-            jaxe_shader::emit::differs_by_diagnostics(container),
-            &jaxe_shader::emit::rules_for(container),
+            vicity_shader::emit::host_uses_wave32(),
+            vicity_shader::emit::differs_by_diagnostics(container),
+            &vicity_shader::emit::rules_for(container),
             container,
             translate,
         ),
@@ -176,7 +176,7 @@ impl<F: Fn(&[u8]) -> Result<HostShader, String> + Send + Sync> Converter for Tra
     fn convert(&self, input: &[u8]) -> anyhow::Result<Vec<u8>> {
         self.ran.store(true, Ordering::Relaxed);
         let shader = (self.translate)(&input[KEYED..]).map_err(anyhow::Error::msg)?;
-        let _zone = jaxe_tracy::zone!("shader cache: encode");
+        let _zone = vicity_tracy::zone!("shader cache: encode");
         Ok(encode(&shader))
     }
 }
@@ -187,10 +187,10 @@ const KEYED: usize = 32 + 1 + 1 + 32;
 
 /// `diagnostics`: whether this build's translation of the container is one a
 /// build without the diagnostics feature does not make
-/// (`jaxe_shader::emit::differs_by_diagnostics`). Only those entries are
+/// (`vicity_shader::emit::differs_by_diagnostics`). Only those entries are
 /// kept apart: every other translation is the same in both builds, which
 /// share them. `rules`: the digest of the rules by hash that apply to the
-/// container's program (`jaxe_shader::emit::rules_for`).
+/// container's program (`vicity_shader::emit::rules_for`).
 fn cached(
     cache: &Cache,
     id: &'static str,
@@ -213,7 +213,7 @@ fn cached(
             .get_or_convert(&converter, &input)
             .map_err(|e| format!("{e:#}"))?;
         let read = {
-            let _zone = jaxe_tracy::zone!("shader cache: read");
+            let _zone = vicity_tracy::zone!("shader cache: read");
             std::fs::read(&path).ok().and_then(|b| decode(&b))
         };
         if let Some(shader) = read {

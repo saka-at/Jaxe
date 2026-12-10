@@ -7,14 +7,14 @@
 //! known), the upscaler whose dispatch last answered the title's live FidelityFX context
 //! ([`crate::dlss::answering`]) with the version its runtime runs and the mode its last
 //! dispatch's sizes make, and frame generation as presented ([`crate::fgrate`]). A fact not
-//! known is left out. `JAXE_CAPTION_NOTE` is a short text from the launcher (its profile and
+//! known is left out. `VICITY_CAPTION_NOTE` is a short text from the launcher (its profile and
 //! Detail preset, which the layer cannot know), shown as given: control characters dropped,
 //! cut to [`NOTE_MAX`] characters.
 //!
-//! `JAXE_CAPTION` picks the form ([`Form`]): unset, the facts and the frame rate; `detail`, the
+//! `VICITY_CAPTION` picks the form ([`Form`]): unset, the facts and the frame rate; `detail`, the
 //! milliseconds and draws a frame after them as well (too long for a 1280-wide window's title
 //! bar with every fact present); `short`, the window's own text followed by
-//! ` | jaxe 30 fps 33.3 ms/frame 4000 draws/frame` as it was; `off`, the window's own text left
+//! ` | ViCity 30 fps 33.3 ms/frame 4000 draws/frame` as it was; `off`, the window's own text left
 //! alone. [`text`] makes the caption from [`Facts`] and nothing else.
 
 use crate::console::Console;
@@ -23,21 +23,21 @@ use crate::fgrate::Second;
 /// The longest note shown, in characters.
 pub(crate) const NOTE_MAX: usize = 40;
 
-/// What the caption says (`JAXE_CAPTION`).
+/// What the caption says (`VICITY_CAPTION`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Form {
     /// ViCity, the facts and the frame rate (the default).
     Facts,
     /// As [`Form::Facts`], then the milliseconds and draws a frame.
     Detail,
-    /// The window's own text, then ` | jaxe` and the frame rate, milliseconds and draws.
+    /// The window's own text, then ` | vicity` and the frame rate, milliseconds and draws.
     Short,
     /// The window's own text, untouched.
     Off,
 }
 
 impl Form {
-    /// The form a `JAXE_CAPTION` value names; anything else (or unset) the default.
+    /// The form a `VICITY_CAPTION` value names; anything else (or unset) the default.
     pub(crate) fn named(value: Option<&str>) -> Form {
         match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
             Some("detail" | "long") => Form::Detail,
@@ -50,7 +50,7 @@ impl Form {
     /// The form of this run.
     pub(crate) fn of_run() -> Form {
         static FORM: std::sync::OnceLock<Form> = std::sync::OnceLock::new();
-        *FORM.get_or_init(|| Form::named(std::env::var("JAXE_CAPTION").ok().as_deref()))
+        *FORM.get_or_init(|| Form::named(std::env::var("VICITY_CAPTION").ok().as_deref()))
     }
 }
 
@@ -87,7 +87,7 @@ pub(crate) fn text(form: Form, own: &str, facts: &Facts) -> Option<String> {
         return None;
     }
     if form == Form::Short {
-        return Some(format!("{own} | jaxe {rate} {tail}"));
+        return Some(format!("{own} | ViCity {rate} {tail}"));
     }
     let mut parts = vec!["ViCity".to_owned(), console_name(facts.console).to_owned()];
     let note = note(&facts.note);
@@ -212,10 +212,10 @@ pub(crate) fn upscaler_now() -> Option<Upscaler> {
     })
 }
 
-/// The launcher's note (`JAXE_CAPTION_NOTE`), read once.
+/// The launcher's note (`VICITY_CAPTION_NOTE`), read once.
 pub(crate) fn note_of_run() -> &'static str {
     static NOTE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    NOTE.get_or_init(|| std::env::var("JAXE_CAPTION_NOTE").unwrap_or_default())
+    NOTE.get_or_init(|| std::env::var("VICITY_CAPTION_NOTE").unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -280,7 +280,7 @@ mod tests {
         );
         assert_eq!(
             text(Form::Short, "Americas", &f).unwrap(),
-            "Americas | jaxe 30 fps (60 with frame generation, held to the 60 Hz display) 33.3 ms/frame 4000 \
+            "Americas | ViCity 30 fps (60 with frame generation, held to the 60 Hz display) 33.3 ms/frame 4000 \
              draws/frame"
         );
         assert_eq!(text(Form::Off, "Americas", &f), None);
@@ -371,7 +371,7 @@ mod tests {
                                 text(Form::Detail, "Americas", &f).unwrap(),
                                 format!("{want} | 33.3 ms/frame 4000 draws/frame")
                             );
-                            assert!(!want.contains("jaxe") && !want.contains("Americas"));
+                            assert!(!want.contains("vicity") && !want.contains("Americas"));
                         }
                     }
                 }

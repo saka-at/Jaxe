@@ -684,7 +684,7 @@ pub fn structure(program: &Program) -> Result<Structured, ShaderError> {
 /// run as two host waves, which exchange that decision and can then meet (a group barrier)
 /// inside the branch.
 pub fn structure_wide(program: &Program, wide: &HashSet<usize>) -> Result<Structured, ShaderError> {
-    let _zone = jaxe_tracy::zone!("shader: structurise");
+    let _zone = vicity_tracy::zone!("shader: structurise");
     let mut l = Lanes::new(program)?;
     l.wide = wide.clone();
     loop {

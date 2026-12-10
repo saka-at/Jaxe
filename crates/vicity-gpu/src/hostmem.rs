@@ -135,7 +135,7 @@ impl Pool {
             Pool::Diagnostics => ("pool.diagnostics", "diagnostics"),
             Pool::AliasPool => ("pool.alias_pool", "alias pool, shared"),
         };
-        jaxe_core::i18n::lookup(key).unwrap_or(fallback)
+        vicity_core::i18n::lookup(key).unwrap_or(fallback)
     }
 }
 
@@ -347,7 +347,7 @@ pub(crate) fn now() -> Account {
 static TITLE_WC_HEAP: AtomicU64 = AtomicU64::new(0);
 
 /// Names the title's write-combined heap's allocator (the object's address;
-/// `jaxe_game::hooks::Capacities::wc_heap_allocator`), for the line's
+/// `vicity_game::hooks::Capacities::wc_heap_allocator`), for the line's
 /// reading of how full that heap is: the title stops at a break when an
 /// allocation finds no room in it.
 pub fn title_wc_heap(allocator: usize) {

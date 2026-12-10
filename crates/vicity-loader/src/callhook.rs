@@ -1,6 +1,6 @@
 //! Ported from another GPL-3.0 project (GPL-3.0)
 //! GPL-3.0) for the native mouse camera
-//! (`jaxe_hle::mousehook`). Unchanged but for this note.
+//! (`vicity_hle::mousehook`). Unchanged but for this note.
 //!
 //! Small hooks in the title's code: a `call rel32` redirected to a thunk
 //! (call-site redirect), or a function entry turned into a jump to one
@@ -28,9 +28,9 @@ use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
 use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, VirtualProtect};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
-// The saved registers and the routine's type are the shared ones (`jaxe_abi::regs`): co-op, built apart,
+// The saved registers and the routine's type are the shared ones (`vicity_abi::regs`): co-op, built apart,
 // hands its routines to [`hook_entry`].
-pub use jaxe_abi::regs::{Before, Regs};
+pub use vicity_abi::regs::{Before, Regs};
 /// Called when a function whose return an [`after_stub`] took returns:
 /// its `rax`, and the slot to write the real return address into.
 pub type After = unsafe extern "C" fn(u64, *mut u64);

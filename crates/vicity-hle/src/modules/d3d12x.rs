@@ -1,11 +1,11 @@
 //! `d3d12_xs.dll`: virtual memory setup, device creation, root signature
 //! serialization. The device and everything it creates live in
-//! `jaxe-gpu`.
+//! `vicity-gpu`.
 
 use std::ffi::c_void;
 
-use jaxe_gpu::device;
-use jaxe_gpu::object::{HRESULT, Iid, Object};
+use vicity_gpu::device;
+use vicity_gpu::object::{HRESULT, Iid, Object};
 
 use crate::{HleExport, HleModule};
 
@@ -17,9 +17,9 @@ extern "system" fn create_device(
     iid: *const Iid,
     out: *mut *const Object,
 ) -> HRESULT {
-    jaxe_gpu::resource::use_allocator(super::xmem::XMemAlloc, super::xmem::XMemFree);
-    jaxe_gpu::on_failure(host_gpu_failed);
-    jaxe_gpu::on_hang(host_gpu_hung);
+    vicity_gpu::resource::use_allocator(super::xmem::XMemAlloc, super::xmem::XMemFree);
+    vicity_gpu::on_failure(host_gpu_failed);
+    vicity_gpu::on_hang(host_gpu_hung);
     device::create(adapter, parameters, iid, out)
 }
 
@@ -29,14 +29,14 @@ extern "system" fn create_device(
 /// [`host_gpu_failed`] then). A title that crashes by itself while the
 /// card is not responding has these lines before its crash's.
 fn host_gpu_hung(what: &str) {
-    jaxe_loader::log_crash(&format!("jaxe: host GPU {what}"));
+    vicity_loader::log_crash(&format!("vicity: host GPU {what}"));
 }
 
 /// A host GPU failure ends the run like a crash: reported to the crash log,
 /// then the process ends as the console ends a title.
 fn host_gpu_failed(what: &str) -> ! {
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
-    jaxe_loader::log_crash(&format!("jaxe: host GPU failure: {what}"));
+    vicity_loader::log_crash(&format!("vicity: host GPU failure: {what}"));
     const DXGI_ERROR_DEVICE_REMOVED: u32 = 0x887A_0005;
     // SAFETY: ends our own process.
     unsafe { TerminateProcess(GetCurrentProcess(), DXGI_ERROR_DEVICE_REMOVED) };
@@ -47,19 +47,19 @@ fn host_gpu_failed(what: &str) -> ! {
 /// folder of the cache) across runs, and its compiled pipelines beside it
 /// (`pipelines`).
 pub fn use_shader_cache(dir: std::path::PathBuf) {
-    jaxe_gpu::pipeline::use_pipeline_cache(dir.with_file_name("pipelines"));
-    jaxe_gpu::shader_cache::use_shader_cache(dir);
+    vicity_gpu::pipeline::use_pipeline_cache(dir.with_file_name("pipelines"));
+    vicity_gpu::shader_cache::use_shader_cache(dir);
 }
 
-pub use jaxe_gpu::pipeline::{dump_at_stall, precompile, save_pipeline_cache, stacks_at_stall, wait_until_all_made};
+pub use vicity_gpu::pipeline::{dump_at_stall, precompile, save_pipeline_cache, stacks_at_stall, wait_until_all_made};
 /// Our own compiled shaders in place of translations, for the run's start and the offline
 /// translator.
-pub use jaxe_gpu::shader_replace;
+pub use vicity_gpu::shader_replace;
 
 /// The title's watchdog heartbeat is at `at`: it is fed while the title's
 /// threads wait for pipelines.
 pub fn feed_watchdog_at(at: usize) {
-    jaxe_gpu::pipeline::feed_watchdog_at(at);
+    vicity_gpu::pipeline::feed_watchdog_at(at);
 }
 
 pub(crate) fn module() -> HleModule {
@@ -77,16 +77,16 @@ pub(crate) fn module() -> HleModule {
             },
             HleExport {
                 name: "D3D12SerializeRootSignature",
-                address: jaxe_gpu::root::serialize as *const () as usize,
+                address: vicity_gpu::root::serialize as *const () as usize,
             },
             HleExport {
                 name: "D3D12SerializeVersionedRootSignature",
-                address: jaxe_gpu::root::serialize_versioned as *const () as usize,
+                address: vicity_gpu::root::serialize_versioned as *const () as usize,
             },
             // The AMD upscaler's (Series S).
             HleExport {
                 name: "D3D12CreateRootSignatureDeserializer",
-                address: jaxe_gpu::root::create_deserializer as *const () as usize,
+                address: vicity_gpu::root::create_deserializer as *const () as usize,
             },
             // A data import: the title reads the id at this address.
             HleExport {

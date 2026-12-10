@@ -1,5 +1,5 @@
 //! Co-op for the title: a second player's character shown in this player's
-//! world, with the host's clock and weather. Off unless `JAXE_COOP=1`, or
+//! world, with the host's clock and weather. Off unless `VICITY_COOP=1`, or
 //! `standby`, or co-op's own `settings.ini` says `start=on` or `standby`
 //! ([`config`] lists every setting; [`control`] is what a menu drives).
 //!
@@ -53,12 +53,12 @@ use std::sync::OnceLock;
 static CONFIG: OnceLock<Option<config::Config>> = OnceLock::new();
 static MODE: OnceLock<control::Start> = OnceLock::new();
 
-/// What this run does with co-op: `JAXE_COOP` when set, else `start` of `settings.ini`
+/// What this run does with co-op: `VICITY_COOP` when set, else `start` of `settings.ini`
 /// (read here, once, for [`control`]).
 fn mode() -> control::Start {
     *MODE.get_or_init(|| {
         let settings = control::init(dir().map(|d| d.join(control::FILE)));
-        settings.start_with(std::env::var("JAXE_COOP").ok().as_deref())
+        settings.start_with(std::env::var("VICITY_COOP").ok().as_deref())
     })
 }
 
@@ -83,7 +83,7 @@ pub fn start() {
         let get = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty()).or_else(|| settings.var(name));
         let config = match config::Config::from(&get) {
             // In standby the role and address come with Host or Join: a guest's missing address is not an error yet.
-            Err(_) if standby() => config::Config::from(&|name: &str| if name == "JAXE_COOP_ROLE" { Some("host".into()) } else { get(name) }),
+            Err(_) if standby() => config::Config::from(&|name: &str| if name == "VICITY_COOP_ROLE" { Some("host".into()) } else { get(name) }),
             other => other,
         };
         match config {
@@ -102,9 +102,9 @@ pub fn start() {
     });
 }
 
-/// Co-op's folder: `JAXE_COOP_DIR`, or `coop\` of the package (beside `bin\`).
+/// Co-op's folder: `VICITY_COOP_DIR`, or `coop\` of the package (beside `bin\`).
 pub(crate) fn dir() -> Option<std::path::PathBuf> {
-    std::env::var_os("JAXE_COOP_DIR").map(std::path::PathBuf::from).or_else(|| {
+    std::env::var_os("VICITY_COOP_DIR").map(std::path::PathBuf::from).or_else(|| {
         let exe = std::env::current_exe().ok()?;
         Some(exe.parent()?.parent()?.join("coop"))
     })

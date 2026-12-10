@@ -1,11 +1,11 @@
 //! DualSense audio haptics: the title's haptic sounds played on the
 //! DualSense's actuators through the controller's USB audio device.
 //!
-//! `JAXE_DS_HAPTICS`: unset (or `auto`) on when a DualSense is connected
+//! `VICITY_DS_HAPTICS`: unset (or `auto`) on when a DualSense is connected
 //! as the game starts (then also after it is unplugged and plugged back),
 //! `0` off, `1` on whether or not one is seen (for a pad connected later).
 //! In auto without a DualSense at the start nothing is placed at all.
-//! `JAXE_HAPTICS_GAIN_DB` (default 8) sets the gain, `JAXE_HAPTICS_LOG=1`
+//! `VICITY_HAPTICS_GAIN_DB` (default 8) sets the gain, `VICITY_HAPTICS_LOG=1`
 //! logs levels every few seconds.
 //!
 //! Sounds meant for the pad's actuators carry the effect route both builds'
@@ -320,7 +320,7 @@ fn start_player() {
             "{:.1}",
             20.0 * f32::from_bits(GAIN.load(Ordering::Relaxed)).log10()
         ),
-        "haptics: the title's PadHaptics submix goes to a USB DualSense's actuators (JAXE_DS_HAPTICS, JAXE_HAPTICS_GAIN_DB)"
+        "haptics: the title's PadHaptics submix goes to a USB DualSense's actuators (VICITY_DS_HAPTICS, VICITY_HAPTICS_GAIN_DB)"
     );
 }
 
@@ -348,7 +348,7 @@ pub(super) fn stop() {
 }
 
 /// Places the detour on the mixer's output step and starts the player when
-/// `JAXE_DS_HAPTICS` asks: in auto only with a DualSense connected now, so
+/// `VICITY_DS_HAPTICS` asks: in auto only with a DualSense connected now, so
 /// that nothing of the title's mixer changes for anyone else. Once; before
 /// the title runs.
 #[cfg(windows)]
@@ -357,15 +357,15 @@ pub(super) fn install() {
     if INSTALLED.swap(true, Ordering::AcqRel) {
         return;
     }
-    let setting = parse_setting(std::env::var("JAXE_DS_HAPTICS").ok().as_deref());
+    let setting = parse_setting(std::env::var("VICITY_DS_HAPTICS").ok().as_deref());
     match setting {
         Setting::Off => {
-            tracing::debug!("haptics: off (JAXE_DS_HAPTICS=0)");
+            tracing::debug!("haptics: off (VICITY_DS_HAPTICS=0)");
             return;
         }
         Setting::Auto if !super::playstation::dualsense_present() => {
             tracing::debug!(
-                "haptics: off (no DualSense at the start; JAXE_DS_HAPTICS=1 places it anyway)"
+                "haptics: off (no DualSense at the start; VICITY_DS_HAPTICS=1 places it anyway)"
             );
             return;
         }
@@ -378,11 +378,11 @@ pub(super) fn install() {
         return;
     }
     LOG.store(
-        std::env::var("JAXE_HAPTICS_LOG").is_ok_and(|v| v.trim() == "1"),
+        std::env::var("VICITY_HAPTICS_LOG").is_ok_and(|v| v.trim() == "1"),
         Ordering::Relaxed,
     );
     GAIN.store(
-        gain(std::env::var("JAXE_HAPTICS_GAIN_DB").ok().as_deref()).to_bits(),
+        gain(std::env::var("VICITY_HAPTICS_GAIN_DB").ok().as_deref()).to_bits(),
         Ordering::Relaxed,
     );
     IMAGE.store(base, Ordering::Relaxed);
@@ -390,7 +390,7 @@ pub(super) fn install() {
     // relative operand (compared before anything is written); the hook has
     // the step's register signature; no title code runs yet.
     let placed = unsafe {
-        jaxe_loader::detour(
+        vicity_loader::detour(
             base + OUTPUT_STEP,
             &OUTPUT_PROLOGUE,
             &[],

@@ -1,6 +1,6 @@
 //! Co-op's page of the settings menu (F10; pad: as the menu is opened there): the
 //! menu shows it as its Co-op tab, between Game and Keys, and asks it for its rows about
-//! four times a second while it shows (`jaxe_hle::settings::set_other_page`). Its rows, in
+//! four times a second while it shows (`vicity_hle::settings::set_other_page`). Its rows, in
 //! four parts under headings:
 //!
 //! - **Play**: host, stop, join one of the recent hosts, the clipboard's address or one
@@ -20,8 +20,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::feed::Slid;
-use jaxe_abi::page::{OtherPage, PageAct, PageKind, PageRow, PageView};
-use jaxe_abi::panel::{Band, Panel, Row, Span, Tone};
+use vicity_abi::page::{OtherPage, PageAct, PageKind, PageRow, PageView};
+use vicity_abi::panel::{Band, Panel, Row, Span, Tone};
 
 const TOAST_IN: Duration = Duration::from_millis(200);
 const TOAST_OUT: Duration = Duration::from_millis(260);

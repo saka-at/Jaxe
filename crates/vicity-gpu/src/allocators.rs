@@ -116,7 +116,7 @@ static RESET_WORKER: std::sync::Once = std::sync::Once::new();
 fn ensure_reset_worker() {
     RESET_WORKER.call_once(|| {
         let _ = std::thread::Builder::new()
-            .name("jaxe-alloc-reset".into())
+            .name("vicity-alloc-reset".into())
             .spawn(|| loop {
                 let batch = {
                     let mut q = TO_RESET.lock().unwrap_or_else(|e| e.into_inner());

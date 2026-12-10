@@ -1,4 +1,4 @@
-//! `jaxe`: the command-line front end.
+//! `vicity`: the command-line front end.
 //!
 //! Every command reads the user's own files and writes only to stdout or to
 //! the user's cache directory (outside the repository).
@@ -32,7 +32,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
 
 /// The process's allocator (feature `mimalloc`, off by default; `cargo build
-/// -p jaxe --release --features mimalloc` turns it on): mimalloc v3,
+/// -p vicity --release --features mimalloc` turns it on): mimalloc v3,
 /// whose per-thread heaps keep the translation and pipeline workers and the
 /// title's recording threads from queueing on the system heap's lock. Only
 /// what goes through Rust's global allocator comes from it (ours, and the
@@ -45,7 +45,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 /// them, as the system's heap does with its segments, and the first is taken
 /// before the low bank (logging allocates first): with the executable's
 /// high-entropy ASLR that was above 4 GiB, and the low bank kept 4031 MiB
-/// with either allocator (`jaxe inspect`, six runs each).
+/// with either allocator (`vicity-engine inspect`, six runs each).
 /// Without the feature: the system's heap. With it the process held about
 /// 250 MB more working set and 970 MB more commit for no frame rate gained
 /// (`city`, RX 9070 XT / 9800X3D), so it is not the default.
@@ -56,21 +56,21 @@ use clap::{Parser, Subcommand, ValueEnum};
 static HEAP: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 /// In diagnostics builds every block of ours is counted on its way to the
-/// allocator (`jaxe_gpu` `copystat`'s memory lines). Only this binary's own
+/// allocator (`vicity_gpu` `copystat`'s memory lines). Only this binary's own
 /// `diagnostics` feature selects it: a build that turns on only
-/// `jaxe-gpu/diagnostics` keeps the plain allocator and those counters at
+/// `vicity-gpu/diagnostics` keeps the plain allocator and those counters at
 /// zero.
 #[cfg(all(feature = "mimalloc", feature = "diagnostics"))]
 #[global_allocator]
-static HEAP: jaxe_gpu::Counting<mimalloc::MiMalloc> = jaxe_gpu::Counting(mimalloc::MiMalloc);
+static HEAP: vicity_gpu::Counting<mimalloc::MiMalloc> = vicity_gpu::Counting(mimalloc::MiMalloc);
 
 #[cfg(all(not(feature = "mimalloc"), feature = "diagnostics"))]
 #[global_allocator]
-static HEAP: jaxe_gpu::Counting<std::alloc::System> = jaxe_gpu::Counting(std::alloc::System);
+static HEAP: vicity_gpu::Counting<std::alloc::System> = vicity_gpu::Counting(std::alloc::System);
 
 #[derive(Parser)]
 #[command(
-    name = "jaxe",
+    name = "vicity-engine",
     version,
     about = "Run an Xbox Series title natively on Windows"
 )]
@@ -96,7 +96,7 @@ enum Command {
     },
     /// Aggregate the imports of every PE image under the given paths and
     /// show which ones our runtime covers. Defaults to the game directory
-    /// (`JAXE_GAME_DIR`).
+    /// (`VICITY_GAME_DIR`).
     Census {
         paths: Vec<PathBuf>,
         /// Do not count host pass-through as covered.
@@ -128,7 +128,7 @@ enum Command {
     /// translator and report what it cannot handle yet.
     Translate {
         paths: Vec<PathBuf>,
-        /// Check emitted DXIL with dxil.dll's validator (`JAXE_DXIL`,
+        /// Check emitted DXIL with dxil.dll's validator (`VICITY_DXIL`,
         /// else the newest Windows SDK's).
         #[arg(long)]
         validate: bool,
@@ -173,14 +173,14 @@ enum Command {
         #[arg(last = true)]
         title_args: Vec<String>,
     },
-    /// Show the paths the environment gives (`JAXE_GAME_DIR`,
-    /// `JAXE_CACHE_DIR`, `JAXE_DATA_DIR`) and check them.
+    /// Show the paths the environment gives (`VICITY_GAME_DIR`,
+    /// `VICITY_CACHE_DIR`, `VICITY_DATA_DIR`) and check them.
     Config,
     /// Bundle the latest logs and settings into a `.zip` with the Windows
     /// username stripped out for safe bug reports.
     ZipLogs,
-    /// Write a minidump of a running jaxe (its threads' stacks and modules)
-    /// to `out`: started by jaxe itself on a crash or a stall, so the dump is
+    /// Write a minidump of a running ViCity (its threads' stacks and modules)
+    /// to `out`: started by ViCity itself on a crash or a stall, so the dump is
     /// written from outside the process it suspends.
     #[command(hide = true)]
     WriteDump {
@@ -201,10 +201,10 @@ enum Command {
         /// Set the shader heap to 1024 or 2048 MiB (requires Administrator).
         #[arg(long, value_name = "MB")]
         mb: Option<u32>,
-        /// Remove the "Jaxe (shader heap)" profile (requires Administrator).
+        /// Remove the "ViCity (shader heap)" profile (requires Administrator).
         #[arg(long)]
         remove: bool,
-        /// Extra executable names to include alongside `jaxe.exe`.
+        /// Extra executable names to include alongside `vicity-engine.exe`.
         #[arg(long = "exe", value_name = "EXE")]
         exes: Vec<String>,
     },
@@ -223,16 +223,16 @@ enum Console {
 }
 
 fn main() -> Result<()> {
-    // Before anything reads a switch: VICITY_<NAME> as JAXE_<NAME> where that is not set.
+    // Before anything reads a switch: VICITY_<NAME> as VICITY_<NAME> where that is not set.
     vicity_env::apply();
-    jaxe_core::logging::init();
+    vicity_core::logging::init();
     // Before any library or thread of ours takes the low 4 GiB: the title's
-    // 32-bit memory needs nearly all of it (`jaxe_hle::reserve_low_bank`).
-    jaxe_hle::reserve_low_bank();
-    jaxe_tracy::thread_name("jaxe-main");
-    jaxe_tracy::wait_for_profiler();
+    // 32-bit memory needs nearly all of it (`vicity_hle::reserve_low_bank`).
+    vicity_hle::reserve_low_bank();
+    vicity_tracy::thread_name("vicity-main");
+    vicity_tracy::wait_for_profiler();
     let cli = Cli::parse();
-    jaxe_core::i18n::initialize(cli.lang.as_deref());
+    vicity_core::i18n::initialize(cli.lang.as_deref());
     match cli.command {
         Command::Inspect {
             file,
@@ -257,10 +257,10 @@ fn main() -> Result<()> {
             list,
             jobs,
         } => {
-            // `JAXE_VIEW_LIMIT=<null slot>`: translate as on a host whose view heap is capped
+            // `VICITY_VIEW_LIMIT=<null slot>`: translate as on a host whose view heap is capped
             // there, with the end of the title's slots that follows from it.
-            if let Some(n) = view_limit_from_env(std::env::var("JAXE_VIEW_LIMIT").ok().as_deref()) {
-                jaxe_hle::translate_as_host(n);
+            if let Some(n) = view_limit_from_env(std::env::var("VICITY_VIEW_LIMIT").ok().as_deref()) {
+                vicity_hle::translate_as_host(n);
             }
             translate::run(paths, validate, pipelines, list, jobs)
         }
@@ -274,9 +274,9 @@ fn main() -> Result<()> {
             card_budget,
             title_args,
         } => {
-            // For the overlay's profile row (`jaxe_gpu::overlay::perf`).
+            // For the overlay's profile row (`vicity_gpu::overlay::perf`).
             // SAFETY: at the start, before any other thread reads the environment.
-            unsafe { std::env::set_var("JAXE_CONSOLE_SHOWN", match console { Console::SeriesX => "SERIES X", Console::SeriesS => "SERIES S" }) };
+            unsafe { std::env::set_var("VICITY_CONSOLE_SHOWN", match console { Console::SeriesX => "SERIES X", Console::SeriesS => "SERIES S" }) };
             if execute {
                 advisor::check();
                 mods::load_mfg();
@@ -296,13 +296,13 @@ fn main() -> Result<()> {
         Command::Config => show_config(),
         Command::ZipLogs => ziplogs::run(),
         Command::WriteDump { pid, thread, exception, out } => {
-            jaxe_loader::minidump::write_from_args(pid, thread, &exception, &out).map_err(anyhow::Error::msg)
+            vicity_loader::minidump::write_from_args(pid, thread, &exception, &out).map_err(anyhow::Error::msg)
         }
         Command::Precompile => {
-            let cfg = jaxe_core::Config::load()?;
-            jaxe_hle::modules::d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?);
-            jaxe_hle::modules::d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
-            let n = jaxe_hle::modules::d3d12x::precompile().map_err(anyhow::Error::msg)?;
+            let cfg = vicity_core::Config::load()?;
+            vicity_hle::modules::d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?);
+            vicity_hle::modules::d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
+            let n = vicity_hle::modules::d3d12x::precompile().map_err(anyhow::Error::msg)?;
             if n == 0 {
                 println!("nothing to compile yet: the list of the game's pipelines is made while playing. Play once, then Compile Shaders makes them all ahead.");
                 std::process::exit(3);
@@ -328,37 +328,37 @@ fn main() -> Result<()> {
 }
 
 fn show_config() -> Result<()> {
-    let cfg = jaxe_core::Config::load()?;
+    let cfg = vicity_core::Config::load()?;
     let game = match &cfg.game_dir {
         Some(p) if p.exists() => format!("{}", p.display()),
         Some(p) => format!("{}  (does not exist)", p.display()),
         None => "(not set)".to_owned(),
     };
-    let tag = jaxe_core::i18n::language();
-    let lang_name = jaxe_core::i18n::language_name(tag).unwrap_or(tag);
+    let tag = vicity_core::i18n::language();
+    let lang_name = vicity_core::i18n::language_name(tag).unwrap_or(tag);
     println!("language    : {tag} ({lang_name})");
     println!("game_dir    : {game}");
     println!("cache_dir   : {}", cfg.cache_dir.display());
     println!("data_dir    : {}", cfg.data_dir.display());
     for p in cfg.game_dir.iter().chain([&cfg.cache_dir, &cfg.data_dir]) {
-        if let Err(e) = jaxe_core::ensure_outside_repo(p) {
+        if let Err(e) = vicity_core::ensure_outside_repo(p) {
             println!("POLICY VIOLATION: {e}");
         }
     }
     Ok(())
 }
 
-/// Paths given on the command line, or the game directory (`JAXE_GAME_DIR`).
+/// Paths given on the command line, or the game directory (`VICITY_GAME_DIR`).
 pub(crate) fn default_paths(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
     if !paths.is_empty() {
         return Ok(paths);
     }
-    let game = jaxe_core::Config::load()?.game_dir;
-    anyhow::ensure!(game.is_some(), "no paths given and JAXE_GAME_DIR is not set");
+    let game = vicity_core::Config::load()?.game_dir;
+    anyhow::ensure!(game.is_some(), "no paths given and VICITY_GAME_DIR is not set");
     Ok(game.into_iter().collect())
 }
 
-/// Parses the diagnostic null-slot override. Trim shell-added whitespace, as other JAXE switches do.
+/// Parses the diagnostic null-slot override. Trim shell-added whitespace, as other VICITY switches do.
 fn view_limit_from_env(value: Option<&str>) -> Option<u32> {
     value.and_then(|value| value.trim().parse().ok())
 }

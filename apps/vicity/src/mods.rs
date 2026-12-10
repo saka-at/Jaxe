@@ -1,10 +1,10 @@
-//! Native mod DLL/ASI loader and MFG Unlocker loader for `jaxe`.
+//! Native mod DLL/ASI loader and MFG Unlocker loader for `vicity`.
 //!
-//! - `JAXE_MFG_UNLOCKER=1` or `JAXE_MFG_UNLOCKER_DLL=<path>`: loads MFG Unlocker (`winmm.dll`)
+//! - `VICITY_MFG_UNLOCKER=1` or `VICITY_MFG_UNLOCKER_DLL=<path>`: loads MFG Unlocker (`winmm.dll`)
 //!   before the D3D12 device or Streamline initializes, unlocking DLSS Frame Generation / MFG
 //!   on RTX 30-series GPUs.
-//! - Built-in `mods\` loader: loads every `.dll` / `.asi` in `<jaxe-root>\mods`, `<exe-dir>\mods`,
-//!   and `%LOCALAPPDATA%\jaxe\mods` (deduplicated by filename). Set `JAXE_NO_MODS=1` to disable.
+//! - Built-in `mods\` loader: loads every `.dll` / `.asi` in `<vicity-root>\mods`, `<exe-dir>\mods`,
+//!   and `%LOCALAPPDATA%\vicity\mods` (deduplicated by filename). Set `VICITY_NO_MODS=1` to disable.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -39,13 +39,13 @@ fn load_library(_path: &Path) -> Result<(), u32> {
 }
 
 fn find_mfg_dll() -> Option<PathBuf> {
-    if let Some(explicit) = std::env::var_os("JAXE_MFG_UNLOCKER_DLL")
+    if let Some(explicit) = std::env::var_os("VICITY_MFG_UNLOCKER_DLL")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
     {
         return Some(explicit);
     }
-    let enabled = std::env::var("JAXE_MFG_UNLOCKER").is_ok_and(|v| v.trim() == "1");
+    let enabled = std::env::var("VICITY_MFG_UNLOCKER").is_ok_and(|v| v.trim() == "1");
     if !enabled {
         return None;
     }
@@ -59,7 +59,7 @@ fn find_mfg_dll() -> Option<PathBuf> {
         }
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-        candidates.push(local.join("jaxe").join("mfg").join("winmm.dll"));
+        candidates.push(local.join("vicity").join("mfg").join("winmm.dll"));
     }
     candidates.into_iter().find(|p| p.is_file())
 }
@@ -67,9 +67,9 @@ fn find_mfg_dll() -> Option<PathBuf> {
 /// Loads MFG Unlocker before D3D12 / Streamline initialization when requested.
 pub fn load_mfg() {
     let Some(dll) = find_mfg_dll() else {
-        if std::env::var("JAXE_MFG_UNLOCKER").is_ok_and(|v| v.trim() == "1") {
+        if std::env::var("VICITY_MFG_UNLOCKER").is_ok_and(|v| v.trim() == "1") {
             tracing::warn!(
-                "JAXE_MFG_UNLOCKER=1 set, but winmm.dll was not found in mfg\\ or %LOCALAPPDATA%\\jaxe\\mfg\\"
+                "VICITY_MFG_UNLOCKER=1 set, but winmm.dll was not found in mfg\\ or %LOCALAPPDATA%\\vicity\\mfg\\"
             );
         }
         return;
@@ -87,9 +87,9 @@ pub fn load_mfg() {
     }
 }
 
-/// Loads `.dll` and `.asi` mods from `<jaxe-root>\mods`, `<exe-dir>\mods`, and `%LOCALAPPDATA%\jaxe\mods`.
+/// Loads `.dll` and `.asi` mods from `<vicity-root>\mods`, `<exe-dir>\mods`, and `%LOCALAPPDATA%\vicity\mods`.
 pub fn load_mods() {
-    if std::env::var("JAXE_NO_MODS").is_ok_and(|v| v.trim() == "1") {
+    if std::env::var("VICITY_NO_MODS").is_ok_and(|v| v.trim() == "1") {
         return;
     }
     let mut dirs = Vec::new();
@@ -102,7 +102,7 @@ pub fn load_mods() {
         }
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-        dirs.push(local.join("jaxe").join("mods"));
+        dirs.push(local.join("vicity").join("mods"));
     }
 
     let mut seen_names: HashSet<String> = HashSet::new();

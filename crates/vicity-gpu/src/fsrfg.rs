@@ -77,25 +77,25 @@ struct OverrideVersion {
     id: u64,
 }
 
-/// The version id `JAXE_FSR_FG_VERSION` asks for (`3.1`, `4.0`, `3.1.6`: the first version
+/// The version id `VICITY_FSR_FG_VERSION` asks for (`3.1`, `4.0`, `3.1.6`: the first version
 /// the runtime offers whose name holds it), if it names one the card has. `None`: the
 /// runtime picks the newest, as without the switch.
 fn pinned_version() -> Option<(u64, String)> {
     static PINNED: std::sync::OnceLock<Option<(u64, String)>> = std::sync::OnceLock::new();
     PINNED
         .get_or_init(|| {
-            let asked = std::env::var("JAXE_FSR_FG_VERSION").ok()?.trim().to_owned();
+            let asked = std::env::var("VICITY_FSR_FG_VERSION").ok()?.trim().to_owned();
             if asked.is_empty() || asked.eq_ignore_ascii_case("default") {
                 return None;
             }
             let offered = ffx::versions(ffx::CREATE_FRAMEGENERATION);
             let found = offered.iter().find(|(_, name)| name.contains(asked.as_str())).cloned();
             match &found {
-                Some((_, name)) => tracing::info!(asked, version = %name, "FSR frame generation: version pinned by JAXE_FSR_FG_VERSION"),
+                Some((_, name)) => tracing::info!(asked, version = %name, "FSR frame generation: version pinned by VICITY_FSR_FG_VERSION"),
                 None => tracing::warn!(
                     asked,
                     offered = ?offered.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>(),
-                    "FSR frame generation: JAXE_FSR_FG_VERSION names no version the card offers; the newest is taken"
+                    "FSR frame generation: VICITY_FSR_FG_VERSION names no version the card offers; the newest is taken"
                 ),
             }
             found
@@ -309,7 +309,7 @@ impl Context {
             return Err(format!("the host device was removed ({why}); no context is made on it"));
         }
         // One creation, with the chain made anew for it: the version of the headers, the
-        // pinned version if any (`JAXE_FSR_FG_VERSION`), the backend.
+        // pinned version if any (`VICITY_FSR_FG_VERSION`), the backend.
         let create = |pin: Option<u64>| -> Result<(u32, ffx::Context), String> {
             let mut backend = ffx::backend().ok_or("no host device")?;
             let mut over = OverrideVersion { header: Header { kind: ffx::OVERRIDE_VERSION, next: &mut backend.header }, id: pin.unwrap_or(0) };

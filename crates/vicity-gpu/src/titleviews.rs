@@ -1,5 +1,5 @@
 //! The title's views of its physical pages, as the runtime maps them
-//! (`jaxe_hle` xmem: each allocation of physical pages a section, each
+//! (`vicity_hle` xmem: each allocation of physical pages a section, each
 //! mapping a view of consecutive pages of it): which title memory views
 //! show now ([`shown`], what makes it readable in place), and which other
 //! addresses show the same bytes ([`aliases_of_block`], for the write
@@ -237,7 +237,7 @@ mod tests {
     }
 
     /// Not a check: how long the views of a frame reset take to look up, by
-    /// block and by range (`cargo test --release -p jaxe-gpu -- --ignored
+    /// block and by range (`cargo test --release -p vicity-gpu -- --ignored
     /// --nocapture titleviews`). The shape measured in game: about 28,000
     /// views, most of 5 to 33 or more blocks, most blocks shown at a few
     /// other addresses.

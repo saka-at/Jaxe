@@ -12,7 +12,7 @@
 use super::playstation::Trigger as Bytes;
 
 /// How strongly the title's effects are passed on
-/// (`JAXE_DS_TRIGGER_STRENGTH`: `strong`, the default, `medium`, `weak` or
+/// (`VICITY_DS_TRIGGER_STRENGTH`: `strong`, the default, `medium`, `weak` or
 /// `off`). Scaling keeps every active zone at strength 1 or more, so a weak
 /// effect never turns into "no effect" by rounding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

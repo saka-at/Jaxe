@@ -1,6 +1,6 @@
 //! A title bar that follows the Windows dark/light system theme.
 //!
-//! `JAXE_DARK_TITLE`: unset or `auto` follows the system theme, `1` is always
+//! `VICITY_DARK_TITLE`: unset or `auto` follows the system theme, `1` is always
 //! dark, `0` leaves the window alone. Ported from a GPL-3.0-or-later project.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,7 +58,7 @@ mod imp {
     }
 
     pub(crate) fn apply(hwnd: HWND) {
-        let setting = std::env::var("JAXE_DARK_TITLE")
+        let setting = std::env::var("VICITY_DARK_TITLE")
             .ok();
         let Some(dark) = wants_dark(Mode::parse(setting.as_deref()), apps_use_light_theme()) else {
             return;

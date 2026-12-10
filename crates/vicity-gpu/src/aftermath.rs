@@ -1,4 +1,4 @@
-//! NVIDIA's Aftermath on Windows (`JAXE_AFTERMATH=<folder>`): the card
+//! NVIDIA's Aftermath on Windows (`VICITY_AFTERMATH=<folder>`): the card
 //! driver's own record of a fault, taken by the program itself.
 //!
 //! For a device that asked, the driver keeps what the card was at when it
@@ -12,7 +12,7 @@
 //! running, with the driver's setting changed for the whole machine.
 //!
 //! The folder then holds, for a fault:
-//! - `jaxe-<pid>-<date>_<time>.nv-gpudmp`: the dump, as Nsight Graphics
+//! - `vicity-<pid>-<date>_<time>.nv-gpudmp`: the dump, as Nsight Graphics
 //!   opens it;
 //! - the same name with `.json`: the dump decoded by the library, without
 //!   the shaders' lines (that needs each shader's code by the driver's hash
@@ -21,7 +21,7 @@
 //!   dump, which Nsight Graphics reads beside it.
 //!
 //! Built only with the `aftermath` feature. The library is looked for in
-//! `JAXE_AFTERMATH_PATH`, else beside the program. Nothing is loaded
+//! `VICITY_AFTERMATH_PATH`, else beside the program. Nothing is loaded
 //! without the switch. Not under Wine, where
 //! D3D12 is vkd3d-proton and not NVIDIA's driver: the library loads there
 //! and refuses to enable crash dumps (driver version not supported, in a
@@ -115,9 +115,9 @@ fn folder() -> Option<&'static PathBuf> {
     static FOLDER: OnceLock<Option<PathBuf>> = OnceLock::new();
     FOLDER
         .get_or_init(|| {
-            let folder = std::env::var_os("JAXE_AFTERMATH").filter(|v| !v.is_empty())?;
+            let folder = std::env::var_os("VICITY_AFTERMATH").filter(|v| !v.is_empty())?;
             if crate::host::on_wine() {
-                tracing::warn!("Aftermath (JAXE_AFTERMATH): not under Wine; off");
+                tracing::warn!("Aftermath (VICITY_AFTERMATH): not under Wine; off");
                 return None;
             }
             Some(PathBuf::from(folder))
@@ -163,7 +163,7 @@ pub(crate) fn enable() {
         tracing::warn!(folder = %folder.display(), %error, "Aftermath: the dumps' folder cannot be made; off");
         return;
     }
-    let path = match std::env::var_os("JAXE_AFTERMATH_PATH").filter(|v| !v.is_empty()) {
+    let path = match std::env::var_os("VICITY_AFTERMATH_PATH").filter(|v| !v.is_empty()) {
         Some(dir) => PathBuf::from(dir).join(DLL),
         None => PathBuf::from(DLL),
     };
@@ -175,7 +175,7 @@ pub(crate) fn enable() {
         tracing::warn!(
             path = %path.display(),
             %error,
-            "Aftermath: the library did not load (JAXE_AFTERMATH_PATH names its folder, else it lies beside the program); off"
+            "Aftermath: the library did not load (VICITY_AFTERMATH_PATH names its folder, else it lies beside the program); off"
         );
         return;
     }
@@ -353,7 +353,7 @@ unsafe extern "C" fn on_dump(dump: *const c_void, size: u32, _user: *mut c_void)
     }
     // SAFETY: the library's data, valid for this call.
     let bytes = unsafe { std::slice::from_raw_parts(dump.cast::<u8>(), size as usize) };
-    let path = lib.folder.join(format!("jaxe-{}-{}.nv-gpudmp", std::process::id(), stamp()));
+    let path = lib.folder.join(format!("vicity-{}-{}.nv-gpudmp", std::process::id(), stamp()));
     match std::fs::write(&path, bytes) {
         Ok(()) => tracing::error!(path = %path.display(), bytes = size, "Aftermath: the card driver's dump of a fault"),
         Err(error) => tracing::error!(path = %path.display(), %error, "Aftermath: the dump could not be written"),
@@ -404,5 +404,5 @@ unsafe extern "C" fn on_debug_info(data: *const c_void, size: u32, _user: *mut c
 unsafe extern "C" fn on_description(add: AddDescription, _user: *mut c_void) {
     // SAFETY: the library's function, called on this thread before the
     // callback returns, as it asks.
-    unsafe { add(KEY_APPLICATION, c"jaxe".as_ptr()) };
+    unsafe { add(KEY_APPLICATION, c"vicity".as_ptr()) };
 }

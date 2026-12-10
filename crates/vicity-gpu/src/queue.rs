@@ -186,7 +186,7 @@ fn stands_at_value(stands: bool) {
     if stands {
         static WATCHER: std::sync::Once = std::sync::Once::new();
         WATCHER.call_once(|| {
-            if let Err(e) = std::thread::Builder::new().name("jaxe-value-wait".into()).spawn(watch_values) {
+            if let Err(e) = std::thread::Builder::new().name("vicity-value-wait".into()).spawn(watch_values) {
                 tracing::warn!(error = %e, "queues: no thread to watch the memory values they wait for");
             }
         });
@@ -258,7 +258,7 @@ fn submit_cut(this: This, lists: &[This]) {
         // Sent to the card and not waited for: their host sides are taken
         // from the title's lists (which it may reset before they have run)
         // and come back, with their tables' slots, when they are settled.
-        // (`JAXE_SEND_AS_PREPARED`: in groups, each once prepared; another
+        // (`VICITY_SEND_AS_PREPARED`: in groups, each once prepared; another
         // thread's signal or wait on this queue goes after every group.)
         let to = crate::queues::for_kind(queue(this).kind);
         let sent = crate::host::sendprep::on() && {
@@ -647,7 +647,7 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
     if let Some(host) = crate::host::host() {
         // SAFETY: the title passes `count` lists.
         let lists = unsafe { std::slice::from_raw_parts(lists, count as usize) };
-        jaxe_tracy::title_thread_name("title: submits");
+        vicity_tracy::title_thread_name("title: submits");
         let _zones = crate::submitzones::enter(crate::submitzones::Place::Queue);
         #[cfg(feature = "diagnostics")]
         crate::passes::submitted(
@@ -927,7 +927,7 @@ fn system_timestamp() -> u64 {
 static FRAMES: AtomicU64 = AtomicU64::new(0);
 
 /// What runs after each present, on the presenting thread, once the host's
-/// Present has returned (`jaxe-hle` gameinput: the time from a change of
+/// Present has returned (`vicity-hle` gameinput: the time from a change of
 /// pad state to the presents after it).
 static ON_PRESENT: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 
@@ -953,7 +953,7 @@ extern "system" fn present(
     plane_parameters: *const Plane,
     _parameters: *const u8,
 ) -> HRESULT {
-    jaxe_tracy::title_thread_name("title: presents");
+    vicity_tracy::title_thread_name("title: presents");
     let _zones = crate::submitzones::enter(crate::submitzones::Place::Present);
     let _timed = crate::framewaits::call(crate::framewaits::Call::Present);
     #[cfg(feature = "diagnostics")]
@@ -1061,7 +1061,7 @@ extern "system" fn present(
         hook();
     }
     // The profiler's frame: from present to present.
-    jaxe_tracy::frame_mark();
+    vicity_tracy::frame_mark();
     S_OK
 }
 /// Diagnostics: logs a presented frame that is black after one that was

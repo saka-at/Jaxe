@@ -3,7 +3,7 @@
 //! The title's mip streaming kept the address of a range of its memory in a
 //! texture's memory field (+0x18) and in a job entry, read the levels' bytes
 //! into that range and made its views at the address. Its functions that did
-//! so are replaced whole (`apps/jaxe` `mips.rs`) and ask this module for a
+//! so are replaced whole (`apps/vicity` `mips.rs`) and ask this module for a
 //! handle where they asked the pager for a range: the levels' bytes pass
 //! through a buffer of this module's for the time of their read, are detiled
 //! into upload memory and copied into a host texture, and the title's views
@@ -110,7 +110,7 @@
 //! host texture of a description and first level is one shape,
 //! `crate::texevents::handle_shape`; the kind and `shifted` change only
 //! where the read's bytes lie, which the detiling undoes). That is a
-//! premise, checked by `JAXE_KEPT_CHECK` ([`kept_check`]).
+//! premise, checked by `VICITY_KEPT_CHECK` ([`kept_check`]).
 //!
 //! The store ([`Store`], under the handles' lock) indexes every complete
 //! such texture on the card by its name, with its users: the handles that
@@ -224,7 +224,7 @@
 //! name; a name found with another description than the change's (the name
 //! does not name one texture); a read made for a change answered from the
 //! store; levels detiled again that differ from what filled the found
-//! texture (`JAXE_KEPT_CHECK`); no budget reported for the card.
+//! texture (`VICITY_KEPT_CHECK`); no budget reported for the card.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -877,7 +877,7 @@ pub unsafe extern "system" fn view(resource: *const [u32; 14], desc: *const [u32
 /// [`view`], also for device method 0x230 called with a handle
 /// (`via_device`: a view writer the front end does not replace; counted).
 pub(crate) fn view_of(resource: &[u32; 14], desc: &[u32; 16], slot: u64, via_device: bool) {
-    let _zone = jaxe_tracy::zone_fine!("mips: a view of a handle");
+    let _zone = vicity_tracy::zone_fine!("mips: a view of a handle");
     let handle = u64::from(desc[10]) | u64::from(desc[11]) << 32;
     add(if via_device { VIEWS_DEVICE } else { VIEWS }, 1);
     let first = crate::resource::first_mip(desc);
@@ -925,7 +925,7 @@ pub enum Destination {
 }
 
 /// Where the storage queue writes a request's bytes, asked when the request
-/// is enqueued and kept with it to its end (`jaxe_hle` dstorage
+/// is enqueued and kept with it to its end (`vicity_hle` dstorage
 /// `enqueue_request`, `into_destination`, [`landed`]): from then on the
 /// request names the memory, so a buffer's memory is held from then on.
 pub fn destination(at: usize, len: usize) -> Destination {
@@ -972,7 +972,7 @@ fn cover(landed: &mut BTreeMap<usize, usize>, from: usize, to: usize) -> (usize,
     (end - start - before, twice)
 }
 
-/// A storage request into `into` ended, `ok` or failed (`jaxe_hle`
+/// A storage request into `into` ended, `ok` or failed (`vicity_hle`
 /// dstorage, on the worker, before the status entry after it is written).
 /// If that lies in a transient buffer, the bytes it names are landed; the
 /// buffer whose every byte has then landed is detiled here and its uploads
@@ -989,7 +989,7 @@ pub fn landed(into: Destination, ok: bool) {
         Change { id: u64, shape: Arc<Shape>, hosted: Arc<Hosted>, new: (u32, u32), cpu: bool, image: Image, origin: (Kind, bool) },
         Check(Box<Check>, Image),
     }
-    type Image = Option<(Option<jaxe_formats::texture::Layout>, u32)>;
+    type Image = Option<(Option<vicity_formats::texture::Layout>, u32)>;
     let complete = with_mips(|m| {
         // The hold keeps the memory, so no other buffer starts at its
         // address: the entry there, if any, is the hold's buffer. None: every
@@ -1169,7 +1169,7 @@ unsafe fn piece_hash(data: *const u8, f: &D3D12_PLACED_SUBRESOURCE_FOOTPRINT, ro
 /// `first`, as the title shifts it (`desc_rewrite_texture_srv_mip_range`
 /// 0x144ECC6C6: the width and the height shifted right by `first`, `first`
 /// levels fewer).
-fn shifted_layout(key: &[u32; 14], first: u32) -> Option<jaxe_formats::texture::Layout> {
+fn shifted_layout(key: &[u32; 14], first: u32) -> Option<vicity_formats::texture::Layout> {
     let mut k = *key;
     let width = ((u64::from(k[5]) << 32) | u64::from(k[4])) >> (first & 0x3F);
     k[4] = width as u32;
@@ -1182,7 +1182,7 @@ fn shifted_layout(key: &[u32; 14], first: u32) -> Option<jaxe_formats::texture::
 
 /// Where the layout puts level `level` of slice `slice` in the range's
 /// image: `[start, end)`.
-fn place(layout: &jaxe_formats::texture::Layout, level: u32, slice: u32) -> (u64, u64) {
+fn place(layout: &vicity_formats::texture::Layout, level: u32, slice: u32) -> (u64, u64) {
     let m = &layout.mips[level as usize];
     let start = u64::from(slice) * layout.slice_size + m.offset;
     let extent = match m.tail {
@@ -1233,13 +1233,13 @@ fn footprint(d: &D3D12_RESOURCE_DESC, sub: u32) -> Option<(D3D12_PLACED_SUBRESOU
 /// others at 0, never detiled from it). Its detiling of a level reads the
 /// level's bytes where the full layout's would read them in the image.
 fn relocated(
-    layout: &jaxe_formats::texture::Layout,
+    layout: &vicity_formats::texture::Layout,
     slice: u32,
     offset: u64,
     len: u64,
     pieces: &[(u32, u32)],
     shift: u32,
-) -> jaxe_formats::texture::Layout {
+) -> vicity_formats::texture::Layout {
     let mut r = layout.clone();
     r.slices = 1;
     r.slice_size = len;
@@ -1270,11 +1270,11 @@ fn detile(
     offset: u64,
     bytes: &[u8],
     cpu: bool,
-    image: Option<&(jaxe_formats::texture::Layout, u32)>,
+    image: Option<&(vicity_formats::texture::Layout, u32)>,
     count: usize,
     hashes: bool,
 ) -> Detiled {
-    let _zone = jaxe_tracy::zone!("mips: detile a read");
+    let _zone = vicity_tracy::zone!("mips: detile a read");
     let mut d = Detiled {
         upload: None,
         base: std::ptr::null(),
@@ -1287,7 +1287,7 @@ fn detile(
         Some((layout, shift)) => (layout, *shift),
         None => (shape.layout(), 0),
     };
-    let three_d = layout.desc.dimension == jaxe_formats::texture::Dimension::Tex3d;
+    let three_d = layout.desc.dimension == vicity_formats::texture::Dimension::Tex3d;
     let len = bytes.len() as u64;
     let end = offset + len;
     let whole = offset == 0 && len >= layout.size;
@@ -1452,7 +1452,7 @@ fn complete(store: &mut Store, handle: u64, r: &mut Record, c: Change) {
         return;
     }
     let layout = shape.layout();
-    let slices = if layout.desc.dimension == jaxe_formats::texture::Dimension::Tex3d { 1 } else { layout.slices };
+    let slices = if layout.desc.dimension == vicity_formats::texture::Dimension::Tex3d { 1 } else { layout.slices };
     let missing = (c.new.0..c.new.1.min(layout.desc.mips))
         .flat_map(|level| (0..slices).map(move |slice| (level, slice)))
         .filter(|p| !c.done.contains(p))
@@ -1770,7 +1770,7 @@ pub(crate) fn submission() {
     }
 }
 
-/// Diagnostics builds with `JAXE_KEPT_CHECK=1` (read once): a change
+/// Diagnostics builds with `VICITY_KEPT_CHECK=1` (read once): a change
 /// answered from the store is still read and detiled as before, and the
 /// hash of each piece it detiles is compared with the hash of what filled
 /// the found texture there ([`Stored::hashes`], made at its fill and
@@ -1780,7 +1780,7 @@ fn kept_check() -> bool {
     #[cfg(feature = "diagnostics")]
     {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *ON.get_or_init(|| std::env::var_os("JAXE_KEPT_CHECK").is_some_and(|v| v == "1"))
+        *ON.get_or_init(|| std::env::var_os("VICITY_KEPT_CHECK").is_some_and(|v| v == "1"))
     }
     #[cfg(not(feature = "diagnostics"))]
     false
@@ -1881,7 +1881,7 @@ thread_local! {
 /// (`crate::texevents::Hosted::for_loaded`). Its range is noted for this
 /// thread's place ([`placed_pages`]). Never 0.
 pub fn hand_out_loaded(l: &Loaded) -> u64 {
-    let _zone = jaxe_tracy::zone!("mips: a loaded texture handed out");
+    let _zone = vicity_tracy::zone!("mips: a loaded texture handed out");
     add(LOADED_HANDED, 1);
     let key = crate::resource::placed_desc_key(&l.desc);
     let shape = crate::texevents::handle_shape(&key, 0);
@@ -1922,7 +1922,7 @@ pub fn hand_out_loaded(l: &Loaded) -> u64 {
             let mips = shape.layout().desc.mips;
             let d = detile(shape, hosted, (0, mips), 0, bytes, false, None, LOADED_BYTES, false);
             let layout = shape.layout();
-            let slices = if layout.desc.dimension == jaxe_formats::texture::Dimension::Tex3d { 1 } else { layout.slices };
+            let slices = if layout.desc.dimension == vicity_formats::texture::Dimension::Tex3d { 1 } else { layout.slices };
             let missing = (mips * slices) as usize - d.done.len().min((mips * slices) as usize);
             if d.misplaced || missing > 0 {
                 premise(PLACE, || {
@@ -2214,7 +2214,7 @@ pub(crate) fn sent(handle: u64) {
 /// None, with the premise said: not a live loaded handle, a texture with a
 /// resource object (its state is the title's lists'), a level not held.
 pub fn level_image(handle: u64, level: u32) -> Option<CpuImage> {
-    let _zone = jaxe_tracy::zone!("mips: a loaded level's image");
+    let _zone = vicity_tracy::zone!("mips: a loaded level's image");
     enum Got {
         Image(CpuImage),
         Card(Arc<Hosted>, Plan),
@@ -2293,15 +2293,15 @@ pub fn level_image(handle: u64, level: u32) -> Option<CpuImage> {
 
 /// The first `len` bytes of loaded handle `handle`'s memory as the title
 /// placed them (fewer where the texture is smaller), for title code that
-/// reads a texture's memory itself, with no layout object (`apps/jaxe`
+/// reads a texture's memory itself, with no layout object (`apps/vicity`
 /// `mips.rs` `rows_from_memory`): the plain images ([`level_image`]) of the
 /// levels that begin there, each put back by the layout the bytes came in
-/// (`jaxe_formats::texture::Layout::tile`). What the layout leaves
+/// (`vicity_formats::texture::Layout::tile`). What the layout leaves
 /// between levels is zero. None, with the premise said: not a live loaded
 /// handle, a level's image not to be had, a layout with no address for an
 /// element.
 pub fn memory_start(handle: u64, len: usize) -> Option<Vec<u8>> {
-    let _zone = jaxe_tracy::zone!("mips: a loaded texture's memory rebuilt");
+    let _zone = vicity_tracy::zone!("mips: a loaded texture's memory rebuilt");
     let layout = with_mips(|m| match record(m, handle) {
         Ok(r) if r.loaded.is_some() => r.shown.as_ref().map(|(_, shape, _)| shape.layout().clone()),
         _ => None,
@@ -2311,7 +2311,7 @@ pub fn memory_start(handle: u64, len: usize) -> Option<Vec<u8>> {
         return None;
     };
     let len = len.min(layout.size as usize);
-    let three_d = layout.desc.dimension == jaxe_formats::texture::Dimension::Tex3d;
+    let three_d = layout.desc.dimension == vicity_formats::texture::Dimension::Tex3d;
     let slices = if three_d { 1 } else { layout.slices };
     let mut tiled = vec![0u8; layout.size as usize];
     for level in 0..layout.desc.mips.min(layout.mips.len() as u32) {
@@ -2542,7 +2542,7 @@ const PREMISE_NAMES: [&str; PREMISES] = [
     "a mip texture with no name (no file record for its texinfo, or the texinfo before its file's table): never kept",
     "a name found in the store with another description than the change's (the name does not name one texture)",
     "a read made for a change answered from the store",
-    "a piece of a found texture detiled again differs from what filled it (JAXE_KEPT_CHECK; expected 0)",
+    "a piece of a found texture detiled again differs from what filled it (VICITY_KEPT_CHECK; expected 0)",
     "no budget reported for the card's memory (nothing is kept)",
 ];
 /// Since the start, in every build.
@@ -2735,19 +2735,19 @@ pub(crate) fn line(frames: f64) {
     }
 }
 
-/// The most the kept side holds: `JAXE_KEPT_MIPS_MB` where set, else a twenty-fourth of the card's target,
+/// The most the kept side holds: `VICITY_KEPT_MIPS_MB` where set, else a twenty-fourth of the card's target,
 /// between 128 and 512 MB.
 fn kept_limit(target: u64, cap: Option<u64>) -> u64 {
     cap.unwrap_or((target / 24).clamp(128 << 20, 512 << 20))
 }
 
-/// `JAXE_KEPT_MIPS_MB=<n>`: [`kept_limit`] in MiB (0: no ceiling). Read once.
+/// `VICITY_KEPT_MIPS_MB=<n>`: [`kept_limit`] in MiB (0: no ceiling). Read once.
 fn kept_cap() -> Option<u64> {
     static CAP: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
     *CAP.get_or_init(|| {
-        let cap = std::env::var("JAXE_KEPT_MIPS_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()).map(|mb| mb.min(1 << 20) << 20);
+        let cap = std::env::var("VICITY_KEPT_MIPS_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()).map(|mb| mb.min(1 << 20) << 20);
         if let Some(bytes) = cap {
-            tracing::info!(mb = bytes >> 20, "kept mip levels: no more kept (JAXE_KEPT_MIPS_MB)");
+            tracing::info!(mb = bytes >> 20, "kept mip levels: no more kept (VICITY_KEPT_MIPS_MB)");
         }
         cap
     })

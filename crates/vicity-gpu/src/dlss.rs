@@ -1,8 +1,8 @@
 //! NVIDIA DLSS or AMD FSR in place of the title's FidelityFX upscaler
-//! (on by default; `JAXE_UPSCALER=off` leaves the title as it is).
+//! (on by default; `VICITY_UPSCALER=off` leaves the title as it is).
 //!
 //! The title calls FidelityFX through four imports of
-//! `amd_fidelityfx_loader_xbox.dll`; `apps/jaxe` puts [`create_context`],
+//! `amd_fidelityfx_loader_xbox.dll`; `apps/vicity` puts [`create_context`],
 //! [`destroy_context`], [`query`] and [`dispatch`] in their slots, so the
 //! console's FidelityFX code never runs. The descriptions are FidelityFX's
 //! public API (`ffx_api.h`, `ffx_upscale.h`): a context is an object of
@@ -11,7 +11,7 @@
 //! answered as FSR answers them, and a dispatch is a DLSS evaluation
 //! recorded into the title's host list where the dispatch stands; on an
 //! FSR context both are AMD's runtime's. The title picks the FidelityFX path
-//! only on a Series S; `apps/jaxe` detours its pick, after [`prepare`]
+//! only on a Series S; `apps/vicity` detours its pick, after [`prepare`]
 //! or [`crate::fsr::prepare`] said one of the two is ready.
 //!
 //! Which upscaler answers (the title's own, DLSS or FSR), and at what part
@@ -53,10 +53,10 @@ use crate::object::This;
 
 /// The title's upscaler is answered by DLSS or FSR where the host has one
 /// (checked when the title loads; with neither, the title keeps its own).
-/// `JAXE_UPSCALER=off` leaves the title's own, unhooked.
+/// `VICITY_UPSCALER=off` leaves the title's own, unhooked.
 pub fn wanted() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("JAXE_UPSCALER").map_or(true, |v| !v.trim().eq_ignore_ascii_case("off")))
+    *ON.get_or_init(|| std::env::var("VICITY_UPSCALER").map_or(true, |v| !v.trim().eq_ignore_ascii_case("off")))
 }
 
 /// The upscalers: the title's own (TAA2), DLSS, FSR.
@@ -192,7 +192,7 @@ pub fn live() -> bool {
 /// when what is asked is taken; empty with nothing to say.
 pub fn status() -> String {
     if let Some(why) = NOT_USED.get() {
-        return jaxe_core::i18n::format("status.not_there", &[why]);
+        return vicity_core::i18n::format("status.not_there", &[why]);
     }
     let mut said = Vec::new();
     let asked = ASKED_UPSCALER.load(Relaxed);
@@ -200,20 +200,20 @@ pub fn status() -> String {
         let why = MISSING[asked as usize - 1]
             .get()
             .map(String::as_str)
-            .unwrap_or_else(|| jaxe_core::i18n::text("status.not_readied"));
-        said.push(jaxe_core::i18n::format("status.upscaler_missing", &[&name(asked), &why]));
+            .unwrap_or_else(|| vicity_core::i18n::text("status.not_readied"));
+        said.push(vicity_core::i18n::format("status.upscaler_missing", &[&name(asked), &why]));
     }
     match TAKEN.load(Relaxed) {
         taken if taken != NOT_TAKEN && taken != asked_for() => {
             let key = if live() { "status.waits_frame_reset" } else { "status.taken_next_start" };
-            said.push(jaxe_core::i18n::text(key).to_owned());
+            said.push(vicity_core::i18n::text(key).to_owned());
         }
         taken => match upscaler_of(if taken == NOT_TAKEN { asked_for() } else { taken }) {
-            DLSS => said.push(jaxe_core::i18n::text("status.dlss_answers").to_owned()),
+            DLSS => said.push(vicity_core::i18n::text("status.dlss_answers").to_owned()),
             XESS => said.push(format!("XeSS {} answers", crate::xess::version().unwrap_or_default())),
             FSR => said.push(match crate::fsr::version() {
-                Some(v) => jaxe_core::i18n::format("status.fsr_version_answers", &[&v]),
-                None => jaxe_core::i18n::text("status.fsr_answers").to_owned(),
+                Some(v) => vicity_core::i18n::format("status.fsr_version_answers", &[&v]),
+                None => vicity_core::i18n::text("status.fsr_answers").to_owned(),
             }),
             _ => {}
         },
@@ -592,7 +592,7 @@ fn export(module: usize, name: &std::ffi::CStr) -> Result<usize, String> {
     }
 }
 
-/// NGX's own log lines (`JAXE_DLSS_LOG=1`).
+/// NGX's own log lines (`VICITY_DLSS_LOG=1`).
 unsafe extern "C" fn ngx_log(message: *const u8, _level: u32, _feature: i32) {
     if message.is_null() {
         return;
@@ -612,10 +612,10 @@ fn probe(allocate: GetParams, destroy: DestroyParams) -> Option<Layout> {
             return None;
         }
         let map = Map { params, layout };
-        map.set_u32(c"jaxe.probe.u32", 0x1234_5678);
-        map.set_f32(c"jaxe.probe.f32", 2.5);
-        let whole = map.get_u32(c"jaxe.probe.u32") == Some(0x1234_5678)
-            && map.get(layout.get_f32, c"jaxe.probe.f32").map(|v| v as u32) == Some(2.5f32.to_bits());
+        map.set_u32(c"vicity.probe.u32", 0x1234_5678);
+        map.set_f32(c"vicity.probe.f32", 2.5);
+        let whole = map.get_u32(c"vicity.probe.u32") == Some(0x1234_5678)
+            && map.get(layout.get_f32, c"vicity.probe.f32").map(|v| v as u32) == Some(2.5f32.to_bits());
         // SAFETY: a map from `allocate`.
         unsafe { destroy(params) };
         if whole {
@@ -625,9 +625,9 @@ fn probe(allocate: GetParams, destroy: DestroyParams) -> Option<Layout> {
     None
 }
 
-/// The preset asked (`JAXE_DLSS_PRESET`: a letter or the number), else M.
+/// The preset asked (`VICITY_DLSS_PRESET`: a letter or the number), else M.
 fn preset() -> u32 {
-    match std::env::var("JAXE_DLSS_PRESET") {
+    match std::env::var("VICITY_DLSS_PRESET") {
         Ok(v) => {
             let v = v.trim();
             match v.parse::<u32>() {
@@ -654,7 +654,7 @@ fn preset_name(preset: u32) -> String {
 /// there and checks the parameter maps' layout. Ok: the line to print;
 /// Err: why DLSS is not used.
 pub fn prepare() -> Result<String, String> {
-    let _zone = jaxe_tracy::zone!("upscaler: prepare");
+    let _zone = vicity_tracy::zone!("upscaler: prepare");
     let host = crate::host::host().ok_or("no host D3D12 device")?;
     let (module, core) = load_core()?;
     let init = export(module, c"NVSDK_NGX_D3D12_Init_ProjectID")?;
@@ -685,12 +685,12 @@ pub fn prepare() -> Result<String, String> {
         )
     };
     // The model's folder, searched after the program's own.
-    let model = std::env::var("JAXE_DLSS_PATH").ok().filter(|p| !p.trim().is_empty());
+    let model = std::env::var("VICITY_DLSS_PATH").ok().filter(|p| !p.trim().is_empty());
     // Kept for the run: NGX may look in the folder after init returns.
     let paths: &'static [*const u16] = Box::leak(
         model.as_deref().map(|p| Box::leak(wide(p).into_boxed_slice()).as_ptr()).into_iter().collect(),
     );
-    let log = std::env::var_os("JAXE_DLSS_LOG").is_some_and(|v| v == "1");
+    let log = std::env::var_os("VICITY_DLSS_LOG").is_some_and(|v| v == "1");
     let info: &'static CommonInfo = Box::leak(Box::new(CommonInfo {
         paths: if paths.is_empty() { std::ptr::null() } else { paths.as_ptr() },
         path_count: paths.len() as u32,
@@ -739,11 +739,11 @@ pub fn prepare() -> Result<String, String> {
         return Err(format!(
             "DLSS is not available (SuperSampling.Available {available:?}, FeatureInitResult {init_result:?}; \
              model folder {})",
-            model.as_deref().unwrap_or("none: JAXE_DLSS_PATH unset")
+            model.as_deref().unwrap_or("none: VICITY_DLSS_PATH unset")
         ));
     }
     let preset = preset();
-    let negate_jitter = std::env::var("JAXE_DLSS_JITTER").as_deref() == Ok("negate");
+    let negate_jitter = std::env::var("VICITY_DLSS_JITTER").as_deref() == Ok("negate");
     let _ = NGX.set(Ngx {
         capability: get_capability,
         allocate,
@@ -760,7 +760,7 @@ pub fn prepare() -> Result<String, String> {
         model.as_deref().unwrap_or("none (the program's own)"),
         preset_name(preset),
         layout.name,
-        if negate_jitter { ", jitter negated (JAXE_DLSS_JITTER=negate)" } else { "" }
+        if negate_jitter { ", jitter negated (VICITY_DLSS_JITTER=negate)" } else { "" }
     ))
 }
 
@@ -972,7 +972,7 @@ fn read<T: Copy>(desc: *const u8, offset: usize) -> T {
 /// A context is written whatever the runtime answered: the title does not
 /// test the result (`gctx_ffx_fsr_create_context_q`).
 pub extern "system" fn create_context(context: *mut *mut c_void, desc: *const u8, _alloc: *const c_void) -> u32 {
-    let _zone = jaxe_tracy::zone!("upscaler: create context");
+    let _zone = vicity_tracy::zone!("upscaler: create context");
     if context.is_null() || desc.is_null() {
         return FFX_PARAMETER;
     }
@@ -1171,7 +1171,7 @@ fn make_feature(
     output: [u32; 2],
     auto_exposure: bool,
 ) -> Option<Feature> {
-    let _zone = jaxe_tracy::zone!("upscaler: make the feature");
+    let _zone = vicity_tracy::zone!("upscaler: make the feature");
     let mut params = std::ptr::null_mut();
     // SAFETY: the export; it writes the map's pointer.
     let result = unsafe { (ngx.allocate)(&mut params) };
@@ -1294,7 +1294,7 @@ pub(crate) fn output_resource<'a>(list: &crate::host::HostList, resource: This) 
 /// dispatch ([`crate::fsr::dispatch`]), else DLSS evaluated where the
 /// title's list stands.
 pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u32 {
-    let _zone = jaxe_tracy::zone!("upscaler: evaluate");
+    let _zone = vicity_tracy::zone!("upscaler: evaluate");
     if context.is_null() || desc.is_null() {
         return FFX_PARAMETER;
     }
@@ -1536,7 +1536,7 @@ pub(crate) fn report(frames: f64) {
     let pre = pre.map_or("none".to_owned(), |(p, bad)| format!("{}..{}, {bad} not finite", p[0], p[1]));
     let fsr = crate::fsr::report(frames);
     tracing::debug!(
-        "  upscaler (JAXE_UPSCALER) per frame: DLSS {:.2} evaluated, {:.2} failed, {:.2} resets, {:.2} dispatches \
+        "  upscaler (VICITY_UPSCALER) per frame: DLSS {:.2} evaluated, {:.2} failed, {:.2} resets, {:.2} dispatches \
          with nothing recorded (no host list or resource), {:.2} without an exposure texture; {fsr}; queries {:.2} \
          phase counts, {:.2} jitters, {:.2} memory, {:.2} other; jitter passed {jitter}; pre-exposure passed {pre}; \
          last render {}x{}, output {}x{}; since the start {} DLSS features made, {} released, {} mode picks answered \

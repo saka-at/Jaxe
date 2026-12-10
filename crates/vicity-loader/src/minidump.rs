@@ -3,7 +3,7 @@
 //! The idea and the switch's shape from ReVIctory (GPL-3.0-or-later),
 //! `crates/victory-loader/src/minidump.rs`: a `crash` dump from the
 //! unhandled-exception report, a `hang` dump when no frame has begun for a
-//! while (the stall observer's first report, `JAXE_STALL_S`, 20 s by
+//! while (the stall observer's first report, `VICITY_STALL_S`, 20 s by
 //! default: before the title's own watchdog ends the process at 30 s). Done
 //! differently here: the dump holds no heap and no data sections (see
 //! [`dump_type`]), only the newest [`KEEP`] of each kind are kept, and it is written from
@@ -13,7 +13,7 @@
 //! and then allocates and takes the loader's locks; in the process itself a
 //! thread suspended while it holds one of those deadlocks the dump, with
 //! every thread suspended for good. So a thread of ours started early
-//! ([`write_dumps_to`]) waits for a request and runs `jaxe.exe write-dump`
+//! ([`write_dumps_to`]) waits for a request and runs `vicity-engine.exe write-dump`
 //! (a copy of the program, [`write`]) on this process, and waits for it. A
 //! request is a few atomic stores and `SetEvent`: the exception filter
 //! allocates nothing and takes no lock for it, and waits at most
@@ -24,7 +24,7 @@
 //! The dumps go to `logs\dumps` (a folder of their own, which none of the
 //! launchers' log bundles reads; the relay refuses any file that is not
 //! text) and stay on the PC: they hold title memory (each thread's stack).
-//! `JAXE_DUMPS=0` writes none.
+//! `VICITY_DUMPS=0` writes none.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -102,7 +102,7 @@ static HANGS: AtomicU32 = AtomicU32::new(0);
 /// Dumps written, for tests and the log.
 static WRITTEN: AtomicU64 = AtomicU64::new(0);
 
-/// Whether `value` (of `JAXE_DUMPS`) turns the dumps off.
+/// Whether `value` (of `VICITY_DUMPS`) turns the dumps off.
 fn off(value: Option<&str>) -> bool {
     value.is_some_and(|v| matches!(v.trim(), "0" | "off"))
 }
@@ -125,14 +125,14 @@ pub fn dump_type() -> MINIDUMP_TYPE {
         | MiniDumpIgnoreInaccessibleMemory
 }
 
-/// `jaxe-<unix time>-<process id>-<reason>.dmp`.
+/// `vicity-<unix time>-<process id>-<reason>.dmp`.
 fn file_name(reason: &str, unix: u64, pid: u32) -> String {
-    format!("jaxe-{unix}-{pid}-{reason}.dmp")
+    format!("vicity-{unix}-{pid}-{reason}.dmp")
 }
 
 /// Whether `name` is one of our dumps (the only files [`prune`] removes).
 fn is_ours(name: &str) -> bool {
-    name.starts_with("jaxe-") && name.ends_with(".dmp")
+    name.starts_with("vicity-") && name.ends_with(".dmp")
 }
 
 /// The kind of one of our dumps, for [`prune`]: the reason in its name.
@@ -188,12 +188,12 @@ fn prune(dir: &Path, keep: usize) {
 }
 
 /// Starts the thread that writes dumps into `dir` (made when the first is
-/// written) with `jaxe.exe write-dump` (`exe` the program), unless
-/// `JAXE_DUMPS=0`. Call once, before title code runs: from then on a crash
+/// written) with `vicity-engine.exe write-dump` (`exe` the program), unless
+/// `VICITY_DUMPS=0`. Call once, before title code runs: from then on a crash
 /// ([`crash_dump`]) and a stall ([`hang_dump`]) are dumped.
 pub fn write_dumps_to(dir: PathBuf, exe: PathBuf) {
-    if off(std::env::var("JAXE_DUMPS").ok().as_deref()) {
-        tracing::info!("minidumps: off (JAXE_DUMPS=0)");
+    if off(std::env::var("VICITY_DUMPS").ok().as_deref()) {
+        tracing::info!("minidumps: off (VICITY_DUMPS=0)");
         return;
     }
     start(dir, vec![exe.into_os_string(), "write-dump".into()]);
@@ -229,7 +229,7 @@ fn start(dir: PathBuf, command: Vec<OsString>) {
         return;
     }
     let spawned = std::thread::Builder::new()
-        .name("jaxe-minidump".into())
+        .name("vicity-minidump".into())
         .spawn(|| {
             let Some(setup) = SETUP.get() else { return };
             // SAFETY: a plain query.
@@ -247,7 +247,7 @@ fn start(dir: PathBuf, command: Vec<OsString>) {
         });
     match spawned {
         Ok(_) => tracing::info!(
-            "minidumps: a crash and a stall write one to {} (thread stacks and modules, no heap; kept on this PC, the newest {KEEP} of each; JAXE_DUMPS=0 turns them off)",
+            "minidumps: a crash and a stall write one to {} (thread stacks and modules, no heap; kept on this PC, the newest {KEEP} of each; VICITY_DUMPS=0 turns them off)",
             SETUP.get().map_or("", |s| s.label.as_str())
         ),
         Err(e) => tracing::warn!("minidumps: none this run (thread not started: {e})"),
@@ -275,12 +275,12 @@ fn serve(setup: &Setup) {
         Ok(()) => {
             WRITTEN.fetch_add(1, Ordering::Relaxed);
             format!(
-                "jaxe: {} minidump {name} written to {} (every thread's stack and the module list; it stays on this PC)",
+                "vicity: {} minidump {name} written to {} (every thread's stack and the module list; it stays on this PC)",
                 reason.word(),
                 setup.label
             )
         }
-        Err(e) => format!("jaxe: {} minidump not written: {e}", reason.word()),
+        Err(e) => format!("vicity: {} minidump not written: {e}", reason.word()),
     };
     tracing::warn!("{text}");
     // Beside the crash's report; a hang's goes to the run's log alone (a
@@ -310,7 +310,7 @@ fn run_writer(
         .arg(format!("{exception:#x}"))
         .arg(out)
         // A tracy build's wait for a profiler is not the writer's.
-        .env_remove("JAXE_TRACY_WAIT")
+        .env_remove("VICITY_TRACY_WAIT")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -407,7 +407,7 @@ pub fn hang_dump() {
     ask(setup, Reason::Hang, 0, unsafe { GetCurrentThreadId() });
 }
 
-/// `jaxe.exe write-dump`: writes a dump of process `pid` to `out`, with the
+/// `vicity-engine.exe write-dump`: writes a dump of process `pid` to `out`, with the
 /// exception whose pointers lie at `exception` in that process (0: none)
 /// on thread `thread`. Run in a process of its own: the dumped one is
 /// suspended while it is written.
@@ -460,7 +460,7 @@ pub fn write(pid: u32, thread: u32, exception: usize, out: &Path) -> Result<(), 
     result
 }
 
-/// [`write`] from `jaxe.exe write-dump`'s arguments (the exception in hex).
+/// [`write`] from `vicity-engine.exe write-dump`'s arguments (the exception in hex).
 pub fn write_from_args(pid: u32, thread: u32, exception: &str, out: &Path) -> Result<(), String> {
     let hex = exception.trim().trim_start_matches("0x");
     let exception =
@@ -482,7 +482,7 @@ mod tests {
 
     /// A fresh folder of the tests'.
     fn folder(what: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("jaxe-minidump-{what}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("vicity-minidump-{what}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -538,19 +538,19 @@ mod tests {
         assert!(!off(Some("1")));
         assert!(off(Some("0")));
         assert!(off(Some(" off ")));
-        assert_eq!(file_name("crash", 17, 42), "jaxe-17-42-crash.dmp");
+        assert_eq!(file_name("crash", 17, 42), "vicity-17-42-crash.dmp");
         assert!(is_ours(&file_name("hang", 1, 2)));
         assert_eq!(kind(&file_name("hang", 1, 2)), "hang");
         assert_eq!(kind(&file_name("crash", 1, 2)), "crash");
         assert_eq!(
-            label(Path::new(r"C:\Users\someone\jaxe\logs\dumps")),
+            label(Path::new(r"C:\Users\someone\vicity\logs\dumps")),
             r"logs\dumps"
         );
         assert_eq!(
-            label(Path::new(r"D:\jaxe\data\4D5D7E4B\dumps")),
+            label(Path::new(r"D:\vicity\data\4D5D7E4B\dumps")),
             r"4D5D7E4B\dumps"
         );
-        assert!(!is_ours("run-1.log.err") && !is_ours("jaxe-1.log") && !is_ours("other.dmp"));
+        assert!(!is_ours("run-1.log.err") && !is_ours("vicity-1.log") && !is_ours("other.dmp"));
         use windows_sys::Win32::System::Diagnostics::Debug::{
             MiniDumpWithDataSegs, MiniDumpWithFullMemory, MiniDumpWithHandleData,
             MiniDumpWithIndirectlyReferencedMemory, MiniDumpWithPrivateReadWriteMemory,
@@ -608,7 +608,7 @@ mod tests {
     /// In a child copy of this test binary: waits to be dumped and ended.
     #[test]
     fn sleeper_child() {
-        if std::env::var_os("JAXE_MINIDUMP_SLEEPER").is_none() {
+        if std::env::var_os("VICITY_MINIDUMP_SLEEPER").is_none() {
             return;
         }
         let _others = (0..3)
@@ -617,11 +617,11 @@ mod tests {
         std::thread::sleep(Duration::from_secs(60));
     }
 
-    /// In a child copy of this test binary: `jaxe.exe write-dump`, with the
+    /// In a child copy of this test binary: `vicity-engine.exe write-dump`, with the
     /// four arguments last on its command line.
     #[test]
     fn writer_child() {
-        if std::env::var_os("JAXE_MINIDUMP_WRITER").is_none() {
+        if std::env::var_os("VICITY_MINIDUMP_WRITER").is_none() {
             return;
         }
         let args: Vec<String> = std::env::args().collect();
@@ -649,7 +649,7 @@ mod tests {
     #[test]
     fn a_dump_holds_the_threads_and_their_stacks_only() {
         let dir = folder("outside");
-        let mut sleeper = child("minidump::tests::sleeper_child", "JAXE_MINIDUMP_SLEEPER")
+        let mut sleeper = child("minidump::tests::sleeper_child", "VICITY_MINIDUMP_SLEEPER")
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
@@ -719,7 +719,7 @@ mod tests {
             }),
         );
         // SAFETY: test-only: the child is told of a writer through its environment.
-        unsafe { std::env::set_var("JAXE_MINIDUMP_WRITER", "1") };
+        unsafe { std::env::set_var("VICITY_MINIDUMP_WRITER", "1") };
         #[repr(C, align(16))]
         struct Aligned(CONTEXT);
         // SAFETY: zeroed plain data, filled by the system.

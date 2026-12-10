@@ -13,11 +13,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
-pub use jaxe_core::pad::PadControl;
-use jaxe_core::pad::{
+pub use vicity_core::pad::PadControl;
+use vicity_core::pad::{
     VK_BACK, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB, VK_UP, fallback_key,
 };
-use jaxe_formats::gfx::{
+use vicity_formats::gfx::{
     self, Change, Contour, Depth, Edge, Movie, Placement, Point, ShapeBody, Sprite,
 };
 
@@ -206,7 +206,7 @@ fn key_label(virtual_key: u8) -> Option<&'static str> {
 }
 
 /// The letter the player's keyboard prints where the US layout has each of A to Z, for
-/// the letters read by their place (`jaxe_core::pad::LETTER_POSITIONS`): on AZERTY the
+/// the letters read by their place (`vicity_core::pad::LETTER_POSITIONS`): on AZERTY the
 /// prompt for forward shows Z, the key pressed, not W. Unset: the US letters.
 static PRINTED: OnceLock<[u8; 26]> = OnceLock::new();
 
@@ -252,7 +252,7 @@ pub(crate) fn drawing_driving<R>(driving: bool, draw: impl FnOnce() -> R) -> R {
 
 /// Each icon number of the icon movie with its label: the on-foot keys' (as drawn), or the driver seat's
 /// ([`use_driving_keys`]). Icons without a label are left out. For the live swap of icons by number while driving
-/// (`jaxe-hle`'s icon swap): an icon whose driver-seat label differs is shown as another icon drawn with that label.
+/// (`vicity-hle`'s icon swap): an icon whose driver-seat label differs is shown as another icon drawn with that label.
 pub fn icon_labels(driving: bool) -> Vec<(u32, Vec<&'static str>)> {
     drawing_driving(driving, || {
         ICONS
@@ -701,8 +701,8 @@ mod tests {
     use std::collections::HashMap;
     use std::time::{Duration, Instant};
 
-    use jaxe_core::pad::{PadControl, VK_BACK, VK_RETURN, fallback_key};
-    use jaxe_formats::gfx::{Contour, Edge, Point};
+    use vicity_core::pad::{PadControl, VK_BACK, VK_RETURN, fallback_key};
+    use vicity_formats::gfx::{Contour, Edge, Point};
 
     use super::fixtures::{
         DEFINE_SHAPE_3, PLACE_OBJECT_3, SHOW_FRAME, icon_movie, known_icons, mask, parts, picture,

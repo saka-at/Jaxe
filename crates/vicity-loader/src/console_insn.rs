@@ -1131,13 +1131,13 @@ const PATCH_LOOPS: u32 = 1;
 #[cfg(windows)]
 const PATCH_SPINS: u32 = 2;
 
-/// What is replaced in the title's code where it faults (`JAXE_CONSOLE_PATCH`, bits: 1 zeroing loops, 2 spin
+/// What is replaced in the title's code where it faults (`VICITY_CONSOLE_PATCH`, bits: 1 zeroing loops, 2 spin
 /// waits; unset: 1; 0: nothing, all done in the handler as before).
 #[cfg(windows)]
 fn patches() -> u32 {
     static ON: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        std::env::var("JAXE_CONSOLE_PATCH").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(PATCH_LOOPS)
+        std::env::var("VICITY_CONSOLE_PATCH").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(PATCH_LOOPS)
     })
 }
 

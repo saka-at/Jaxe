@@ -84,7 +84,7 @@ pub fn nearest_rank(sorted: &[f64], q: f64) -> Option<f64> {
 }
 
 /// The layer's own pick of a second's percentile: the time at
-/// `round((n - 1) * q)` of its `n` times sorted (jaxe-gpu perflog.rs).
+/// `round((n - 1) * q)` of its `n` times sorted (vicity-gpu perflog.rs).
 fn layer_rank(n: usize, q: f64) -> usize {
     ((n.max(1) - 1) as f64 * q).round() as usize
 }

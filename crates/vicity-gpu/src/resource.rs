@@ -9,7 +9,7 @@ use std::alloc::{Layout, alloc_zeroed, dealloc};
 use std::ffi::c_void;
 use std::ptr::NonNull;
 
-use jaxe_formats::texture;
+use vicity_formats::texture;
 
 use crate::object::{
     self, E_INVALIDARG, E_OUTOFMEMORY, HEAP, HRESULT, Iid, Object, RESOURCE, S_OK, Table, This,
@@ -157,7 +157,7 @@ pub(crate) fn element(format: u32) -> Option<(u64, u64)> {
 }
 
 /// A texture's layout in console memory, as the console's layout library
-/// gives it (`jaxe-hle`'s `xg` serves the same): the description's
+/// gives it (`vicity-hle`'s `xg` serves the same): the description's
 /// layout field is `0x100 | swizzle mode`, 1 linear, 0 the library's pick.
 pub(crate) fn texture_layout(desc: &ResourceDesc) -> Option<texture::Texture> {
     use texture::{Dimension, Swizzle, TextureDesc};
@@ -2263,7 +2263,7 @@ fn host_texture(
     // heap that stays (`crate::texheap`), not a committed texture of its
     // own, which the title's streaming would make by the thousand a second.
     let Some(title) = title else {
-        let _zone = jaxe_tracy::zone!("host texture: placed in a heap");
+        let _zone = vicity_tracy::zone!("host texture: placed in a heap");
         let state = D3D12_RESOURCE_STATES(crate::host::legal_for(d.flags, crate::host::texture_state(state)) as i32);
         let texture = crate::texheap::texture(host, (&raw const d).cast(), state)?;
         name(&texture, false);
@@ -2299,7 +2299,7 @@ fn host_texture(
             casts.iter().map(|&f| windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(f as i32)).collect();
         let mut texture: Option<ID3D12Resource> = None;
         if let Some((pool_heap, offset, generation)) = &in_pool {
-            let _zone = jaxe_tracy::zone!("host texture: CreatePlacedResource2");
+            let _zone = vicity_tracy::zone!("host texture: CreatePlacedResource2");
             // SAFETY: as the committed creation below, in a live heap at
             // an offset of its layout's.
             let made = unsafe {
@@ -2333,7 +2333,7 @@ fn host_texture(
                 }
             }
         }
-        let _zone = jaxe_tracy::zone!("host texture: CreateCommittedResource3");
+        let _zone = vicity_tracy::zone!("host texture: CreateCommittedResource3");
         // SAFETY: a description of the host's layout, a clear value of the
         // same (format, then color or depth and stencil), the formats as
         // many as given; the out pointer is ours.

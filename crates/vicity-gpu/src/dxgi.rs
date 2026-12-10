@@ -138,7 +138,7 @@ extern "system" fn adapter_description(_: This, out: *mut AdapterDescription) ->
         return E_INVALIDARG;
     }
     let mut name = [0; 128];
-    for (slot, unit) in name.iter_mut().zip("jaxe console GPU".encode_utf16()) {
+    for (slot, unit) in name.iter_mut().zip("vicity console GPU".encode_utf16()) {
         *slot = unit;
     }
     // shortcut: memory sizes are the title's split (GPU-optimal, standard),
@@ -219,7 +219,7 @@ struct Mode {
 }
 const _: () = assert!(size_of::<Mode>() == 32);
 
-/// The size of the display the console reports: `JAXE_RESOLUTION` if set
+/// The size of the display the console reports: `VICITY_RESOLUTION` if set
 /// (`WxH`), else `3840x2160` (a console reports the television it is plugged
 /// into: a Series X on a 1080p set lists a 1080p mode).
 fn parse_resolution(raw: &str) -> Option<(u32, u32)> {
@@ -232,7 +232,7 @@ fn parse_resolution(raw: &str) -> Option<(u32, u32)> {
 pub(crate) fn display_size() -> (u32, u32) {
     static SIZE: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
     *SIZE.get_or_init(|| {
-        let size = std::env::var("JAXE_RESOLUTION")
+        let size = std::env::var("VICITY_RESOLUTION")
             .ok()
             .as_deref()
             .and_then(parse_resolution)
@@ -281,12 +281,12 @@ extern "system" fn modes(
 }
 
 /// The refresh rate of the reported mode: 60 Hz, as a console on a 60 Hz set.
-/// The bench build takes `JAXE_BENCH_DISPLAY_HZ` (for example 120): with the
+/// The bench build takes `VICITY_BENCH_DISPLAY_HZ` (for example 120): with the
 /// frame-rate cap 0 the title paces by this rate, so a 60 Hz mode caps an
 /// "uncapped" bench at 60 fps. Not in the play build.
 fn display_hz() -> u32 {
     if cfg!(feature = "bench") {
-        if let Some(hz) = std::env::var("JAXE_BENCH_DISPLAY_HZ").ok().and_then(|v| v.trim().parse::<u32>().ok()) {
+        if let Some(hz) = std::env::var("VICITY_BENCH_DISPLAY_HZ").ok().and_then(|v| v.trim().parse::<u32>().ok()) {
             if (30..=240).contains(&hz) {
                 return hz;
             }
@@ -309,7 +309,7 @@ mod tests {
     use super::parse_resolution;
 
     #[test]
-    fn parses_jaxe_resolution() {
+    fn parses_vicity_resolution() {
         assert_eq!(parse_resolution("1920x1080"), Some((1920, 1080)));
         assert_eq!(parse_resolution(" 2560X1440 "), Some((2560, 1440)));
         assert_eq!(parse_resolution("1280x720"), Some((1280, 720)));

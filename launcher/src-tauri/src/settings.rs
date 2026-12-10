@@ -1,4 +1,4 @@
-//! `jaxe.ini`: the settings file `jaxe.ps1` reads and writes (one `Key=value` per
+//! `vicity.ini`: the settings file `vicity.ps1` reads and writes (one `Key=value` per
 //! line, UTF-8 with a byte-order mark, as Windows PowerShell's
 //! `Set-Content -Encoding UTF8` writes it). Both launchers share it, so a key
 //! this one does not know is kept as it is, in its place.
@@ -18,7 +18,7 @@ fn is_key(k: &str) -> bool {
 }
 
 /// Reads the file; a missing file is no entries. Lines that are not
-/// `Key=value` (the launcher writes none) are dropped, as `jaxe.ps1` drops them.
+/// `Key=value` (the launcher writes none) are dropped, as `vicity.ps1` drops them.
 pub fn load(path: &Path) -> io::Result<Entries> {
     let bytes = match fs::read(path) {
         Ok(b) => b,
@@ -35,7 +35,7 @@ pub fn load(path: &Path) -> io::Result<Entries> {
         if !is_key(k) {
             continue;
         }
-        // A key written twice: the last one counts (as `jaxe.ps1` reads it).
+        // A key written twice: the last one counts (as `vicity.ps1` reads it).
         if let Some(slot) = out.iter_mut().find(|(ok, _)| ok == k) {
             slot.1 = v.to_owned();
         } else {
@@ -80,9 +80,9 @@ pub fn save(path: &Path, updates: &BTreeMap<String, String>) -> io::Result<Entri
     Ok(entries)
 }
 
-/// The one-time changes `jaxe.ps1` (Load-Settings) makes to an older install's
+/// The one-time changes `vicity.ps1` (Load-Settings) makes to an older install's
 /// settings at its first start, as updates to save. ViCity makes them itself
-/// when it opens such a file: made later, by the Play run's `jaxe.ps1 -NoGui`,
+/// when it opens such a file: made later, by the Play run's `vicity.ps1 -NoGui`,
 /// they would put back picks made here in the meantime.
 pub fn migrate(entries: &Entries) -> BTreeMap<String, String> {
     let get = |k: &str| {
@@ -127,7 +127,7 @@ mod tests {
     fn keeps_order_unknown_keys_and_bom() {
         let dir = std::env::temp_dir().join(format!("vicity-ini-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let p = dir.join("jaxe.ini");
+        let p = dir.join("vicity.ini");
         fs::write(
             &p,
             "\u{feff}GameDir=D:\\Spiele\\Ä\r\nOddKey=1\r\nnot a line\r\nProfile=Auto\r\n",
@@ -149,7 +149,7 @@ mod tests {
     }
 
     #[test]
-    fn migrates_like_jaxe_ps1() {
+    fn migrates_like_vicity_ps1() {
         let e = |s: &[(&str, &str)]| -> Entries {
             s.iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))

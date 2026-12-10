@@ -3,13 +3,13 @@
 //! same entry hook, test and remedy; names and logging adapted.
 //!
 //! The title's record sets kept from passing their 16-bit capacity (on by
-//! default; `JAXE_RECORD_GUARD=0` leaves the title's code as it is). A set
+//! default; `VICITY_RECORD_GUARD=0` leaves the title's code as it is). A set
 //! grows with a capacity computed in 32 bits but stored in 16, so a set whose
 //! records pass 0xFFE0 bytes gets a capacity of a few bytes and the next
 //! pushes write about 64 KiB below its buffer: memory corrupted, a crash
 //! later. Type-0x1A records are never dropped by the title's own compaction,
 //! so a set of them holds every one pushed since its last clear (1,365 reach
-//! 0xFFF0). See `jaxe_game::hooks::RecordSetGuard` for the sites.
+//! 0xFFF0). See `vicity_game::hooks::RecordSetGuard` for the sites.
 //!
 //! The pusher of those records cannot refuse a push (it has no "not added"
 //! result), so at its entry, when the push would take the set's used bytes
@@ -25,7 +25,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
-use jaxe_game::hooks::RecordSetGuard;
+use vicity_game::hooks::RecordSetGuard;
 
 /// A push is near the limit when it would take the set's used bytes past
 /// this.
@@ -189,7 +189,7 @@ fn now_ms() -> u64 {
 /// Entered at the type-0x1A pusher, rcx the set: kills the oldest live
 /// records and compacts the set first when the push would take it past what
 /// its 16-bit fields hold.
-unsafe extern "C" fn pushing(regs: *mut jaxe_loader::callhook::Regs) {
+unsafe extern "C" fn pushing(regs: *mut vicity_loader::callhook::Regs) {
     if BUSY.try_with(Cell::get).unwrap_or(true) {
         return;
     }
@@ -267,7 +267,7 @@ unsafe extern "C" fn pushing(regs: *mut jaxe_loader::callhook::Regs) {
     }
 }
 
-/// Whether `value` (of `JAXE_RECORD_GUARD`) asks to leave the title's code
+/// Whether `value` (of `VICITY_RECORD_GUARD`) asks to leave the title's code
 /// as it is.
 fn off(value: Option<&str>) -> bool {
     value.is_some_and(|v| v.trim() == "0")
@@ -300,16 +300,16 @@ fn differences(t: &RecordSetGuard, read: impl Fn(usize, usize) -> Vec<u8>) -> Ve
 
 /// Hooks the entry of the title's type-0x1A pusher with the guard, in the
 /// image at `base`, if it is a build we have the places for
-/// (`jaxe_game::hooks::RecordSetGuard`) and `JAXE_RECORD_GUARD` is not 0.
+/// (`vicity_game::hooks::RecordSetGuard`) and `VICITY_RECORD_GUARD` is not 0.
 /// Every place the guard relies on is compared first, and nothing is placed,
 /// with one warning, when one differs. Call once, before the title runs.
 pub fn install(blake3_hex: &str, base: usize) {
     const WITHOUT: &str = "a record set past 0xFFE0 bytes writes below its buffer";
-    if off(std::env::var("JAXE_RECORD_GUARD").ok().as_deref()) {
-        tracing::info!("hook: record guard off, the title's code as it is (JAXE_RECORD_GUARD=0)");
+    if off(std::env::var("VICITY_RECORD_GUARD").ok().as_deref()) {
+        tracing::info!("hook: record guard off, the title's code as it is (VICITY_RECORD_GUARD=0)");
         return;
     }
-    let Some(t) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.record_set_guard) else {
+    let Some(t) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.record_set_guard) else {
         tracing::warn!("hook: none for this build (record guard): {WITHOUT}");
         return;
     };
@@ -331,7 +331,7 @@ pub fn install(blake3_hex: &str, base: usize) {
     // SAFETY: the table is for this exact image (its hash), mapped at `base`,
     // and no title code runs yet; `hook_entry` compares the prologue, which is
     // whole instructions without a relative operand.
-    if let Err(e) = unsafe { jaxe_loader::callhook::hook_entry(base + f.rva, f.entry, pushing) } {
+    if let Err(e) = unsafe { vicity_loader::callhook::hook_entry(base + f.rva, f.entry, pushing) } {
         tracing::warn!(
             "hook: record guard at title+{:#x} not placed: {e}; {WITHOUT}",
             f.rva
@@ -339,7 +339,7 @@ pub fn install(blake3_hex: &str, base: usize) {
         return;
     }
     tracing::info!(
-        "hook: record guard on (JAXE_RECORD_GUARD=0 turns it off): placed at the type-0x1a pusher title+{:#x}; a push past {NEAR:#x} live bytes drops the set's oldest records to {KEEP:#x} and compacts it first",
+        "hook: record guard on (VICITY_RECORD_GUARD=0 turns it off): placed at the type-0x1a pusher title+{:#x}; a push past {NEAR:#x} live bytes drops the set's oldest records to {KEEP:#x} and compacts it first",
         f.rva
     );
 }
@@ -351,7 +351,7 @@ mod tests {
     const RETAIL_BUILD: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
 
     fn table() -> RecordSetGuard {
-        jaxe_game::hooks::hooks(RETAIL_BUILD)
+        vicity_game::hooks::hooks(RETAIL_BUILD)
             .and_then(|h| h.record_set_guard)
             .expect("the build's entry")
     }

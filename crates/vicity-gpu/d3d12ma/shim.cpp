@@ -1,5 +1,5 @@
 // The layer's use of D3D12 Memory Allocator (D3D12MemAlloc.h, D3D12MemAlloc.cpp: AMD's, v3.3.0, as
-// released; LICENSE.txt, NOTICES.txt), as C functions for `jaxe_gpu::texheap`.
+// released; LICENSE.txt, NOTICES.txt), as C functions for `vicity_gpu::texheap`.
 //
 // A texture is placed in a piece of a heap of one of the allocator's pools (`pool_of`). Five by
 // default: the targets (as the lowest heap tier wants them apart), the textures placed on 4 KiB
@@ -60,7 +60,7 @@ static D3D12_HEAP_FLAGS holds(int target) {
 // The size of the heaps of pool `pool` of `count`, for heaps of `block`: of five, the pools of
 // textures up to `MEDIUM_MOST` and up to `LARGE_MOST` have heaps of half of it, the one of textures
 // on 4 KiB of a quarter, where `block` is 16 MiB or more.
-extern "C" UINT64 jaxe_d3d12ma_pool_block(int count, UINT64 block, int pool) {
+extern "C" UINT64 vicity_d3d12ma_pool_block(int count, UINT64 block, int pool) {
     if (count != 5 || block < (16ULL << 20)) return block;
     switch (pool) {
         case 0: case 3: return block / 2;
@@ -73,7 +73,7 @@ extern "C" UINT64 jaxe_d3d12ma_pool_block(int count, UINT64 block, int pool) {
 // 4 KiB with `on_small`; -1 where the texture has a heap of its own (larger than its pool's heaps,
 // or, of five, of several samples or a non-target larger than `XLARGE_MOST` in heaps larger than
 // `COMPACT_BLOCK`).
-extern "C" int jaxe_d3d12ma_pool_of(int count, UINT64 block, UINT64 bytes, int target, int on_small, int samples) {
+extern "C" int vicity_d3d12ma_pool_of(int count, UINT64 block, UINT64 bytes, int target, int on_small, int samples) {
     if (count != 5) {
         if (bytes > block) return -1;
         return on_small ? 2 : target ? 1 : 0;
@@ -84,11 +84,11 @@ extern "C" int jaxe_d3d12ma_pool_of(int count, UINT64 block, UINT64 bytes, int t
     const int pool = target ? 1 : on_small ? 2 : bytes <= MEDIUM_MOST ? 0 : bytes <= LARGE_MOST ? 3 : 4;
     // A pool of smaller heaps than `block` (an asked size under the bounds above): the texture larger
     // than its heaps has one of its own.
-    return bytes > jaxe_d3d12ma_pool_block(count, block, pool) ? -1 : pool;
+    return bytes > vicity_d3d12ma_pool_block(count, block, pool) ? -1 : pool;
 }
 
-// The allocator and its `count` pools (3 or 5), of heaps of `block` bytes (`jaxe_d3d12ma_pool_block`).
-extern "C" HRESULT jaxe_d3d12ma_create(ID3D12Device* device, IDXGIAdapter* adapter, UINT64 block, int count,
+// The allocator and its `count` pools (3 or 5), of heaps of `block` bytes (`vicity_d3d12ma_pool_block`).
+extern "C" HRESULT vicity_d3d12ma_create(ID3D12Device* device, IDXGIAdapter* adapter, UINT64 block, int count,
                                        Heaps** heaps) {
     *heaps = nullptr;
     D3D12MA::ALLOCATOR_DESC desc = {};
@@ -106,7 +106,7 @@ extern "C" HRESULT jaxe_d3d12ma_create(ID3D12Device* device, IDXGIAdapter* adapt
         if (made.count == 5) pool.Flags = D3D12MA_RECOMMENDED_POOL_FLAGS;
         pool.HeapProperties.Type = D3D12_HEAP_TYPE_DEFAULT;
         pool.HeapFlags = holds(i == 1) | D3D12MA_RECOMMENDED_HEAP_FLAGS;
-        pool.BlockSize = jaxe_d3d12ma_pool_block(made.count, block, i);
+        pool.BlockSize = vicity_d3d12ma_pool_block(made.count, block, i);
         hr = made.allocator->CreatePool(&pool, &made.pools[i]);
     }
     if (FAILED(hr)) {
@@ -148,7 +148,7 @@ static bool on_4k(ID3D12Device* device, D3D12_RESOURCE_DESC* desc, D3D12_RESOURC
 
 // A texture of `desc` in `state`, placed in a piece of `info`'s size and alignment (what the device
 // answered for `desc`) of a heap, of the pool of the textures on 4 KiB with `on_small`; `how` as
-// `jaxe_d3d12ma_texture`'s, without the 4.
+// `vicity_d3d12ma_texture`'s, without the 4.
 static HRESULT place(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DESC* desc,
                      const D3D12_RESOURCE_ALLOCATION_INFO* info, bool on_small, D3D12_RESOURCE_STATES state, BOOL grow,
                      ID3D12Resource** texture, UINT32* how) {
@@ -157,7 +157,7 @@ static HRESULT place(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DE
     const int target = (desc->Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)) != 0;
     D3D12MA::Allocation* piece = nullptr;
     HRESULT hr;
-    const int pool = jaxe_d3d12ma_pool_of(heaps->count, heaps->block, info->SizeInBytes, target, on_small,
+    const int pool = vicity_d3d12ma_pool_of(heaps->count, heaps->block, info->SizeInBytes, target, on_small,
                                           (int)desc->SampleDesc.Count);
     if (pool < 0) {
         D3D12MA::ALLOCATION_DESC own = {};
@@ -194,12 +194,12 @@ static HRESULT place(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DE
 // A texture of `asked` in `state`, placed in a piece of a heap; `bytes` is the piece's size. With
 // `grow` its pool may make a heap for it; without, it is placed in the heaps there are, and only
 // where none has room is a heap made all the same (`how` 1: the texture is needed). A texture
-// `jaxe_d3d12ma_pool_of` gives no pool (larger than its pool's heaps; of five pools, also one of
+// `vicity_d3d12ma_pool_of` gives no pool (larger than its pool's heaps; of five pools, also one of
 // several samples or a large non-target) gets a heap of its own (`how` 2). `how` has 4 added for a
 // texture placed on 4 KiB, and `saved` is what that took less than the default alignment would
 // have. A texture the device said it places on 4 KiB and then does not is placed at the default
 // alignment.
-extern "C" HRESULT jaxe_d3d12ma_texture(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DESC* asked,
+extern "C" HRESULT vicity_d3d12ma_texture(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DESC* asked,
                                            D3D12_RESOURCE_STATES state, BOOL grow, ID3D12Resource** texture,
                                            UINT64* bytes, UINT32* how, UINT64* saved) {
     *texture = nullptr;
@@ -224,7 +224,7 @@ extern "C" HRESULT jaxe_d3d12ma_texture(Heaps* heaps, ID3D12Device* device, cons
 
 // The bytes of the allocator's heaps of the card's own memory, and those of them in pieces taken (the
 // allocator's own counts; no pass over its heaps).
-extern "C" void jaxe_d3d12ma_bytes(Heaps* heaps, UINT64* all, UINT64* taken) {
+extern "C" void vicity_d3d12ma_bytes(Heaps* heaps, UINT64* all, UINT64* taken) {
     D3D12MA::Budget own = {};
     heaps->allocator->GetBudget(&own, nullptr);
     *all = own.Stats.BlockBytes;
@@ -232,8 +232,8 @@ extern "C" void jaxe_d3d12ma_bytes(Heaps* heaps, UINT64* all, UINT64* taken) {
 }
 
 // The pools' heaps: their count and bytes (a pass over them, for a line said now and then). What
-// `jaxe_d3d12ma_bytes` counts beyond these bytes is in heaps of one texture.
-extern "C" void jaxe_d3d12ma_blocks(Heaps* heaps, UINT64* count, UINT64* bytes) {
+// `vicity_d3d12ma_bytes` counts beyond these bytes is in heaps of one texture.
+extern "C" void vicity_d3d12ma_blocks(Heaps* heaps, UINT64* count, UINT64* bytes) {
     *count = 0;
     *bytes = 0;
     for (int i = 0; i < heaps->count; ++i) {

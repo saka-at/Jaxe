@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 
-use jaxe_abi::regs::Regs;
+use vicity_abi::regs::Regs;
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
@@ -101,7 +101,7 @@ pub(crate) fn watchdog() {
     }
     WATCHDOG_STOP.store(false, Ordering::Relaxed);
     *running = std::thread::Builder::new()
-        .name("jaxe-coop-watchdog".into())
+        .name("vicity-coop-watchdog".into())
         .spawn(|| {
             let (mut last, mut since, mut told) = (0u64, Instant::now(), false);
             while !WATCHDOG_STOP.load(Ordering::Relaxed) {
@@ -689,7 +689,7 @@ pub(crate) fn peek_u32(addr: usize) -> Option<u32> {
 }
 
 /// The calling thread's block of the title's static TLS: what the title's
-/// own `[gs:58h][0]` reads under jaxe's redirect.
+/// own `[gs:58h][0]` reads under ViCity's redirect.
 pub(crate) fn title_tls_block() -> Option<usize> {
     let index = crate::host::title_tls_index()? as usize;
     let array: usize;
@@ -945,7 +945,7 @@ pub(crate) unsafe fn install(base: usize, hash: &str, config: Config, table: &Ta
         densities: None,
     };
     let mut game = game;
-    if let Some(port) = crate::debug::port(std::env::var("JAXE_COOP_DEBUG").ok().as_deref()) {
+    if let Some(port) = crate::debug::port(std::env::var("VICITY_COOP_DEBUG").ok().as_deref()) {
         match Debug::start(port) {
             Ok(debug) => {
                 game.all = all_natives();
@@ -959,7 +959,7 @@ pub(crate) unsafe fn install(base: usize, hash: &str, config: Config, table: &Ta
             Err(e) => tracing::error!("coop: debug port {port} not opened: {e}"),
         }
     }
-    if std::env::var_os("JAXE_COOP_TRACE").is_some() {
+    if std::env::var_os("VICITY_COOP_TRACE").is_some() {
         // SAFETY: the caller's promise.
         unsafe { crate::trace::install(base, base + image.size, &all_natives()) };
     }
@@ -5474,11 +5474,11 @@ impl Game {
                     Ok(format!("{} removed: {}", done.len(), done.join(", ")))
                 }
                 // reload [PATH] [by NAME]: co-op tidies the world, then the program loads it
-                // again (JAXE_COOP_LIVE=on) from the DLL at PATH (else the usual one beside
-                // jaxe.exe); hosting or joined as now. NAME is who asked (shown by `build`).
+                // again (VICITY_COOP_LIVE=on) from the DLL at PATH (else the usual one beside
+                // vicity-engine.exe); hosting or joined as now. NAME is who asked (shown by `build`).
                 "reload" => {
                     if !crate::host::live() {
-                        return Err("co-op is built in: start the game with JAXE_COOP_LIVE=on to reload it".into());
+                        return Err("co-op is built in: start the game with VICITY_COOP_LIVE=on to reload it".into());
                     }
                     let (path, by) = match rest.as_slice() {
                         ["by", by, ..] => ("", *by),

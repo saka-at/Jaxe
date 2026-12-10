@@ -1,6 +1,6 @@
 //! The performance panel's CPU rows: how busy the process's threads are.
 //!
-//! While the panel shows or the performance log is on (`JAXE_PERF_LOG`), a thread of its own lists the process's threads
+//! While the panel shows or the performance log is on (`VICITY_PERF_LOG`), a thread of its own lists the process's threads
 //! once a second (`CreateToolhelp32Snapshot`) and takes each one's CPU time
 //! (`GetThreadTimes`). A thread's share is its CPU time over the second, in
 //! percent of one core: 100 % is a thread that never waited, the limit of a
@@ -58,7 +58,7 @@ pub(crate) fn submitter_is(thread: u32) {
 /// Starts the sampling thread if it is not running (the panel shows).
 pub(crate) fn figures(shown: fn() -> bool) -> Option<Figures> {
     if RUNNING.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_ok() {
-        let spawned = std::thread::Builder::new().name("jaxe-f3-threads".into()).spawn(move || run(shown));
+        let spawned = std::thread::Builder::new().name("vicity-f3-threads".into()).spawn(move || run(shown));
         if spawned.is_err() {
             RUNNING.store(false, Ordering::Release);
         }
@@ -127,7 +127,7 @@ impl Sampler {
 /// How the panel names a thread.
 fn label(id: u32, submitter: u32) -> String {
     if id == submitter {
-        return "jaxe submit".to_owned();
+        return "vicity submit".to_owned();
     }
     let name = name_of(id);
     if name.trim().is_empty() { format!("thread {id}") } else { name }

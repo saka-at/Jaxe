@@ -17,7 +17,7 @@
 //! it.
 //!
 //! **What is done with it.** The front end detours those functions
-//! (`jaxe_game::hooks`, per build). A write lock opened over the heap
+//! (`vicity_game::hooks`, per build). A write lock opened over the heap
 //! ends what is final there and is noted open ([`locked`]); its unlock
 //! ([`unlocking`]) makes the locked part of the buffer final with a new
 //! generation, if the lock was seen open, it was a write lock (mode 2)
@@ -28,7 +28,7 @@
 //! touched; ranges that never had an event are as before.
 //!
 //! Diagnostics builds count the events and classify the heap's refreshes
-//! in the frame lines ([`report`]); `JAXE_WCHEAP_FINAL_CHECK=1` checks
+//! in the frame lines ([`report`]); `VICITY_WCHEAP_FINAL_CHECK=1` checks
 //! that a final range's bytes do not change (`crate::finals`).
 //!
 //! **Buffers the GPU writes** (with the hooks above). A buffer
@@ -474,7 +474,7 @@ pub fn buffer_releasing(resource: Resource) {
 #[derive(Clone, Copy, Debug)]
 pub struct RingWatch {
     /// The slot of the thread's TLS array holding the title's static TLS
-    /// block (`jaxe_loader::title_tls_index`).
+    /// block (`vicity_loader::title_tls_index`).
     pub tls_index: Option<u32>,
     /// The thread's flags byte in that block (+0x12D8) and the bits the
     /// ring functions test (6: the snapshot count, else the live one).
@@ -1336,7 +1336,7 @@ pub(crate) fn report(frames: f64) {
     );
     if crate::finals::check::on(Class::WcHeap) {
         tracing::debug!(
-            "  write-combined heap checked (JAXE_WCHEAP_FINAL_CHECK) per frame: {:.0} ranges checksummed again \
+            "  write-combined heap checked (VICITY_WCHEAP_FINAL_CHECK) per frame: {:.0} ranges checksummed again \
              ({:.1} MB read for checksums in all); since the start {} ranges whose title bytes changed while final \
              with no lock open (expected 0), {} whose bytes could not be read at their first copy (not checked)",
             per(CHECKS),

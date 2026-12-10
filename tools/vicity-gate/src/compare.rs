@@ -1,4 +1,4 @@
-//! `jaxe-gate compare`: A/B pairs of gate summaries, compared only when
+//! `vicity-gate compare`: A/B pairs of gate summaries, compared only when
 //! they differ in one intended thing (tools/gate/README.md).
 //!
 //! Pure: summaries in, an [`Outcome`] out.
@@ -84,7 +84,7 @@ struct Run {
 impl Run {
     fn read(file: &str, j: &Json) -> Result<Run, String> {
         if j.get("schema").and_then(Json::str) != Some(SCHEMA) {
-            return Err(format!("{file}: not a gate summary ({SCHEMA}); make one with jaxe-gate report --json"));
+            return Err(format!("{file}: not a gate summary ({SCHEMA}); make one with vicity-gate report --json"));
         }
         let s = |k: &[&str]| j.at(k).and_then(Json::str).map(str::to_owned);
         let n = |k: &[&str]| j.at(k).and_then(Json::num);
@@ -101,7 +101,7 @@ impl Run {
         Ok(Run {
             file: file.to_owned(),
             verdict: s(&["verdict"]).unwrap_or_default(),
-            build: s(&["identity", "build", "jaxe_sha256"]),
+            build: s(&["identity", "build", "vicity_sha256"]),
             title: s(&["identity", "build", "title_sha256"]),
             launcher: s(&["identity", "build", "launcher_sha256"]),
             input: s(&["identity", "build", "input"]),
@@ -240,7 +240,7 @@ pub fn compare(summaries: &[(String, Json)], o: &Options) -> Result<Outcome, Str
         }
     };
     same("the title's executable", &|r| r.title.clone().unwrap_or("?".into()), &mut refusals);
-    same("the launcher (jaxe.ps1, by content)", &|r| r.launcher.clone().unwrap_or("not recorded".into()), &mut refusals);
+    same("the launcher (vicity.ps1, by content)", &|r| r.launcher.clone().unwrap_or("not recorded".into()), &mut refusals);
     same("run length (gate -Seconds)", &|r| r.nominal.map_or("?".into(), |n| format!("{n} s")), &mut refusals);
     same("skip (--skip-s)", &|r| r.skip_s.map_or("?".into(), |n| format!("{n} s")), &mut refusals);
     same("how gameplay was found", &|r| r.play_source.clone(), &mut refusals);
@@ -258,7 +258,7 @@ pub fn compare(summaries: &[(String, Json)], o: &Options) -> Result<Outcome, Str
     let cap_intended = o.intended.as_deref().is_some_and(|i| i.split(',').any(|s| s.trim().eq_ignore_ascii_case(FRAME_CAP_SETTING)));
     if !cap_intended {
         let cap = |r: &Run| r.settings.as_ref().and_then(|s| s.get(FRAME_CAP_SETTING)).map_or("not recorded".into(), |v| format!("{FRAME_CAP_SETTING}={v}"));
-        same("the frame cap (--intended JAXE_FRAME_RATE to compare caps)", &cap, &mut refusals);
+        same("the frame cap (--intended VICITY_FRAME_RATE to compare caps)", &cap, &mut refusals);
     }
     let mut plays: Vec<f64> = runs.iter().map(|r| r.play_s).collect();
     plays.sort_by(f64::total_cmp);
@@ -293,7 +293,7 @@ pub fn compare(summaries: &[(String, Json)], o: &Options) -> Result<Outcome, Str
                 .filter(|s| !s.is_empty())
                 .map(str::to_ascii_lowercase)
                 .collect();
-            // (Setting names are compared without regard to case: `JAXE_X`, `game.lod_scale`.)
+            // (Setting names are compared without regard to case: `VICITY_X`, `game.lod_scale`.)
             let have: BTreeSet<String> = diff.iter().map(|d| d.to_ascii_lowercase()).collect();
             if want != have {
                 refusals.push(format!("A and B differ in {diff_text}, not in what --intended names ({intended})"));
@@ -404,7 +404,7 @@ pub fn compare(summaries: &[(String, Json)], o: &Options) -> Result<Outcome, Str
     if sources.len() > 1 || sources.contains("none") {
         let _ = writeln!(
             text,
-            "leaderboard figures: not compared (the runs' frame times: {}; jaxe-gate report --perf gives them)",
+            "leaderboard figures: not compared (the runs' frame times: {}; vicity-gate report --perf gives them)",
             sources.into_iter().collect::<Vec<_>>().join(" / ")
         );
     } else {
@@ -464,14 +464,14 @@ mod tests {
                 "identity",
                 Json::obj()
                     .with("nominal_seconds", 420.0)
-                    .with("build", Json::obj().with("jaxe_sha256", build).with("title_sha256", "t1")),
+                    .with("build", Json::obj().with("vicity_sha256", build).with("title_sha256", "t1")),
             )
             .with(
                 "settings",
                 Json::obj()
-                    .with("JAXE_BVH_BUILDER", rt)
-                    .with("JAXE_FAST", "1")
-                    .with("JAXE_INPUT_LIVE", format!("C:\\out\\{fps}.txt")),
+                    .with("VICITY_BVH_BUILDER", rt)
+                    .with("VICITY_FAST", "1")
+                    .with("VICITY_INPUT_LIVE", format!("C:\\out\\{fps}.txt")),
             )
     }
 
@@ -512,7 +512,7 @@ mod tests {
         assert!(out.refused);
         assert!(out.text.contains("more than one thing"), "{}", out.text);
         // ... unless both are intended.
-        let o = Options { intended: Some("build,jaxe_bvh_builder".into()), ..Options::default() };
+        let o = Options { intended: Some("build,vicity_bvh_builder".into()), ..Options::default() };
         assert!(!compare(&runs, &o).unwrap().refused);
         // Intended the wrong thing.
         let runs = named(vec![summary("x", "1", 25.0, 330.0), summary("x", "0", 27.0, 330.0)]);
@@ -560,19 +560,19 @@ mod tests {
 
     #[test]
     fn caps_and_inputs_must_match() {
-        let capped = |j: Json, cap: &str| set(j, &["settings", "JAXE_FRAME_RATE"], cap);
+        let capped = |j: Json, cap: &str| set(j, &["settings", "VICITY_FRAME_RATE"], cap);
         // The same build at 30 and at 60: refused, unless the cap is what is meant.
         let runs = named(vec![capped(summary("x", "1", 29.8, 330.0), "30"), capped(summary("x", "1", 45.0, 330.0), "60")]);
         let out = compare(&runs, &Options::default()).unwrap();
         assert!(out.refused && out.text.contains("the frame cap"), "{}", out.text);
-        let o = Options { intended: Some("JAXE_FRAME_RATE".into()), ..Options::default() };
+        let o = Options { intended: Some("VICITY_FRAME_RATE".into()), ..Options::default() };
         assert!(!compare(&runs, &o).unwrap().refused);
         // A build change at one cap is fine.
         let runs = named(vec![capped(summary("x", "1", 29.8, 330.0), "30"), capped(summary("y", "1", 29.9, 330.0), "30")]);
         assert!(!compare(&runs, &Options::default()).unwrap().refused);
         // Another scenario played: refused; the same one fed through another file: no difference.
         let input = |j: Json, hash: &str, path: &str| {
-            set(set(j, &["identity", "build", "input"], hash), &["settings", "JAXE_INPUT_LIVE"], path)
+            set(set(j, &["identity", "build", "input"], hash), &["settings", "VICITY_INPUT_LIVE"], path)
         };
         let runs = named(vec![
             input(summary("x", "1", 25.0, 330.0), "scenario:aaaa", "C:\\a\\r.txt"),

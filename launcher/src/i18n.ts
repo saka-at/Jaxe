@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 // The launcher's texts in the classic launcher's eleven languages, picked by the Language setting both launchers
-// share (jaxe.ini). The texts are in src/locales/<code>.json, one flat table per language; the backend reads the same
+// share (vicity.ini). The texts are in src/locales/<code>.json, one flat table per language; the backend reads the same
 // files (src-tauri/src/i18n.rs), so a text has one key wherever it is made. English is the source and the fallback: a
 // key a language lacks (or has empty) shows the English text.
 //
@@ -17,7 +17,7 @@ type Table = Record<string, string>;
 const LOADERS = import.meta.glob<Table>(["./locales/*.json", "!./locales/en.json"], { import: "default" });
 const loaded: Record<string, Table> = { en };
 
-/** The languages in the classic launcher's order: what jaxe.ini stores (`name`), the file, and the picker's label. */
+/** The languages in the classic launcher's order: what vicity.ini stores (`name`), the file, and the picker's label. */
 export const LANGUAGES: { name: string; code: string; english: string }[] = [
   { name: "English", code: "en", english: "English" },
   { name: "Español", code: "es", english: "Spanish" },
@@ -38,7 +38,7 @@ export const languageLabel = (name: string) => {
   return !l || l.code === "en" ? languageName(name) : `${l.name} (${l.english})`;
 };
 
-/** A saved value as jaxe.ps1 reads it: a " (Spanish)" left by an older classic launcher is dropped. */
+/** A saved value as vicity.ps1 reads it: a " (Spanish)" left by an older classic launcher is dropped. */
 export const languageName = (v: string) => (v ?? "").trim().replace(/\s*\([^)]+\)$/, "").trim();
 
 const EN = LANGUAGES[0];
@@ -46,7 +46,7 @@ let cur = EN;
 let table: Table = en;
 let picks = 0;
 
-/** Picks the language by its saved name (jaxe.ini's `Language`); an unknown one is English, as in jaxe.ps1. A table that
+/** Picks the language by its saved name (vicity.ini's `Language`); an unknown one is English, as in vicity.ps1. A table that
  * cannot be loaded leaves English. False when a later pick came first (this one then changes nothing). */
 export async function setLanguage(name: string): Promise<boolean> {
   const l = LANGUAGES.find((x) => x.name === languageName(name)) ?? EN;

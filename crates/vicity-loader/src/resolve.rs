@@ -1,6 +1,6 @@
 //! How imports get their addresses.
 
-use jaxe_pe::ImportSymbol;
+use vicity_pe::ImportSymbol;
 
 /// Who provides a bound import.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -2,7 +2,7 @@
 //! headers, with `;` or `#` comments. Kept as its lines, so that a value
 //! changed from the menu replaces its one line and every comment stays.
 
-use jaxe_game::settings::{Page, SETTINGS, Setting, When};
+use vicity_game::settings::{Page, SETTINGS, Setting, When};
 
 pub(super) struct File {
     lines: Vec<String>,
@@ -146,9 +146,9 @@ pub(super) fn when(when: When) -> String {
 /// Localised version of [`when`] for the F10 overlay menu.
 pub(super) fn when_localized(when: When) -> String {
     match when {
-        When::Now => jaxe_core::i18n::text("menu.effect.now").to_owned(),
-        When::Reset => jaxe_core::i18n::text("menu.effect.reset").to_owned(),
-        When::Start(why) => jaxe_core::i18n::format("menu.effect.start", &[&localize_start_reason(why)]),
+        When::Now => vicity_core::i18n::text("menu.effect.now").to_owned(),
+        When::Reset => vicity_core::i18n::text("menu.effect.reset").to_owned(),
+        When::Start(why) => vicity_core::i18n::format("menu.effect.start", &[&localize_start_reason(why)]),
     }
 }
 
@@ -160,7 +160,7 @@ fn localize_start_reason(why: &str) -> &str {
         "the display is told to the title, and the swap chain's colour space chosen, once at start" => "setting.start_reason.hdr",
         _ => return why,
     };
-    jaxe_core::i18n::text(key)
+    vicity_core::i18n::text(key)
 }
 
 /// The file as it is written when there is none: every option at its

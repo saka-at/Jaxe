@@ -1,5 +1,5 @@
 //! Title memory by address, for translated shaders that read and write
-//! through raw 40-bit addresses (`jaxe_shader::emit::SLOT_MEMORY`: the
+//! through raw 40-bit addresses (`vicity_shader::emit::SLOT_MEMORY`: the
 //! title's programs that walk the console's ray-tracing structures, the
 //! only ones whose translations do; the structures lie in plain title
 //! memory, in no buffer object, and nothing builds them).
@@ -40,7 +40,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use jaxe_shader::emit::{MEMORY_FAULTS, MEMORY_PAGES};
+use vicity_shader::emit::{MEMORY_FAULTS, MEMORY_PAGES};
 use windows::Win32::Graphics::Direct3D12::*;
 
 use crate::askwhy::{Ask, Who};
@@ -153,13 +153,13 @@ fn orphaned(holders: usize, used: u64, now: u64) -> bool {
     holders == 1 && used + IDLE_FRAMES <= now
 }
 
-/// Whether [`Memory::orphans`] runs: `JAXE_MEMORY_ORPHANS=1`, off unless
+/// Whether [`Memory::orphans`] runs: `VICITY_MEMORY_ORPHANS=1`, off unless
 /// set. A shader that reaches such a copy's pages after it is let go reads
 /// zeros for a frame where it read the copy's last contents, which no run
 /// in the world has been checked for yet (#468).
 fn orphans_let_go() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("JAXE_MEMORY_ORPHANS").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("VICITY_MEMORY_ORPHANS").is_some_and(|v| v == "1"))
 }
 
 /// What [`Memory::orphans`] gave, let go when dropped: declared before the

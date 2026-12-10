@@ -1,5 +1,5 @@
 //! Counts of input's way through the layer, two debug lines per report
-//! (`jaxe_gpu::on_every_report`): the title's reading calls per
+//! (`vicity_gpu::on_every_report`): the title's reading calls per
 //! device and frame, what the gamepad readings it got were (age, how far
 //! behind the newest), the poll thread's interval and its host calls, the
 //! title's rumble calls, and the time from a change of pad state, as the
@@ -195,7 +195,7 @@ fn stats() -> MutexGuard<'static, Stats> {
 }
 
 fn frame() -> u64 {
-    jaxe_gpu::frame::current()
+    vicity_gpu::frame::current()
 }
 
 /// Whether debug logging is enabled, so input statistics will ever be reported.
@@ -389,7 +389,7 @@ pub(super) fn changed(device: usize, sequence: u64, at: u64, state: &PadState) {
     });
 }
 
-/// After each present (`jaxe_gpu::queue::on_present`).
+/// After each present (`vicity_gpu::queue::on_present`).
 pub(super) fn presented() {
     if !collecting() {
         return;
@@ -418,7 +418,7 @@ pub(super) fn presented() {
         .retain(|c| !matches!(c.picked, Some((_, _, n)) if n >= 2));
 }
 
-/// The report's line (`jaxe_gpu::on_every_report`).
+/// The report's line (`vicity_gpu::on_every_report`).
 pub(super) fn report() {
     if !collecting() {
         return;

@@ -1,5 +1,5 @@
 [package]
-name = "jaxe-gpu"
+name = "vicity-gpu"
 description = "D3D12.X command streams and GPU memory, translated onto host D3D12."
 version.workspace = true
 edition.workspace = true
@@ -11,12 +11,12 @@ publish.workspace = true
 blake3.workspace = true
 zlib-rs.workspace = true
 tracing.workspace = true
-jaxe-core.workspace = true
-jaxe-tracy.workspace = true
+vicity-core.workspace = true
+vicity-tracy.workspace = true
 anyhow.workspace = true
-jaxe-formats.workspace = true
-jaxe-pipeline.workspace = true
-jaxe-shader.workspace = true
+vicity-formats.workspace = true
+vicity-pipeline.workspace = true
+vicity-shader.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Performance", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 windows = { workspace = true, features = [
     "Win32_Graphics_Direct3D",
@@ -47,11 +47,11 @@ diagnostics = []
 aftermath = []
 # The bench's measuring: the card-time marks at the title's barriers, copies,
 # resolves and clears, and their columns in the per-second performance log
-# (`JAXE_PERF_LOG`, which every build writes when asked). Off in the play build,
+# (`VICITY_PERF_LOG`, which every build writes when asked). Off in the play build,
 # so it carries none of the marks.
 bench = []
-# The frame replayer (`replay::play`, the `jaxe-replay` tool); capture is in
-# every build and off unless `JAXE_FRAME_CAPTURE` is set.
+# The frame replayer (`replay::play`, the `vicity-replay` tool); capture is in
+# every build and off unless `VICITY_FRAME_CAPTURE` is set.
 replay = []
 
 [lints]

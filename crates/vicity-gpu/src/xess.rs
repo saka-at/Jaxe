@@ -1,6 +1,6 @@
 //! Intel XeSS in place of the title's FidelityFX upscaler: the third answer of [`crate::dlss`], beside DLSS and FSR.
 //! The title's FidelityFX descriptions are read for what XeSS needs (colour, depth, motion vectors, output, jitter,
-//! motion-vector scale, reset, render size) and handed to Intel's `libxess.dll` (`JAXE_XESS_PATH`, its folder),
+//! motion-vector scale, reset, render size) and handed to Intel's `libxess.dll` (`VICITY_XESS_PATH`, its folder),
 //! which records into the title's host list where the dispatch stands. XeSS runs on any card with Shader Model 6.4
 //! (its DP4a path off Intel cards).
 //!
@@ -123,7 +123,7 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 
-/// Loads `libxess.dll` from `JAXE_XESS_PATH`. Ok: the line to print; Err: why XeSS is not used.
+/// Loads `libxess.dll` from `VICITY_XESS_PATH`. Ok: the line to print; Err: why XeSS is not used.
 pub fn prepare() -> Result<String, String> {
     PREPARED.get_or_init(load).clone()
 }
@@ -131,10 +131,10 @@ pub fn prepare() -> Result<String, String> {
 fn load() -> Result<String, String> {
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
     crate::host::host().ok_or("no host D3D12 device")?;
-    let folder = std::env::var("JAXE_XESS_PATH")
+    let folder = std::env::var("VICITY_XESS_PATH")
         .ok()
         .filter(|p| !p.trim().is_empty())
-        .ok_or("JAXE_XESS_PATH unset (the folder of libxess.dll)")?;
+        .ok_or("VICITY_XESS_PATH unset (the folder of libxess.dll)")?;
     let path = format!(r"{}\libxess.dll", folder.trim_end_matches(['\\', '/']));
     let w = wide(&path);
     // SAFETY: a terminated path; the altered search finds the DLL's own neighbours.
@@ -296,10 +296,10 @@ fn make(ctx: &Context, output: Size) -> Option<Arc<Runtime>> {
     Some(Arc::new(Runtime { handle: Mutex::new(handle), output, velocity_scale: Mutex::new([f32::NAN; 2]) }))
 }
 
-/// `JAXE_XESS_JITTER=negate`: the jitter passed with its sign flipped (if the picture shimmers).
+/// `VICITY_XESS_JITTER=negate`: the jitter passed with its sign flipped (if the picture shimmers).
 fn negate_jitter() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("JAXE_XESS_JITTER").as_deref() == Ok("negate"))
+    *ON.get_or_init(|| std::env::var("VICITY_XESS_JITTER").as_deref() == Ok("negate"))
 }
 
 fn raw(r: Option<&ID3D12Resource>) -> *mut c_void {
@@ -311,7 +311,7 @@ fn raw(r: Option<&ID3D12Resource>) -> *mut c_void {
 pub(crate) fn dispatch(ctx: &Context, desc: *const u8, title_list: This) -> u32 {
     const FFX_OK: u32 = 0;
     const FFX_ERROR: u32 = 1;
-    let _zone = jaxe_tracy::zone!("upscaler: XeSS dispatch");
+    let _zone = vicity_tracy::zone!("upscaler: XeSS dispatch");
     let Some(api) = API.get() else { return FFX_ERROR };
     let read = |o: usize| -> usize {
         // SAFETY: a field of the title's description.

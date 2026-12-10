@@ -11,7 +11,7 @@
 //!   switches a translation reads), the driver's version and the card's PCI
 //!   ids: a line of another fingerprint counts for nothing.
 //! - What records a pipeline: a fault of the driver's compiler caught by the
-//!   compiler guard (`super::blobs`, `JAXE_COMPILER_GUARD`), and a compile
+//!   compiler guard (`super::blobs`, `VICITY_COMPILER_GUARD`), and a compile
 //!   given up on for its time (`super::hang`).
 //! - Each line is appended whole in one write, with a line break before and
 //!   after it: writers in several processes (a run and the launcher's
@@ -19,7 +19,7 @@
 //!   a line of its own. A line that is not whole (a short key or
 //!   fingerprint) or not ours is passed over; so is a file that is not
 //!   text.
-//! - `JAXE_COMPILE_QUARANTINE`: `on` (the default) skips a pipeline after
+//! - `VICITY_COMPILE_QUARANTINE`: `on` (the default) skips a pipeline after
 //!   one fault or hang; a number `n` (2 to 9), after `n` runs that each
 //!   recorded one (the faults seen depend on load; a run records a
 //!   pipeline once); `off` (or `0`) neither reads nor writes the list.
@@ -40,7 +40,7 @@ pub(crate) const FILE: &str = "compile-quarantine.txt";
 const WHY_MAX: usize = 400;
 
 /// After how many runs that recorded a pipeline it is skipped
-/// (`JAXE_COMPILE_QUARANTINE`), or `None`: the list is off.
+/// (`VICITY_COMPILE_QUARANTINE`), or `None`: the list is off.
 fn parse_after(value: Option<&str>) -> Option<u32> {
     match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
         None | Some("" | "on" | "1" | "true") => Some(1),
@@ -54,7 +54,7 @@ fn parse_after(value: Option<&str>) -> Option<u32> {
 
 fn after() -> Option<u32> {
     static AFTER: OnceLock<Option<u32>> = OnceLock::new();
-    *AFTER.get_or_init(|| parse_after(std::env::var("JAXE_COMPILE_QUARANTINE").ok().as_deref()))
+    *AFTER.get_or_init(|| parse_after(std::env::var("VICITY_COMPILE_QUARANTINE").ok().as_deref()))
 }
 
 /// What a line holds against: our translator (`translator`, its build's
@@ -62,6 +62,7 @@ fn after() -> Option<u32> {
 /// device ids, as 16 hex digits.
 pub(crate) fn fingerprint_of(translator: &[u8], driver: i64, ids: (u32, u32)) -> String {
     let mut h = blake3::Hasher::new();
+    // The text from before the rename to ViCity, kept: the quarantine lines an earlier build wrote stay valid.
     h.update(b"jaxe compile quarantine 1");
     h.update(&(translator.len() as u64).to_le_bytes());
     h.update(translator);
@@ -187,7 +188,7 @@ fn with<R>(f: impl FnOnce(Option<&mut List>) -> R) -> R {
             runs_to_skip = after,
             fingerprint = %list.fingerprint,
             "pipelines: the driver's compiler faulted or hung on these in earlier runs with this translator and \
-             driver, they are skipped ({FILE}; JAXE_COMPILE_QUARANTINE=off tries them)"
+             driver, they are skipped ({FILE}; VICITY_COMPILE_QUARANTINE=off tries them)"
         );
         Some(list)
     });
@@ -213,7 +214,7 @@ pub(crate) fn record(key: &str, why: &str) {
                 pipeline = key,
                 why,
                 "pipelines: put in quarantine, skipped by later runs until the translator or the driver changes \
-                 ({FILE}; JAXE_COMPILE_QUARANTINE=off tries it)"
+                 ({FILE}; VICITY_COMPILE_QUARANTINE=off tries it)"
             ),
             Err(e) => {
                 tracing::warn!(pipeline = key, error = %e, "pipelines: the quarantine list is not written")
@@ -231,7 +232,7 @@ mod tests {
 
     fn temp(name: &str) -> PathBuf {
         let dir =
-            std::env::temp_dir().join(format!("jaxe-quarantine-{name}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("vicity-quarantine-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir.join("pipelines").join(FILE)
     }

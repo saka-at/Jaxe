@@ -1,7 +1,7 @@
 //! Mouse and keyboard bindings (`bindings.ini`, live F10 Controls editor).
 //!
 //! Ported from another GPL-3.0 project (//! GPL-3.0-or-later) and extended with live in-game rebinding and persistence
-//! for `jaxe`'s F10 menu.
+//! for `vicity`'s F10 menu.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
@@ -205,7 +205,7 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
 
 /// Default PC-style `bindings.ini` contents.
 pub(crate) const DEFAULT_BINDINGS: &str = "\
-# Mouse & Keyboard settings and key bindings for jaxe.
+# Mouse & Keyboard settings and key bindings for ViCity.
 # You can edit every setting and keybind live in-game via F10 -> Controls,
 # or edit this file directly. Multiple keys per action are comma-separated.
 # Key names: A-Z, 0-9, Mouse1..Mouse5, WheelUp, WheelDown, Shift, Ctrl, Alt,
@@ -735,7 +735,7 @@ impl Bindings {
     /// Serializes the full `bindings.ini` text cleanly with helpful comments.
     pub(crate) fn to_ini(&self) -> String {
         let mut out = String::from(
-            "# Mouse & Keyboard settings and key bindings for jaxe.\n\
+            "# Mouse & Keyboard settings and key bindings for ViCity.\n\
              # Editable live in-game via F10 -> Controls, or by editing this file.\n\
              # Multiple keys per action are comma-separated (e.g. A = Shift, Enter).\n\
              # Names: A-Z, 0-9, Mouse1..Mouse5, WheelUp, WheelDown, Shift, Ctrl, Alt,\n\
@@ -977,9 +977,9 @@ pub(crate) fn parse(file: &str) -> Result<Bindings, String> {
 }
 
 /// Resolves the `bindings.ini` file path for reading and writing:
-/// `JAXE_MNK_BINDINGS` > `<exe_dir>\bindings.ini` (if present) > `%LOCALAPPDATA%\jaxe\bindings.ini`.
+/// `VICITY_MNK_BINDINGS` > `<exe_dir>\bindings.ini` (if present) > `%LOCALAPPDATA%\vicity\bindings.ini`.
 pub(crate) fn bindings_path() -> PathBuf {
-    if let Some(p) = std::env::var_os("JAXE_MNK_BINDINGS").filter(|v| !v.is_empty()) {
+    if let Some(p) = std::env::var_os("VICITY_MNK_BINDINGS").filter(|v| !v.is_empty()) {
         return PathBuf::from(p);
     }
     if let Ok(exe) = std::env::current_exe()
@@ -991,7 +991,7 @@ pub(crate) fn bindings_path() -> PathBuf {
         }
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
-        return PathBuf::from(local).join("jaxe").join("bindings.ini");
+        return PathBuf::from(local).join("vicity").join("bindings.ini");
     }
     PathBuf::from("bindings.ini")
 }
@@ -1048,32 +1048,32 @@ fn store() -> &'static Mutex<LiveStore> {
             b
         };
         // Explicit environment variables override the file on startup.
-        if let Some(v) = std::env::var_os("JAXE_MNK") {
+        if let Some(v) = std::env::var_os("VICITY_MNK") {
             if v == "0" {
                 bindings.enabled = false;
             } else if v == "1" {
                 bindings.enabled = true;
             }
         }
-        if let Ok(v) = std::env::var("JAXE_MOUSE_SENS")
+        if let Ok(v) = std::env::var("VICITY_MOUSE_SENS")
             && let Ok(s) = v.trim().parse::<f32>()
             && s.is_finite()
             && s > 0.0
         {
             bindings.mouse_sensitivity = s.clamp(MIN_NATIVE_SENS, MAX_NATIVE_SENS);
         }
-        if let Some(v) = std::env::var_os("JAXE_MOUSE_INVERT_Y") {
+        if let Some(v) = std::env::var_os("VICITY_MOUSE_INVERT_Y") {
             bindings.invert_y = v == "1";
         }
-        if let Ok(v) = std::env::var("JAXE_VEHICLE_AUTO_CENTER")
+        if let Ok(v) = std::env::var("VICITY_VEHICLE_AUTO_CENTER")
             && let Some(mode) = AutoCenterMode::parse(&v)
         {
             bindings.vehicle_auto_center = mode;
         }
-        if let Some(v) = std::env::var_os("JAXE_MENU_MOUSE") {
+        if let Some(v) = std::env::var_os("VICITY_MENU_MOUSE") {
             bindings.menu_mouse = v != "0";
         }
-        if let Ok(v) = std::env::var("JAXE_PROMPTS")
+        if let Ok(v) = std::env::var("VICITY_PROMPTS")
             && let Some(mode) = PromptMode::parse(&v)
         {
             bindings.prompts = mode;
@@ -1188,18 +1188,18 @@ pub(crate) fn menu_mouse_fast() -> bool {
 }
 
 /// Whether Mouse & Keyboard hooks should be installed at boot (cached once;
-/// true unless explicitly disabled with `JAXE_MNK=0` or `JAXE_NATIVE_MOUSE=0`).
+/// true unless explicitly disabled with `VICITY_MNK=0` or `VICITY_NATIVE_MOUSE=0`).
 #[inline]
 pub(crate) fn hooks_wanted() -> bool {
     static WANTED: OnceLock<bool> = OnceLock::new();
     *WANTED.get_or_init(|| {
-        std::env::var_os("JAXE_MNK").is_none_or(|v| v != "0")
-            && std::env::var_os("JAXE_NATIVE_MOUSE").is_none_or(|v| v != "0")
+        std::env::var_os("VICITY_MNK").is_none_or(|v| v != "0")
+            && std::env::var_os("VICITY_NATIVE_MOUSE").is_none_or(|v| v != "0")
     })
 }
 
 /// Whether in-game Xbox button prompts should be redrawn as keyboard & mouse
-/// keycaps at startup (`Prompts = auto|keyboard|xbox` / `JAXE_PROMPTS`).
+/// keycaps at startup (`Prompts = auto|keyboard|xbox` / `VICITY_PROMPTS`).
 pub fn want_key_prompts() -> bool {
     let b = current();
     match b.prompts {
@@ -1209,10 +1209,10 @@ pub fn want_key_prompts() -> bool {
     }
 }
 
-/// Maps the active `bindings.ini` keys onto `jaxe_game::prompts::PadControl`
+/// Maps the active `bindings.ini` keys onto `vicity_game::prompts::PadControl`
 /// so redrawn HUD/menu keycaps show the player's actual bindings.
-pub fn prompt_keys() -> Vec<(jaxe_game::prompts::PadControl, Vec<u8>)> {
-    use jaxe_game::prompts::PadControl as C;
+pub fn prompt_keys() -> Vec<(vicity_game::prompts::PadControl, Vec<u8>)> {
+    use vicity_game::prompts::PadControl as C;
     let b = current();
     let pairs: [(&str, C); 24] = [
         ("Menu", C::Menu),
@@ -1264,8 +1264,8 @@ pub fn prompt_keys() -> Vec<(jaxe_game::prompts::PadControl, Vec<u8>)> {
 /// buttons and are the left stick's up and down; the handbrake keys are A (not X); the move up and down keys are the
 /// triggers; the mouse's trigger buttons are the bumpers. Aircraft pilots keep W A S D as the stick, with Shift as the
 /// throttle and Ctrl as the brake (`native_mouse::fallback_with_bindings`).
-pub fn prompt_keys_driving() -> Vec<(jaxe_game::prompts::PadControl, Vec<u8>)> {
-    use jaxe_game::prompts::PadControl as C;
+pub fn prompt_keys_driving() -> Vec<(vicity_game::prompts::PadControl, Vec<u8>)> {
+    use vicity_game::prompts::PadControl as C;
     let b = current();
     let modifier = |vk: &u8| matches!(*vk, 0x10 | 0x11 | 0xA0..=0xA3);
     let keyboard = |vk: &u8| !is_mouse_button(*vk);
@@ -1410,7 +1410,7 @@ impl Mouse {
     }
 }
 
-/// Legacy right-stick mouse sampler used only when `JAXE_NATIVE_MOUSE=0`.
+/// Legacy right-stick mouse sampler used only when `VICITY_NATIVE_MOUSE=0`.
 pub(super) fn sample() -> Option<PadState> {
     let b = current();
     if !b.enabled {

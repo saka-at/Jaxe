@@ -105,15 +105,15 @@ pub extern "system" fn XMemVirtualAlloc(
     if placeholder {
         if kind & MEM_REPLACE_PLACEHOLDER != 0 {
             // Part of a placeholder the title split: it stays one.
-            jaxe_gpu::regions::reserved(base as usize, size, asked_kind, flags, asked_protect, true);
+            vicity_gpu::regions::reserved(base as usize, size, asked_kind, flags, asked_protect, true);
             return base;
         }
         protect = PAGE_NOACCESS;
     }
     let mut kind = kind & !(PAGES_2M | PAGES_64K_BIT);
     // The write-combined heap is committed as the title allocates from it
-    // (`jaxe_gpu::wcdemand`), where its allocator's entries are hooked.
-    let on_demand = base.is_null() && jaxe_gpu::wcdemand::on_demand(asked_kind, flags, asked_protect);
+    // (`vicity_gpu::wcdemand`), where its allocator's entries are hooked.
+    let on_demand = base.is_null() && vicity_gpu::wcdemand::on_demand(asked_kind, flags, asked_protect);
     if on_demand {
         kind &= !MEM_COMMIT;
     }
@@ -128,7 +128,7 @@ pub extern "system" fn XMemVirtualAlloc(
     if constrained {
         kind |= MEM_RESERVE;
         // The GPU side copies only the pages the title wrote since its last
-        // copy (`jaxe_gpu`, decision 0007); placeholders cannot be
+        // copy (`vicity_gpu`, decision 0007); placeholders cannot be
         // watched (their physical-page views are copied whole).
         if kind & MEM_RESERVE_PLACEHOLDER == 0 {
             kind |= MEM_WRITE_WATCH;
@@ -169,10 +169,10 @@ pub extern "system" fn XMemVirtualAlloc(
         );
     }
     if !at.is_null() {
-        jaxe_gpu::regions::reserved(at as usize, size, asked_kind, flags, asked_protect, !base.is_null());
+        vicity_gpu::regions::reserved(at as usize, size, asked_kind, flags, asked_protect, !base.is_null());
     }
     if on_demand && !at.is_null() {
-        jaxe_gpu::wcdemand::reserved(at as usize, size, protect);
+        vicity_gpu::wcdemand::reserved(at as usize, size, protect);
     }
     // What physical pages are mapped into, for their places
     // (`Physical::wanted`).
@@ -377,7 +377,7 @@ static ALIAS_POOL_TOUCHED: std::sync::atomic::AtomicU64 = std::sync::atomic::Ato
 /// count the build's hooks gave the title in place of the console's). The
 /// pool's targets and buffers live on the card only and neither the title
 /// nor the layer reads or writes their bytes in title memory
-/// (`jaxe_gpu::regions`), so its pages are a reserved section whose
+/// (`vicity_gpu::regions`), so its pages are a reserved section whose
 /// views stay uncommitted: addresses for the title to place resources at,
 /// and no memory. An access there all the same commits its page, with a
 /// warning that counts them. Call before the title runs.
@@ -410,7 +410,7 @@ pub fn alias_pool_pages(count: usize) {
         //   has every page of a view committed (`commit`) before the change
         //   that maps it ends, or the view is taken away again;
         // - during a change, a fault inside it is waited out by
-        //   `jaxe_gpu::title_memory_remapping`'s handler, which is registered
+        //   `vicity_gpu::title_memory_remapping`'s handler, which is registered
         //   after this one (at the first change; this one before the title
         //   runs) and so is called first.
         // The state test also keeps a committed page, whatever protection
@@ -747,14 +747,14 @@ pub extern "system" fn XMemMapPhysicalPages(
         // SAFETY: the title passes `n` page numbers.
         let wanted = unsafe { std::slice::from_raw_parts(pages, n) };
         if shown_already(&physical, base, wanted) {
-            jaxe_gpu::mapping_note(3, n as u64);
+            vicity_gpu::mapping_note(3, n as u64);
             return address;
         }
     }
     // Until the pages are mapped again: `unmap` takes whole views away and
     // maps what stays of them again, and a mapped view is a reservation
     // until it is committed. A read of title memory in place must not fall
-    // into that gap (`jaxe_gpu::title_memory_remapping`); reads of other
+    // into that gap (`vicity_gpu::title_memory_remapping`); reads of other
     // bytes go on.
     //
     // The table is held across that wait, so a change that waits for a
@@ -771,7 +771,7 @@ pub extern "system" fn XMemMapPhysicalPages(
     // spans' wait before the table, never the table and then the wait.
     let (from, to) = reach(&physical, base, n * PAGE);
     let (from, to) = if pages.is_null() { (from, to) } else { joins(&physical, from, to) };
-    let _changing = jaxe_gpu::title_memory_remapping(from, to - from);
+    let _changing = vicity_gpu::title_memory_remapping(from, to - from);
     unmap(&mut physical, base, n * PAGE);
     if pages.is_null() {
         return address;
@@ -802,11 +802,11 @@ pub extern "system" fn XMemMapPhysicalPages(
             .count();
         if let Some(next) = pages.get(i + run).and_then(|page| physical.placed(*page)) {
             let why = if Arc::ptr_eq(&next.section, &first.section) {
-                jaxe_gpu::ViewShort::Place
+                vicity_gpu::ViewShort::Place
             } else {
-                jaxe_gpu::ViewShort::Section
+                vicity_gpu::ViewShort::Section
             };
-            jaxe_gpu::title_memory_view_short(why, 1);
+            vicity_gpu::title_memory_view_short(why, 1);
         }
         if !map_joined(&mut physical, base + i * PAGE, run * PAGE, first) {
             return std::ptr::null_mut();
@@ -830,27 +830,27 @@ thread_local! {
 #[inline(never)]
 fn count_change(n: usize, map: bool) {
     let origin = if IN_SCATTER.get() {
-        jaxe_gpu::MappingOrigin::Scatter
+        vicity_gpu::MappingOrigin::Scatter
     } else {
         use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
         let mut frame = std::ptr::null_mut();
         // SAFETY: room for one frame.
         let found = unsafe { RtlCaptureStackBackTrace(2, 1, &mut frame, std::ptr::null_mut()) } == 1;
-        jaxe_gpu::MappingOrigin::Title {
+        vicity_gpu::MappingOrigin::Title {
             at: if found { frame as usize } else { 0 },
             image: crate::runtime::main_image().unwrap_or(0),
         }
     };
-    jaxe_gpu::mapping_change(origin, map, n as u64);
+    vicity_gpu::mapping_change(origin, map, n as u64);
 }
 
 /// For the alias pool's layout on the host and its diagnostics line
-/// (`jaxe_gpu::regions::pool_pages`, `log_pool`): each 64 KiB page of `[from, to)` a view shows now, as its address and
+/// (`vicity_gpu::regions::pool_pages`, `log_pool`): each 64 KiB page of `[from, to)` a view shows now, as its address and
 /// the physical page it shows, named by its section and its place there
 /// ([`Physical::slice`]: one place for each page, kept while the page
 /// lives). The views are what is mapped, so nothing more is kept for it.
 /// `false`, with nothing listed, while a mapping call holds the table: the
-/// askers hold locks of `jaxe_gpu`'s and do not wait for one (a mapping
+/// askers hold locks of `vicity_gpu`'s and do not wait for one (a mapping
 /// call waits for the title memory's readers under the table's lock).
 fn mapped_pages(from: usize, to: usize, out: &mut Vec<(usize, [usize; 2])>) -> bool {
     let physical = match PHYSICAL.try_lock() {
@@ -914,7 +914,7 @@ pub extern "system" fn XMemMapPhysicalPagesScatter(
     // a mapped view, so a later change of one page of a run takes its view
     // away whole and maps the rest again; a title thread touching the rest
     // in that moment faults, waits and goes on
-    // (`jaxe_gpu::title_memory_remapping`'s handler).
+    // (`vicity_gpu::title_memory_remapping`'s handler).
     #[cfg(feature = "diagnostics")]
     {
         // SAFETY: the title passes `n` addresses and, unless null, `n` pages.
@@ -925,9 +925,9 @@ pub extern "system" fn XMemMapPhysicalPagesScatter(
         let runs = (0..n)
             .filter(|&i| i == 0 || addresses[i] as usize != addresses[i - 1] as usize + PAGE || clear(i) != clear(i - 1))
             .count();
-        jaxe_gpu::mapping_note(0, 1);
-        jaxe_gpu::mapping_note(1, n as u64);
-        jaxe_gpu::mapping_note(2, runs as u64);
+        vicity_gpu::mapping_note(0, 1);
+        vicity_gpu::mapping_note(1, n as u64);
+        vicity_gpu::mapping_note(2, runs as u64);
     }
     // The runs' calls below are counted as the scattered mapping's.
     #[cfg(feature = "diagnostics")]
@@ -960,7 +960,7 @@ pub extern "system" fn XMemMapPhysicalPagesScatter(
     let mut i = 0;
     while i < n {
         if shown[i] {
-            jaxe_gpu::mapping_note(3, 1);
+            vicity_gpu::mapping_note(3, 1);
             i += 1;
             continue;
         }
@@ -1024,7 +1024,7 @@ fn map_joined(physical: &mut Physical, mut base: usize, mut len: usize, mut slic
         joined += 1;
     }
     if joined > 0 {
-        jaxe_gpu::title_memory_view_short(jaxe_gpu::ViewShort::Joined, joined);
+        vicity_gpu::title_memory_view_short(vicity_gpu::ViewShort::Joined, joined);
         // One placeholder under the view to be: `map` then maps at once.
         join(physical, base, len);
     }
@@ -1052,21 +1052,21 @@ fn joins(physical: &Physical, from: usize, to: usize) -> (usize, usize) {
 
 /// Takes the whole view at `at` away, to be mapped again at once as part
 /// of a longer one: what it shows does not change, and the GPU side is
-/// told so (`jaxe_gpu::title_memory_view_again`: as for what stays of a
+/// told so (`vicity_gpu::title_memory_view_again`: as for what stays of a
 /// view `unmap` cuts).
 fn lift(physical: &mut Physical, at: usize) {
     let Some((size, _)) = physical.views.remove(&at) else {
         return;
     };
-    jaxe_gpu::title_memory_view_again(at, size);
+    vicity_gpu::title_memory_view_again(at, size);
     // SAFETY: a view we mapped; it becomes a placeholder again.
-    let unmapped = jaxe_gpu::mapping_call(true, || unsafe {
+    let unmapped = vicity_gpu::mapping_call(true, || unsafe {
         UnmapViewOfFile2(GetCurrentProcess(), MEMORY_MAPPED_VIEW_ADDRESS { Value: at as *mut c_void }, MEM_PRESERVE_PLACEHOLDER)
     });
     if unmapped != 0 {
         physical.placeholders.one(at, size);
     }
-    jaxe_gpu::title_memory_view_call(false, size / PAGE, physical.views.len());
+    vicity_gpu::title_memory_view_call(false, size / PAGE, physical.views.len());
 }
 
 /// Joins the placeholders `[base, base + len)` lies over into one of
@@ -1082,8 +1082,8 @@ fn join(physical: &mut Physical, base: usize, len: usize) -> bool {
         // SAFETY: splits a placeholder around one page (failing harmlessly
         // when the page is the whole placeholder); acts only on
         // placeholders.
-        let split = jaxe_gpu::mapping_call_of(
-            jaxe_gpu::MappingCall::Split,
+        let split = vicity_gpu::mapping_call_of(
+            vicity_gpu::MappingCall::Split,
             || unsafe { VirtualFree(edge as *mut c_void, PAGE, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER) != 0 },
             |&split| split,
         );
@@ -1093,8 +1093,8 @@ fn join(physical: &mut Physical, base: usize, len: usize) -> bool {
     }
     // SAFETY: joins placeholders that lie side by side over exactly the
     // range; fails and changes nothing otherwise.
-    let joined = jaxe_gpu::mapping_call_of(
-        jaxe_gpu::MappingCall::Split,
+    let joined = vicity_gpu::mapping_call_of(
+        vicity_gpu::MappingCall::Split,
         || unsafe { VirtualFree(base as *mut c_void, len, MEM_RELEASE | MEM_COALESCE_PLACEHOLDERS) != 0 },
         |&joined| joined,
     );
@@ -1113,9 +1113,9 @@ fn join(physical: &mut Physical, base: usize, len: usize) -> bool {
 fn map(physical: &mut Physical, base: usize, len: usize, slice: Slice, fresh: (usize, usize)) -> bool {
     // SAFETY: maps the section in place of the placeholder that is exactly
     // the range; changes nothing where there is none.
-    // (Timed with jaxe_gpu's memory-map calls in diagnostics builds.)
+    // (Timed with vicity_gpu's memory-map calls in diagnostics builds.)
     let replace = || {
-        jaxe_gpu::mapping_call(false, || unsafe {
+        vicity_gpu::mapping_call(false, || unsafe {
             MapViewOfFile3(
                 slice.section.0,
                 GetCurrentProcess(),
@@ -1136,10 +1136,10 @@ fn map(physical: &mut Physical, base: usize, len: usize, slice: Slice, fresh: (u
     // goes on as it would have: split, map.
     let mut view = MEMORY_MAPPED_VIEW_ADDRESS { Value: std::ptr::null_mut() };
     if physical.placeholders.exact(base, len) {
-        jaxe_gpu::mapping_note(4, 1);
+        vicity_gpu::mapping_note(4, 1);
         view = replace();
         if view.Value as usize != base {
-            jaxe_gpu::mapping_note(5, 1);
+            vicity_gpu::mapping_note(5, 1);
             physical.placeholders.forget(base, len);
         }
     }
@@ -1147,8 +1147,8 @@ fn map(physical: &mut Physical, base: usize, len: usize, slice: Slice, fresh: (u
         // SAFETY: splits the placeholder around the range (failing
         // harmlessly when the range is the whole placeholder or lies over
         // several); acts only on placeholders.
-        let split = jaxe_gpu::mapping_call_of(
-            jaxe_gpu::MappingCall::Split,
+        let split = vicity_gpu::mapping_call_of(
+            vicity_gpu::MappingCall::Split,
             || unsafe { VirtualFree(base as *mut c_void, len, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER) != 0 },
             |&split| split,
         );
@@ -1165,7 +1165,7 @@ fn map(physical: &mut Physical, base: usize, len: usize, slice: Slice, fresh: (u
     }
     // Still not: page by page, each inside the placeholder that holds it.
     if view.Value as usize != base && len > PAGE {
-        jaxe_gpu::title_memory_view_short(jaxe_gpu::ViewShort::Placeholders, len / PAGE);
+        vicity_gpu::title_memory_view_short(vicity_gpu::ViewShort::Placeholders, len / PAGE);
         return (0..len / PAGE).all(|k| {
             let slice = Slice { index: slice.index + k, section: slice.section.clone() };
             map(physical, base + k * PAGE, PAGE, slice, fresh)
@@ -1192,13 +1192,13 @@ fn map(physical: &mut Physical, base: usize, len: usize, slice: Slice, fresh: (u
     // New contents, read-write: the GPU side's copies no longer guard it.
     let (from, to) = (fresh.0.clamp(base, base + len), fresh.1.clamp(base, base + len));
     if from < to {
-        jaxe_gpu::title_memory_remapped(from, to - from);
+        vicity_gpu::title_memory_remapped(from, to - from);
     }
     // What the range shows now: what the GPU side reads in place, and the
-    // addresses that show the same bytes (`jaxe_gpu` `titleviews`).
-    jaxe_gpu::title_memory_view(base, len, slice.section.0 as usize, (slice.index * PAGE) as u64);
+    // addresses that show the same bytes (`vicity_gpu` `titleviews`).
+    vicity_gpu::title_memory_view(base, len, slice.section.0 as usize, (slice.index * PAGE) as u64);
     physical.views.insert(base, (len, slice));
-    jaxe_gpu::title_memory_view_call(true, len / PAGE, physical.views.len());
+    vicity_gpu::title_memory_view_call(true, len / PAGE, physical.views.len());
     true
 }
 
@@ -1230,7 +1230,7 @@ fn commit(base: usize, len: usize, slice: &Slice) -> bool {
         };
         // SAFETY: the buffer and size describe a writable PERFORMANCE_INFORMATION.
         let queried = unsafe { K32GetPerformanceInfo(&mut info, info.cb) } != 0;
-        jaxe_loader::log_crash(&commit_limit_message(len, &error, queried.then_some(&info)));
+        vicity_loader::log_crash(&commit_limit_message(len, &error, queried.then_some(&info)));
     } else {
         tracing::warn!(len, %error, "physical pages: committing failed");
     }
@@ -1243,7 +1243,7 @@ fn commit_limit_message(
     info: Option<&PERFORMANCE_INFORMATION>,
 ) -> String {
     let mut message = format!(
-        "jaxe: Windows commit limit reached while committing {len} bytes of physical pages: {error}.\n"
+        "vicity: Windows commit limit reached while committing {len} bytes of physical pages: {error}.\n"
     );
     if let Some(info) = info {
         use std::fmt::Write;
@@ -1316,15 +1316,15 @@ fn unmap(physical: &mut Physical, base: usize, len: usize) {
         // and is told nothing else, so that no page the title still uses
         // reads as gone for a moment (a placed texture looked at again).
         let (gone, gone_end) = (at.max(base), (at + size).min(end));
-        jaxe_gpu::title_memory_remapped(gone, gone_end - gone);
+        vicity_gpu::title_memory_remapped(gone, gone_end - gone);
         if at < gone {
-            jaxe_gpu::title_memory_view_again(at, gone - at);
+            vicity_gpu::title_memory_view_again(at, gone - at);
         }
         if gone_end < at + size {
-            jaxe_gpu::title_memory_view_again(gone_end, at + size - gone_end);
+            vicity_gpu::title_memory_view_again(gone_end, at + size - gone_end);
         }
         // SAFETY: a view we mapped; it becomes a placeholder again.
-        let unmapped = jaxe_gpu::mapping_call(true, || unsafe {
+        let unmapped = vicity_gpu::mapping_call(true, || unsafe {
             UnmapViewOfFile2(
                 GetCurrentProcess(),
                 MEMORY_MAPPED_VIEW_ADDRESS {
@@ -1338,10 +1338,10 @@ fn unmap(physical: &mut Physical, base: usize, len: usize) {
         if unmapped != 0 {
             physical.placeholders.one(at, size);
         }
-        jaxe_gpu::title_memory_view_call(false, size / PAGE, physical.views.len());
+        vicity_gpu::title_memory_view_call(false, size / PAGE, physical.views.len());
         let again = base.saturating_sub(at) + (at + size).saturating_sub(end);
         if again > 0 {
-            jaxe_gpu::title_memory_view_cut(again / PAGE);
+            vicity_gpu::title_memory_view_cut(again / PAGE);
         }
         if at < base {
             map(physical, at, base - at, slice.clone(), (at, at));
@@ -1387,7 +1387,7 @@ pub extern "system" fn XMemGetWorkingSetStatistics(_which: u32, out: *mut Workin
     };
     // SAFETY: our own process and a sized structure.
     unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
-    let (gpu_optimal, standard) = jaxe_gpu::console::current().title_memory();
+    let (gpu_optimal, standard) = vicity_gpu::console::current().title_memory();
     let stats = WorkingSet {
         title_limit: gpu_optimal + standard - TRANSFERRED.load(Ordering::Relaxed),
         title_used: counters.PagefileUsage,
@@ -1429,7 +1429,7 @@ pub extern "system" fn XMemTransferMemory(kind: u32, size: usize) -> BOOL {
     let Some(size) = size.checked_next_multiple_of(2 * MIB) else {
         return 0;
     };
-    let standard = jaxe_gpu::console::current().title_memory().1;
+    let standard = vicity_gpu::console::current().title_memory().1;
     let moved = kind == TITLE_TO_SYSTEM
         && TRANSFERRED
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |t| {
@@ -1440,7 +1440,7 @@ pub extern "system" fn XMemTransferMemory(kind: u32, size: usize) -> BOOL {
 }
 
 pub(crate) fn module() -> HleModule {
-    jaxe_gpu::regions::mapped_pages_from(mapped_pages);
+    vicity_gpu::regions::mapped_pages_from(mapped_pages);
     HleModule {
         name: "xmem",
         dlls: &["xmem.dll"],
@@ -1474,7 +1474,7 @@ pub(crate) fn module() -> HleModule {
 /// leave the low 4 GiB without a gap for the last of them on some starts,
 /// and the title stops at its start (out of memory, `int3`). With the bank
 /// those land above 4 GiB, as everything does once the low space is gone.
-/// What the title frees goes back to the host, not the bank. `JAXE_LOW_BANK=0`
+/// What the title frees goes back to the host, not the bank. `VICITY_LOW_BANK=0`
 /// turns it off.
 pub mod low_bank {
     use super::*;
@@ -1494,7 +1494,7 @@ pub mod low_bank {
     /// Called first thing in the process, before any library or thread of
     /// ours.
     pub fn reserve() {
-        if std::env::var_os("JAXE_LOW_BANK").is_some_and(|v| v == "0") {
+        if std::env::var_os("VICITY_LOW_BANK").is_some_and(|v| v == "0") {
             return;
         }
         let process = unsafe { GetCurrentProcess() };
@@ -1523,7 +1523,7 @@ pub mod low_bank {
         tracing::info!(
             mib = total / MIB,
             gaps = bank.len(),
-            "low bank: free space below 4 GiB kept for the title's 32-bit memory (JAXE_LOW_BANK=0 turns it off)"
+            "low bank: free space below 4 GiB kept for the title's 32-bit memory (VICITY_LOW_BANK=0 turns it off)"
         );
     }
 

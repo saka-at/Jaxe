@@ -1,4 +1,4 @@
-//! `jaxe nv-profile`: NVIDIA's shader heap for the game, through the driver's own profiles.
+//! `vicity-engine nv-profile`: NVIDIA's shader heap for the game, through the driver's own profiles.
 //!
 //! Ported from a GPL-3.0-or-later project.
 //! The driver keeps the compiled code of every pipeline in a heap of 512 MiB by default.
@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail};
 /// The driver setting: the size of the shader heap, in bytes (a DWORD).
 pub const SHADER_HEAP_SETTING: u32 = 0x001A_BC0F;
 /// Our profile's name.
-pub const PROFILE: &str = "Jaxe (shader heap)";
+pub const PROFILE: &str = "ViCity (shader heap)";
 /// The sizes offered, MiB.
 pub const SIZES_MB: [u32; 2] = [1024, 2048];
 
@@ -89,7 +89,7 @@ pub fn bytes_of(mb: u32) -> u32 {
 
 pub fn exe_names(own: Option<&str>, extra: &[String]) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
-    let candidates = std::iter::once("jaxe.exe")
+    let candidates = std::iter::once("vicity-engine.exe")
         .chain(own)
         .chain(extra.iter().map(String::as_str));
     for name in candidates {
@@ -373,7 +373,7 @@ pub fn install(mb: u32, exes: &[String]) -> Result<()> {
     }
     drs.save()?;
     println!(
-        "shader heap set to {mb} MiB. Start the game again for it to apply; `jaxe nv-profile --remove` takes it away."
+        "shader heap set to {mb} MiB. Start the game again for it to apply; `vicity-engine nv-profile --remove` takes it away."
     );
     Ok(())
 }

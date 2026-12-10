@@ -1,9 +1,9 @@
-//! A menyoo-dx12 plugin (menyooStuff\plugins\jaxe_bench.dll) for jaxe's bench
+//! A menyoo-dx12 plugin (menyooStuff\plugins\vicity_bench.dll) for ViCity's bench
 //! driver (bench\run_bench.py): it runs the bench script with no menu and no
 //! keys, so a bench needs no focus.
 //!
 //! Every quarter second (on menyoo's main-thread tick) it looks for
-//! `logs\bench-go.txt` under the working folder (jaxe's install folder). Its
+//! `logs\bench-go.txt` under the working folder (ViCity's install folder). Its
 //! first line names a menyoo script (`.ms`). The file is removed, the script
 //! read, `logs\bench-started.txt` written (the Unix time in ms, when its first
 //! step ran), the steps run, and `logs\bench-done.txt` written at the end.
@@ -106,7 +106,7 @@ fn say(msg: &str) {
         let _ = writeln!(f, "{} {msg}", unix_ms());
     }
     if let Some(api) = api() {
-        if let Ok(c) = CString::new(format!("jaxe bench: {msg}")) {
+        if let Ok(c) = CString::new(format!("vicity bench: {msg}")) {
             (api.log)(0, c.as_ptr());
         }
     }
@@ -150,7 +150,7 @@ fn expand(lines: &[&str], out: &mut Vec<Step>, depth: usize) -> Result<(), Strin
         };
         match cmd.as_str() {
             "notify" => {
-                let (t, b) = rest.split_once('|').unwrap_or(("jaxe bench", rest));
+                let (t, b) = rest.split_once('|').unwrap_or(("vicity bench", rest));
                 out.push(Step::Notify(t.trim().to_owned(), b.trim().to_owned()));
             }
             "wait" | "sleep" => {
@@ -328,10 +328,10 @@ pub unsafe extern "C" fn menyoo_plugin_init(api: *const Api, info: *mut Info) ->
         API.store(api as *mut Api, Ordering::Release);
         if let Some(info) = unsafe { info.as_mut() } {
             info.api_version = 2;
-            info.name = c"jaxe bench".as_ptr();
+            info.name = c"vicity bench".as_ptr();
             info.version = c"0.1.0".as_ptr();
-            info.author = c"jaxe local".as_ptr();
-            info.description = c"Runs jaxe's bench script when bench\\run_bench.py asks (logs\\bench-go.txt)".as_ptr();
+            info.author = c"vicity local".as_ptr();
+            info.description = c"Runs ViCity's bench script when bench\\run_bench.py asks (logs\\bench-go.txt)".as_ptr();
         }
         let _ = std::fs::create_dir_all(LOGS);
         say("loaded; waiting for logs\\bench-go.txt");
@@ -357,13 +357,13 @@ mod tests {
 
     #[test]
     fn parses_the_bench_script() {
-        let text = "notify jaxe bench | starting\ngod_mode on\nset_time 12 0\nset_weather 1 on\nwait 3000\n\
+        let text = "notify ViCity bench | starting\ngod_mode on\nset_time 12 0\nset_weather 1 on\nwait 3000\n\
                     # segment: a\nteleport -799.0 -419.0 161.0\n# spin: 0.5\nwait 30000\nrepeat 2\n  tp 1,2,3\n  sleep 5\nend\n";
         let steps = parse(text).unwrap();
         assert_eq!(
             steps,
             vec![
-                Step::Notify("jaxe bench".into(), "starting".into()),
+                Step::Notify("vicity bench".into(), "starting".into()),
                 Step::Skip("god_mode on".into()),
                 Step::Time(12, 0, 0),
                 Step::Weather(1, true),

@@ -1,4 +1,4 @@
-//! Compile Shaders: `bin\jaxe.exe precompile` with the environment Play
+//! Compile Shaders: `bin\vicity-engine.exe precompile` with the environment Play
 //! gives the engine, as the classic launcher's Compile Shaders, its progress
 //! read from the engine's output for the window. A rebuild first sets the
 //! compiled shaders aside (the classic Fix Shaders) and keeps the game's own
@@ -219,7 +219,7 @@ pub fn compile(
     say(&tr!("shaders.reading_list"));
     let mut cmd = Command::new(&exe);
     cmd.current_dir(root).arg("precompile");
-    start::clear_jaxe_env(&mut cmd);
+    start::clear_vicity_env(&mut cmd);
     cmd.envs(env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

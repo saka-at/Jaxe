@@ -5,12 +5,12 @@
 //! memory field (+8); it read the levels' bytes into the range, made its
 //! views at the address, mapped and unmapped the range's pages and gave it
 //! back to its allocator. The functions that did so are replaced whole here
-//! (`jaxe_loader::replace`, no original kept, no byte edited): each is the
+//! (`vicity_loader::replace`, no original kept, no byte edited): each is the
 //! title's function transcribed branch for branch from its decompilation and
 //! its disassembly, its slot, entry and texture writes and its calls as the
 //! title's, and only the lines that named memory changed. Where the title
 //! asked its allocator for a range, the layer hands out a handle
-//! (`jaxe_gpu::mips`); a read's destination is the layer's buffer for the
+//! (`vicity_gpu::mips`); a read's destination is the layer's buffer for the
 //! handle's open change, and no read is made for a change the layer
 //! answered from a texture it has on the card (the kept textures: the
 //! handle's range names its content, [`At::content`]); a mapping command is
@@ -30,7 +30,7 @@
 //! at is kept until its release.
 //!
 //! A loaded texture (a resource's, placed by `tex_init_loaded_q`) is held
-//! under the third kind of handle (`jaxe_gpu::mips::hand_out_loaded`),
+//! under the third kind of handle (`vicity_gpu::mips::hand_out_loaded`),
 //! handed out with the texture's bytes at its place. Replaced whole for
 //! it: `tex_init_loaded_q`, which hands out the handle where the title
 //! passed the texture's memory to `tex_create_d3d_resource` and tells the
@@ -67,12 +67,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, OnceLock};
 
-use jaxe_game::hooks::Function;
-use jaxe_hle::mips::{self as layer, Kind, Range};
+use vicity_game::hooks::Function;
+use vicity_hle::mips::{self as layer, Kind, Range};
 
 /// The table of the build and where the image is.
 struct At {
-    m: &'static jaxe_game::mips::Mips,
+    m: &'static vicity_game::mips::Mips,
     base: usize,
 }
 
@@ -276,7 +276,7 @@ impl At {
         Class(self.g(self.m.globals.classes) + 56 * (key as usize & 0xFFF))
     }
     /// What names the texinfo's content but its first level
-    /// (`jaxe_gpu::mips::Content`): the hash of its file's path (the
+    /// (`vicity_gpu::mips::Content`): the hash of its file's path (the
     /// file record's +36) and its index in the file's texinfos, as
     /// `tex_mip_texinfo_name_hash` 0x1450E2130 computes it. None with no
     /// record, or a texinfo before the record's texinfos.
@@ -1045,7 +1045,7 @@ extern "system" fn swap_in(texinfo: u64, entry: u64) -> u64 {
     swap_levels(at(), texinfo, entry);
     #[cfg(feature = "diagnostics")]
     if texinfo != 0 {
-        jaxe_hle::texevents::mips::swapped(texinfo, w as u8);
+        vicity_hle::texevents::mips::swapped(texinfo, w as u8);
     }
     0
 }
@@ -2068,7 +2068,7 @@ pub unsafe fn plain_layout(block: usize) -> usize {
 /// teardown cleared a view adds one).
 static VIEW_IMAGES: Mutex<Vec<Box<[u8]>>> = Mutex::new(Vec::new());
 
-/// The fill of view `index` (`jaxe_game::mips::Mips::fills`), the
+/// The fill of view `index` (`vicity_game::mips::Mips::fills`), the
 /// title's lines: once (the view's address 0 until then), the texture
 /// found as the fill finds it, then the layout (+24), the size (+16) and the
 /// texels' address (+8, last). A texture whose address is a loaded handle
@@ -2076,7 +2076,7 @@ static VIEW_IMAGES: Mutex<Vec<Box<[u8]>>> = Mutex::new(Vec::new());
 /// object of the layer's for it; another (the title's fallback textures)
 /// the title's layout and its memory's address.
 fn fill(index: usize) {
-    use jaxe_game::mips::{ViewLayout, ViewTexture};
+    use vicity_game::mips::{ViewLayout, ViewTexture};
     let t = at();
     let f = &t.m.fills[index];
     let view = t.g(f.view);
@@ -2623,14 +2623,14 @@ extern "system" fn wind_levels(entry: u64) -> u64 {
 }
 
 /// Replaces streamed textures' functions that name memory (mip streaming's
-/// and loaded textures') in the image at `base` (`jaxe_game::mips`). All
+/// and loaded textures') in the image at `base` (`vicity_game::mips`). All
 /// or none: every entry is compared before the first is written. The layer
 /// serves mip levels and loaded textures only under handles, so a build
 /// with no table, or an image whose entries are not the code the table
 /// names, is an error that stops the run. Call before the title runs, after
 /// [`crate::hooks::stream_pager`].
 pub fn install(blake3_hex: &str, base: usize) -> Result<(), String> {
-    let Some(m) = jaxe_game::mips::mips(blake3_hex) else {
+    let Some(m) = vicity_game::mips::mips(blake3_hex) else {
         return Err("no table of mip streaming's functions for this build (mips): the layer serves mip levels only \
                     under handles, through their replacements"
             .into());
@@ -2684,7 +2684,7 @@ pub fn install(blake3_hex: &str, base: usize) -> Result<(), String> {
     for (name, site, hook) in sites {
         // SAFETY: a direct call of this exact image, compared above; the
         // hook has the called function's signature; no title code runs yet.
-        match unsafe { jaxe_loader::call_site(base + site.rva, &site.bytes, hook) } {
+        match unsafe { vicity_loader::call_site(base + site.rva, &site.bytes, hook) } {
             Ok(()) => tracing::debug!("hook: the colour ramp's call of {name} at title+{:#x} calls the layer (mips)", site.rva),
             Err(e) => panic!("the colour ramp's call of {name} at title+{:#x} not changed after it was compared: {e}", site.rva),
         }
@@ -2692,7 +2692,7 @@ pub fn install(blake3_hex: &str, base: usize) -> Result<(), String> {
     for (name, f, hook) in replacements {
         // SAFETY: the table is for this exact image (its hash), mapped at
         // `base`, its entries compared above, and no title code runs yet.
-        match unsafe { jaxe_loader::replace(base + f.rva, f.entry, hook) } {
+        match unsafe { vicity_loader::replace(base + f.rva, f.entry, hook) } {
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} replaced (mips)", f.rva),
             // With some replaced and not all, a handle would reach title
             // code that takes it for an address.

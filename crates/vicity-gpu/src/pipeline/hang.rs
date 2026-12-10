@@ -1,5 +1,5 @@
 //! The hang limit: a pipeline whose making runs past
-//! `JAXE_COMPILE_HANG_S` (120 s by default; `0` or `off`: no limit) is given up on
+//! `VICITY_COMPILE_HANG_S` (120 s by default; `0` or `off`: no limit) is given up on
 //! for the run and put in quarantine (`super::quarantine`), and the run goes
 //! on (`super::make::given_up`).
 //!
@@ -43,7 +43,7 @@ use std::time::{Duration, Instant};
 
 use super::make::Pending;
 
-/// The limit (`JAXE_COMPILE_HANG_S`, seconds; `0`: none).
+/// The limit (`VICITY_COMPILE_HANG_S`, seconds; `0`: none).
 fn parse_limit(value: Option<&str>) -> Option<Duration> {
     let value = value.map(str::trim);
     if matches!(value, Some("off" | "false")) {
@@ -56,13 +56,13 @@ fn parse_limit(value: Option<&str>) -> Option<Duration> {
 pub(crate) fn limit() -> Option<Duration> {
     static LIMIT: OnceLock<Option<Duration>> = OnceLock::new();
     *LIMIT.get_or_init(|| {
-        let limit = parse_limit(std::env::var("JAXE_COMPILE_HANG_S").ok().as_deref());
+        let limit = parse_limit(std::env::var("VICITY_COMPILE_HANG_S").ok().as_deref());
         match limit {
             Some(l) => tracing::info!(
                 s = l.as_secs(),
-                "pipelines: a making past this is given up on and put in quarantine (JAXE_COMPILE_HANG_S, 0: no limit)"
+                "pipelines: a making past this is given up on and put in quarantine (VICITY_COMPILE_HANG_S, 0: no limit)"
             ),
-            None => tracing::info!("pipelines: no limit on a making's time (JAXE_COMPILE_HANG_S=0)"),
+            None => tracing::info!("pipelines: no limit on a making's time (VICITY_COMPILE_HANG_S=0)"),
         }
         limit
     })
@@ -327,7 +327,7 @@ fn watch() {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
         let Some(limit) = limit() else { return };
-        let spawned = std::thread::Builder::new().name("jaxe-pipelines-hang".into()).spawn(move || {
+        let spawned = std::thread::Builder::new().name("vicity-pipelines-hang".into()).spawn(move || {
             let mut tick = Instant::now();
             let created = || super::blobs::MADE.load(Relaxed) + super::blobs::LOADED.load(Relaxed);
             let mut seen = created();

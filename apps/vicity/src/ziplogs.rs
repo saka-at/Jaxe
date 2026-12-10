@@ -1,4 +1,4 @@
-//! `jaxe zip-logs`: bundles the latest logs and settings into a single `.zip`
+//! `vicity-engine zip-logs`: bundles the latest logs and settings into a single `.zip`
 //! with the Windows username stripped out for safe bug reporting.
 
 use std::fs::{self, File};
@@ -129,14 +129,14 @@ fn write_zip(dest: &Path, entries: &[(String, Vec<u8>)]) -> Result<()> {
 }
 
 pub fn run() -> Result<()> {
-    let exe = std::env::current_exe().context("locating jaxe.exe")?;
+    let exe = std::env::current_exe().context("locating vicity-engine.exe")?;
     let bin_dir = exe.parent().unwrap_or_else(|| Path::new("."));
     let root = bin_dir.parent().unwrap_or(bin_dir);
 
     let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
     let mut add_file = |zip_name: String, path: &Path| add_text_file(&mut entries, zip_name, path);
 
-    // 1. logs\*.log beside jaxe
+    // 1. logs\*.log beside ViCity
     for dir in [root.join("logs"), bin_dir.join("logs")] {
         if let Ok(rd) = fs::read_dir(&dir) {
             for ent in rd.flatten() {
@@ -159,7 +159,7 @@ pub fn run() -> Result<()> {
     }
 
     // 3. data\*\crashes.log & settings.ini
-    let data_dir = std::env::var_os("JAXE_DATA_DIR")
+    let data_dir = std::env::var_os("VICITY_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("data"));
     if let Ok(rd) = fs::read_dir(&data_dir) {
@@ -185,7 +185,7 @@ pub fn run() -> Result<()> {
     } else {
         root.to_path_buf()
     };
-    let zip_path = out_dir.join(format!("jaxe-logs-{stamp}.zip"));
+    let zip_path = out_dir.join(format!("vicity-logs-{stamp}.zip"));
     write_zip(&zip_path, &entries)?;
 
     for (name, _) in &entries {
@@ -210,11 +210,11 @@ mod encoding_tests {
     fn a_utf16_play_log_is_included_and_redacted() {
         let user = std::env::var("USERNAME").expect("USERNAME, which the redaction reads");
         assert!(user.len() >= 2, "a USERNAME the redaction acts on");
-        let text = format!(r"INFO mods: C:\Users\{user}\Jaxe\bin\jaxe.exe")
+        let text = format!(r"INFO mods: C:\Users\{user}\ViCity\bin\vicity-engine.exe")
             + "\r\nERROR device removed\r\n";
         let mut bytes = vec![0xFF, 0xFE];
         bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
-        let dir = std::env::temp_dir().join(format!("jaxe-ziplogs-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("vicity-ziplogs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a scratch folder");
         let path = dir.join("play.log");
         std::fs::write(&path, &bytes).expect("the log written");
@@ -225,7 +225,7 @@ mod encoding_tests {
         let got = String::from_utf8(entries[0].1.clone()).expect("UTF-8 in the zip");
         assert_eq!(
             got,
-            r"INFO mods: C:\Users\<user>\Jaxe\bin\jaxe.exe".to_owned()
+            r"INFO mods: C:\Users\<user>\ViCity\bin\vicity-engine.exe".to_owned()
                 + "\r\nERROR device removed\r\n"
         );
     }

@@ -8,14 +8,14 @@
 //! command. The order of results is the order of commands, and every queued
 //! command has its result ready to dequeue, as if decoded when queued.
 //!
-//! `JAXE_AUDIO_ASYNC` (on by default): a connection's commands run on 1 to 4
+//! `VICITY_AUDIO_ASYNC` (on by default): a connection's commands run on 1 to 4
 //! threads of its own (`THREAD_PRIORITY_HIGHEST`, a quarter of the CPUs),
 //! each stream's on one of them in order, between the title queueing a
 //! packet and dequeueing its result, not on the title's audio thread. A
 //! result dequeued before its thread has run it is run at the dequeue (or,
 //! when its thread is running it, waited for): the title never sees a result
 //! pending, and gets the same samples, in the same order, as when each
-//! command is run as it is queued (`JAXE_AUDIO_ASYNC=0`); each runs in the
+//! command is run as it is queued (`VICITY_AUDIO_ASYNC=0`); each runs in the
 //! floating-point mode of the thread that queued it. `1` to `4` set the
 //! number of threads. Disconnecting finishes what they were given and joins
 //! them. The reverb (`dsp.rs`) stays on the title's thread: the title reads
@@ -161,7 +161,7 @@ pub struct Connection {
     per_stream: u32,
     shared: Arc<Shared>,
     state: Mutex<State>,
-    /// The connection's decoding threads (`JAXE_AUDIO_ASYNC`); none: each
+    /// The connection's decoding threads (`VICITY_AUDIO_ASYNC`); none: each
     /// command runs where it is queued.
     workers: Vec<Worker>,
 }
@@ -244,28 +244,28 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// `JAXE_AUDIO_ASYNC`: the decoding threads a connection gets. On (unset,
+/// `VICITY_AUDIO_ASYNC`: the decoding threads a connection gets. On (unset,
 /// `on`): a quarter of the CPUs, 1 to 4; `1` to `4`: that many; `0` or
 /// `off`: none, each command runs where it is queued.
 fn workers_wanted() -> usize {
     static WANTED: OnceLock<usize> = OnceLock::new();
     *WANTED.get_or_init(|| {
         let default = (std::thread::available_parallelism().map_or(4, |n| n.get()) / 4).clamp(1, 4);
-        let value = std::env::var("JAXE_AUDIO_ASYNC").ok();
+        let value = std::env::var("VICITY_AUDIO_ASYNC").ok();
         let wanted = match value.as_deref().map(str::trim) {
             None | Some("" | "on") => default,
             Some("0" | "off") => 0,
             Some(v) => match v.parse::<usize>() {
                 Ok(n @ 1..=4) => n,
                 _ => {
-                    tracing::warn!(value = v, "JAXE_AUDIO_ASYNC: not 0, off, on or 1 to 4; taken as on");
+                    tracing::warn!(value = v, "VICITY_AUDIO_ASYNC: not 0, off, on or 1 to 4; taken as on");
                     default
                 }
             },
         };
         tracing::info!(
             threads = wanted,
-            "audio decoder: Opus packets decoded on threads of their own (JAXE_AUDIO_ASYNC; 0: where queued)"
+            "audio decoder: Opus packets decoded on threads of their own (VICITY_AUDIO_ASYNC; 0: where queued)"
         );
         wanted
     })
@@ -279,7 +279,7 @@ fn start_workers(shared: &Arc<Shared>, count: usize) -> Vec<Worker> {
             let (commands, queued) = mpsc::channel::<Arc<Pending>>();
             let shared = Arc::clone(shared);
             let thread = std::thread::Builder::new()
-                .name(format!("jaxe Opus decoder {i}"))
+                .name(format!("vicity Opus decoder {i}"))
                 .spawn(move || {
                     // SAFETY: this thread's own pseudo handle.
                     unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
@@ -833,7 +833,7 @@ impl Converter {
     }
 }
 
-/// `JAXE_VOICE_LOG=<ms>`: every `ms`, a line per active stream with the
+/// `VICITY_VOICE_LOG=<ms>`: every `ms`, a line per active stream with the
 /// frames decoded for it since it was activated (`None`: deactivated).
 #[cfg(feature = "diagnostics")]
 fn opus_log(connection: usize, stream: usize, frames: Option<u32>) {
@@ -841,7 +841,7 @@ fn opus_log(connection: usize, stream: usize, frames: Option<u32>) {
     use std::time::Instant;
     type Log = (Option<Instant>, BTreeMap<(usize, usize), u64>);
     static LOG: Mutex<Log> = Mutex::new((None, BTreeMap::new()));
-    let Some(ms) = std::env::var("JAXE_VOICE_LOG").ok().and_then(|v| v.trim().parse::<u128>().ok()) else {
+    let Some(ms) = std::env::var("VICITY_VOICE_LOG").ok().and_then(|v| v.trim().parse::<u128>().ok()) else {
         return;
     };
     let mut log = LOG.lock().unwrap_or_else(|e| e.into_inner());

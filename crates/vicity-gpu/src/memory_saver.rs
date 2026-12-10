@@ -3,7 +3,7 @@
 //!
 //! Automatically enabled when physically installed system RAM is 24 GiB or
 //! less (on 32 GiB its short lifetimes evicted copies the card then had no
-//! room to take back), and overrideable via `JAXE_MEMORY_SAVER=1|0|auto` or [`set`].
+//! room to take back), and overrideable via `VICITY_MEMORY_SAVER=1|0|auto` or [`set`].
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,12 +46,12 @@ fn parse_env(val: Option<&str>) -> Option<bool> {
 fn state() -> &'static AtomicBool {
     static ENABLED: OnceLock<AtomicBool> = OnceLock::new();
     ENABLED.get_or_init(|| {
-        let env = std::env::var("JAXE_MEMORY_SAVER").ok();
+        let env = std::env::var("VICITY_MEMORY_SAVER").ok();
         let on = parse_env(env.as_deref()).unwrap_or_else(automatic);
         if on {
             tracing::info!(
                 auto = parse_env(env.as_deref()).is_none(),
-                "memory saver: ON (reclaiming idle system-RAM graphics buffers sooner; JAXE_MEMORY_SAVER=0 to disable)"
+                "memory saver: ON (reclaiming idle system-RAM graphics buffers sooner; VICITY_MEMORY_SAVER=0 to disable)"
             );
         }
         AtomicBool::new(on)

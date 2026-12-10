@@ -1,5 +1,5 @@
 //! Co-op's entry points for the program that hosts it ([`Coop`]), the same whether co-op is
-//! built into `jaxe.exe` or loaded from its live DLL (`jaxe-coop-dll`), and the hand-over
+//! built into `vicity-engine.exe` or loaded from its live DLL (`vicity-coop-dll`), and the hand-over
 //! between one loaded copy of co-op and the next.
 //!
 //! **A reload**, in order:
@@ -17,7 +17,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use jaxe_abi::page::{PageAct, PageView};
+use vicity_abi::page::{PageAct, PageView};
 
 use crate::host::{self, Host};
 
@@ -35,7 +35,7 @@ pub struct Coop {
     /// The settings menu's Co-op page.
     pub page_view: fn() -> PageView,
     pub page_act: fn(&str, PageAct),
-    /// `jaxe_coop_status`, `jaxe_coop_command` (see [`crate::ctl`]).
+    /// `vicity_coop_status`, `vicity_coop_command` (see [`crate::ctl`]).
     pub status_into: unsafe fn(*mut u8, usize) -> usize,
     pub command_into: unsafe fn(*const u8, usize, *mut u8, usize) -> usize,
     /// Last, before the DLL is unloaded: every thread of co-op ended; how it ran.

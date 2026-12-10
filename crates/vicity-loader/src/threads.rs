@@ -231,7 +231,7 @@ pub fn disable_thread_calls(base: usize) -> Option<bool> {
 }
 
 /// A start routine of ours that the threads a title image creates may start
-/// through (`jaxe_hle` placement's `title_start`, which sets their float mode
+/// through (`vicity_hle` placement's `title_start`, which sets their float mode
 /// first): in our exe, but its threads are not Rust's ([`started_by_rust`]).
 static TITLE_START: AtomicUsize = AtomicUsize::new(0);
 

@@ -468,23 +468,23 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, output: *m
 /// For the settings menu: which sharpener runs, or why none.
 pub fn status() -> String {
     if strength() <= 0.0 {
-        return jaxe_core::i18n::text("status.sharpen_off").to_owned();
+        return vicity_core::i18n::text("status.sharpen_off").to_owned();
     }
     if let Some(why) = GIVEN_UP.get() {
-        return jaxe_core::i18n::format("status.sharpen_nis_failed", &[why]);
+        return vicity_core::i18n::format("status.sharpen_nis_failed", &[why]);
     }
     match crate::dlss::upscaler() {
         crate::dlss::DLSS if LAST_DLSS.load(Relaxed) != 0 => {
             let mode = if HDR.load(Relaxed) {
-                jaxe_core::i18n::text("status.sharpen_mode_hdr")
+                vicity_core::i18n::text("status.sharpen_mode_hdr")
             } else {
                 "SDR"
             };
-            jaxe_core::i18n::format("status.sharpen_nis_mode", &[&mode])
+            vicity_core::i18n::format("status.sharpen_nis_mode", &[&mode])
         }
-        crate::dlss::DLSS => jaxe_core::i18n::text("status.sharpen_nis").to_owned(),
-        crate::dlss::FSR => jaxe_core::i18n::text("status.sharpen_fsr").to_owned(),
-        _ => jaxe_core::i18n::text("status.sharpen_title_unsupported").to_owned(),
+        crate::dlss::DLSS => vicity_core::i18n::text("status.sharpen_nis").to_owned(),
+        crate::dlss::FSR => vicity_core::i18n::text("status.sharpen_fsr").to_owned(),
+        _ => vicity_core::i18n::text("status.sharpen_title_unsupported").to_owned(),
     }
 }
 

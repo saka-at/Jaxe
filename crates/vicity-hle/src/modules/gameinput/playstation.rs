@@ -8,9 +8,9 @@
 //! has priority over HID, since a remapper can present the same pad twice.
 //!
 //! The title's adaptive-trigger effects reach a DualSense's triggers, each
-//! on its own side, while a PlayStation pad is connected (`JAXE_DS_TRIGGERS`:
+//! on its own side, while a PlayStation pad is connected (`VICITY_DS_TRIGGERS`:
 //! unset or `auto` that way, `0` never, `1` always, `2` and `3` test
-//! effects; `JAXE_DS_TRIGGER_STRENGTH` scales them). The title's effects and
+//! effects; `VICITY_DS_TRIGGER_STRENGTH` scales them). The title's effects and
 //! its trigger rumble are read as its PS5 build sends them
 //! ([`super::ps5_trigger`]), its single-strength rumble is split between the
 //! motors as on the PS5 ([`super::ps5_rumble`]), and a pad that goes away or
@@ -115,7 +115,7 @@ pub(super) mod title_presets {
     }
 }
 
-/// `JAXE_DS_TRIGGERS`, whitespace trimmed.
+/// `VICITY_DS_TRIGGERS`, whitespace trimmed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TriggerSetting {
     /// `0`: nothing of the title's effects reaches a pad, and the PS5
@@ -150,7 +150,7 @@ fn parse_trigger_setting(raw: Option<&str>) -> TriggerSetting {
 
 fn trigger_setting() -> TriggerSetting {
     static SETTING: std::sync::LazyLock<TriggerSetting> = std::sync::LazyLock::new(|| {
-        parse_trigger_setting(std::env::var("JAXE_DS_TRIGGERS").ok().as_deref())
+        parse_trigger_setting(std::env::var("VICITY_DS_TRIGGERS").ok().as_deref())
     });
     *SETTING
 }
@@ -164,7 +164,7 @@ static CONNECTED_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 static RELEASING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Whether the trigger hooks go in at all (active now or waiting for a
-/// pad): not with `JAXE_DS_TRIGGERS=0`, nor in auto with `JAXE_DUALSENSE=0`.
+/// pad): not with `VICITY_DS_TRIGGERS=0`, nor in auto with `VICITY_DUALSENSE=0`.
 pub(super) fn hooks_enabled() -> bool {
     match trigger_setting() {
         TriggerSetting::Off => false,
@@ -204,22 +204,22 @@ fn clear_effects() {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Triggers::default();
 }
 
-/// `JAXE_DS_TRIGGER_STRENGTH`, read once.
+/// `VICITY_DS_TRIGGER_STRENGTH`, read once.
 fn trigger_intensity() -> super::ps5_trigger::Intensity {
     static INTENSITY: std::sync::LazyLock<super::ps5_trigger::Intensity> =
         std::sync::LazyLock::new(|| {
             super::ps5_trigger::Intensity::parse(
-                std::env::var("JAXE_DS_TRIGGER_STRENGTH").ok().as_deref(),
+                std::env::var("VICITY_DS_TRIGGER_STRENGTH").ok().as_deref(),
             )
         });
     *INTENSITY
 }
 
-/// Optional DualSense lightbar override via `JAXE_DS_LIGHTBAR`
+/// Optional DualSense lightbar override via `VICITY_DS_LIGHTBAR`
 /// (`#RRGGBB`, `RRGGBB`, `red`, `amber`, `magenta`, `white`).
 pub(super) fn configured_lightbar() -> Option<[u8; 3]> {
     static LIGHTBAR: std::sync::LazyLock<Option<[u8; 3]>> = std::sync::LazyLock::new(|| {
-        let raw = std::env::var("JAXE_DS_LIGHTBAR").ok()?;
+        let raw = std::env::var("VICITY_DS_LIGHTBAR").ok()?;
         parse_lightbar_color(&raw)
     });
     *LIGHTBAR
@@ -330,9 +330,9 @@ fn lock_triggers(slot: &'static std::sync::Mutex<Triggers>) -> Triggers {
 }
 
 /// The effects to send: none while off or ending, the test effects of
-/// `JAXE_DS_TRIGGERS=2` and `3`, else per trigger the title's own effect
+/// `VICITY_DS_TRIGGERS=2` and `3`, else per trigger the title's own effect
 /// (from the hook) or, without one, the trigger level `SetRumble` carries,
-/// at `JAXE_DS_TRIGGER_STRENGTH`.
+/// at `VICITY_DS_TRIGGER_STRENGTH`.
 pub(super) fn triggers() -> Triggers {
     if RELEASING.load(std::sync::atomic::Ordering::Acquire) || !enabled() {
         return Triggers::default();
@@ -394,17 +394,17 @@ pub(super) fn set_levels(left: f32, right: f32) {
     };
 }
 
-/// `JAXE_DS_TRIGGER_RUMBLE=wall`, read once.
+/// `VICITY_DS_TRIGGER_RUMBLE=wall`, read once.
 fn trigger_rumble_wall() -> bool {
     static WALL: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        std::env::var("JAXE_DS_TRIGGER_RUMBLE").is_ok_and(|v| v.trim().eq_ignore_ascii_case("wall"))
+        std::env::var("VICITY_DS_TRIGGER_RUMBLE").is_ok_and(|v| v.trim().eq_ignore_ascii_case("wall"))
     });
     *WALL
 }
 
 /// Maps a scalar trigger rumble level (`0.0..=1.0`) to DualSense adaptive-trigger
 /// vibration (`0x26`) with dynamic frequency (`28..=80` Hz), or `0x21` rigid wall
-/// when `JAXE_DS_TRIGGER_RUMBLE=wall`.
+/// when `VICITY_DS_TRIGGER_RUMBLE=wall`.
 fn vibration(level: f32) -> Trigger {
     vibration_for(level, trigger_rumble_wall())
 }
@@ -454,7 +454,7 @@ pub(super) fn install_hook() {
     }
     CONNECTED_NOW.store(present(), Ordering::Release);
     if !hooks_enabled() {
-        tracing::debug!("adaptive triggers: off (JAXE_DS_TRIGGERS=0 or JAXE_DUALSENSE=0)");
+        tracing::debug!("adaptive triggers: off (VICITY_DS_TRIGGERS=0 or VICITY_DUALSENSE=0)");
         return;
     }
     let Some(base) = crate::runtime::main_image() else {
@@ -505,7 +505,7 @@ pub(super) fn install_hook() {
         tracing::info!("adaptive triggers: forwarding the title's DualSense effects");
     } else {
         tracing::info!(
-            "adaptive triggers: waiting for a PlayStation pad (JAXE_DS_TRIGGERS=0 turns this off)"
+            "adaptive triggers: waiting for a PlayStation pad (VICITY_DS_TRIGGERS=0 turns this off)"
         );
     }
 }
@@ -858,13 +858,13 @@ pub(super) enum Mode {
     Both,
 }
 
-/// `JAXE_DUALSENSE`, named before the DualShock 4 was read and kept for
+/// `VICITY_DUALSENSE`, named before the DualShock 4 was read and kept for
 /// both: 0 reads no PlayStation pad, 1 reads them beside XInput's pads, and
 /// anything else only while XInput lists none.
 #[cfg(windows)]
 pub(super) fn mode() -> Mode {
     static MODE: std::sync::LazyLock<Mode> =
-        std::sync::LazyLock::new(|| match std::env::var("JAXE_DUALSENSE").as_deref() {
+        std::sync::LazyLock::new(|| match std::env::var("VICITY_DUALSENSE").as_deref() {
             Ok("0") => Mode::Off,
             Ok("1") => Mode::Both,
             _ => Mode::Auto,
@@ -875,8 +875,8 @@ pub(super) fn mode() -> Mode {
 /// Whether a PlayStation pad (DualSense, DualSense Edge or DualShock 4) is
 /// connected, read from the HID device paths alone, without opening one:
 /// the runner draws PlayStation prompts at the start when it is (unless
-/// `JAXE_PROMPTS=xbox`).
-/// None with `JAXE_DUALSENSE=0`, which reads no PlayStation pad.
+/// `VICITY_PROMPTS=xbox`).
+/// None with `VICITY_DUALSENSE=0`, which reads no PlayStation pad.
 #[cfg(windows)]
 pub(super) fn present() -> bool {
     mode() != Mode::Off && hid_paths().iter().any(|path| in_path(&String::from_utf16_lossy(path)).is_some())
@@ -2224,12 +2224,12 @@ mod tests {
     /// takes it is easy to tell from one that does not.
     #[cfg(windows)]
     #[test]
-    #[ignore = "needs a pad: cargo test -p jaxe-hle connected_playstation_triggers -- --ignored --nocapture"]
+    #[ignore = "needs a pad: cargo test -p vicity-hle connected_playstation_triggers -- --ignored --nocapture"]
     fn connected_playstation_triggers() {
         use std::time::{Duration, Instant};
         // `test_mode` is read once, and nothing else has asked yet.
         // SAFETY: this test runs by itself; no other thread reads the environment.
-        unsafe { std::env::set_var("JAXE_DS_TRIGGERS", "2") };
+        unsafe { std::env::set_var("VICITY_DS_TRIGGERS", "2") };
         let found = Instant::now();
         while pads().is_empty() && found.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(100));
@@ -2239,10 +2239,10 @@ mod tests {
     }
 
     /// With a pad connected: rumbles each PlayStation pad for a second, then
-    /// prints every change of state for `JAXE_PAD_SECONDS` (default 20).
+    /// prints every change of state for `VICITY_PAD_SECONDS` (default 20).
     #[cfg(windows)]
     #[test]
-    #[ignore = "needs a pad: cargo test -p jaxe-hle connected_playstation_pads -- --ignored --nocapture"]
+    #[ignore = "needs a pad: cargo test -p vicity-hle connected_playstation_pads -- --ignored --nocapture"]
     fn connected_playstation_pads() {
         use std::time::{Duration, Instant};
         let found = Instant::now();
@@ -2258,7 +2258,7 @@ mod tests {
         for &id in &ids {
             rumble(id, 0, 0);
         }
-        let seconds = std::env::var("JAXE_PAD_SECONDS")
+        let seconds = std::env::var("VICITY_PAD_SECONDS")
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(20);

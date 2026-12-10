@@ -109,7 +109,7 @@ impl Drop for FenceRef {
 }
 /// The title's call: the value.
 extern "system" fn completed(this: This) -> u64 {
-    let _zone = jaxe_tracy::zone_fine!("fence: completed value");
+    let _zone = vicity_tracy::zone_fine!("fence: completed value");
     // Once the run's blocking waits have ended: `UINT64_MAX`, as D3D12 has
     // it for a removed device.
     if ENDING.ended() {
@@ -137,10 +137,10 @@ const GONE_FOR: std::time::Duration =
 static WAIT_END: OnceLock<bool> = OnceLock::new();
 
 /// Whether blocking fence waits end with the run ([`run_ended`]):
-/// `JAXE_FENCE_WAIT_END=0` turns it off, and they then stay blocked until
+/// `VICITY_FENCE_WAIT_END=0` turns it off, and they then stay blocked until
 /// the process ends them.
 fn wait_end_on() -> bool {
-    crate::perf_flags::env_bool(&WAIT_END, "JAXE_FENCE_WAIT_END", "blocking fence waits end with the run")
+    crate::perf_flags::env_bool(&WAIT_END, "VICITY_FENCE_WAIT_END", "blocking fence waits end with the run")
 }
 
 #[link(name = "ntdll", kind = "raw-dylib")]
@@ -233,7 +233,7 @@ impl Drop for Blocked<'_> {
 }
 
 /// Whether the run's blocking fence waits have ended (the host device is
-/// removed, `JAXE_FENCE_WAIT_END`).
+/// removed, `VICITY_FENCE_WAIT_END`).
 pub fn waits_ended() -> bool {
     ENDING.ended()
 }
@@ -291,7 +291,7 @@ impl Fence {
 }
 
 extern "system" fn set_event_on_completion(this: This, value: u64, event: *mut c_void) -> HRESULT {
-    let _zone = jaxe_tracy::zone!("fence: SetEventOnCompletion");
+    let _zone = vicity_tracy::zone!("fence: SetEventOnCompletion");
     let fence = fence(this);
     if event.is_null() {
         // The process is ending and no signal can come: answered with no
@@ -348,8 +348,8 @@ pub(crate) extern "system" fn signal(this: This, value: u64) -> HRESULT {
     S_OK
 }
 
-/// Whether the title's own fence wait is ours (`apps/jaxe` `hooks.rs`
-/// `fence_wait`, `JAXE_TITLE_FENCE_WAIT=1`): [`set`] then wakes the threads
+/// Whether the title's own fence wait is ours (`apps/vicity` `hooks.rs`
+/// `fence_wait`, `VICITY_TITLE_FENCE_WAIT=1`): [`set`] then wakes the threads
 /// it blocks on a fence's value.
 static TITLE_WAITS: AtomicBool = AtomicBool::new(false);
 

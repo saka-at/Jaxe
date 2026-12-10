@@ -276,7 +276,7 @@ fn card_for(size: u64) -> Option<ID3D12Resource> {
     if !host.card_ready() {
         return None;
     }
-    // Below the host RAM floor (`JAXE_HOST_RAM_FLOOR_MB`, default 768 MiB; ported from
+    // Below the host RAM floor (`VICITY_HOST_RAM_FLOOR_MB`, default 768 MiB; ported from
     // upstream, GPL-3.0-or-later) a new card copy is skipped so 16 GiB hosts keep headroom.
     if !crate::host::host_ram_ok() {
         return None;
@@ -882,7 +882,7 @@ fn workers() -> &'static Workers {
     STARTED.call_once(|| {
         let n = std::thread::available_parallelism().map_or(4, |n| n.get() / 4).clamp(2, 6);
         for i in 0..n {
-            let _ = std::thread::Builder::new().name(format!("jaxe-wide-{i}")).spawn(move || {
+            let _ = std::thread::Builder::new().name(format!("vicity-wide-{i}")).spawn(move || {
                 crate::host::frame_thread();
                 let workers = WORKERS.get().expect("made above");
                 loop {
@@ -896,7 +896,7 @@ fn workers() -> &'static Workers {
                             jobs = workers.more.wait(jobs).unwrap_or_else(|e| e.into_inner());
                         }
                     };
-                    let _zone = jaxe_tracy::zone!("refresh job");
+                    let _zone = vicity_tracy::zone!("refresh job");
                     job();
                 }
             });
@@ -908,7 +908,7 @@ fn workers() -> &'static Workers {
 /// Runs `jobs` on the kept threads and on this one, and returns when all
 /// of them are done. The jobs copy and compare memory; they do not panic.
 fn wide(jobs: Vec<Job>) {
-    let _zone = jaxe_tracy::zone!("refreshes spread over threads");
+    let _zone = vicity_tracy::zone!("refreshes spread over threads");
     if jobs.len() < 2 {
         for job in jobs {
             job();
@@ -953,7 +953,7 @@ fn wide(jobs: Vec<Job>) {
         };
         match job {
             Some(job) => {
-                let _zone = jaxe_tracy::zone!("refresh job");
+                let _zone = vicity_tracy::zone!("refresh job");
                 job()
             }
             None => break,
@@ -988,7 +988,7 @@ static SNAPS: Mutex<Vec<(usize, usize, usize)>> = Mutex::new(Vec::new());
 /// When a submission's refreshes are done and before its lists go to the
 /// card: takes the snapshots [`Shadow::writing`] noted.
 pub(crate) fn take_snapshots() {
-    let _zone = jaxe_tracy::zone!("snapshots of ranges shaders may write");
+    let _zone = vicity_tracy::zone!("snapshots of ranges shaders may write");
     let snaps = std::mem::take(&mut *SNAPS.lock().unwrap_or_else(|e| e.into_inner()));
     if snaps.is_empty() {
         return;
@@ -1108,7 +1108,7 @@ fn copy_jobs(copies: Vec<(usize, usize, usize)>) -> Vec<Job> {
 /// not yet done), the 64 KiB pieces that differ from the snapshot, as
 /// [`Shadow::copy_back_with`] takes them; found on several threads.
 pub(crate) fn find_all(work: &[(Arc<Shadow>, usize, usize)]) -> Vec<Vec<(usize, usize)>> {
-    let _zone = jaxe_tracy::zone!("what shaders wrote: find changed pieces");
+    let _zone = vicity_tracy::zone!("what shaders wrote: find changed pieces");
     let scans = work
         .iter()
         .map(|(shadow, address, end)| {
@@ -1776,7 +1776,7 @@ impl Shadow {
     /// and keeps the copy alive until the list is reset. `ask`: who asks,
     /// and what the title declared (diagnostics, `crate::askwhy`).
     pub(crate) fn refresh(self: &Arc<Self>, list: &HostList, address: u64, len: u64, ask: crate::askwhy::Ask) {
-        let _zone = jaxe_tracy::zone_fine!("mirror: refresh asked");
+        let _zone = vicity_tracy::zone_fine!("mirror: refresh asked");
         // The layer's card buffer: only held.
         if self.owned {
             self.owned_use(list, address, len, ask);
@@ -1854,7 +1854,7 @@ impl Shadow {
     /// by the engine's size (`crate::rootsize`). Keeps the copy alive until
     /// the list is reset.
     pub(crate) fn refresh_exact(self: &Arc<Self>, list: &HostList, address: u64, len: u64, ask: crate::askwhy::Ask) {
-        let _zone = jaxe_tracy::zone_fine!("mirror: exact refresh asked");
+        let _zone = vicity_tracy::zone_fine!("mirror: exact refresh asked");
         if self.owned {
             self.owned_use(list, address, len, ask);
             return;
@@ -2018,7 +2018,7 @@ impl Shadow {
     /// ([`Shadow::refresh`], [`Shadow::gpu_writes`], [`Shadow::update`]);
     /// its bytes go up from title memory through the feed. Not counted with
     /// the copies of memory the GPU owns.
-    /// With `JAXE_FEED_DIRECT=1` (`crate::heapfeed::direct_wanted`) and host
+    /// With `VICITY_FEED_DIRECT=1` (`crate::heapfeed::direct_wanted`) and host
     /// GPU upload heap support, places the fed heap buffer in a `GPU_UPLOAD`
     /// heap and maps it once for direct CPU writes; falls back to the default
     /// heap on any failure or when the switch is off.
@@ -2212,7 +2212,7 @@ impl Shadow {
     /// a GPU-side dirty mask would save that if big ranges make it slow.
     #[track_caller]
     pub(crate) fn gpu_writes(self: &Arc<Self>, list: &HostList, address: u64, len: u64) {
-        let _zone = jaxe_tracy::zone_fine!("mirror: shader writes declared");
+        let _zone = vicity_tracy::zone_fine!("mirror: shader writes declared");
         // The fed heap: what shaders write stays in its card buffer, and
         // nothing comes back (the title's CPU reads none of it). The list
         // holds it, as any copy it uses.
@@ -2398,7 +2398,7 @@ impl Shadow {
     /// [`Shadow::copy_back_done`]. `found` is the pieces of the range that
     /// differ from the snapshot, found beforehand ([`find_all`]).
     pub(crate) fn copy_back_with(&self, address: usize, len: usize, found: Vec<(usize, usize)>) -> usize {
-        let _zone = jaxe_tracy::zone!("what shaders wrote: copy back");
+        let _zone = vicity_tracy::zone!("what shaders wrote: copy back");
         // (Memory the GPU owns has no declared ranges to put back.)
         if self.owned {
             return 0;
@@ -2770,7 +2770,7 @@ impl Shadow {
     /// since it was last copied (all of it if the memory is not
     /// write-watched). Returns the bytes copied.
     pub(crate) fn update(&self, address: usize, len: usize) -> usize {
-        let _zone = jaxe_tracy::zone_fine!("mirror: bring a range up to date");
+        let _zone = vicity_tracy::zone_fine!("mirror: bring a range up to date");
         // Memory the GPU owns: the copy holds its bytes.
         if self.owned {
             return 0;

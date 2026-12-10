@@ -1,4 +1,4 @@
-//! `jaxe-gate report`: one run's log read into a summary and a verdict.
+//! `vicity-gate report`: one run's log read into a summary and a verdict.
 //!
 //! Pure: text in, [`Summary`] out. The lines it reads are the runtime's own
 //! (their wording is quoted from the code that writes them, see each
@@ -36,10 +36,10 @@ pub const SCHEMA: &str = "vicity-gate-summary/1";
 /// Settings that name a run's own output files: they differ from run to run
 /// and say nothing about what was measured. (The input played is compared by
 /// the hash gate.ps1 records of it, not by its path.)
-pub const PER_RUN_SETTINGS: &[&str] = &["JAXE_INPUT_LIVE", "JAXE_INPUT_SCRIPT", "JAXE_CAPTURE", "JAXE_INPUT_RECORD"];
-/// The frame cap's setting: the launcher's `JAXE_FRAME_RATE`, frames a
+pub const PER_RUN_SETTINGS: &[&str] = &["VICITY_INPUT_LIVE", "VICITY_INPUT_SCRIPT", "VICITY_CAPTURE", "VICITY_INPUT_RECORD"];
+/// The frame cap's setting: the launcher's `VICITY_FRAME_RATE`, frames a
 /// second, 0 for none.
-pub const FRAME_CAP_SETTING: &str = "JAXE_FRAME_RATE";
+pub const FRAME_CAP_SETTING: &str = "VICITY_FRAME_RATE";
 
 /// Where the verdict's lines are drawn (each has a CLI override).
 #[derive(Clone, Debug)]
@@ -103,7 +103,7 @@ impl Verdict {
     }
 }
 
-/// One `jaxe_gpu::host` frame line (every ~5 s).
+/// One `vicity_gpu::host` frame line (every ~5 s).
 #[derive(Clone, Copy, Debug)]
 struct Frame {
     t: f64,
@@ -124,7 +124,7 @@ impl Frame {
     }
 }
 
-/// One "times between presents" line of `jaxe_gpu::host` (every ~5 s, all
+/// One "times between presents" line of `vicity_gpu::host` (every ~5 s, all
 /// the frames since the one before; ms).
 #[derive(Clone, Copy, Debug)]
 struct Pace {
@@ -261,7 +261,7 @@ pub struct Summary {
     pub stalled: Option<(f64, String)>,
 }
 
-/// What an exit code of `jaxe.exe` means.
+/// What an exit code of `vicity-engine.exe` means.
 pub fn exit_meaning(code: u32) -> &'static str {
     match code {
         0x0000_0000 => "ended normally",
@@ -277,21 +277,21 @@ pub fn exit_meaning(code: u32) -> &'static str {
 }
 
 // The runtime's wording (grep the code for each before changing it).
-/// jaxe-gpu host.rs `fail()` ("host GPU device removed ...; device removed:
-/// ..."), draw.rs ("host device: removed while ..."), jaxe-hle d3d12x.rs
-/// ("jaxe: host GPU failure: ...", which repeats the first).
-const DEVICE_LOSS: &[&str] = &["host GPU device removed", "host device: removed", "jaxe: host GPU failure"];
-/// jaxe-loader crash.rs (panic hook) and apps/jaxe run.rs; Rust's own.
-const PANIC: &[&str] = &["jaxe: panic on thread", "panicked at", "title main thread panicked"];
-/// jaxe-loader crash.rs `report` (unhandled only: first-chance reports are
+/// vicity-gpu host.rs `fail()` ("host GPU device removed ...; device removed:
+/// ..."), draw.rs ("host device: removed while ..."), vicity-hle d3d12x.rs
+/// ("vicity: host GPU failure: ...", which repeats the first).
+const DEVICE_LOSS: &[&str] = &["host GPU device removed", "host device: removed", "vicity: host GPU failure"];
+/// vicity-loader crash.rs (panic hook) and apps/vicity-engine run.rs; Rust's own.
+const PANIC: &[&str] = &["vicity: panic on thread", "panicked at", "title main thread panicked"];
+/// vicity-loader crash.rs `report` (unhandled only: first-chance reports are
 /// exceptions the title may handle).
-const CRASH: &[&str] = &["jaxe: unhandled exception"];
-/// jaxe-hle xmem.rs.
+const CRASH: &[&str] = &["vicity: unhandled exception"];
+/// vicity-hle xmem.rs.
 const OUT_OF_MEMORY: &[&str] = &["Windows commit limit reached"];
-/// jaxe-gpu stall.rs (`JAXE_STALL_S`): said at 20 s without a frame and
+/// vicity-gpu stall.rs (`VICITY_STALL_S`): said at 20 s without a frame and
 /// once more at 60 s.
 const HANG_DUMP: &[&str] = &["no frame begun for"];
-/// jaxe-gpu host.rs: no device was made, so nothing is drawn.
+/// vicity-gpu host.rs: no device was made, so nothing is drawn.
 const NO_HOST_DEVICE: &[&str] = &["host device: no D3D12 device"];
 
 /// Seconds since 1970 of `2026-12-02T05:22:00.546245Z`.
@@ -427,7 +427,7 @@ fn frame(t: f64, msg: &str, retain_invalid_fps: bool) -> Option<Frame> {
 
 /// `times between presents over 303 frames: shortest 14.6 ms, median 16.7,
 /// 95th percentile 17.2, 99th 17.6, longest 17.8; change from one to the
-/// next: median 0.4 ms, 95th percentile 1.2, largest 3.2` (jaxe-gpu host.rs
+/// next: median 0.4 ms, 95th percentile 1.2, largest 3.2` (vicity-gpu host.rs
 /// `intervals_line`).
 fn pace(t: f64, msg: &str) -> Option<Pace> {
     let rest = msg.strip_prefix("times between presents over ")?;
@@ -454,18 +454,18 @@ fn max_opt(a: Option<f64>, b: f64) -> Option<f64> {
     Some(a.map_or(b, |a| a.max(b)))
 }
 
-/// Every `JAXE_NAME=value` the text mentions (the runtime names its
+/// Every `VICITY_NAME=value` the text mentions (the runtime names its
 /// switches with their values in many lines).
 fn mentions(text: &str, into: &mut BTreeMap<String, String>) {
     let mut rest = text;
-    while let Some(i) = rest.find("JAXE_") {
+    while let Some(i) = rest.find("VICITY_") {
         let tail = &rest[i..];
         let name_len = tail.find(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')).unwrap_or(tail.len());
         let (name, after) = tail.split_at(name_len);
         rest = after;
         if let Some(value) = after.strip_prefix('=') {
             let len = value.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))).unwrap_or(value.len());
-            if len > 0 && name.len() > "JAXE_".len() {
+            if len > 0 && name.len() > "VICITY_".len() {
                 into.insert(name.to_owned(), value[..len].to_owned());
             }
         }
@@ -553,7 +553,7 @@ pub fn summarise(log_name: &str, text: &str, thresholds: &Thresholds) -> Summary
         }
         if own {
             gate_line(p.t, p.msg, &mut s);
-            if let Some(hex) = p.msg.strip_prefix("jaxe.exe exited with 0x") {
+            if let Some(hex) = p.msg.strip_prefix("vicity-engine.exe exited with 0x") {
                 s.exit_code = u32::from_str_radix(hex.get(..8).unwrap_or(""), 16).ok();
             }
         }
@@ -577,7 +577,7 @@ pub fn summarise(log_name: &str, text: &str, thresholds: &Thresholds) -> Summary
             s.hang_last = Some((p.t, what[..what.find(')').map_or(what.len(), |e| e + 1)].to_owned()));
         }
         match p.target {
-            "jaxe_gpu::host" => {
+            "vicity_gpu::host" => {
                 if let Some(f) = frame(p.t, p.msg, thresholds.min_p5_fps.is_some()) {
                     frames.push(f);
                 } else if let Some(x) = pace(p.t, p.msg) {
@@ -587,14 +587,14 @@ pub fn summarise(log_name: &str, text: &str, thresholds: &Thresholds) -> Summary
                 }
             }
             // "memory: process 9105 MB private and resident; ..." (shadow.rs).
-            "jaxe_gpu::shadow" => {
+            "vicity_gpu::shadow" => {
                 if let Some(mb) = number_after(p.msg, "memory: process ") {
                     s.process_mb_max = max_opt(s.process_mb_max, mb);
                 }
             }
             // "title: suspending (window closed)", then "title: ending
             // (suspended)" (lifecycle.rs).
-            "jaxe_hle::modules::lifecycle" => {
+            "vicity_hle::modules::lifecycle" => {
                 if let Some(why) = p.msg.strip_prefix("title: suspending (") {
                     ended_at.get_or_insert(p.t);
                     s.end_how.get_or_insert_with(|| why.split(')').next().unwrap_or("").to_owned());
@@ -606,7 +606,7 @@ pub fn summarise(log_name: &str, text: &str, thresholds: &Thresholds) -> Summary
             _ => {}
         }
         // "input live: ...", "input script: ..." (gameinput script.rs).
-        if p.target.starts_with("jaxe_hle::modules::gameinput") && p.msg.starts_with("input ") && s.input.len() < 16 {
+        if p.target.starts_with("vicity_hle::modules::gameinput") && p.msg.starts_with("input ") && s.input.len() < 16 {
             s.input.push(format!("{} {}", format_time(p.t), p.msg));
         }
     }
@@ -649,8 +649,8 @@ fn count_events(text: &str, e: &mut Events) {
     e.no_host_device += u64::from(any(text, NO_HOST_DEVICE));
 }
 
-/// A `jaxe_gpu::host` line other than the frame and pacing lines: the
-/// adapter, the card's memory, no device (jaxe-gpu host.rs).
+/// A `vicity_gpu::host` line other than the frame and pacing lines: the
+/// adapter, the card's memory, no device (vicity-gpu host.rs).
 fn host_line(msg: &str, s: &mut Summary) {
     if msg.starts_with("host device: selected ") {
         // "... adapter adapter=AMD Radeon RX 9070 XT vendor=0x1002 vram_mb=16191"
@@ -872,7 +872,7 @@ fn judge(s: &mut Summary, frames: Vec<Frame>, play_clock: Option<f64>, ended_at:
         s.reasons.push(stall);
         s.verdict = Verdict::Fail;
     } else if s.frames.is_empty() {
-        s.reasons.push("no frame lines (jaxe_gpu::host: ... fps): the log cannot be judged".into());
+        s.reasons.push("no frame lines (vicity_gpu::host: ... fps): the log cannot be judged".into());
         s.verdict = Verdict::Error;
     } else if s.play_start.is_none() && !ended && stall.is_none() {
         s.reasons.push("the log ends before gameplay, with no end recorded (truncated?)".into());
@@ -947,14 +947,14 @@ fn judge(s: &mut Summary, frames: Vec<Frame>, play_clock: Option<f64>, ended_at:
             && !lost_by_code
             && s.gate.killed.is_none()
         {
-            r.push(format!("jaxe.exe exited with {code:#010X} ({})", exit_meaning(code)).replacen("0X", "0x", 1));
+            r.push(format!("vicity-engine.exe exited with {code:#010X} ({})", exit_meaning(code)).replacen("0X", "0x", 1));
         }
         // (A stall already says how the run ended.)
         if th.require_gate_stop && !s.requested_by_gate && s.stalled.is_none() {
             let g = &s.gate;
             let gate_run = g.label.is_some() || !g.build.is_empty() || !g.settings.is_empty();
             r.push(match (stop, &g.ended_by_itself, &s.end_how) {
-                (_, Some(what), _) => format!("jaxe.exe ended by itself before the gate's stop ({what})"),
+                (_, Some(what), _) => format!("vicity-engine.exe ended by itself before the gate's stop ({what})"),
                 (None, None, how) if gate_run => format!(
                     "the run ended without a stop from the gate ({}; the gate recorded the run but no stop)",
                     how.as_deref().unwrap_or("how it ended is not recorded")
@@ -972,19 +972,19 @@ fn judge(s: &mut Summary, frames: Vec<Frame>, play_clock: Option<f64>, ended_at:
         n.push(format!("a person used the pad during the run: {p}"));
     }
     if let Some(k) = &s.gate.killed {
-        n.push(format!("the gate killed jaxe.exe: {k}"));
+        n.push(format!("the gate killed vicity-engine.exe: {k}"));
     }
     if s.events.hang_dump > 0 {
-        n.push(format!("{} stall lines (no frame begun for JAXE_STALL_S seconds)", s.events.hang_dump));
+        n.push(format!("{} stall lines (no frame begun for VICITY_STALL_S seconds)", s.events.hang_dump));
     }
     if s.events.out_of_memory > 0 {
         n.push(format!("{} refused-allocation lines (commit limit)", s.events.out_of_memory));
     }
     if s.exit_code.is_none() {
-        n.push("no exit code recorded (gate.ps1 writes it once jaxe.exe has ended; a launcher's log has none)".into());
+        n.push("no exit code recorded (gate.ps1 writes it once vicity-engine.exe has ended; a launcher's log has none)".into());
     }
     if s.gate.settings.is_empty() {
-        n.push("no settings recorded (gate.ps1 writes them: not a gate run, or the gate never got to the end of it): jaxe-gate compare cannot prove this run comparable".into());
+        n.push("no settings recorded (gate.ps1 writes them: not a gate run, or the gate never got to the end of it): vicity-gate compare cannot prove this run comparable".into());
     }
     for seg in s.gate.segments.iter().filter(|g| g.end.is_none()) {
         n.push(format!("segment {} never ended (the run ended in it): it has no statistics", seg.name));
@@ -1207,7 +1207,7 @@ impl Summary {
         })
     }
 
-    /// The frame cap the gate recorded for the run (`JAXE_FRAME_RATE`),
+    /// The frame cap the gate recorded for the run (`VICITY_FRAME_RATE`),
     /// else the one the log mentions.
     pub fn frame_cap_setting(&self) -> Option<String> {
         let (v, whose) = match self.gate.settings.get(FRAME_CAP_SETTING) {
@@ -1583,7 +1583,7 @@ impl Summary {
         let _ = writeln!(o, "frame cap    {}", self.frame_cap_setting().unwrap_or_else(|| "not recorded".into()));
         let _ = writeln!(
             o,
-            "settings     {} recorded by the gate; {} JAXE_ names with a value mentioned in the log",
+            "settings     {} recorded by the gate; {} VICITY_ names with a value mentioned in the log",
             g.settings.len(),
             self.mentioned.len()
         );
@@ -1613,7 +1613,7 @@ mod tests {
         line(t, "INFO", "gate.ps1", msg)
     }
 
-    /// The runtime's frame line (jaxe-gpu host.rs), our own numbers.
+    /// The runtime's frame line (vicity-gpu host.rs), our own numbers.
     fn frame_line(t: f64, fps: f64, draws: u32) -> String {
         frame_line_dropping(t, fps, draws, 0)
     }
@@ -1622,7 +1622,7 @@ mod tests {
         line(
             t,
             "INFO",
-            "jaxe_gpu::host",
+            "vicity_gpu::host",
             &format!(
                 "{fps:.1} fps, {:.1} ms/frame (1.3 ms preparing: copies 0.0 ms 0.3 MB; 9.5 ms on the GPU; 0.0 ms copying back 0.0 MB), {draws} draws/frame; dropped per frame: {dropped} without a host pipeline (7 being made), 0 indirect executions",
                 1000.0 / fps
@@ -1635,7 +1635,7 @@ mod tests {
         line(
             t,
             "INFO",
-            "jaxe_gpu::host",
+            "vicity_gpu::host",
             &format!(
                 "times between presents over 150 frames: shortest 14.6 ms, median {median:.1}, 95th percentile 17.2, 99th {p99:.1}, longest {longest:.1}; change from one to the next: median 0.4 ms, 95th percentile 1.2, largest 3.2"
             ),
@@ -1651,17 +1651,17 @@ mod tests {
             let draws = if t < play_from { 12 } else { 3000 };
             log += &frame_line(t, if t < play_from { 60.0 } else { fps }, draws);
             if t as u64 % 10 == 2 {
-                log += &line(t + 0.1, "INFO", "jaxe_gpu::shadow", "memory: process 9105 MB private and resident; host copies of title memory 6340 alive 1144 MB");
+                log += &line(t + 0.1, "INFO", "vicity_gpu::shadow", "memory: process 9105 MB private and resident; host copies of title memory 6340 alive 1144 MB");
             }
             t += 5.0;
         }
-        log += &line(stop + 0.7, "INFO", "jaxe_hle::modules::lifecycle", "title: suspending (window closed) routines=2");
-        log += &line(stop + 1.7, "INFO", "jaxe_hle::modules::lifecycle", "title: ending (did not finish suspending in time)");
-        log += &gate(stop + 2.0, "jaxe.exe exited with 0x00000000 (ended normally)");
+        log += &line(stop + 0.7, "INFO", "vicity_hle::modules::lifecycle", "title: suspending (window closed) routines=2");
+        log += &line(stop + 1.7, "INFO", "vicity_hle::modules::lifecycle", "title: ending (did not finish suspending in time)");
+        log += &gate(stop + 2.0, "vicity-engine.exe exited with 0x00000000 (ended normally)");
         log += &gate(0.0, "run label=test seconds=420 scenario=spin");
-        log += &gate(0.0, "build jaxe_sha256=abc123");
-        log += &gate(0.0, "setting JAXE_UPSCALER=fsr");
-        log += &gate(0.0, "setting JAXE_INPUT_LIVE=C:\\out\\live.txt");
+        log += &gate(0.0, "build vicity_sha256=abc123");
+        log += &gate(0.0, "setting VICITY_UPSCALER=fsr");
+        log += &gate(0.0, "setting VICITY_INPUT_LIVE=C:\\out\\live.txt");
         log += &gate(stop, "stop requested (the window's close) at 420 s");
         log += &gate(stop + 2.0, "commit left lowest 3500 MB at 100.0 s into the run");
         log
@@ -1678,27 +1678,27 @@ mod tests {
 
     #[test]
     fn colour_codes_go() {
-        let coloured = "\u{1b}[2m2030-01-01T00:00:01.000000Z\u{1b}[0m \u{1b}[32m INFO\u{1b}[0m \u{1b}[2mjaxe_gpu::host\u{1b}[0m\u{1b}[2m:\u{1b}[0m hi";
+        let coloured = "\u{1b}[2m2030-01-01T00:00:01.000000Z\u{1b}[0m \u{1b}[32m INFO\u{1b}[0m \u{1b}[2mvicity_gpu::host\u{1b}[0m\u{1b}[2m:\u{1b}[0m hi";
         let plain = strip_ansi(coloured);
         let p = split(&plain).unwrap();
-        assert_eq!((p.level, p.target, p.msg), ("INFO", "jaxe_gpu::host", "hi"));
+        assert_eq!((p.level, p.target, p.msg), ("INFO", "vicity_gpu::host", "hi"));
     }
 
     #[test]
     fn the_runtimes_own_lines_read() {
         // Copied from a run's log (2026-12-09), not made here.
-        let l = "2026-12-09T11:03:20.490278Z  INFO jaxe_gpu::host: 39.5 fps, 25.3 ms/frame (1.3 ms preparing: copies 0.0 ms 0.3 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 9654 draws/frame; dropped per frame: 0 without a host pipeline (0 being made), 0 indirect executions";
+        let l = "2026-12-09T11:03:20.490278Z  INFO vicity_gpu::host: 39.5 fps, 25.3 ms/frame (1.3 ms preparing: copies 0.0 ms 0.3 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 9654 draws/frame; dropped per frame: 0 without a host pipeline (0 being made), 0 indirect executions";
         let p = split(l).unwrap();
         let f = frame(p.t, p.msg, false).unwrap();
         assert_eq!((f.fps, f.ms, f.prep, f.gpu, f.draws, f.dropped), (39.5, 25.3, 1.3, 0.0, 9654.0, 0.0));
-        let l = "2026-12-09T11:00:52.721992Z  INFO jaxe_gpu::host: times between presents over 218 frames: shortest 0.6 ms, median 16.7, 95th percentile 17.5, 99th 54.6, longest 1269.0; change from one to the next: median 0.5 ms, 95th percentile 4.4, largest 1252.6";
+        let l = "2026-12-09T11:00:52.721992Z  INFO vicity_gpu::host: times between presents over 218 frames: shortest 0.6 ms, median 16.7, 95th percentile 17.5, 99th 54.6, longest 1269.0; change from one to the next: median 0.5 ms, 95th percentile 4.4, largest 1252.6";
         let p = split(l).unwrap();
         assert!(frame(p.t, p.msg, false).is_none());
         let x = pace(p.t, p.msg).unwrap();
         assert_eq!((x.frames, x.median, x.p99, x.longest), (218.0, 16.7, 54.6, 1269.0));
         let mut log = gate_run(60.0, 420.0, 40.0);
-        log += "2026-12-09T21:29:12.837563Z  INFO jaxe_gpu::host: host device: selected high-performance adapter adapter=AMD Radeon RX 9070 XT vendor=0x1002 vram_mb=16191\n";
-        log += &line(100.0, "INFO", "jaxe_gpu::host", "card memory: over the budget, 3 empty pool heaps given back (192 MB); used 15800 / budget 15200 MB");
+        log += "2026-12-09T21:29:12.837563Z  INFO vicity_gpu::host: host device: selected high-performance adapter adapter=AMD Radeon RX 9070 XT vendor=0x1002 vram_mb=16191\n";
+        log += &line(100.0, "INFO", "vicity_gpu::host", "card memory: over the budget, 3 empty pool heaps given back (192 MB); used 15800 / budget 15200 MB");
         let s = summarise("x.log", &log, &Thresholds { require_gate_stop: false, ..Thresholds::default() });
         assert_eq!(s.adapter.name.as_deref(), Some("AMD Radeon RX 9070 XT"));
         assert_eq!(s.adapter.vram_mb, Some(16191.0));
@@ -1740,9 +1740,9 @@ mod tests {
     #[test]
     fn warnings_alike_are_told_once_with_their_count() {
         let mut log = gate_run(60.0, 420.0, 40.0);
-        log += &line(70.0, "WARN", "jaxe_gpu::list", "indirect execution: dropped (said once per signature) stride=12 address=Some(\"0xd49401c20\")");
-        log += &line(71.0, "WARN", "jaxe_gpu::list", "indirect execution: dropped (said once per signature) stride=20 address=Some(\"0xa54e828\")");
-        log += &line(72.0, "ERROR", "jaxe_gpu::regions", "title memory read inside a buffer the GPU owns at=0xd6816e680");
+        log += &line(70.0, "WARN", "vicity_gpu::list", "indirect execution: dropped (said once per signature) stride=12 address=Some(\"0xd49401c20\")");
+        log += &line(71.0, "WARN", "vicity_gpu::list", "indirect execution: dropped (said once per signature) stride=20 address=Some(\"0xa54e828\")");
+        log += &line(72.0, "ERROR", "vicity_gpu::regions", "title memory read inside a buffer the GPU owns at=0xd6816e680");
         let s = summarise("x.log", &log, &Thresholds::default());
         let m: Vec<_> = s.messages.iter().map(|m| (m.level, m.count)).collect();
         assert_eq!(m, [("WARN", 2), ("ERROR", 1)]);
@@ -1754,10 +1754,10 @@ mod tests {
     fn warnings_never_crowd_an_error_out_and_addresses_do_not_part_lines() {
         let mut log = gate_run(60.0, 420.0, 40.0);
         for i in 0..70 {
-            log += &line(70.0, "WARN", "jaxe_gpu::list", &format!("kind {} of warning", ["a", "b", "c", "d", "e", "f", "g"][i % 7].repeat(i / 7 + 1)));
+            log += &line(70.0, "WARN", "vicity_gpu::list", &format!("kind {} of warning", ["a", "b", "c", "d", "e", "f", "g"][i % 7].repeat(i / 7 + 1)));
         }
-        log += &line(72.0, "ERROR", "jaxe_gpu::regions", "freed block 0xabc0 twice");
-        log += &line(73.0, "ERROR", "jaxe_gpu::regions", "freed block 0xdef0 twice");
+        log += &line(72.0, "ERROR", "vicity_gpu::regions", "freed block 0xabc0 twice");
+        log += &line(73.0, "ERROR", "vicity_gpu::regions", "freed block 0xdef0 twice");
         let s = summarise("x.log", &log, &Thresholds::default());
         let errors: Vec<_> = s.messages.iter().filter(|m| m.level == "ERROR").map(|m| m.count).collect();
         assert_eq!(errors, [2]);
@@ -1880,11 +1880,11 @@ mod tests {
         assert_eq!(s.end_how.as_deref(), Some("window closed"));
         assert_eq!(s.commit_left_min, Some(3500.0));
         assert_eq!(s.gate.scenario.as_deref(), Some("spin"));
-        assert_eq!(s.gate.settings["JAXE_UPSCALER"], "fsr");
+        assert_eq!(s.gate.settings["VICITY_UPSCALER"], "fsr");
         let json = Json::parse(&s.to_json().pretty()).unwrap();
         assert_eq!(json.at(&["verdict"]).and_then(Json::str), Some("PASS"));
         assert_eq!(json.at(&["exit", "code"]).and_then(Json::str), Some("0x00000000"));
-        assert_eq!(json.at(&["settings", "JAXE_UPSCALER"]).and_then(Json::str), Some("fsr"));
+        assert_eq!(json.at(&["settings", "VICITY_UPSCALER"]).and_then(Json::str), Some("fsr"));
         assert_eq!(json.at(&["identity", "scenario"]).and_then(Json::str), Some("spin"));
     }
 
@@ -1911,7 +1911,7 @@ mod tests {
         assert!(s.reasons[0].contains("in gameplay"), "{:?}", s.reasons);
         // Device lost: the runtime's own words (a run's log, 2026-12-09).
         let mut log = gate_run(60.0, 420.0, 29.8);
-        log += "jaxe: host GPU failure: host GPU device removed after 5 submissions sent ahead of 106 lists; no breadcrumbs (0x887A0004); device removed: 0x887A0005\n";
+        log += "vicity: host GPU failure: host GPU device removed after 5 submissions sent ahead of 106 lists; no breadcrumbs (0x887A0004); device removed: 0x887A0005\n";
         log += &gate(300.0, "device-loss stop: the host GPU device was removed at 300 s");
         let s = summarise("x.log", &log, &Thresholds::default());
         assert_eq!(s.verdict, Verdict::Fail);
@@ -1920,8 +1920,8 @@ mod tests {
         // A panic in the gate's copy of the crash log, and a bare one.
         let mut log = gate_run(60.0, 420.0, 29.8);
         log += &gate(421.0, "crash log: thread 'x' panicked at src\\a.rs:1:2:");
-        log += "jaxe: panic on thread \"y\": boom\n";
-        log += "jaxe: unhandled exception 0xC0000005 at title+0x1234\n";
+        log += "vicity: panic on thread \"y\": boom\n";
+        log += "vicity: unhandled exception 0xC0000005 at title+0x1234\n";
         let s = summarise("x.log", &log, &Thresholds::default());
         assert_eq!((s.events.panic, s.events.crash), (2, 1));
         assert_eq!(s.verdict, Verdict::Fail);
@@ -1965,7 +1965,7 @@ mod tests {
 
     #[test]
     fn unjudgeable_logs_are_errors() {
-        let s = summarise("x.log", &line(1.0, "INFO", "jaxe_loader::tls", "static TLS redirected"), &Thresholds::default());
+        let s = summarise("x.log", &line(1.0, "INFO", "vicity_loader::tls", "static TLS redirected"), &Thresholds::default());
         assert_eq!(s.verdict, Verdict::Error);
         // Frames, menus only, and the log just stops.
         let log: String = (0..20).map(|i| frame_line(f64::from(i) * 5.0, 60.0, 10)).collect();
@@ -1976,8 +1976,8 @@ mod tests {
         assert_eq!(s.verdict, Verdict::Fail);
         assert!(s.reasons[0].contains("never started"));
         // No device: an ERROR with the runtime's reason.
-        let mut log = line(0.5, "INFO", "jaxe_loader::tls", "static TLS redirected");
-        log += &line(0.7, "ERROR", "jaxe_gpu::host", "host device: no D3D12 device; command lists will not run error=no adapter (0x887A0002)");
+        let mut log = line(0.5, "INFO", "vicity_loader::tls", "static TLS redirected");
+        log += &line(0.7, "ERROR", "vicity_gpu::host", "host device: no D3D12 device; command lists will not run error=no adapter (0x887A0002)");
         log += &gate(1.0, "no-device stop: the layer made no host D3D12 device at 1 s");
         let s = summarise("x.log", &log, &Thresholds::default());
         assert_eq!(s.verdict, Verdict::Error);
@@ -2095,21 +2095,21 @@ mod tests {
     fn the_frame_cap_is_read_from_the_settings() {
         let mut log = gate_run(60.0, 420.0, 29.8);
         assert_eq!(summarise("x.log", &log, &Thresholds::default()).frame_cap_setting(), None);
-        log += &gate(0.0, "setting JAXE_FRAME_RATE=60");
+        log += &gate(0.0, "setting VICITY_FRAME_RATE=60");
         let s = summarise("x.log", &log, &Thresholds::default());
-        assert_eq!(s.frame_cap_setting().as_deref(), Some("60 fps (JAXE_FRAME_RATE=60, recorded by the gate)"));
-        log += &gate(0.0, "setting JAXE_FRAME_RATE=0");
+        assert_eq!(s.frame_cap_setting().as_deref(), Some("60 fps (VICITY_FRAME_RATE=60, recorded by the gate)"));
+        log += &gate(0.0, "setting VICITY_FRAME_RATE=0");
         let s = summarise("x.log", &log, &Thresholds::default());
         assert!(s.frame_cap_setting().unwrap().starts_with("uncapped"));
     }
 
-    /// The runtime's stall line (jaxe-gpu stall.rs), then nothing: no exit,
+    /// The runtime's stall line (vicity-gpu stall.rs), then nothing: no exit,
     /// no gate lines.
     fn stalled_run() -> String {
-        let mut log = line(0.5, "INFO", "jaxe_loader::tls", "static TLS redirected");
-        log += &line(21.5, "WARN", "jaxe_gpu::stall", "no frame begun for 20 s (frame 6): 3 threads wait; guards free (last taken by 1)");
-        log += &line(21.5, "WARN", "jaxe_gpu::stall", "  stall: thread 12 (jaxe-sub) waits for the journal");
-        log += &line(34.2, "INFO", "jaxe_hle::modules::net", "HTTP connection blocked destination=x:443");
+        let mut log = line(0.5, "INFO", "vicity_loader::tls", "static TLS redirected");
+        log += &line(21.5, "WARN", "vicity_gpu::stall", "no frame begun for 20 s (frame 6): 3 threads wait; guards free (last taken by 1)");
+        log += &line(21.5, "WARN", "vicity_gpu::stall", "  stall: thread 12 (vicity-sub) waits for the journal");
+        log += &line(34.2, "INFO", "vicity_hle::modules::net", "HTTP connection blocked destination=x:443");
         log
     }
 
@@ -2129,13 +2129,13 @@ mod tests {
         log += &gate(22.0, "stall stop: the title stalled at 22 s: no frame begun for 20 s (frame 6)");
         log += &gate(22.0, "measurement ends at 22 s: stall stop");
         log += &gate(22.0, "stop requested (the window's close) at 22 s: stall stop");
-        log += &gate(22.1, "killed: jaxe 1 had not ended 0 s after the close");
+        log += &gate(22.1, "killed: ViCity 1 had not ended 0 s after the close");
         let s = summarise("x.log", &log, &Thresholds::default());
         assert_eq!(s.verdict, Verdict::Fail);
         assert!(s.reasons[0].contains("the gate's stall stop ended the run (the title stalled at 22 s"), "{:?}", s.reasons);
         // A stall the title came back from is a note and a gap, not a stall.
         let mut log = gate_run(60.0, 420.0, 29.8);
-        log += &line(103.0, "WARN", "jaxe_gpu::stall", "no frame begun for 20 s (frame 900): 1 thread waits");
+        log += &line(103.0, "WARN", "vicity_gpu::stall", "no frame begun for 20 s (frame 900): 1 thread waits");
         let s = summarise("x.log", &log, &Thresholds::default());
         assert!(s.stalled.is_none() && !s.reasons.iter().any(|r| r.contains("stalled")), "{:?}", s.reasons);
         assert!(s.notes.iter().any(|n| n.contains("1 stall lines")), "{:?}", s.notes);
@@ -2143,12 +2143,12 @@ mod tests {
 
     #[test]
     fn a_gate_run_is_not_called_no_gate_run() {
-        // jaxe.exe ended by itself: the gate wrote that, and no stop.
+        // vicity-engine.exe ended by itself: the gate wrote that, and no stop.
         let log: String = gate_run(60.0, 420.0, 29.8).lines().filter(|l| !l.contains("stop requested")).map(|l| format!("{l}\n")).collect();
         let mut ended = log.clone();
         ended += &gate(421.0, "ended by itself at 421 s, before the gate's stop");
         let s = summarise("x.log", &ended, &Thresholds::default());
-        assert!(s.reasons.iter().any(|r| r.starts_with("jaxe.exe ended by itself before the gate's stop")), "{:?}", s.reasons);
+        assert!(s.reasons.iter().any(|r| r.starts_with("vicity-engine.exe ended by itself before the gate's stop")), "{:?}", s.reasons);
         assert!(!s.reasons.iter().any(|r| r.contains("not a gate run")), "{:?}", s.reasons);
         // The gate's lines without a stop line.
         let s = summarise("x.log", &log, &Thresholds::default());

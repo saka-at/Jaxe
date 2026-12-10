@@ -173,7 +173,7 @@ static LONGEST: Mutex<(u64, String)> = Mutex::new((0, String::new()));
 /// pipelines): how many, and their microseconds.
 static WAITS_BY_WORK: Mutex<Option<HashMap<String, (u64, u64)>>> = Mutex::new(None);
 
-/// With `JAXE_GPU_TIMING`: the commands' time on the card since the last
+/// With `VICITY_GPU_TIMING`: the commands' time on the card since the last
 /// line by what they ran (a pipeline, or the kind of command): how many,
 /// their microseconds, and the longest one's.
 static COMMANDS_BY_WORK: Mutex<Option<HashMap<String, (u64, u64, u64)>>> = Mutex::new(None);
@@ -336,7 +336,7 @@ pub(crate) fn range(src: usize, len: usize, us: u64, kind: u32) {
 
 /// Our own allocations alive now, by size of block (under 4 KiB, to 64 KiB,
 /// to 1 MiB, larger): bytes, then blocks. "Our own" is the Rust code of
-/// every crate in the process: in the `jaxe` binary's diagnostics builds
+/// every crate in the process: in the `vicity` binary's diagnostics builds
 /// [`Counting`] stands in front of the global allocator. On the system's
 /// heap (the default) the memory map's "process heap segments"
 /// hold the blocks under about half a megabyte of ours, of the graphics
@@ -405,7 +405,7 @@ fn big_blocks() -> String {
 
 /// An allocator `A` with every block counted in [`OWN`] (two atomic
 /// additions per allocation and per release: diagnostics builds only). The
-/// `jaxe` binary makes it the global allocator in front of mimalloc or of
+/// `vicity` binary makes it the global allocator in front of mimalloc or of
 /// the system's heap (`main.rs`); a program or test that does not leaves
 /// these counters at zero. The counting itself takes no memory, so `A` is
 /// never entered again from inside a call. Made generic to chain to
@@ -694,7 +694,7 @@ fn log_memory() {
     static LINES: AtomicU64 = AtomicU64::new(0);
     static WALKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if LINES.fetch_add(1, Relaxed) % 6 == 5 && !WALKING.swap(true, Relaxed) {
-        let walk = std::thread::Builder::new().name("jaxe-memory-map".into()).spawn(|| {
+        let walk = std::thread::Builder::new().name("vicity-memory-map".into()).spawn(|| {
             log_memory_map();
             WALKING.store(false, Relaxed);
         });

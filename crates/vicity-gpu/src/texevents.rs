@@ -132,7 +132,7 @@ pub(crate) fn takes(view: &View) -> bool {
 /// go from title memory to the host.
 pub(crate) struct Shape {
     /// The console layout of the full description, plane 0.
-    layout: jaxe_formats::texture::Layout,
+    layout: vicity_formats::texture::Layout,
     /// The title level that is the host texture's level 0.
     base: u32,
     /// The first title level uploaded: the view's first level, or 0 where
@@ -164,7 +164,7 @@ struct Footprints {
 
 impl Shape {
     /// The console layout of the full description.
-    pub(crate) fn layout(&self) -> &jaxe_formats::texture::Layout {
+    pub(crate) fn layout(&self) -> &vicity_formats::texture::Layout {
         &self.layout
     }
 
@@ -249,7 +249,7 @@ fn footprints(d: &D3D12_RESOURCE_DESC, first: u32, base: u32) -> Option<Footprin
 /// `first` a prefix of it: `tex_mip_commit_levels_q` 0x1443C4850 reads and
 /// maps them so per slice). `None` where the layout's slices are not the
 /// title's (3D, thick blocks, several samples) and `first` is not 0.
-fn runs(layout: &jaxe_formats::texture::Layout, first: u32) -> Option<Vec<(u64, u64)>> {
+fn runs(layout: &vicity_formats::texture::Layout, first: u32) -> Option<Vec<(u64, u64)>> {
     let d = &layout.desc;
     if first == 0 || first >= d.mips {
         return Some(vec![(0, layout.size)]);
@@ -257,7 +257,7 @@ fn runs(layout: &jaxe_formats::texture::Layout, first: u32) -> Option<Vec<(u64, 
     if layout.slices == 1 {
         return Some(vec![(0, layout.bytes_from(first))]);
     }
-    if layout.thick || d.dimension == jaxe_formats::texture::Dimension::Tex3d || d.samples != 1 {
+    if layout.thick || d.dimension == vicity_formats::texture::Dimension::Tex3d || d.samples != 1 {
         return None;
     }
     let end = layout.mips[first as usize..]
@@ -458,7 +458,7 @@ pub(crate) struct Hosted {
     rest: D3D12_RESOURCE_STATES,
     /// The first title level from which every level's bytes were there at
     /// its last read that went into a copy (`NEVER_READ`,
-    /// `NONE_THERE`): its views start there (`JAXE_FILLED_LEVELS`,
+    /// `NONE_THERE`): its views start there (`VICITY_FILLED_LEVELS`,
     /// [`find`]); for `crate::texlevels` too.
     present: std::sync::atomic::AtomicU32,
 }
@@ -573,7 +573,7 @@ impl Hosted {
     pub(crate) fn texture(&self, by: Maker) -> Option<&ID3D12Resource> {
         self.made
             .get_or_init(|| {
-                let _zone = jaxe_tracy::zone!("texture events: a host texture for the placement");
+                let _zone = vicity_tracy::zone!("texture events: a host texture for the placement");
                 let host = crate::host::host()?;
                 let Some(texture) = crate::resource::placed_host_texture(&self.title) else {
                     NOT_MADE.fetch_add(1, Relaxed);
@@ -859,7 +859,7 @@ fn read_late(late: &Late, by_drain: bool) {
         }
         *state = Bytes::Reading;
     }
-    let _zone = jaxe_tracy::zone!("texture events: detile");
+    let _zone = vicity_tracy::zone!("texture events: detile");
     #[cfg(feature = "diagnostics")]
     let began = std::time::Instant::now();
     // No lock is held over the read: a release marks the upload and goes on.
@@ -941,7 +941,7 @@ fn read_late(late: &Late, by_drain: bool) {
         filled_read(late, before);
     }
     // (Bytes not there are counted in diagnostics builds, and with
-    // `JAXE_FILLED_LEVELS`, only.)
+    // `VICITY_FILLED_LEVELS`, only.)
     if hash.is_some() || _missing > 0 {
         with_registry(|r| {
             if let Some(e) = r.entries.get_mut(&late.address)
@@ -991,7 +991,7 @@ fn send_late(late: &Arc<Late>) {
                     read_late(&next, false);
                 }
             };
-            match std::thread::Builder::new().name(format!("jaxe-textures-{i}")).spawn(work) {
+            match std::thread::Builder::new().name(format!("vicity-textures-{i}")).spawn(work) {
                 Ok(_) => started += 1,
                 Err(e) if started == 0 => {
                     tracing::warn!("texture events: no texture thread, the drains read the textures' bytes: {e}");
@@ -1020,7 +1020,7 @@ struct Queue {
     /// Title slots the events wrote, to make at the drain.
     mirrors: Vec<u64>,
     /// Title slots showing a texture whose first level with bytes changed,
-    /// made again at the drain after its copy (`JAXE_FILLED_LEVELS`).
+    /// made again at the drain after its copy (`VICITY_FILLED_LEVELS`).
     remakes: Vec<u64>,
     /// Title slots to make null at the drain if their host slot still shows
     /// that texture (its memory was released).
@@ -1248,7 +1248,7 @@ fn complete_from(address: u64, shape: &Shape) -> u32 {
         .unwrap_or(NONE_THERE)
 }
 
-/// `JAXE_FILLED_LEVELS` (on; `0` or `off` turns it off): a placed texture
+/// `VICITY_FILLED_LEVELS` (on; `0` or `off` turns it off): a placed texture
 /// whose read found pages of its finer levels not there (they read as
 /// zeros: black, close up, where the coarse levels looked right from afar)
 /// is shown from the first level whose bytes were all there ([`find`],
@@ -1261,11 +1261,11 @@ fn complete_from(address: u64, shape: &Shape) -> u32 {
 fn filled_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = !std::env::var("JAXE_FILLED_LEVELS")
+        let on = !std::env::var("VICITY_FILLED_LEVELS")
             .is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false" | "no"));
         tracing::info!(
             on,
-            "textures: views start at the first level whose bytes are there (JAXE_FILLED_LEVELS)"
+            "textures: views start at the first level whose bytes are there (VICITY_FILLED_LEVELS)"
         );
         on
     })
@@ -1337,7 +1337,7 @@ fn filled_read(late: &Late, before: u32) {
                 held,
                 first_with_bytes = now,
                 "textures: a read found levels without bytes; its views start at the first level with bytes \
-                 (JAXE_FILLED_LEVELS; said at powers of two)"
+                 (VICITY_FILLED_LEVELS; said at powers of two)"
             );
         }
     }
@@ -1509,7 +1509,7 @@ pub(crate) fn placed(view: &View) {
     let View::Placed(false, resource, desc) = view else { return };
     // (Thousands a second while the title streams: the profile's long
     // frames are runs of these.)
-    let _zone = jaxe_tracy::zone!("texture events: a view placed");
+    let _zone = vicity_tracy::zone!("texture events: a view placed");
     let _one = EVENT.lock().unwrap_or_else(|e| e.into_inner());
     #[cfg(feature = "diagnostics")]
     let began = std::time::Instant::now();
@@ -1630,7 +1630,7 @@ pub(crate) fn placed(view: &View) {
         hosted.queued.fetch_add(1, Relaxed);
         let late = Late::new(hosted, shape, address);
         with_queue(|q| q.uploads.push(Pending { late: late.clone(), frame }));
-        let _zone = jaxe_tracy::zone!("texture events: the placement handed to the reader");
+        let _zone = vicity_tracy::zone!("texture events: the placement handed to the reader");
         send_late(&late);
     });
     #[cfg(not(feature = "diagnostics"))]
@@ -3025,7 +3025,7 @@ struct Filled {
 /// was worked out for.
 struct Fed {
     host: std::sync::Weak<crate::resource::HostTexture>,
-    layout: jaxe_formats::texture::Layout,
+    layout: vicity_formats::texture::Layout,
     /// By the first level uploaded (0: all).
     footprints: Vec<(u32, Arc<Footprints>)>,
 }
@@ -3086,7 +3086,7 @@ const READ_LOCK: u8 = 1;
 
 thread_local! {
     /// The mode of the lock `tex_unlock` is closing on this thread (0:
-    /// none): the detour in `apps/jaxe` `hooks.rs` leaves it for the
+    /// none): the detour in `apps/vicity` `hooks.rs` leaves it for the
     /// Unmap the function makes.
     static UNLOCKING: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 }
@@ -3663,7 +3663,7 @@ fn stated(address: u64, fill: Fill, from: u32) {
 /// views of its memory show); the copies go ahead of the next submission's
 /// lists ([`take_objects`]). No event is skipped as a repeat.
 pub fn video_written(windows: crate::streamed::Windows, player: usize, set: u32, planes: &[(u32, usize)]) {
-    let _zone = jaxe_tracy::zone!("texture events: video planes written back");
+    let _zone = vicity_tracy::zone!("texture events: video planes written back");
     #[cfg(feature = "diagnostics")]
     let began = std::time::Instant::now();
     add(VIDEO_WRITEBACKS, 1);
@@ -3860,7 +3860,7 @@ pub(crate) struct Drained {
     pub(crate) unbind: Vec<(u64, Arc<Hosted>)>,
     pub(crate) uploads: Vec<Upload>,
     pub(crate) mirrors: Vec<u64>,
-    /// Slots made again whatever their record (`JAXE_FILLED_LEVELS`).
+    /// Slots made again whatever their record (`VICITY_FILLED_LEVELS`).
     pub(crate) remakes: Vec<u64>,
 }
 
@@ -3868,7 +3868,7 @@ pub(crate) struct Drained {
 /// the uploads in event order, those that waited without bytes read and
 /// detiled now. None if nothing waits.
 pub(crate) fn take() -> Option<Drained> {
-    let _zone = jaxe_tracy::zone!("texture events: take for a submission");
+    let _zone = vicity_tracy::zone!("texture events: take for a submission");
     #[cfg(feature = "diagnostics")]
     {
         static FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
@@ -3975,7 +3975,7 @@ const fn check_on() -> bool {
 /// supersedes); one with none is a class with no event.
 #[cfg(feature = "diagnostics")]
 fn check(frame: u64) {
-    let _zone = jaxe_tracy::zone!("texture events: check");
+    let _zone = vicity_tracy::zone!("texture events: check");
     const CHECK_BYTES_A_FRAME: usize = 64 << 20;
     if !check_on() {
         return;
@@ -4140,7 +4140,7 @@ fn described(r: &Registry, address: u64, frame: u64) -> String {
 /// first that stood for [`WAIT`] frames.
 #[cfg(feature = "diagnostics")]
 fn settle(frame: u64) {
-    let _zone = jaxe_tracy::zone!("texture events: settle");
+    let _zone = vicity_tracy::zone!("texture events: settle");
     const SAID_BOUND: u64 = 32;
     static SAID: [AtomicU64; DOUBTS] = [const { AtomicU64::new(0) }; DOUBTS];
     let open = {
@@ -4726,7 +4726,7 @@ pub(crate) fn report(frames: f64) {
 }
 
 /// Diagnostics: mip streaming followed per mip slot, and the title's
-/// stream-memory state, from the detours in `apps/jaxe` `hooks.rs`
+/// stream-memory state, from the detours in `apps/vicity` `hooks.rs`
 /// (`mip_counts`). A mip slot is named by the title's index (the u16 at
 /// texinfo+6, an index into `g_tex_mip_slots`). Read in the title's code.
 /// A level here is a

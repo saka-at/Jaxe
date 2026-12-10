@@ -33,7 +33,7 @@
 //!
 //! **The layout** of a reservation is made at the first host copy asked
 //! for in it ([`texture`], [`buffer`]): each member's size and alignment
-//! from the device, the physical pages under it from `jaxe_hle`
+//! from the device, the physical pages under it from `vicity_hle`
 //! (`crate::regions::pool_pages`), the members packed largest first at the
 //! lowest offset where everything they would overlap shares a page with
 //! them, and a heap of what that comes to. A host whose heaps hold one kind
@@ -51,7 +51,7 @@
 //! Lock order: [`STATE`] is taken under a texture's own lock
 //! (`crate::resource` `hosted`); a buffer's copy asks for its place with no
 //! lock of `crate::shadow`'s held. Under it only the reservations' lock
-//! (`crate::regions`) is taken, and `jaxe_hle`'s table of pages is
+//! (`crate::regions`) is taken, and `vicity_hle`'s table of pages is
 //! asked without waiting for it. A place is fixed per member and nothing
 //! is reserved by asking: a copy made and let go unused (another thread's
 //! was stored first) leaves nothing behind.
@@ -427,7 +427,7 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
         // buffers: with a host copy each they are committed at their
         // flags' priority (`crate::residency::for_texture_flags`); placed
         // here they have their heap's, so it is theirs unless turned off
-        // (`JAXE_RESIDENCY_ALIAS_POOL=0`). On a host with a heap for each
+        // (`VICITY_RESIDENCY_ALIAS_POOL=0`). On a host with a heap for each
         // kind, the pool's other textures and buffers get it as well. Ported from a fork of this layer
         // (GPL-3.0-or-later, its issue #4650).
         if crate::residency::alias_pool() {

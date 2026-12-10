@@ -1,4 +1,4 @@
-//! Recording-time counters behind the "cpu profile" log lines: off unless `JAXE_CPU_PROFILE=1`. On, every draw's
+//! Recording-time counters behind the "cpu profile" log lines: off unless `VICITY_CPU_PROFILE=1`. On, every draw's
 //! bind added its parts' times to a few shared atomics from all the title's recording threads at once (about
 //! 7 million contended adds a second on the RX 9070 XT spin bench); off, a counter's add is one load of a flag
 //! that is never written after start.
@@ -7,12 +7,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static ON: AtomicBool = AtomicBool::new(false);
 
-/// Reads `JAXE_CPU_PROFILE` once (at device creation).
+/// Reads `VICITY_CPU_PROFILE` once (at device creation).
 pub(crate) fn init() {
-    let on = std::env::var_os("JAXE_CPU_PROFILE").is_some_and(|v| v == "1");
+    let on = std::env::var_os("VICITY_CPU_PROFILE").is_some_and(|v| v == "1");
     ON.store(on, Ordering::Relaxed);
     if on {
-        tracing::info!("cpu profile counters on (JAXE_CPU_PROFILE=1)");
+        tracing::info!("cpu profile counters on (VICITY_CPU_PROFILE=1)");
     }
 }
 

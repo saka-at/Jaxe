@@ -8,8 +8,8 @@
 //! process's and the card's memory (the card's as use / the limit of the
 //! kept textures / budget), what of the card's memory each of the layer's
 //! pools holds (`crate::hostmem`), and the host pipelines made and being
-//! made. Toggled with F9 (`jaxe_hle`'s
-//! gameinput), shown from the start with `JAXE_PERF_OVERLAY=1`. The
+//! made. Toggled with F9 (`vicity_hle`'s
+//! gameinput), shown from the start with `VICITY_PERF_OVERLAY=1`. The
 //! settings menu, in the middle, shows beside it.
 //!
 //! Hidden, a present reads one atomic here. Shown, each of the title's
@@ -31,7 +31,7 @@ fn toggles() -> u32 {
     if t != UNREAD {
         return t;
     }
-    let on = std::env::var("JAXE_PERF_OVERLAY").is_ok_and(|v| !matches!(v.trim(), "" | "0"));
+    let on = std::env::var("VICITY_PERF_OVERLAY").is_ok_and(|v| !matches!(v.trim(), "" | "0"));
     let _ = TOGGLES.compare_exchange(UNREAD, u32::from(on), Ordering::AcqRel, Ordering::Acquire);
     TOGGLES.load(Ordering::Acquire)
 }
@@ -189,7 +189,7 @@ mod sampler {
     /// A span that ends at the panel's right edge.
     fn right(text: impl Into<String>, tone: Tone) -> Span {
         let text = text.into();
-        span(COLUMNS.saturating_sub(jaxe_core::i18n::display_width(&text) as u16), text, tone)
+        span(COLUMNS.saturating_sub(vicity_core::i18n::display_width(&text) as u16), text, tone)
     }
 
     /// A row of a label at the left and its value at the right.
@@ -238,7 +238,7 @@ mod sampler {
         }
     }
 
-    /// The jaxe F3 panel's colours: names cyan, values orange, the FPS label pink, figures white.
+    /// The ViCity F3 panel's colours: names cyan, values orange, the FPS label pink, figures white.
     const CYAN: [u8; 3] = [120, 220, 230];
     const ORANGE: [u8; 3] = [245, 140, 50];
     const PINK: [u8; 3] = [240, 90, 160];
@@ -293,7 +293,7 @@ fn memory_kind() -> (&'static str, Option<f64>) {
     static LATENCY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let kind = KIND.get_or_init(|| {
         std::thread::Builder::new()
-            .name("jaxe ram latency".to_owned())
+            .name("vicity ram latency".to_owned())
             .spawn(|| LATENCY.store(chase_ns().to_bits(), std::sync::atomic::Ordering::Relaxed))
             .ok();
         smbios_sticks().unwrap_or_else(|| "RAM".to_owned())
@@ -430,7 +430,7 @@ fn chase_ns() -> f64 {
         let mut parts: Vec<(&str, u64, [u8; 3])> =
             a.largest(Place::Card).into_iter().map(|(p, bytes)| (p.name(), bytes, colour(p))).collect();
         if a.free[Place::Card as usize] > 0 {
-            parts.push((jaxe_core::i18n::text("perf.heaps_free"), a.free[Place::Card as usize], FREE));
+            parts.push((vicity_core::i18n::text("perf.heaps_free"), a.free[Place::Card as usize], FREE));
         }
         parts.sort_by_key(|&(_, bytes, _)| std::cmp::Reverse(bytes));
         let named = a.total(Place::Card);
@@ -445,12 +445,12 @@ fn chase_ns() -> f64 {
         rows.push(meter(stacked, Some(share(budget)), 4));
         if unnamed > 0 {
             let at = parts.iter().position(|p| p.1 < unnamed).unwrap_or(parts.len());
-            parts.insert(at, (jaxe_core::i18n::text("perf.unnamed_vram"), unnamed, UNNAMED));
+            parts.insert(at, (vicity_core::i18n::text("perf.unnamed_vram"), unnamed, UNNAMED));
         }
         let small: u64 = parts.iter().filter(|p| p.1 < ROW_LEAST).map(|p| p.1).sum();
         parts.retain(|p| p.1 >= ROW_LEAST);
         if small > 0 {
-            parts.push((jaxe_core::i18n::text("perf.smaller_pools"), small, OTHER));
+            parts.push((vicity_core::i18n::text("perf.smaller_pools"), small, OTHER));
         }
         for (name, bytes, c) in parts {
             // The remainder's name in the panel's dim tone: its colour is
@@ -537,7 +537,7 @@ fn chase_ns() -> f64 {
                 return Panel { columns, rows: vec![Row { band: Band::Head, spans: head }] };
             }
             let mut rows = Vec::new();
-            // jaxe F3 layout: names in cyan with their figures in orange, then the FPS line in pink and white.
+            // ViCity F3 layout: names in cyan with their figures in orange, then the FPS line in pink and white.
             let host = crate::host::host();
             let groups = host.as_ref().and_then(|h| h.video_memory_groups());
             let gpu_name = host.as_ref().map(|h| h.adapter_name()).unwrap_or_default();
@@ -621,12 +621,12 @@ fn chase_ns() -> f64 {
                 slowest[..k].iter().sum::<f32>() / k as f32
             };
             if slowest.len() >= LOWS_LEAST {
-                rows.push(line(jaxe_core::i18n::text("perf.1pct_low"), rate_and_time(low(0.01)), Tone::Value));
-                rows.push(line(jaxe_core::i18n::text("perf.01pct_low"), rate_and_time(low(0.001)), Tone::Value));
-                rows.push(line(jaxe_core::i18n::text("perf.longest"), rate_and_time(slowest[0]), Tone::Dim));
+                rows.push(line(vicity_core::i18n::text("perf.1pct_low"), rate_and_time(low(0.01)), Tone::Value));
+                rows.push(line(vicity_core::i18n::text("perf.01pct_low"), rate_and_time(low(0.001)), Tone::Value));
+                rows.push(line(vicity_core::i18n::text("perf.longest"), rate_and_time(slowest[0]), Tone::Dim));
             } else {
                 for key in ["perf.1pct_low", "perf.01pct_low", "perf.longest"] {
-                    rows.push(line(jaxe_core::i18n::text(key), "-", Tone::Dim));
+                    rows.push(line(vicity_core::i18n::text(key), "-", Tone::Dim));
                 }
             }
             // The CPU: the process's share of all cores, then its busiest
@@ -653,7 +653,7 @@ fn chase_ns() -> f64 {
                 memory(&mut rows, g[0][0], g[0][1]);
                 if g[1][1] >= 1 << 29 {
                     rows.push(line(
-                        jaxe_core::i18n::text("perf.shared"),
+                        vicity_core::i18n::text("perf.shared"),
                         format!("{:.1} / {:.1} GB", gb(g[1][1]), gb(g[1][0])),
                         over(g[1]),
                     ));
@@ -671,7 +671,7 @@ fn chase_ns() -> f64 {
             (false, true) => ("IDLE", Tone::Dim),
             (false, false) => ("OFF", Tone::Dim),
         };
-        if let Some(console) = std::env::var("JAXE_CONSOLE_SHOWN").ok() {
+        if let Some(console) = std::env::var("VICITY_CONSOLE_SHOWN").ok() {
             rows.push(line("PROFILE", console, Tone::Value));
         }
         rows.push(line("RT", rt_line.0, rt_line.1));
@@ -705,9 +705,9 @@ fn chase_ns() -> f64 {
                 (format!("XESS FG {v} {shown}X"), Tone::Rgb(GENERATED))
             }
             _ if crate::xefg::on() => ("XESS FG WAITING".to_owned(), Tone::Dim),
-            // JAXE_FG_LABEL: the launcher names a DLSS-G stand-in (ANR through OptiScaler) so the panel does not say DLSS.
+            // VICITY_FG_LABEL: the launcher names a DLSS-G stand-in (ANR through OptiScaler) so the panel does not say DLSS.
             Some(crate::dlssfg::Generator::Dlss) if each > 0 => {
-                let name = std::env::var("JAXE_FG_LABEL").unwrap_or_else(|_| "DLSS".to_owned());
+                let name = std::env::var("VICITY_FG_LABEL").unwrap_or_else(|_| "DLSS".to_owned());
                 (format!("{} {}X", name.to_uppercase(), each + 1), Tone::Rgb(GENERATED))
             }
             Some(crate::dlssfg::Generator::Mv) if each > 0 => (format!("MV {}X", each + 1), Tone::Rgb(GENERATED)),
@@ -727,18 +727,18 @@ fn chase_ns() -> f64 {
         };
         rows.push(line("ANTI-LAG 2", al.0, al.1));
         let [made, loaded, making, waiting] = crate::pipeline::host_counts();
-            rows.push(line(jaxe_core::i18n::text("perf.pipelines"), format!("{}", made + loaded), Tone::Value));
+            rows.push(line(vicity_core::i18n::text("perf.pipelines"), format!("{}", made + loaded), Tone::Value));
             if waiting > 0 {
                 let queued = waiting.saturating_sub(making);
                 rows.push(line(
-                    jaxe_core::i18n::text("perf.compiling"),
-                    jaxe_core::i18n::format("perf.compiling_detail", &[&making, &queued]),
+                    vicity_core::i18n::text("perf.compiling"),
+                    vicity_core::i18n::format("perf.compiling_detail", &[&making, &queued]),
                     Tone::Fixed,
                 ));
             }
             // The release (the launcher passes version.txt): testers asked which build a screenshot shows.
-            if let Some(v) = std::env::var("JAXE_RELEASE").ok().filter(|v| !v.trim().is_empty()) {
-                rows.push(Row { band: Band::Plain, spans: vec![span(0, format!("jaxe {}", v.trim()), Tone::Dim)] });
+            if let Some(v) = std::env::var("VICITY_RELEASE").ok().filter(|v| !v.trim().is_empty()) {
+                rows.push(Row { band: Band::Plain, spans: vec![span(0, format!("vicity {}", v.trim()), Tone::Dim)] });
             }
             Panel { columns: COLUMNS, rows }
         }

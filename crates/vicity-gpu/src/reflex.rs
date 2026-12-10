@@ -11,7 +11,7 @@
 //! title's frame:
 //!
 //! - The sleep and the simulation's markers stand around the title's
-//!   in-game tick (`jaxe_game::hooks::Hooks::ingame_tick`), on its update
+//!   in-game tick (`vicity_game::hooks::Hooks::ingame_tick`), on its update
 //!   thread: the tick runs the job graph that reads the pads, updates the
 //!   game, then waits for the render thread and builds the frame's draws.
 //! - The submission begins where the title's submit thread begins a frame
@@ -151,12 +151,12 @@ pub fn set(mode: Mode) {
 pub fn status() -> String {
     let wanted = WANTED.load(Relaxed);
     if GIVEN.load(Relaxed) != wanted {
-        return jaxe_core::i18n::text("status.reflex_next_frame").to_owned();
+        return vicity_core::i18n::text("status.reflex_next_frame").to_owned();
     }
     match API.get() {
-        Some(Err(why)) if wanted != Mode::Off as u8 => jaxe_core::i18n::format("status.not_there", &[why]),
+        Some(Err(why)) if wanted != Mode::Off as u8 => vicity_core::i18n::format("status.not_there", &[why]),
         _ if wanted != Mode::Off as u8 && !ACTIVE.load(Relaxed) => {
-            jaxe_core::i18n::text("status.reflex_refused").to_owned()
+            vicity_core::i18n::text("status.reflex_refused").to_owned()
         }
         _ => String::new(),
     }
@@ -332,7 +332,7 @@ fn mark(api: &Api, frame: u64, kind: Kind) {
 pub fn tick_begin() {
     let Some(api) = api() else { return };
     {
-        let _zone = jaxe_tracy::zone!("Reflex: the driver's sleep before the game tick");
+        let _zone = vicity_tracy::zone!("Reflex: the driver's sleep before the game tick");
         let before = Instant::now();
         // SAFETY: the host device.
         if unsafe { (api.sleep)(api.device as *mut c_void) } != 0 {

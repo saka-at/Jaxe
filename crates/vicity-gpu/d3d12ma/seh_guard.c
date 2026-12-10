@@ -5,12 +5,12 @@
 #include <stdint.h>
 #include <windows.h>
 
-typedef struct JaxeSehFault {
+typedef struct VicitySehFault {
     uint32_t code;
     uint32_t access_kind;
     uint64_t address;
     uint64_t access_address;
-} JaxeSehFault;
+} VicitySehFault;
 
 static int is_compiler_fault(unsigned int code) {
     switch (code) {
@@ -28,7 +28,7 @@ static int is_compiler_fault(unsigned int code) {
     }
 }
 
-static int filter_seh(unsigned int code, PEXCEPTION_POINTERS ep, JaxeSehFault* out) {
+static int filter_seh(unsigned int code, PEXCEPTION_POINTERS ep, VicitySehFault* out) {
     if (!is_compiler_fault(code)) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
@@ -49,7 +49,7 @@ static int filter_seh(unsigned int code, PEXCEPTION_POINTERS ep, JaxeSehFault* o
 
 // Runs `fn(ctx)` inside an SEH frame: 1 on a normal return, 0 where a driver
 // compiler fault was caught (`*fault` filled).
-int jaxe_seh_call(void (*fn)(void*), void* ctx, JaxeSehFault* fault) {
+int vicity_seh_call(void (*fn)(void*), void* ctx, VicitySehFault* fault) {
 #if defined(_MSC_VER)
     __try {
         fn(ctx);

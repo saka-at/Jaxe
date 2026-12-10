@@ -1,4 +1,4 @@
-//! The layer's settings for the title (`jaxe_game::settings`): the
+//! The layer's settings for the title (`vicity_game::settings`): the
 //! settings file beside the saves, the values it gives put into the
 //! title's settings blocks at the title's own points, and the menu over
 //! the game that changes them (F10, [`input`]).
@@ -16,7 +16,7 @@
 //! field of the title's restart list, as restart-pending with a frame
 //! reset asked for, which the render thread commits at its next frame
 //! boundary before it makes the renderer's resources again
-//! (`jaxe_game::settings::When::Reset`).
+//! (`vicity_game::settings::When::Reset`).
 
 mod file;
 mod menu;
@@ -25,8 +25,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use jaxe_game::hooks::SettingsManager;
-use jaxe_game::settings::{BLOCK_SIZE, Kind, SETTINGS, Setting, Target, When, size, size_of};
+use vicity_game::hooks::SettingsManager;
+use vicity_game::settings::{BLOCK_SIZE, Kind, SETTINGS, Setting, Target, When, size, size_of};
 
 pub use menu::{
     BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RIGHT, TOGGLE, UP, ask_quit, reset_frame, reset_test_thread, input, input_with_keys,
@@ -72,7 +72,7 @@ impl Opt {
             When::Now | When::Reset if !live && self.def.target.in_block() => {
                 When::Start("no hook of the condition of the settings manager's update")
             }
-            When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale) && !jaxe_gpu::dlss::live() => {
+            When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale) && !vicity_gpu::dlss::live() => {
                 When::Start("neither DLSS nor FSR is there, or no hook of the title's frame reset")
             }
             w => w,
@@ -95,19 +95,19 @@ impl Opt {
         match pick {
             Some(i) => display_choice(self.def.target, self.def.choices[i].text),
             None if let Some(ours) = self.def.target.layer_default() => {
-                let default_word = jaxe_core::i18n::text("menu.value.default");
+                let default_word = vicity_core::i18n::text("menu.value.default");
                 let ours_label = match self.def.target {
                     Target::Upscaler | Target::FrameGenerator => {
-                        jaxe_core::i18n::text("menu.default.dlss_or_fsr").to_owned()
+                        vicity_core::i18n::text("menu.default.dlss_or_fsr").to_owned()
                     }
-                    Target::Vignette => jaxe_core::i18n::text("menu.default.vignette").to_owned(),
-                    Target::HdrPeakNits => jaxe_core::i18n::text("menu.default.display_peak").to_owned(),
+                    Target::Vignette => vicity_core::i18n::text("menu.default.vignette").to_owned(),
+                    Target::HdrPeakNits => vicity_core::i18n::text("menu.default.display_peak").to_owned(),
                     _ => display_choice(self.def.target, ours),
                 };
                 format!("{default_word} ({ours_label})")
             }
             None => {
-                let title_word = jaxe_core::i18n::text("menu.value.title");
+                let title_word = vicity_core::i18n::text("menu.value.title");
                 match self.title {
                     Some(v) => format!("{title_word} ({})", self.number(v)),
                     None => title_word.to_owned(),
@@ -198,11 +198,11 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             .parse::<u32>()
             .ok()
             // 0 only for the frame-rate cap (no cap).
-            .filter(|&r| (1..=1000).contains(&r) || (r == 0 && var == "JAXE_FRAME_RATE"))
+            .filter(|&r| (1..=1000).contains(&r) || (r == 0 && var == "VICITY_FRAME_RATE"))
             .map(f64::from),
         // One of the option's own values, by its text, or its number; off
         // also leaves the title's upscaler unhooked
-        // (`jaxe_gpu::dlss::wanted`).
+        // (`vicity_gpu::dlss::wanted`).
         Target::Upscaler | Target::FrameGenerator => match text.trim() {
             "0" if s.target == Target::Upscaler => Some(0.0),
             "1" => Some(1.0),
@@ -245,12 +245,12 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "2" if s.target == Target::TextureDetail => Some(2.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
-        // A switch: 0, off, false, no or 1, on, true, yes (`JAXE_HDR=1`, the launchers').
+        // A switch: 0, off, false, no or 1, on, true, yes (`VICITY_HDR=1`, the launchers').
         Target::HdrOutput => switch_value(&text),
-        // Nits, any number of the variable's range (as `jaxe_gpu::hdr` always took these variables).
+        // Nits, any number of the variable's range (as `vicity_gpu::hdr` always took these variables).
         Target::HdrPaperWhite => nits_value(&text, 80.0, 500.0),
         Target::HdrPeakNits => nits_value(&text, 200.0, 10_000.0),
-        // No variable fixes these (`jaxe_game::settings`); by their text if one did.
+        // No variable fixes these (`vicity_game::settings`); by their text if one did.
         Target::Fov(_) | Target::Vignette | Target::FilmGrain | Target::LensFlares => {
             s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value)
         }
@@ -259,7 +259,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             if trimmed.eq_ignore_ascii_case("auto") || trimmed.eq_ignore_ascii_case("system") {
                 Some(-1.0)
             } else {
-                jaxe_core::i18n::language_tag(trimmed)
+                vicity_core::i18n::language_tag(trimmed)
                     .and_then(|tag| s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(tag)))
                     .map(|c| c.value)
             }
@@ -297,7 +297,7 @@ fn nits_value(text: &str, least: f64, most: f64) -> Option<f64> {
 /// row's ([`Opt::written`]), so a variable wins over its row the same way
 /// for all three (ported from larp, GPL-3.0-or-later, commit 0154d7f).
 fn ours(target: Target, value: Option<f64>) {
-    use jaxe_gpu::reflex::{self, Mode};
+    use vicity_gpu::reflex::{self, Mode};
     match target {
         Target::Reflex => reflex::set(match value {
             Some(0.0) => Mode::Off,
@@ -305,34 +305,34 @@ fn ours(target: Target, value: Option<f64>) {
             _ => Mode::On,
         }),
         Target::FrameGeneration => {
-            jaxe_gpu::dlssfg::ask(value.unwrap_or(0.0) as u32);
+            vicity_gpu::dlssfg::ask(value.unwrap_or(0.0) as u32);
         }
-        Target::Upscaler => jaxe_gpu::dlss::ask_upscaler(value.map(|v| v as u32)),
-        Target::UpscalerScale => jaxe_gpu::dlss::ask_scale(value.unwrap_or(0.5)),
-        Target::Sharpening => jaxe_gpu::sharpen::ask(value.unwrap_or(0.0)),
-        Target::Exposure => jaxe_gpu::planes::ask_exposure(value.unwrap_or(0.0)),
-        Target::Borderless => jaxe_gpu::ask_borderless(value.map(|v| v >= 0.5)),
-        Target::FrameGenerator => jaxe_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
-        Target::TextureDetail => jaxe_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
+        Target::Upscaler => vicity_gpu::dlss::ask_upscaler(value.map(|v| v as u32)),
+        Target::UpscalerScale => vicity_gpu::dlss::ask_scale(value.unwrap_or(0.5)),
+        Target::Sharpening => vicity_gpu::sharpen::ask(value.unwrap_or(0.0)),
+        Target::Exposure => vicity_gpu::planes::ask_exposure(value.unwrap_or(0.0)),
+        Target::Borderless => vicity_gpu::ask_borderless(value.map(|v| v >= 0.5)),
+        Target::FrameGenerator => vicity_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
+        Target::TextureDetail => vicity_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
         Target::Fov(view) => crate::fov::set(view, value.map(|v| v as f32)),
         Target::Vignette => {
             crate::screenfx::set(crate::screenfx::Effect::Vignette, value == Some(0.0));
             // The final pass's replacement, for the run's first use of it.
-            jaxe_gpu::shader_replace::ask_vignette(value.map(|v| v >= 0.5));
+            vicity_gpu::shader_replace::ask_vignette(value.map(|v| v >= 0.5));
         }
         Target::FilmGrain => crate::screenfx::set(crate::screenfx::Effect::FilmGrain, value == Some(0.0)),
         Target::LensFlares => crate::screenfx::set(crate::screenfx::Effect::LensFlares, value == Some(0.0)),
-        Target::HdrOutput => jaxe_gpu::hdr::ask_hdr(value.map(|v| v >= 0.5)),
-        Target::HdrPaperWhite => jaxe_gpu::hdr::ask_paper_white(value.map(|v| v as f32)),
-        Target::HdrPeakNits => jaxe_gpu::hdr::ask_max_nits(value.map(|v| v as f32)),
+        Target::HdrOutput => vicity_gpu::hdr::ask_hdr(value.map(|v| v >= 0.5)),
+        Target::HdrPaperWhite => vicity_gpu::hdr::ask_paper_white(value.map(|v| v as f32)),
+        Target::HdrPeakNits => vicity_gpu::hdr::ask_max_nits(value.map(|v| v as f32)),
         Target::Language => {
             const LANG_TAGS: [&str; 7] = ["en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW"];
             let tag = match value {
                 Some(v) if v >= 0.0 => LANG_TAGS.get(v as usize).copied(),
                 _ => None,
             };
-            jaxe_core::i18n::set_language(tag);
+            vicity_core::i18n::set_language(tag);
         }
         Target::Field { .. } | Target::OutputSize { .. } => {}
     }
@@ -340,7 +340,7 @@ fn ours(target: Target, value: Option<f64>) {
 
 fn display_choice(target: Target, text: &str) -> String {
     if target == Target::Language {
-        return jaxe_core::i18n::language_name(text).unwrap_or(text).to_owned();
+        return vicity_core::i18n::language_name(text).unwrap_or(text).to_owned();
     }
     let key = match text {
         "off" => Some("menu.choice.off"),
@@ -360,7 +360,7 @@ fn display_choice(target: Target, text: &str) -> String {
         "auto" => Some("menu.choice.auto"),
         _ => None,
     };
-    key.map_or_else(|| text.to_owned(), |k| jaxe_core::i18n::text(k).to_owned())
+    key.map_or_else(|| text.to_owned(), |k| vicity_core::i18n::text(k).to_owned())
 }
 
 /// How one of the layer's own options stands, where it can say: a line
@@ -368,26 +368,26 @@ fn display_choice(target: Target, text: &str) -> String {
 /// in ([`Opt::written`]).
 fn ours_status(target: Target, value: Option<f64>) -> String {
     use crate::screenfx;
-    let text = |key: &str| jaxe_core::i18n::text(key).to_owned();
+    let text = |key: &str| vicity_core::i18n::text(key).to_owned();
     match target {
         Target::Fov(_) if !crate::fov::hooked() => text("menu.status.not_hooked"),
         Target::Vignette => vignette_status(value == Some(0.0)).map(text).unwrap_or_default(),
         Target::FilmGrain | Target::LensFlares if !screenfx::hooked() => text("menu.status.not_hooked"),
-        Target::HdrPaperWhite if !jaxe_gpu::hdr::hdr_active() => text("menu.status.hdr_inactive"),
+        Target::HdrPaperWhite if !vicity_gpu::hdr::hdr_active() => text("menu.status.hdr_inactive"),
         Target::Fov(_)
         | Target::FilmGrain
         | Target::LensFlares
         | Target::HdrOutput
         | Target::HdrPaperWhite
         | Target::HdrPeakNits => String::new(),
-        Target::Reflex => jaxe_gpu::reflex::status(),
-        Target::FrameGeneration => jaxe_gpu::dlssfg::status(),
-        Target::Upscaler | Target::UpscalerScale => jaxe_gpu::dlss::status(),
-        Target::Sharpening => jaxe_gpu::sharpen::status(),
-        Target::Exposure => jaxe_gpu::planes::exposure_status(),
-        Target::Borderless => jaxe_gpu::borderless_status(),
-        Target::FrameGenerator => jaxe_gpu::dlssfg::status(),
-        Target::TextureDetail => jaxe_gpu::cardmem::texture_drop_status(),
+        Target::Reflex => vicity_gpu::reflex::status(),
+        Target::FrameGeneration => vicity_gpu::dlssfg::status(),
+        Target::Upscaler | Target::UpscalerScale => vicity_gpu::dlss::status(),
+        Target::Sharpening => vicity_gpu::sharpen::status(),
+        Target::Exposure => vicity_gpu::planes::exposure_status(),
+        Target::Borderless => vicity_gpu::borderless_status(),
+        Target::FrameGenerator => vicity_gpu::dlssfg::status(),
+        Target::TextureDetail => vicity_gpu::cardmem::texture_drop_status(),
         Target::Language | Target::FirstPerson | Target::Field { .. } | Target::OutputSize { .. } => {
             String::new()
         }
@@ -399,7 +399,7 @@ fn ours_status(target: Target, value: Option<f64>) -> String {
 /// start, and without that choice (no replacement folder) only the hook
 /// can take it away.
 fn vignette_status(off: bool) -> Option<&'static str> {
-    use jaxe_gpu::shader_replace as replace;
+    use vicity_gpu::shader_replace as replace;
     if off && crate::screenfx::hooked() {
         return None;
     }
@@ -428,7 +428,7 @@ fn save(path: &Path, text: &str) -> std::io::Result<()> {
 /// if there is none, and says in the log what it changes. Call before the
 /// title runs.
 /// Returns the explicitly requested output resolution `(width, height)` from
-/// `JAXE_RESOLUTION` or `settings.ini`, or `None` when left at default.
+/// `VICITY_RESOLUTION` or `settings.ini`, or `None` when left at default.
 pub fn requested_resolution() -> Option<(u32, u32)> {
     let guard = state();
     let s = guard.as_ref()?;
@@ -579,12 +579,12 @@ pub fn hooked(manager: &'static SettingsManager, live: bool) {
     #[cfg(feature = "diagnostics")]
     if live {
         let _ = count::TABLE.set(manager);
-        jaxe_gpu::on_report(count::report);
+        vicity_gpu::on_report(count::report);
     }
 }
 
 /// Keeps an eye on the title's LOD scale global at `global` (an f32 in its
-/// image's data, `jaxe_game::hooks::SettingsManager::lod_scale_store`) while
+/// image's data, `vicity_game::hooks::SettingsManager::lod_scale_store`) while
 /// this run puts a `lod_scale` of its own into the settings blocks.
 ///
 /// Ours reaches the global only through the title's apply, which copies the
@@ -593,15 +593,15 @@ pub fn hooked(manager: &'static SettingsManager, live: bool) {
 /// and nothing puts ours back before the next apply. Twice a second, after
 /// the title's first apply: a global that differs from ours is said in the
 /// log (the first 16 times, with the time into the run) and put back to ours
-/// (`JAXE_LOD_HOLD=0`: said only). The first look that finds ours there is
+/// (`VICITY_LOD_HOLD=0`: said only). The first look that finds ours there is
 /// said once, so a run's log shows the route works before anything changes
 /// it. Only the scale is kept: the distance the apply makes of it
 /// (`clamp(scale, 0, 1) * 950 + 50` m, +0x6b520b0) is left as the apply
 /// made it. The idea of holding the global is VIctory-xmem's (detail.rs,
 /// GPL-3.0-or-later).
 pub fn watch_lod_scale(global: usize) {
-    let hold = std::env::var("JAXE_LOD_HOLD").ok().as_deref() != Some("0");
-    let spawned = std::thread::Builder::new().name("jaxe-lod".into()).spawn(move || {
+    let hold = std::env::var("VICITY_LOD_HOLD").ok().as_deref() != Some("0");
+    let spawned = std::thread::Builder::new().name("vicity-lod".into()).spawn(move || {
         let start = std::time::Instant::now();
         let (mut said, mut seen, mut looks) = (0u32, false, 0u32);
         loop {
@@ -642,7 +642,7 @@ pub fn watch_lod_scale(global: usize) {
                 println!(
                     "lod scale      the title's LOD global held {was}, not this run's lod_scale {ours}, {:.1} s into the run: {}",
                     start.elapsed().as_secs_f32(),
-                    if hold { "put back" } else { "left (JAXE_LOD_HOLD=0)" }
+                    if hold { "put back" } else { "left (VICITY_LOD_HOLD=0)" }
                 );
             }
         }
@@ -661,7 +661,7 @@ mod count {
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-    use jaxe_game::hooks::SettingsManager;
+    use vicity_game::hooks::SettingsManager;
 
     /// The manager's offsets, read at every entry without the state's lock.
     pub(super) static TABLE: OnceLock<&'static SettingsManager> = OnceLock::new();
@@ -884,9 +884,9 @@ pub unsafe fn applying(block: *mut u8) {
                         o.number(was)
                     ));
                 }
-                if o.def.env == Some("JAXE_FRAME_RATE") && o.env.is_some() && was != v {
+                if o.def.env == Some("VICITY_FRAME_RATE") && o.env.is_some() && was != v {
                     println!(
-                        "frame rate     the title's settings held a cap of {was} frames a second: made {v} (JAXE_FRAME_RATE)"
+                        "frame rate     the title's settings held a cap of {was} frames a second: made {v} (VICITY_FRAME_RATE)"
                     );
                 }
             }
@@ -929,7 +929,7 @@ pub unsafe fn updating(manager: usize) {
 /// for and before this one's update can be queued, so the set races with
 /// no update, and its answer then has the pending flag the set raised:
 /// the update commits the change in the same frame. A change of the
-/// restart list needs no update (`jaxe_game::settings::When::Reset`).
+/// restart list needs no update (`vicity_game::settings::When::Reset`).
 ///
 /// # Safety
 /// `manager` must be the title's settings manager, at the entry of its
@@ -1014,4 +1014,4 @@ fn thread() -> String {
 }
 
 /// Co-op's page in the F10 menu: not shown in this build (co-op has its own menu, F6).
-pub fn set_other_page(_page: jaxe_abi::page::OtherPage) {}
+pub fn set_other_page(_page: vicity_abi::page::OtherPage) {}

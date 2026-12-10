@@ -1,4 +1,4 @@
-//! Tune: the classic launcher's benchmark (`jaxe.ps1` `$TuneSteps`,
+//! Tune: the classic launcher's benchmark (`vicity.ps1` `$TuneSteps`,
 //! `Measure-RunFps`, `Invoke-Tune`). The game runs once per step with less
 //! world detail each time, loads the player's save by itself (scripted pad
 //! presses) and turns the camera round the busiest view, uncapped; the step
@@ -134,7 +134,7 @@ pub const DETAIL_KEYS: [&str; 14] = [
 ];
 
 /// The scripted pad presses: A through the start screens (press to start, Continue: the save loads), then the
-/// right stick turns the camera. Seconds since the engine started (`jaxe-hle` gameinput script.rs).
+/// right stick turns the camera. Seconds since the engine started (`vicity-hle` gameinput script.rs).
 pub const INPUT_SCRIPT: &str =
     "45s press A\r\n60s press A\r\n75s press A\r\n90s press A\r\n20s stick r 0.6 0\r\n";
 
@@ -168,7 +168,7 @@ pub fn run_settings(s: &mut Settings, rtx: bool, step: &Step, script: &Path) {
     s.set("FrameGen", "Off");
     let extra: Vec<String> = [
         s.get("Extra").to_owned(),
-        format!("JAXE_INPUT_SCRIPT={}", script.display()),
+        format!("VICITY_INPUT_SCRIPT={}", script.display()),
     ]
     .into_iter()
     .filter(|e| !e.is_empty())
@@ -292,8 +292,8 @@ fn time_of(s: &str) -> Option<(u32, usize)> {
     None
 }
 
-/// The engine's frame line (jaxe-gpu host.rs, about every 5 s):
-/// `<date>T<hh:mm:ss.ffffff>Z  INFO jaxe_gpu::host: 57.3 fps, 17.5 ms/frame (...), 9654 draws/frame; ...`.
+/// The engine's frame line (vicity-gpu host.rs, about every 5 s):
+/// `<date>T<hh:mm:ss.ffffff>Z  INFO vicity_gpu::host: 57.3 fps, 17.5 ms/frame (...), 9654 draws/frame; ...`.
 /// Its time (seconds of the day), frame rate and draws, as `Measure-RunFps` reads it:
 /// `(\d\d:\d\d:\d\d)\.\d+Z.*host: ([\d.]+) fps, .*?, (\d+) draws/frame`.
 pub fn frame_line(line: &str) -> Option<(u32, f64, u64)> {
@@ -556,7 +556,7 @@ pub fn work_dir(root: &Path) -> PathBuf {
 /// symbolic link) inside a guarded folder is left as it is, and what it points to is not copied.
 pub fn guarded(title_id: &str) -> Vec<String> {
     let mut v: Vec<String> = [
-        "jaxe.ini",
+        "vicity.ini",
         "profiles.json",
         "bin",
         "mods",
@@ -1125,7 +1125,7 @@ pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
     if game::running() {
         return Err(tr!("main.close_game"));
     }
-    if !root.join("bin").join("jaxe.exe").is_file() {
+    if !root.join("bin").join("vicity-engine.exe").is_file() {
         return Err(tr!("start.no_engine", path = root.display()));
     }
     let choices = std::collections::BTreeMap::new();
@@ -1474,7 +1474,7 @@ mod tests {
 
     fn line(t: &str, fps: f64, draws: u64) -> String {
         format!(
-            "2026-12-10T{t}Z  INFO jaxe_gpu::host: {fps:.1} fps, {:.1} ms/frame (1.3 ms preparing: copies 0.0 ms 0.3 MB; \
+            "2026-12-10T{t}Z  INFO vicity_gpu::host: {fps:.1} fps, {:.1} ms/frame (1.3 ms preparing: copies 0.0 ms 0.3 MB; \
              9.5 ms on the GPU; 0.0 ms copying back 0.0 MB), {draws} draws/frame; dropped per frame: 0 without a host \
              pipeline (0 being made), 0 indirect executions",
             1000.0 / fps
@@ -1503,38 +1503,38 @@ mod tests {
         assert_eq!(frame_line(&l), Some((20 * 3600 + 26 * 60 + 21, 57.3, 9654)));
         // Coloured as a terminal shows it.
         let c = String::from(
-            "\u{1b}[2m2026-12-10T01:02:03.5Z\u{1b}[0m \u{1b}[32m INFO\u{1b}[0m \u{1b}[2mjaxe_gpu::host\u{1b}[0m\u{1b}[2m:\u{1b}[0m 44.0 fps, 22.7 ms/frame (x), 3000 draws/frame; y",
+            "\u{1b}[2m2026-12-10T01:02:03.5Z\u{1b}[0m \u{1b}[32m INFO\u{1b}[0m \u{1b}[2mvicity_gpu::host\u{1b}[0m\u{1b}[2m:\u{1b}[0m 44.0 fps, 22.7 ms/frame (x), 3000 draws/frame; y",
         );
         assert_eq!(frame_line(&c), None);
         assert_eq!(frame_line(&strip_ansi(&c)), Some((3723, 44.0, 3000)));
         // Not frame lines.
         assert_eq!(
-            frame_line("2026-12-10T01:02:03.5Z INFO jaxe_hle: 5 fps, 10 draws/frame"),
+            frame_line("2026-12-10T01:02:03.5Z INFO vicity_hle: 5 fps, 10 draws/frame"),
             None
         );
         assert_eq!(
-            frame_line("INFO jaxe_gpu::host: 60.0 fps, 16.7 ms/frame, 7 draws/frame"),
+            frame_line("INFO vicity_gpu::host: 60.0 fps, 16.7 ms/frame, 7 draws/frame"),
             None
         );
         assert_eq!(
             frame_line(
-                "2026-12-10T01:02:03.5Z INFO jaxe_gpu::host: NaN fps, 1 ms/frame, 4000 draws/frame"
+                "2026-12-10T01:02:03.5Z INFO vicity_gpu::host: NaN fps, 1 ms/frame, 4000 draws/frame"
             ),
             None
         );
         assert_eq!(
             frame_line(
-                "2026-12-10T01:02:03.5Z INFO jaxe_gpu::host: 5.0.1 fps, 1 ms, 4000 draws/frame"
+                "2026-12-10T01:02:03.5Z INFO vicity_gpu::host: 5.0.1 fps, 1 ms, 4000 draws/frame"
             ),
             None
         );
         assert_eq!(
-            frame_line("2026-12-10T01:02:03.5Z INFO jaxe_gpu::host: 50.0 fps, 1 ms/frame"),
+            frame_line("2026-12-10T01:02:03.5Z INFO vicity_gpu::host: 50.0 fps, 1 ms/frame"),
             None
         );
         assert_eq!(
             frame_line(
-                "2026-12-10T01:02:03.5Z INFO jaxe_gpu::host: 50.0 fps, 1 ms/frame 4000 draws/frame"
+                "2026-12-10T01:02:03.5Z INFO vicity_gpu::host: 50.0 fps, 1 ms/frame 4000 draws/frame"
             ),
             None
         );
@@ -1677,13 +1677,13 @@ mod tests {
         assert_eq!(s.get("FrameGen"), "Off");
         assert_eq!(
             s.get("Extra"),
-            "CAPTION=detail;JAXE_INPUT_SCRIPT=C:\\t\\in.txt"
+            "CAPTION=detail;VICITY_INPUT_SCRIPT=C:\\t\\in.txt"
         );
         let mut s = Settings::from_entries(&Vec::new());
         run_settings(&mut s, true, &STEPS[0], Path::new("x"));
         assert_eq!(s.get("Upscaler"), "DLSS");
         assert_eq!(s.get("UpscaleQuality"), "Native");
-        assert_eq!(s.get("Extra"), "JAXE_INPUT_SCRIPT=x");
+        assert_eq!(s.get("Extra"), "VICITY_INPUT_SCRIPT=x");
 
         let r = recommend(true, 45, 3);
         let get = |k: &str| r.iter().find(|(rk, _)| rk == k).map(|(_, v)| v.as_str());
@@ -1789,8 +1789,8 @@ mod tests {
     }
 
     fn install(root: &Path) {
-        write(&root.join("jaxe.ini"), "Profile=Auto\r\nFrameRate=60\r\n");
-        write(&root.join("bin").join("jaxe.exe"), "engine");
+        write(&root.join("vicity.ini"), "Profile=Auto\r\nFrameRate=60\r\n");
+        write(&root.join("bin").join("vicity-engine.exe"), "engine");
         write(&root.join("bin").join("xinput1_4.dll"), "vise proxy");
         write(&root.join("bin").join("vise.ini"), "[vise]\r\n");
         write(
@@ -1820,8 +1820,8 @@ mod tests {
     /// What starts and the game do: settings written, files added, changed, removed, replaced by folders.
     fn mess_up(root: &Path) {
         write(
-            &root.join("jaxe.ini"),
-            "Profile=Auto\r\nFrameRate=Uncapped\r\nExtra=JAXE_INPUT_SCRIPT=x\r\n",
+            &root.join("vicity.ini"),
+            "Profile=Auto\r\nFrameRate=Uncapped\r\nExtra=VICITY_INPUT_SCRIPT=x\r\n",
         );
         fs::remove_file(root.join("bin").join("xinput1_4.dll")).unwrap();
         write(&root.join("bin").join("winmm.dll"), "optiscaler");
@@ -1892,7 +1892,7 @@ mod tests {
         install(&root);
         // Times in the past, so a copy made now would differ.
         let old = std::time::SystemTime::now() - Duration::from_secs(86_400 * 30);
-        for p in ["jaxe.ini", "bin\\vise.ini", "data\\ABC\\settings.ini"] {
+        for p in ["vicity.ini", "bin\\vise.ini", "data\\ABC\\settings.ini"] {
             fs::OpenOptions::new()
                 .write(true)
                 .open(root.join(p))
@@ -1958,7 +1958,7 @@ mod tests {
         let root = t.0.join("install");
         install(&root);
         // A copy being made when the launcher stopped: no journal yet.
-        write(&work_dir(&root).join("backup").join("jaxe.ini"), "half");
+        write(&work_dir(&root).join("backup").join("vicity.ini"), "half");
         let before = snapshot(&root);
         assert!(recover_if(&root, no_game).is_none());
         assert!(!work_dir(&root).exists());
@@ -2051,7 +2051,7 @@ mod tests {
             "played meanwhile",
         );
         write(
-            &root.join("jaxe.ini"),
+            &root.join("vicity.ini"),
             "FrameRate=Uncapped
 ",
         );
@@ -2077,7 +2077,7 @@ mod tests {
         );
         // The rest was put back; a copy that is gone cannot be tried again, so nothing waits for it.
         assert!(
-            fs::read_to_string(root.join("jaxe.ini"))
+            fs::read_to_string(root.join("vicity.ini"))
                 .unwrap()
                 .contains("FrameRate=60")
         );
@@ -2095,8 +2095,8 @@ mod tests {
         fs::remove_dir_all(work_dir(&root).join("backup")).unwrap();
         let problems = recover_if(&root, no_game).unwrap();
         assert_eq!(problems.len(), 1, "{problems:?}");
-        assert!(root.join("jaxe.ini").is_file());
-        assert!(root.join("bin").join("jaxe.exe").is_file());
+        assert!(root.join("vicity.ini").is_file());
+        assert!(root.join("bin").join("vicity-engine.exe").is_file());
         assert!(!pending(&root));
     }
 
@@ -2178,7 +2178,7 @@ mod tests {
         assert_eq!(problems.len(), 1);
         assert!(pending(&root));
         assert!(
-            fs::read_to_string(root.join("jaxe.ini"))
+            fs::read_to_string(root.join("vicity.ini"))
                 .unwrap()
                 .contains("Uncapped")
         );
@@ -2277,7 +2277,7 @@ mod tests {
     fn guarded_places() {
         let g = guarded("7952987A");
         for want in [
-            "jaxe.ini",
+            "vicity.ini",
             "bin",
             "mods",
             "data\\7952987A\\saves",

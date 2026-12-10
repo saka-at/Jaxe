@@ -1,4 +1,4 @@
-//! A command port for development (`JAXE_COOP_DEBUG=1` or a port number;
+//! A command port for development (`VICITY_COOP_DEBUG=1` or a port number;
 //! off otherwise): text lines over TCP, on loopback only, answered from the
 //! game's tick. It is how a test looks at and acts in the world without
 //! anyone at the controls: where the player and the other player's ped are,
@@ -31,7 +31,7 @@ pub struct Debug {
     clients: Mutex<Vec<(TcpStream, JoinHandle<()>)>>,
 }
 
-/// The port `JAXE_COOP_DEBUG` asks for, if any.
+/// The port `VICITY_COOP_DEBUG` asks for, if any.
 pub fn port(value: Option<&str>) -> Option<u16> {
     match value.map(str::trim) {
         None | Some("" | "0" | "off") => None,
@@ -52,14 +52,14 @@ impl Debug {
             clients: Mutex::new(Vec::new()),
         });
         let shared = debug.clone();
-        let listening = std::thread::Builder::new().name("jaxe-coop-debug".into()).spawn(move || {
+        let listening = std::thread::Builder::new().name("vicity-coop-debug".into()).spawn(move || {
             for stream in listener.incoming().flatten() {
                 if shared.stopping.load(Ordering::Acquire) {
                     return;
                 }
                 let Ok(kept) = stream.try_clone() else { continue };
                 let client = shared.clone();
-                if let Ok(thread) = std::thread::Builder::new().name("jaxe-coop-debug-client".into()).spawn(move || client.serve(stream)) {
+                if let Ok(thread) = std::thread::Builder::new().name("vicity-coop-debug-client".into()).spawn(move || client.serve(stream)) {
                     let mut clients = shared.clients.lock().unwrap_or_else(|e| e.into_inner());
                     clients.retain(|(_, t)| !t.is_finished());
                     clients.push((kept, thread));

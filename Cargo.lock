@@ -206,190 +206,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
 
 [[package]]
-name = "jaxe"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "clap",
- "iced-x86",
- "jaxe-coop",
- "jaxe-coop-shell",
- "jaxe-core",
- "jaxe-game",
- "jaxe-gpu",
- "jaxe-hle",
- "jaxe-loader",
- "jaxe-pe",
- "jaxe-shader",
- "jaxe-tracy",
- "memchr",
- "mimalloc",
- "tracing",
- "walkdir",
- "windows-sys",
-]
-
-[[package]]
-name = "jaxe-abi"
-version = "0.1.0"
-
-[[package]]
-name = "jaxe-coop"
-version = "0.1.0"
-dependencies = [
- "jaxe-abi",
- "tracing",
- "windows-sys",
-]
-
-[[package]]
-name = "jaxe-coop-shell"
-version = "0.1.0"
-dependencies = [
- "jaxe-abi",
- "jaxe-coop",
- "jaxe-hle",
- "jaxe-loader",
- "tracing",
- "windows-sys",
-]
-
-[[package]]
-name = "jaxe-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "thiserror",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "jaxe-formats"
-version = "0.1.0"
-
-[[package]]
-name = "jaxe-game"
-version = "0.1.0"
-dependencies = [
- "jaxe-core",
- "jaxe-formats",
- "jaxe-loader",
- "memchr",
- "thiserror",
- "tracing",
- "windows-sys",
- "zlib-rs",
-]
-
-[[package]]
-name = "jaxe-gpu"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "cc",
- "jaxe-core",
- "jaxe-formats",
- "jaxe-pipeline",
- "jaxe-shader",
- "jaxe-tracy",
- "tracing",
- "windows",
- "windows-sys",
- "zlib-rs",
-]
-
-[[package]]
-name = "jaxe-hle"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "jaxe-abi",
- "jaxe-core",
- "jaxe-formats",
- "jaxe-game",
- "jaxe-gpu",
- "jaxe-loader",
- "jaxe-pe",
- "jaxe-tracy",
- "libdeflate-sys",
- "libdeflater",
- "opus-pure",
- "tracing",
- "windows",
- "windows-sys",
- "zlib-rs",
-]
-
-[[package]]
-name = "jaxe-loader"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "iced-x86",
- "jaxe-abi",
- "jaxe-core",
- "jaxe-pe",
- "jaxe-tracy",
- "thiserror",
- "tracing",
- "windows-sys",
-]
-
-[[package]]
-name = "jaxe-pe"
-version = "0.1.0"
-dependencies = [
- "object",
- "thiserror",
-]
-
-[[package]]
-name = "jaxe-pipeline"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "jaxe-core",
- "jaxe-tracy",
- "tracing",
-]
-
-[[package]]
-name = "jaxe-replay"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "jaxe-gpu",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "jaxe-shader"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "jaxe-tracy",
- "thiserror",
- "windows",
- "windows-sys",
- "zlib-rs",
-]
-
-[[package]]
-name = "jaxe-tracy"
-version = "0.1.0"
-dependencies = [
- "tracy-client",
- "tracy-client-sys",
- "windows-sys",
-]
-
-[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -746,6 +562,190 @@ name = "valuable"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
+
+[[package]]
+name = "vicity"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "clap",
+ "iced-x86",
+ "memchr",
+ "mimalloc",
+ "tracing",
+ "vicity-coop",
+ "vicity-coop-shell",
+ "vicity-core",
+ "vicity-game",
+ "vicity-gpu",
+ "vicity-hle",
+ "vicity-loader",
+ "vicity-pe",
+ "vicity-shader",
+ "vicity-tracy",
+ "walkdir",
+ "windows-sys",
+]
+
+[[package]]
+name = "vicity-abi"
+version = "0.1.0"
+
+[[package]]
+name = "vicity-coop"
+version = "0.1.0"
+dependencies = [
+ "tracing",
+ "vicity-abi",
+ "windows-sys",
+]
+
+[[package]]
+name = "vicity-coop-shell"
+version = "0.1.0"
+dependencies = [
+ "tracing",
+ "vicity-abi",
+ "vicity-coop",
+ "vicity-hle",
+ "vicity-loader",
+ "windows-sys",
+]
+
+[[package]]
+name = "vicity-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "thiserror",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "vicity-formats"
+version = "0.1.0"
+
+[[package]]
+name = "vicity-game"
+version = "0.1.0"
+dependencies = [
+ "memchr",
+ "thiserror",
+ "tracing",
+ "vicity-core",
+ "vicity-formats",
+ "vicity-loader",
+ "windows-sys",
+ "zlib-rs",
+]
+
+[[package]]
+name = "vicity-gpu"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "cc",
+ "tracing",
+ "vicity-core",
+ "vicity-formats",
+ "vicity-pipeline",
+ "vicity-shader",
+ "vicity-tracy",
+ "windows",
+ "windows-sys",
+ "zlib-rs",
+]
+
+[[package]]
+name = "vicity-hle"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "libdeflate-sys",
+ "libdeflater",
+ "opus-pure",
+ "tracing",
+ "vicity-abi",
+ "vicity-core",
+ "vicity-formats",
+ "vicity-game",
+ "vicity-gpu",
+ "vicity-loader",
+ "vicity-pe",
+ "vicity-tracy",
+ "windows",
+ "windows-sys",
+ "zlib-rs",
+]
+
+[[package]]
+name = "vicity-loader"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "iced-x86",
+ "thiserror",
+ "tracing",
+ "vicity-abi",
+ "vicity-core",
+ "vicity-pe",
+ "vicity-tracy",
+ "windows-sys",
+]
+
+[[package]]
+name = "vicity-pe"
+version = "0.1.0"
+dependencies = [
+ "object",
+ "thiserror",
+]
+
+[[package]]
+name = "vicity-pipeline"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "tracing",
+ "vicity-core",
+ "vicity-tracy",
+]
+
+[[package]]
+name = "vicity-replay"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "tracing",
+ "tracing-subscriber",
+ "vicity-gpu",
+]
+
+[[package]]
+name = "vicity-shader"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "thiserror",
+ "vicity-tracy",
+ "windows",
+ "windows-sys",
+ "zlib-rs",
+]
+
+[[package]]
+name = "vicity-tracy"
+version = "0.1.0"
+dependencies = [
+ "tracy-client",
+ "tracy-client-sys",
+ "windows-sys",
+]
 
 [[package]]
 name = "walkdir"

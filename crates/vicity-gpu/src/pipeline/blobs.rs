@@ -222,16 +222,16 @@ struct SehFault {
 }
 
 unsafe extern "C" {
-    fn jaxe_seh_call(f: unsafe extern "C" fn(*mut std::ffi::c_void), ctx: *mut std::ffi::c_void, fault: *mut SehFault) -> i32;
+    fn vicity_seh_call(f: unsafe extern "C" fn(*mut std::ffi::c_void), ctx: *mut std::ffi::c_void, fault: *mut SehFault) -> i32;
 }
 
 /// Whether the host's `Create*PipelineState` runs under an SEH guard
-/// (`JAXE_COMPILER_GUARD`: on or off; on AMD cards by default): a fault of the
+/// (`VICITY_COMPILER_GUARD`: on or off; on AMD cards by default): a fault of the
 /// driver's shader compiler while a pipeline is made (seen as amdxc64 access
 /// violations) skips that pipeline, logged, instead of ending the game.
 fn compiler_guard() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| match std::env::var("JAXE_COMPILER_GUARD").ok().as_deref().map(str::trim) {
+    *ON.get_or_init(|| match std::env::var("VICITY_COMPILER_GUARD").ok().as_deref().map(str::trim) {
         Some("1" | "on" | "true") => true,
         Some("0" | "off" | "false") => false,
         _ => crate::host::host().is_some_and(|h| h.is_amd()),
@@ -281,7 +281,7 @@ where
     let mut ctx = Ctx { func: Some(create), result: None };
     let mut fault = SehFault::default();
     // SAFETY: the trampoline runs inside the guard's frame, with `ctx` alive.
-    let ok = unsafe { jaxe_seh_call(trampoline::<F>, (&raw mut ctx).cast(), &raw mut fault) };
+    let ok = unsafe { vicity_seh_call(trampoline::<F>, (&raw mut ctx).cast(), &raw mut fault) };
     if ok != 0 {
         return ctx.result.unwrap_or_else(|| Err(windows::core::Error::from(windows::Win32::Foundation::E_FAIL)));
     }
@@ -292,7 +292,7 @@ where
         exception = %format_args!("{:#010x}", fault.code),
         at = %at,
         access = %format_args!("{:#x}", fault.access_address),
-        "host pipeline: the driver's shader compiler faulted; the pipeline is skipped (JAXE_COMPILER_GUARD)"
+        "host pipeline: the driver's shader compiler faulted; the pipeline is skipped (VICITY_COMPILER_GUARD)"
     );
     // A fault at a load from the blob is followed by a compile ([`pipeline`]): that one says.
     if mode == "make" {
@@ -331,14 +331,14 @@ fn label_now() -> String {
 }
 
 /// A creation of this thread, listed in [`CALLS`] until dropped.
-struct Call(u32, u64, #[allow(dead_code)] jaxe_tracy::Zone);
+struct Call(u32, u64, #[allow(dead_code)] vicity_tracy::Zone);
 
 fn call(what: &'static str, name: &str) -> Call {
     let (thread, since) = (crate::host::thread_id(), crate::host::now_us());
     let label = LABEL.with(|l| l.borrow().clone());
-    let zone = jaxe_tracy::Zone::at(match what {
-        "load" => jaxe_tracy::location!("pipeline: load"),
-        _ => jaxe_tracy::location!("pipeline: create"),
+    let zone = vicity_tracy::Zone::at(match what {
+        "load" => vicity_tracy::location!("pipeline: load"),
+        _ => vicity_tracy::location!("pipeline: create"),
     });
     zone.text(format_args!("{label}"));
     CALLS
@@ -460,7 +460,7 @@ fn read(name: &str) -> Found {
         return Found::Blob(blob.clone());
     }
     let Some(dir) = entries() else { return Found::Absent };
-    let _zone = jaxe_tracy::zone!("pipeline blob: read");
+    let _zone = vicity_tracy::zone!("pipeline blob: read");
     let began = Instant::now();
     let bytes = std::fs::read(path_of(&dir, name));
     let found = match bytes {
@@ -642,7 +642,7 @@ pub(crate) fn pipeline(
         return Ok(pso);
     }
     let asked = Instant::now();
-    let getting = jaxe_tracy::zone!("pipeline blob: get from the host");
+    let getting = vicity_tracy::zone!("pipeline blob: get from the host");
     // SAFETY: a live pipeline; the blob is copied out before it is let go.
     let blob = unsafe { pso.GetCachedBlob() }.map(|blob| {
         // SAFETY: the blob's own bytes, alive until it is released.
@@ -708,7 +708,7 @@ fn send(job: Job) -> bool {
     static WRITER: OnceLock<Option<Mutex<Sender<Job>>>> = OnceLock::new();
     let writer = WRITER.get_or_init(|| {
         let (sender, jobs) = channel::<Job>();
-        let spawned = std::thread::Builder::new().name("jaxe-pipeline-blobs".into()).spawn(move || {
+        let spawned = std::thread::Builder::new().name("vicity-pipeline-blobs".into()).spawn(move || {
             // At normal priority: at below normal it starved while every core compiled, its queue grew to
             // thousands, and a crash lost them all. A write is cheap next to a compile.
             let mut raised = false;
@@ -757,7 +757,7 @@ fn send(job: Job) -> bool {
 /// name beside it, renamed over it when whole.
 fn write(name: &str, blob: &[u8], replace: bool) {
     let Some(dir) = entries() else { return };
-    let _zone = jaxe_tracy::zone!("pipeline blob: write");
+    let _zone = vicity_tracy::zone!("pipeline blob: write");
     let path = path_of(&dir, name);
     if !replace && path.is_file() {
         return;

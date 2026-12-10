@@ -138,7 +138,7 @@ fn texel_for(format: DXGI_FORMAT, hdr_active: bool) -> Option<Texel> {
 
 fn spawn_worker(shot: Screenshot, wait: Option<(ID3D12Fence, u64)>) {
     if let Err(e) = std::thread::Builder::new()
-        .name("jaxe-screenshot".into())
+        .name("vicity-screenshot".into())
         .spawn(move || run_worker(shot, wait))
     {
         tracing::warn!(error = %e, "screenshot: could not spawn worker thread");

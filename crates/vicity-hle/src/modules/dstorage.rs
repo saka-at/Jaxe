@@ -33,8 +33,8 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 
-use jaxe_formats::bcpack::{self, Tables};
-use jaxe_gpu::mips::Destination;
+use vicity_formats::bcpack::{self, Tables};
+use vicity_gpu::mips::Destination;
 
 mod destinations;
 mod stats;
@@ -252,7 +252,7 @@ extern "system" fn create_queue(
 fn staging_override() -> Option<u64> {
     static BYTES: OnceLock<Option<u64>> = OnceLock::new();
     *BYTES.get_or_init(|| {
-        std::env::var("JAXE_DSTORAGE_STAGING_MB")
+        std::env::var("VICITY_DSTORAGE_STAGING_MB")
             .ok()
             .and_then(|s| s.trim().parse::<u64>().ok())
             .map(|mb| mb.clamp(16, 512) << 20)
@@ -261,7 +261,7 @@ fn staging_override() -> Option<u64> {
 
 /// RAM-aware default DirectStorage staging floor (ported from a fork of this layer, GPL-3.0-or-later):
 /// `128 MiB` on hosts with `> 20 GiB` physical RAM, `64 MiB` on `<= 20 GiB` (e.g. 16 GiB PCs),
-/// still respecting `JAXE_DSTORAGE_STAGING_MB` and never below what the title requests.
+/// still respecting `VICITY_DSTORAGE_STAGING_MB` and never below what the title requests.
 fn default_staging_floor() -> u64 {
     static FLOOR: OnceLock<u64> = OnceLock::new();
     *FLOOR.get_or_init(|| match installed_ram_kib() {
@@ -393,7 +393,7 @@ impl File {
     }
 }
 
-/// `JAXE_DSTORAGE_OWN_HANDLES`: whether the workers read a file through
+/// `VICITY_DSTORAGE_OWN_HANDLES`: whether the workers read a file through
 /// handles of their own, side by side. Unset (or `auto`): on drives the
 /// host says do not seek. `0`: never, every read through the file's one
 /// handle, one at a time (as before). `1`: on every drive.
@@ -407,7 +407,7 @@ enum OwnHandles {
 fn own_handles() -> OwnHandles {
     static OWN: OnceLock<OwnHandles> = OnceLock::new();
     *OWN.get_or_init(|| {
-        own_handles_from(std::env::var("JAXE_DSTORAGE_OWN_HANDLES").ok().as_deref())
+        own_handles_from(std::env::var("VICITY_DSTORAGE_OWN_HANDLES").ok().as_deref())
     })
 }
 
@@ -676,7 +676,7 @@ fn memory_cap(ram_gib: Option<u64>) -> usize {
     }
 }
 
-/// `JAXE_DSTORAGE_WORKERS`: how many workers run the requests. Unset: one
+/// `VICITY_DSTORAGE_WORKERS`: how many workers run the requests. Unset: one
 /// per logical processor, at most [`memory_cap`] by the installed RAM. A
 /// number (1 to 64): that many, whatever the RAM. `all`: one per logical
 /// processor (the previous default).
@@ -710,7 +710,7 @@ fn scheduler() -> Option<&'static Scheduler> {
         let parallelism = std::thread::available_parallelism().map_or(4, |n| n.get());
         let ram_gib = installed_ram_kib().map(|kib| kib >> 20);
         let workers = workers_from(
-            std::env::var("JAXE_DSTORAGE_WORKERS").ok().as_deref(),
+            std::env::var("VICITY_DSTORAGE_WORKERS").ok().as_deref(),
             ram_gib,
             parallelism,
         );
@@ -735,7 +735,7 @@ fn scheduler() -> Option<&'static Scheduler> {
             "dstorage: workers"
         );
         #[cfg(feature = "diagnostics")]
-        jaxe_gpu::on_report(stats::report);
+        vicity_gpu::on_report(stats::report);
     });
     Some(scheduler)
 }
@@ -769,7 +769,7 @@ fn depth_now() -> (usize, usize) {
 // VIctory-xmem, commit 3b72421 (GPL-3.0-or-later): `order_oldest`, `wake`,
 // `cost` and `Lanes::start`/`Lanes::submit` below.
 
-/// `JAXE_DSTORAGE_ORDER`: in which order the workers start the reads of
+/// `VICITY_DSTORAGE_ORDER`: in which order the workers start the reads of
 /// queues of one priority. `fair` (the default): the queue that has started
 /// the fewest bytes first. `oldest`: the oldest submitted batch first, and in
 /// each batch its costliest reads first ([`cost`]). The round robin between
@@ -786,16 +786,16 @@ fn depth_now() -> (usize, usize) {
 /// Not measured in our build, so `fair` stays the default.
 fn order_oldest() -> bool {
     static OLDEST: OnceLock<bool> = OnceLock::new();
-    *OLDEST.get_or_init(|| std::env::var("JAXE_DSTORAGE_ORDER").is_ok_and(|v| v.trim() == "oldest"))
+    *OLDEST.get_or_init(|| std::env::var("VICITY_DSTORAGE_ORDER").is_ok_and(|v| v.trim() == "oldest"))
 }
 
-/// `JAXE_DSTORAGE_WAKE`: how many idle workers new reads wake. `one` (the
+/// `VICITY_DSTORAGE_WAKE`: how many idle workers new reads wake. `one` (the
 /// default): one per read, at most every idle worker. `all`: every worker,
 /// as before; woken for a submit of a few reads, most found them taken and
 /// went back to sleep, through the one lock the title's enqueues take.
 fn wake_one() -> bool {
     static ONE: OnceLock<bool> = OnceLock::new();
-    *ONE.get_or_init(|| !std::env::var("JAXE_DSTORAGE_WAKE").is_ok_and(|v| v.trim() == "all"))
+    *ONE.get_or_init(|| !std::env::var("VICITY_DSTORAGE_WAKE").is_ok_and(|v| v.trim() == "all"))
 }
 
 /// Wakes workers for `reads` reads just put to them ([`wake_one`]); with
@@ -874,7 +874,7 @@ fn work(scheduler: &'static Scheduler) {
         // names a level whose copy is not queued. Its hold on the buffer's
         // memory goes with it.
         if let Some(into) = job.into.take() {
-            jaxe_gpu::mips::landed(into, result.is_ok());
+            vicity_gpu::mips::landed(into, result.is_ok());
         }
         stats::finished(&job.request, *result.as_ref().unwrap_or(&Served::Failed));
         lanes = scheduler.lock();
@@ -1137,7 +1137,7 @@ impl Request {
 /// Whether a read the layer serves, enqueued and not finished or dropped,
 /// writes title memory in `[at, at + len)` by address: the streaming
 /// allocator's question before it hands a released block out again
-/// (`jaxe_gpu::pager` `install`).
+/// (`vicity_gpu::pager` `install`).
 pub fn destination_in_flight(at: usize, len: usize) -> bool {
     let Some(scheduler) = scheduler() else {
         return false;
@@ -1151,7 +1151,7 @@ const ZLIB: u64 = 1;
 /// Bits 1-4: decode BCPack data of this BC format number (0: none).
 const BCPACK: u64 = 0xf << 1;
 /// The destination is physical pages: the title's streaming pager's pool
-/// named its pages so, and it does not run (`jaxe_gpu::pager`), so every
+/// named its pages so, and it does not run (`vicity_gpu::pager`), so every
 /// read names its destination by address. A request with it fails, said
 /// once ([`execute`]).
 const PAGE_DESTINATION: u64 = 1 << 21;
@@ -1161,10 +1161,10 @@ const MEMORY_SOURCE: u64 = 1 << 22;
 
 enum Command {
     /// A read, with where its address destination lies, asked at its
-    /// enqueue (`jaxe_gpu::mips::destination`; none for page
+    /// enqueue (`vicity_gpu::mips::destination`; none for page
     /// destinations): from then on the request names that memory, and one
     /// in a mip handle's transient buffer holds the buffer's memory until
-    /// the request has run (`jaxe_gpu::mips::landed`) or is dropped
+    /// the request has run (`vicity_gpu::mips::landed`) or is dropped
     /// unrun (a queue closed).
     Read(Request, Option<Destination>),
     Status(Status),
@@ -1199,7 +1199,7 @@ extern "system" fn enqueue_request(this: QueueRef, request: *const Request) {
     };
     let into = request
         .address_destination()
-        .map(|(at, len)| jaxe_gpu::mips::destination(at, len));
+        .map(|(at, len)| vicity_gpu::mips::destination(at, len));
     queue(this, Command::Read(request, into));
 }
 
@@ -1284,7 +1284,7 @@ fn queue(this: QueueRef, command: Command) {
 }
 
 extern "system" fn submit(this: QueueRef) {
-    let _zone = jaxe_tracy::zone!("dstorage: the title submits");
+    let _zone = vicity_tracy::zone!("dstorage: the title submits");
     // SAFETY: as above.
     let id = unsafe { &*this }.state.id;
     let Some(scheduler) = scheduler() else {
@@ -1324,7 +1324,7 @@ fn fail(request: &Request, hr: HRESULT, why: &str) -> HRESULT {
 /// Reads, inflates and/or unpacks, and writes one request; how it was
 /// served.
 fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRESULT> {
-    let _zone = jaxe_tracy::zone!("dstorage: request", "{} B", request.destination_size);
+    let _zone = vicity_tracy::zone!("dstorage: request", "{} B", request.destination_size);
     let options = request.options;
     let fail = |hr: HRESULT, why: &str| fail(request, hr, why);
     if options & PAGE_DESTINATION != 0 {
@@ -1530,7 +1530,7 @@ fn unpack(request: &Request, bc: u8, tables: Option<&Tables>, source: &[u8], out
 /// that ends short of `out` passes: the title's chunks fill it exactly, and
 /// nothing says that is required.
 fn inflate(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
-    let _zone = jaxe_tracy::zone!("dstorage: inflate");
+    let _zone = vicity_tracy::zone!("dstorage: inflate");
     stats::timed(Phase::Inflate, || inflate_into(source, out))
 }
 
@@ -1542,7 +1542,7 @@ fn inflate_into(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
     }
 }
 
-/// `JAXE_DSTORAGE_INFLATE`: what inflates zlib streams. Unset (or
+/// `VICITY_DSTORAGE_INFLATE`: what inflates zlib streams. Unset (or
 /// `libdeflate`): libdeflate, in one call into the whole destination (every
 /// request knows its destination's size, which is all it needs). `zlib`:
 /// zlib-rs, streaming, as before. Both give the same bytes and the same
@@ -1556,10 +1556,10 @@ fn inflate_into(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
 fn use_libdeflate() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = libdeflate_from(std::env::var("JAXE_DSTORAGE_INFLATE").ok().as_deref());
+        let on = libdeflate_from(std::env::var("VICITY_DSTORAGE_INFLATE").ok().as_deref());
         tracing::debug!(
             inflate = if on { "libdeflate" } else { "zlib-rs" },
-            "dstorage: zlib streams (JAXE_DSTORAGE_INFLATE)"
+            "dstorage: zlib streams (VICITY_DSTORAGE_INFLATE)"
         );
         on
     })
@@ -1655,16 +1655,16 @@ fn bcpack_tables() -> Result<&'static Tables, HRESULT> {
     }
 }
 
-/// The tables jaxe ships with.
+/// The tables ViCity ships with.
 fn load_bcpack_tables() -> Result<Tables, String> {
-    tracing::info!("dstorage: BCPack lanes: {} (JAXE_BCPACK_AVX2=0 for scalar)", bcpack::lanes_in_use());
+    tracing::info!("dstorage: BCPack lanes: {} (VICITY_BCPACK_AVX2=0 for scalar)", bcpack::lanes_in_use());
     Tables::builtin().map_err(|e| format!("the built-in BCPack tables: {e}"))
 }
 
 /// A compressed request's source: borrowed from memory, or read from the
 /// file.
 fn read_source(request: &Request) -> Result<SourceBuf, HRESULT> {
-    let _zone = jaxe_tracy::zone!("dstorage: read the source");
+    let _zone = vicity_tracy::zone!("dstorage: read the source");
     let size = request.source_size as usize;
     if request.options & MEMORY_SOURCE != 0 {
         // SAFETY: the title's source holds `size` bytes until completion.
@@ -1678,7 +1678,7 @@ fn read_source(request: &Request) -> Result<SourceBuf, HRESULT> {
 
 /// Fills `out` (the source size) from the request's file or memory.
 fn read_into(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
-    let _zone = jaxe_tracy::zone!("dstorage: read");
+    let _zone = vicity_tracy::zone!("dstorage: read");
     stats::timed(Phase::Read, || read_from(request, out))
 }
 
@@ -1714,7 +1714,7 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
 /// rest (GPU address = CPU address), so the address is written in place.
 /// `into` is where the destination lies, asked at the request's enqueue
 /// ([`Command::Read`]). One inside a mip handle's transient buffer
-/// (`jaxe_gpu::mips::read_into`) is the layer's own memory: written
+/// (`vicity_gpu::mips::read_into`) is the layer's own memory: written
 /// there, with nothing announced. One that is a handle, or that runs past
 /// such a buffer, is no memory to write: the request fails.
 fn into_destination(
@@ -1723,7 +1723,7 @@ fn into_destination(
     len: usize,
     fill: impl FnOnce(&mut [u8]) -> Result<usize, HRESULT>,
 ) -> Result<(), HRESULT> {
-    let _zone = jaxe_tracy::zone!("dstorage: into the destination");
+    let _zone = vicity_tracy::zone!("dstorage: into the destination");
     match into {
         Some(Destination::Title) => {}
         Some(Destination::Buffer(_)) => {
@@ -1739,7 +1739,7 @@ fn into_destination(
     // Opens the guarded blocks. `fill` writes from user mode (a file read is
     // read beside first, see `execute`), so a block guarded again meanwhile
     // faults into the guard instead of failing the write.
-    jaxe_gpu::kernel_write_begins(request.destination as usize, len);
+    vicity_gpu::kernel_write_begins(request.destination as usize, len);
     // SAFETY: the title's destination holds `destination_size` bytes, at
     // least `len`, and nothing else writes it until completion.
     let out = unsafe { std::slice::from_raw_parts_mut(request.destination.cast::<u8>(), len) };
@@ -1748,7 +1748,7 @@ fn into_destination(
     // the file and decodes, and told before it a submission or a texture
     // drain that began meanwhile took the destination half written, with
     // nothing to tell it again. (After a failure too: part may be written.)
-    jaxe_gpu::kernel_wrote(request.destination as usize, len);
+    vicity_gpu::kernel_wrote(request.destination as usize, len);
     done.map(drop)
 }
 
@@ -1793,7 +1793,7 @@ mod queue_tests {
     /// of it through `file`.
     fn bytes_file(what: &str) -> (std::path::PathBuf, Vec<u8>) {
         let path =
-            std::env::temp_dir().join(format!("jaxe-dstorage-{what}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("vicity-dstorage-{what}-{}", std::process::id()));
         let bytes: Vec<u8> = (0..64u8).collect();
         std::fs::write(&path, &bytes).unwrap();
         (path, bytes)
@@ -2128,7 +2128,7 @@ mod queue_tests {
 
     /// Reads put to the workers by many queues from many threads at once
     /// (submitted by the title, and by full queues), with the workers woken
-    /// as `JAXE_DSTORAGE_WAKE` says (one per read when unset): every status
+    /// as `VICITY_DSTORAGE_WAKE` says (one per read when unset): every status
     /// entry is written and every destination filled.
     #[test]
     fn submits_from_many_threads_all_complete() {

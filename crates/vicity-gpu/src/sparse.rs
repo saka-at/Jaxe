@@ -213,7 +213,7 @@ fn tier(device: &ID3D12Device) -> i32 {
     if tier >= D3D12_TILED_RESOURCES_TIER_1.0 && rt_whole() {
         tracing::info!(
             tier,
-            "JAXE_RT_WHOLE: ray tracing's structure memory and positions' pool are made whole although the host \
+            "VICITY_RT_WHOLE: ray tracing's structure memory and positions' pool are made whole although the host \
              device has tiled resources; the buffers of streamed geometry stay reserved from tier 2"
         );
     } else if tier < D3D12_TILED_RESOURCES_TIER_1.0 {
@@ -232,7 +232,7 @@ fn tier(device: &ID3D12Device) -> i32 {
     tier
 }
 
-/// `JAXE_RT_WHOLE`: ray tracing's buffers ([`Class::Positions`], [`Class::Structures`]) are made
+/// `VICITY_RT_WHOLE`: ray tracing's buffers ([`Class::Positions`], [`Class::Structures`]) are made
 /// whole whatever the device has. For a frame capture: a replay builds the structures again in
 /// buffers it maps itself, and one of a capture with reserved buffers stopped the card in a
 /// structure build (NVIDIA Nsight Graphics 2026.4 under Proton; whether the mappings are why is
@@ -242,11 +242,11 @@ fn tier(device: &ID3D12Device) -> i32 {
 /// of 256 MB on a Series S run), which a test of the structures' memory must not change.
 fn rt_whole() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("JAXE_RT_WHOLE").is_some())
+    *ON.get_or_init(|| std::env::var_os("VICITY_RT_WHOLE").is_some())
 }
 
 /// Whether a buffer of `class` is a reserved one on a device of tiled resources `tier`, with
-/// `JAXE_RT_WHOLE` ([`rt_whole`]) as `rt_whole`.
+/// `VICITY_RT_WHOLE` ([`rt_whole`]) as `rt_whole`.
 fn reserved_at(class: Class, tier: i32, rt_whole: bool) -> bool {
     tier >= class.tier() && !(rt_whole && class != Class::Geometry)
 }
@@ -539,7 +539,7 @@ pub(crate) fn send(host: &crate::host::Host) {
     // has writes to it in the air a race (message 1047; issue 698 saw 41 of them before a
     // page fault on an RX 9070 XT): the graphics queue goes behind the copies sent so far
     // first. The copy queue only waits for mappings signalled before this, so neither waits
-    // for the other. `JAXE_TILES_AFTER_COPIES=0` leaves it out.
+    // for the other. `VICITY_TILES_AFTER_COPIES=0` leaves it out.
     if geometry_any && (!unmaps.is_empty() || !maps.is_empty()) && tiles_after_copies() {
         host.tiles_behind_copies();
     }
@@ -559,10 +559,10 @@ pub(crate) fn send(host: &crate::host::Host) {
 }
 
 /// Whether the pieces' mappings go behind the copy queue's writes ([`send`]): on unless
-/// `JAXE_TILES_AFTER_COPIES=0`.
+/// `VICITY_TILES_AFTER_COPIES=0`.
 fn tiles_after_copies() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("JAXE_TILES_AFTER_COPIES").map_or(true, |v| v.trim() != "0"))
+    *ON.get_or_init(|| std::env::var("VICITY_TILES_AFTER_COPIES").map_or(true, |v| v.trim() != "0"))
 }
 
 /// `ops` on `queue`: one `UpdateTileMappings` a buffer and heap (to NULL: a buffer).

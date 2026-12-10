@@ -1,5 +1,5 @@
 //! A tracer for the title's own native calls, for finding out how its
-//! scripts use a native: `JAXE_COOP_TRACE=NAME,NAME,...` (names of
+//! scripts use a native: `VICITY_COOP_TRACE=NAME,NAME,...` (names of
 //! `natives.tsv`) logs each call's argument cells, and for the last cell,
 //! read as a task type token, the hash of that type in the calling script
 //! program. Off unless the variable is set; at most 32 hooks, added and removed while the game runs with the debug commands `hook` / `unhook` / `hooks`. An
@@ -9,7 +9,7 @@
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
-use jaxe_abi::regs::{Before, Regs};
+use vicity_abi::regs::{Before, Regs};
 
 use crate::game::{peek_bytes, peek_u32, peek_u64, title_tls_block};
 use crate::natives::NativeContext;
@@ -30,7 +30,7 @@ struct Point {
 }
 
 /// Hook slots: one thunk each (t0..t31). A slot is taken by `add` and freed by `remove`,
-/// both at start (`JAXE_COOP_TRACE`) and while the game runs (debug `hook` / `unhook`).
+/// both at start (`VICITY_COOP_TRACE`) and while the game runs (debug `hook` / `unhook`).
 const SLOTS_N: usize = 32;
 #[allow(clippy::declare_interior_mutable_const)]
 const FREE: RwLock<Option<Point>> = RwLock::new(None);
@@ -39,14 +39,14 @@ static HOOKS: [Before; SLOTS_N] = [t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, 
 static BASE: AtomicUsize = AtomicUsize::new(0);
 static END: AtomicUsize = AtomicUsize::new(0);
 
-/// Hooks the handlers of the natives named in `JAXE_COOP_TRACE`.
+/// Hooks the handlers of the natives named in `VICITY_COOP_TRACE`.
 ///
 /// # Safety
 /// As `game::install`: the title is mapped at `base` and none of its code runs yet.
 pub unsafe fn install(base: usize, end: usize, all: &Natives) {
     BASE.store(base, Ordering::Relaxed);
     END.store(end, Ordering::Relaxed);
-    let Ok(names) = std::env::var("JAXE_COOP_TRACE") else { return };
+    let Ok(names) = std::env::var("VICITY_COOP_TRACE") else { return };
     for name in names.split(',').map(str::trim).filter(|n| !n.is_empty()) {
         // SAFETY: the caller's promise.
         match unsafe { add(name, all) } {

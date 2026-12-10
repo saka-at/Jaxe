@@ -2,8 +2,8 @@
 //! never touches the socket; it leaves its own state in [`Shared`] and reads
 //! the other player's from it.
 //!
-//! The socket is opened by jaxe itself (not through the title's Winsock
-//! imports), so the loopback-only rule of `jaxe-hle`'s `net.rs` does not
+//! The socket is opened by ViCity itself (not through the title's Winsock
+//! imports), so the loopback-only rule of `vicity-hle`'s `net.rs` does not
 //! apply to it.
 
 use std::net::{SocketAddr, UdpSocket};
@@ -189,7 +189,7 @@ impl Net {
         let thread = {
             let (shared, stop) = (shared.clone(), stop.clone());
             std::thread::Builder::new()
-                .name("jaxe-coop-net".into())
+                .name("vicity-coop-net".into())
                 .spawn(move || run(socket, session, &shared, &stop, started))?
         };
         Ok(Self { shared, stop, local_addr, started, thread: Some(thread) })
@@ -438,7 +438,7 @@ mod tests {
     }
 
     /// With every core busy (as the game keeps them), nothing sent on loopback may go
-    /// missing. Run alone: `cargo test -p jaxe-coop -- --ignored busy`.
+    /// missing. Run alone: `cargo test -p vicity-coop -- --ignored busy`.
     #[test]
     #[ignore = "loads every core for 4 s"]
     fn nothing_is_lost_while_every_core_is_busy() {

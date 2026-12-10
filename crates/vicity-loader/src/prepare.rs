@@ -1,8 +1,8 @@
 //! Turns a title's image into something the Windows loader maps but does
 //! not run. Pure byte manipulation, so it is testable on any host.
 
-use jaxe_pe::layout::{self, dir, dll_flags, file_flags};
-use jaxe_pe::{ImageInfo, PeError};
+use vicity_pe::layout::{self, dir, dll_flags, file_flags};
+use vicity_pe::{ImageInfo, PeError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum PrepareError {
@@ -25,7 +25,8 @@ pub struct PreparedImage {
 }
 
 impl PreparedImage {
-    /// File name for the patched copy, unique per original build.
+    /// File name for the patched copy, unique per original build. `jaxe-image-` is the name from before the rename
+    /// to ViCity, kept: the images a player's cache holds stay found.
     pub fn file_name(&self) -> String {
         format!("jaxe-image-{}.dll", &self.original_hash.to_hex()[..16])
     }

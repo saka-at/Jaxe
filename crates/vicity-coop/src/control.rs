@@ -6,7 +6,7 @@
 //!   queued for the game's own thread, which takes it at the top of its next tick
 //!   ([`take`]). No native is ever called from a menu's thread.
 //! - **State** ([`status_text`]): `key=value` lines, the same for every reader (the
-//!   jaxe-menu page goes through jaxe.exe's exports). The game's thread says what it is
+//!   vicity-menu page goes through vicity-engine.exe's exports). The game's thread says what it is
 //!   doing about twice a second ([`publish`]); the checks, the distance and the crowd come
 //!   from [`crate::ui`]'s status.
 //! - **Notices** ([`notices`]): "Kite joined", "connection lost", a few seconds each, made
@@ -31,7 +31,7 @@ pub const NOTICE_FOR: Duration = Duration::from_secs(5);
 /// The file's name, in co-op's folder.
 pub const FILE: &str = "settings.ini";
 
-/// What a run does with co-op at start when `JAXE_COOP` is not set.
+/// What a run does with co-op at start when `VICITY_COOP` is not set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Start {
     /// Nothing of co-op is loaded (as before the menu): it cannot be turned on in this run.
@@ -58,7 +58,7 @@ pub enum Overlay {
     /// The program's overlay places where it has them ([`crate::host::has_places`]),
     /// else co-op's own windows.
     Auto,
-    /// jaxe's overlay places (in the game's own picture), where the program has them.
+    /// ViCity's overlay places (in the game's own picture), where the program has them.
     Host,
     /// Co-op's own windows over the game's ([`crate::screen::window`]): any jaxe fork.
     Window,
@@ -194,7 +194,7 @@ impl Overlay {
 pub(crate) fn overlay(word: &str) -> Option<Overlay> {
     match word.trim().to_ascii_lowercase().as_str() {
         "auto" => Some(Overlay::Auto),
-        "host" | "jaxe" => Some(Overlay::Host),
+        "host" | "vicity" => Some(Overlay::Host),
         "window" | "own" => Some(Overlay::Window),
         _ => None,
     }
@@ -273,7 +273,7 @@ impl Settings {
     }
 
     pub fn text(&self) -> String {
-        let mut out = String::from("# Co-op's own settings, written by its menu. JAXE_COOP_* variables win over these.\n");
+        let mut out = String::from("# Co-op's own settings, written by its menu. VICITY_COOP_* variables win over these.\n");
         let mut put = |k: &str, v: &str| out.push_str(&format!("{k}={v}\n"));
         put("start", start_word(self.start));
         put("role", role_word(self.role));
@@ -305,23 +305,23 @@ impl Settings {
         self.recent.truncate(RECENT_KEEP);
     }
 
-    /// The setting as its `JAXE_COOP_*` variable would say it, for [`crate::config::Config::from`].
+    /// The setting as its `VICITY_COOP_*` variable would say it, for [`crate::config::Config::from`].
     pub fn var(&self, name: &str) -> Option<String> {
         Some(match name {
-            "JAXE_COOP_ROLE" => role_word(self.role).to_owned(),
-            "JAXE_COOP_PEER" => self.peer.clone()?,
-            "JAXE_COOP_PORT" => self.port.to_string(),
-            "JAXE_COOP_NAME" => self.name.clone(),
-            "JAXE_COOP_CROWD" => on_off(self.crowd).to_owned(),
-            "JAXE_COOP_TIME" => on_off(self.time).to_owned(),
-            "JAXE_COOP_WEATHER" => weather_word(self.weather).to_owned(),
-            "JAXE_COOP_PUPPET" => puppet_word(self.puppet).to_owned(),
-            "JAXE_COOP_GHOST" => on_off(self.ghost).to_owned(),
+            "VICITY_COOP_ROLE" => role_word(self.role).to_owned(),
+            "VICITY_COOP_PEER" => self.peer.clone()?,
+            "VICITY_COOP_PORT" => self.port.to_string(),
+            "VICITY_COOP_NAME" => self.name.clone(),
+            "VICITY_COOP_CROWD" => on_off(self.crowd).to_owned(),
+            "VICITY_COOP_TIME" => on_off(self.time).to_owned(),
+            "VICITY_COOP_WEATHER" => weather_word(self.weather).to_owned(),
+            "VICITY_COOP_PUPPET" => puppet_word(self.puppet).to_owned(),
+            "VICITY_COOP_GHOST" => on_off(self.ghost).to_owned(),
             _ => return None,
         })
     }
 
-    /// What a run does at start: `JAXE_COOP` when set (`1`/`on`: on; `standby`; anything
+    /// What a run does at start: `VICITY_COOP` when set (`1`/`on`: on; `standby`; anything
     /// else: off), else the file's `start`.
     pub fn start_with(&self, env: Option<&str>) -> Start {
         match env.map(|v| v.trim().to_ascii_lowercase()) {
@@ -966,7 +966,7 @@ mod tests {
     #[test]
     fn the_file_fills_what_the_environment_leaves() {
         let s = Settings { role: Role::Guest, peer: Some("10.0.0.2".into()), port: 7800, crowd: false, ..Settings::default() };
-        let env = [("JAXE_COOP_PORT", "7795")];
+        let env = [("VICITY_COOP_PORT", "7795")];
         let get = |name: &str| env.iter().find(|(k, _)| *k == name).map(|(_, v)| (*v).to_owned()).or_else(|| s.var(name));
         let c = crate::config::Config::from(&get).unwrap();
         assert_eq!(c.role, Role::Guest);
@@ -1036,7 +1036,7 @@ mod tests {
         assert_eq!(notices(), ["joining 127.0.0.1:7791"]);
         assert!(status_text().contains("notice=joining 127.0.0.1:7791\n"));
         // A run started from the environment: the menu shows and reuses what it runs with.
-        let env = [("JAXE_COOP_PORT", "7795"), ("JAXE_COOP_TIME", "off")];
+        let env = [("VICITY_COOP_PORT", "7795"), ("VICITY_COOP_TIME", "off")];
         let config = crate::config::Config::from(&|n: &str| env.iter().find(|(k, _)| *k == n).map(|(_, v)| (*v).to_owned())).unwrap();
         seed(&config);
         let s = settings();

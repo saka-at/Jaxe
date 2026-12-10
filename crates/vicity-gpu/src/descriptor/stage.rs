@@ -1201,7 +1201,7 @@ fn bytes_words(r: &Record, at: u64, len: u32) -> [u32; 5] {
 
 /// The bytes of the fed heap record `r` carries, their address and length,
 /// if it carries any: a list names them by their place in the heap view
-/// (`crate::draw`, `jaxe_shader::emit::BYTES_IN_HEAP`).
+/// (`crate::draw`, `vicity_shader::emit::BYTES_IN_HEAP`).
 pub(crate) fn carried_bytes(r: &Record) -> Option<(u64, u32)> {
     let [len, lo, hi, position, check] = r.carried;
     if check == 0 || position != BYTES {
@@ -2301,12 +2301,12 @@ pub(crate) mod ways {
         tracing::debug!("  placed buffer views at the title's making per frame: {}", text(&SEEN, frames));
     }
 
-    /// Behind the report of the card's time (`JAXE_CARD_TIMES`): the
+    /// Behind the report of the card's time (`VICITY_CARD_TIMES`): the
     /// counts since the last report, `frames` being the frames of that time.
     pub(crate) fn report(frames: f64) {
         static SEEN: Mutex<[u64; N]> = Mutex::new([0; N]);
         tracing::info!(
-            "placed buffer views at the title's making (JAXE_CARD_TIMES), per frame over {frames:.0} frames: {}",
+            "placed buffer views at the title's making (VICITY_CARD_TIMES), per frame over {frames:.0} frames: {}",
             text(&SEEN, frames)
         );
     }

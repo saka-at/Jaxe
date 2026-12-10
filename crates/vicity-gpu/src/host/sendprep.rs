@@ -1,4 +1,4 @@
-//! `JAXE_SEND_AS_PREPARED` (off by default): the lists of one title
+//! `VICITY_SEND_AS_PREPARED` (off by default): the lists of one title
 //! submission that run at once go to the host queue in groups, each as soon
 //! as it is prepared, instead of all of them once the last is prepared, so
 //! the card starts on the first group while the CPU prepares the next.
@@ -62,7 +62,7 @@
 //!
 //! - off (unset, `0`): nothing; [`held`] and [`keep`] read the switch only.
 //! - `report`: behaviour unchanged; the cuts are planned and counted.
-//! - `1`: live. `JAXE_SEND_AS_PREPARED_PARTS` sets the most groups (2-8,
+//! - `1`: live. `VICITY_SEND_AS_PREPARED_PARTS` sets the most groups (2-8,
 //!   default 3).
 //!
 //! A line every 5 s while it is on.
@@ -87,7 +87,7 @@ const MAX_TRIES: usize = 4;
 fn mode() -> u8 {
     static MODE: OnceLock<u8> = OnceLock::new();
     *MODE.get_or_init(|| {
-        let m = match std::env::var("JAXE_SEND_AS_PREPARED")
+        let m = match std::env::var("VICITY_SEND_AS_PREPARED")
             .unwrap_or_default()
             .trim()
         {
@@ -97,7 +97,7 @@ fn mode() -> u8 {
             other => {
                 tracing::warn!(
                     value = other,
-                    "JAXE_SEND_AS_PREPARED: report or 1; anything else is off"
+                    "VICITY_SEND_AS_PREPARED: report or 1; anything else is off"
                 );
                 OFF
             }
@@ -127,11 +127,11 @@ fn name(m: u8) -> &'static str {
     }
 }
 
-/// `JAXE_SEND_AS_PREPARED_PARTS`: the most groups a call is cut into.
+/// `VICITY_SEND_AS_PREPARED_PARTS`: the most groups a call is cut into.
 fn parts() -> usize {
     static PARTS: OnceLock<usize> = OnceLock::new();
     *PARTS.get_or_init(|| {
-        std::env::var("JAXE_SEND_AS_PREPARED_PARTS")
+        std::env::var("VICITY_SEND_AS_PREPARED_PARTS")
             .ok()
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or(3usize)
@@ -572,7 +572,7 @@ fn line_due() {
         return;
     }
     tracing::info!(
-        "send as prepared (JAXE_SEND_AS_PREPARED={}) last 5 s: calls={} cut={} groups={} sent_whole={} small={} \
+        "send as prepared (VICITY_SEND_AS_PREPARED={}) last 5 s: calls={} cut={} groups={} sent_whole={} small={} \
          plan_ms={:.3}; cut-offs: named_twice={} run_or_setup={} title_write={} read_refresh={} read_fill={} \
          read_host={} read_copy={} targets_missed={}",
         name(mode()),

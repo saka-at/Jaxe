@@ -11,13 +11,13 @@
 //! The heaps and their pieces are D3D12 Memory Allocator's (`d3d12ma/`,
 //! built by `build.rs`), behind the functions here: heaps of up to
 //! [`block_for`] bytes in pools of the layer's, by what they may hold and,
-//! of five pools (the default; `JAXE_TEX_POOLS=3`: the three before), by
+//! of five pools (the default; `VICITY_TEX_POOLS=3`: the three before), by
 //! size (`d3d12ma/shim.cpp` has why the pools are the layer's, their heaps
 //! of a fixed size, and which pool takes what), and a piece taken back when
 //! the host destroys the texture placed in it (the piece is the texture's
 //! private data). The heaps of the five pools are of 32 MiB under a budget
 //! of [`SMALL_BLOCKS_UNDER`] and of 64 MiB from it, those of three of
-//! 64 MiB as before (`JAXE_TEX_BLOCK_MB` names another size): a pool's last
+//! 64 MiB as before (`VICITY_TEX_BLOCK_MB` names another size): a pool's last
 //! heap is part full and a pool keeps an empty heap, so on a small card
 //! smaller heaps hold less that no texture uses.
 //!
@@ -53,14 +53,14 @@ use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLA
 use windows::core::{HRESULT, Interface};
 
 unsafe extern "C" {
-    fn jaxe_d3d12ma_create(
+    fn vicity_d3d12ma_create(
         device: *mut c_void,
         adapter: *mut c_void,
         block: u64,
         count: i32,
         heaps: *mut *mut c_void,
     ) -> HRESULT;
-    fn jaxe_d3d12ma_texture(
+    fn vicity_d3d12ma_texture(
         heaps: *mut c_void,
         device: *mut c_void,
         desc: *const D3D12_RESOURCE_DESC,
@@ -71,8 +71,8 @@ unsafe extern "C" {
         how: *mut u32,
         saved: *mut u64,
     ) -> HRESULT;
-    fn jaxe_d3d12ma_bytes(heaps: *mut c_void, all: *mut u64, taken: *mut u64);
-    fn jaxe_d3d12ma_blocks(heaps: *mut c_void, count: *mut u64, bytes: *mut u64);
+    fn vicity_d3d12ma_bytes(heaps: *mut c_void, all: *mut u64, taken: *mut u64);
+    fn vicity_d3d12ma_blocks(heaps: *mut c_void, count: *mut u64, bytes: *mut u64);
 }
 
 /// The size of the pools' largest heaps from a budget of
@@ -90,9 +90,9 @@ const BLOCK_SMALL: u64 = 32 << 20;
 const SMALL_BLOCKS_UNDER: u64 = 10 << 30;
 
 /// The size of the largest heaps of `pools` pools: `asked`'s
-/// (`JAXE_TEX_BLOCK_MB`, [`asked_block`]) where it names one, else of five
+/// (`VICITY_TEX_BLOCK_MB`, [`asked_block`]) where it names one, else of five
 /// by the card's `budget` ([`SMALL_BLOCKS_UNDER`]; 64 MiB where the system
-/// reports none), of three 64 MiB, so that `JAXE_TEX_POOLS=3` alone is the
+/// reports none), of three 64 MiB, so that `VICITY_TEX_POOLS=3` alone is the
 /// layout before.
 fn block_for(asked: Option<&str>, budget: Option<u64>, pools: i32) -> u64 {
     let small = pools == 5 && budget.is_some_and(|b| b < SMALL_BLOCKS_UNDER);
@@ -107,7 +107,7 @@ fn asked_block(asked: &str) -> Option<u64> {
     ((8..=256).contains(&mb) && mb.is_power_of_two()).then_some(mb << 20)
 }
 
-/// The pools there are: 5, or 3 with `JAXE_TEX_POOLS=3`.
+/// The pools there are: 5, or 3 with `VICITY_TEX_POOLS=3`.
 fn pools_for(asked: Option<&str>) -> i32 {
     if asked.map(str::trim) == Some("3") { 3 } else { 5 }
 }
@@ -134,13 +134,13 @@ fn allocator(host: &crate::host::Host) -> Option<&'static Allocator> {
     // The budget is looked at before the allocator is made, not while: a
     // look asks for the allocator's bytes (`crate::cardmem` `look`). By the
     // first figures, for the run: a pool's heaps keep their size.
-    let pools = pools_for(std::env::var("JAXE_TEX_POOLS").ok().as_deref());
-    let asked = std::env::var("JAXE_TEX_BLOCK_MB").ok();
+    let pools = pools_for(std::env::var("VICITY_TEX_POOLS").ok().as_deref());
+    let asked = std::env::var("VICITY_TEX_BLOCK_MB").ok();
     let block = block_for(asked.as_deref(), crate::cardmem::figures().map(|f| f.budget), pools);
     if let Some(a) = asked.as_deref()
         && asked_block(a).is_none()
     {
-        tracing::warn!("placed textures: JAXE_TEX_BLOCK_MB={a} is no power of two from 8 to 256: not used");
+        tracing::warn!("placed textures: VICITY_TEX_BLOCK_MB={a} is no power of two from 8 to 256: not used");
     }
     ALLOCATOR
         .get_or_init(|| {
@@ -151,7 +151,7 @@ fn allocator(host: &crate::host::Host) -> Option<&'static Allocator> {
                     let adapter: IDXGIAdapter = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))?
                         .EnumAdapterByLuid(host.device.GetAdapterLuid())?;
                     let mut allocator = std::ptr::null_mut();
-                    jaxe_d3d12ma_create(host.device.as_raw(), adapter.as_raw(), block, pools, &mut allocator).ok()?;
+                    vicity_d3d12ma_create(host.device.as_raw(), adapter.as_raw(), block, pools, &mut allocator).ok()?;
                     Ok(Allocator { heaps: allocator, block, pools })
                 })()
             };
@@ -193,7 +193,7 @@ pub(crate) fn texture(
     // SAFETY: the allocator and the device are live; `desc` is a whole
     // description the caller holds; the out pointers are ours.
     let made = unsafe {
-        jaxe_d3d12ma_texture(
+        vicity_d3d12ma_texture(
             allocator.heaps,
             host.device.as_raw(),
             desc,
@@ -241,7 +241,7 @@ pub(crate) fn bytes() -> Option<[u64; 2]> {
     let allocator = ALLOCATOR.get()?.as_ref()?;
     let (mut heaps, mut taken) = (0u64, 0u64);
     // SAFETY: the allocator is live for the run; the out pointers are ours.
-    unsafe { jaxe_d3d12ma_bytes(allocator.heaps, &mut heaps, &mut taken) };
+    unsafe { vicity_d3d12ma_bytes(allocator.heaps, &mut heaps, &mut taken) };
     Some([heaps, taken])
 }
 
@@ -253,8 +253,8 @@ pub(crate) fn blocks() -> Option<[u64; 3]> {
     let (mut count, mut pooled, mut all, mut taken) = (0u64, 0u64, 0u64, 0u64);
     // SAFETY: the allocator is live for the run; the out pointers are ours.
     unsafe {
-        jaxe_d3d12ma_blocks(allocator.heaps, &mut count, &mut pooled);
-        jaxe_d3d12ma_bytes(allocator.heaps, &mut all, &mut taken);
+        vicity_d3d12ma_blocks(allocator.heaps, &mut count, &mut pooled);
+        vicity_d3d12ma_bytes(allocator.heaps, &mut all, &mut taken);
     }
     Some([count, pooled, all])
 }
@@ -270,8 +270,8 @@ mod tests {
     use super::*;
 
     unsafe extern "C" {
-        fn jaxe_d3d12ma_pool_block(count: i32, block: u64, pool: i32) -> u64;
-        fn jaxe_d3d12ma_pool_of(count: i32, block: u64, bytes: u64, target: i32, on_small: i32, samples: i32) -> i32;
+        fn vicity_d3d12ma_pool_block(count: i32, block: u64, pool: i32) -> u64;
+        fn vicity_d3d12ma_pool_of(count: i32, block: u64, bytes: u64, target: i32, on_small: i32, samples: i32) -> i32;
     }
 
     const KIB: u64 = 1 << 10;
@@ -280,12 +280,12 @@ mod tests {
 
     fn pool_of(count: i32, block: u64, bytes: u64, target: bool, on_small: bool, samples: i32) -> i32 {
         // SAFETY: a pure function of its arguments.
-        unsafe { jaxe_d3d12ma_pool_of(count, block, bytes, target.into(), on_small.into(), samples) }
+        unsafe { vicity_d3d12ma_pool_of(count, block, bytes, target.into(), on_small.into(), samples) }
     }
 
     fn pool_block(count: i32, block: u64, pool: i32) -> u64 {
         // SAFETY: a pure function of its arguments.
-        unsafe { jaxe_d3d12ma_pool_block(count, block, pool) }
+        unsafe { vicity_d3d12ma_pool_block(count, block, pool) }
     }
 
     #[test]

@@ -87,16 +87,16 @@ pub(crate) fn compute_type() -> D3D12_COMMAND_LIST_TYPE {
 /// which the card runs beside the graphics queue, and the title's compute
 /// lists and their preludes are compute lists. The title submits to its
 /// compute queues only with async compute on (its own 5 recording threads:
-/// CPUs with <= 12 logical processors, or `JAXE_SUBRENDER_WORKERS=5`);
+/// CPUs with <= 12 logical processors, or `VICITY_SUBRENDER_WORKERS=5`);
 /// there it measured +3.0% fps, 1% lows +1.4% (RX 7900 XTX, 2026-12-08).
-/// `JAXE_ASYNC_COMPUTE=0`: a second direct queue, as before.
+/// `VICITY_ASYNC_COMPUTE=0`: a second direct queue, as before.
 pub(crate) fn hw_compute() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = !one() && std::env::var_os("JAXE_ASYNC_COMPUTE").is_none_or(|v| v != "0");
+        let on = !one() && std::env::var_os("VICITY_ASYNC_COMPUTE").is_none_or(|v| v != "0");
         tracing::info!(
             on,
-            "host queues: the compute queue is a hardware compute queue (off with JAXE_ASYNC_COMPUTE=0)"
+            "host queues: the compute queue is a hardware compute queue (off with VICITY_ASYNC_COMPUTE=0)"
         );
         on
     })
@@ -113,15 +113,15 @@ pub(crate) fn for_kind(kind: u32) -> usize {
     if kind == 2 && !one() { COMPUTE } else { GRAPHICS }
 }
 
-/// `JAXE_ONE_QUEUE=1`: the title's compute queues' submissions run on
+/// `VICITY_ONE_QUEUE=1`: the title's compute queues' submissions run on
 /// the graphics host queue too, in the order they are submitted, to tell
 /// whether a fault needs the two queues.
 fn one() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var_os("JAXE_ONE_QUEUE").is_some_and(|v| v == "1");
+        let on = std::env::var_os("VICITY_ONE_QUEUE").is_some_and(|v| v == "1");
         if on {
-            tracing::info!("host queues: one (JAXE_ONE_QUEUE=1); the title's compute queues' submissions run on the graphics host queue");
+            tracing::info!("host queues: one (VICITY_ONE_QUEUE=1); the title's compute queues' submissions run on the graphics host queue");
         }
         on
     })

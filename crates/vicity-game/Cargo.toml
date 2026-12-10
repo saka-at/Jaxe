@@ -1,5 +1,5 @@
 [package]
-name = "jaxe-game"
+name = "vicity-game"
 description = "Everything specific to the title: its containers, build identities, patches."
 version.workspace = true
 edition.workspace = true
@@ -9,14 +9,14 @@ publish.workspace = true
 
 [dependencies]
 memchr.workspace = true
-jaxe-core.workspace = true
-jaxe-formats.workspace = true
+vicity-core.workspace = true
+vicity-formats.workspace = true
 zlib-rs.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 thiserror.workspace = true
 tracing.workspace = true
-jaxe-loader.workspace = true
+vicity-loader.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi"] }
 
 [lints]

@@ -1,5 +1,5 @@
-//! `jaxe-replay`: runs a frame captured with `JAXE_FRAME_CAPTURE` again,
-//! outside the game (`jaxe_gpu::replay`).
+//! `vicity-replay`: runs a frame captured with `VICITY_FRAME_CAPTURE` again,
+//! outside the game (`vicity_gpu::replay`).
 //!
 //! A capture holds the game's data: it is read from the install's
 //! `logs\frame-captures` (or wherever it was moved to), never from a Git
@@ -9,11 +9,11 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 use clap::Parser;
-use jaxe_gpu::replay::{play, wire};
+use vicity_gpu::replay::{play, wire};
 
 /// Runs a captured frame again and reports its time on the card.
 #[derive(Parser, Debug)]
-#[command(name = "jaxe-replay", version)]
+#[command(name = "vicity-replay", version)]
 struct Args {
     /// A capture (`capture-<n>`), or the folder of captures: the newest
     /// complete one in it is run.

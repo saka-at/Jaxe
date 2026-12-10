@@ -21,7 +21,7 @@
 //! The priorities only matter when the system must evict: on a card with
 //! room nothing changes but one call at each heap's or resource's making.
 //! A placed resource has no priority of its own; its heap's counts.
-//! On by default; `JAXE_RESIDENCY_PRIORITY=0` (or off/false/no) turns it off.
+//! On by default; `VICITY_RESIDENCY_PRIORITY=0` (or off/false/no) turns it off.
 //! The shared alias pool's heaps ([`alias_pool`]) have a switch of their own.
 
 use std::sync::OnceLock;
@@ -66,12 +66,12 @@ fn flag_on(value: Option<&str>) -> bool {
     })
 }
 
-/// Whether the priorities are set (`JAXE_RESIDENCY_PRIORITY`, on unless 0).
+/// Whether the priorities are set (`VICITY_RESIDENCY_PRIORITY`, on unless 0).
 fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = flag_on(std::env::var("JAXE_RESIDENCY_PRIORITY").ok().as_deref());
-        tracing::info!(on, "residency: card memory priorities by kind (JAXE_RESIDENCY_PRIORITY)");
+        let on = flag_on(std::env::var("VICITY_RESIDENCY_PRIORITY").ok().as_deref());
+        tracing::info!(on, "residency: card memory priorities by kind (VICITY_RESIDENCY_PRIORITY)");
         on
     })
 }
@@ -80,8 +80,8 @@ fn enabled() -> bool {
 /// (`crate::poolheap`, on cards with a budget under
 /// `crate::cardmem::SHARE_UNDER`) are [`Priority::Critical`], as the
 /// committed render targets and depth buffers they stand for are
-/// (`JAXE_RESIDENCY_ALIAS_POOL`, on unless 0; needs
-/// `JAXE_RESIDENCY_PRIORITY` on).
+/// (`VICITY_RESIDENCY_ALIAS_POOL`, on unless 0; needs
+/// `VICITY_RESIDENCY_PRIORITY` on).
 ///
 /// At the default priority that heap (about 0.5 GiB of every pass's
 /// targets) ranks under the card heaps of placed buffers, and is what the
@@ -98,10 +98,10 @@ fn enabled() -> bool {
 pub(crate) fn alias_pool() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = alias_pool_on(enabled(), std::env::var("JAXE_RESIDENCY_ALIAS_POOL").ok().as_deref());
+        let on = alias_pool_on(enabled(), std::env::var("VICITY_RESIDENCY_ALIAS_POOL").ok().as_deref());
         tracing::info!(
             on,
-            "residency: the shared alias pool's heaps at the render targets' priority (JAXE_RESIDENCY_ALIAS_POOL)"
+            "residency: the shared alias pool's heaps at the render targets' priority (VICITY_RESIDENCY_ALIAS_POOL)"
         );
         on
     })
@@ -197,7 +197,7 @@ mod tests {
         assert!(alias_pool_on(true, Some("1")));
         assert!(!alias_pool_on(true, Some("0")));
         assert!(!alias_pool_on(true, Some("off")));
-        // JAXE_RESIDENCY_PRIORITY=0 turns it off whatever its own switch says.
+        // VICITY_RESIDENCY_PRIORITY=0 turns it off whatever its own switch says.
         assert!(!alias_pool_on(false, None));
         assert!(!alias_pool_on(false, Some("1")));
     }

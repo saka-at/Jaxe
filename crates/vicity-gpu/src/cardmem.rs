@@ -14,7 +14,7 @@
 //! **The figures.** The system's budget and use ([`figures`]) are asked once
 //! a frame and held: every reader in a frame goes by the same figures, and
 //! a copy made on a title thread costs no call into the system. The launch
-//! may name a lower budget (`jaxe run --card-budget`, [`ask`]): for a
+//! may name a lower budget (`vicity-engine run --card-budget`, [`ask`]): for a
 //! card other programs share, and for a run on a large card that is to
 //! behave as a small one.
 //!
@@ -92,7 +92,7 @@ pub(crate) fn class(pool: Pool) -> Class {
 /// The budget the launch asked for, in bytes; 0: the system's.
 static ASKED: AtomicU64 = AtomicU64::new(0);
 
-/// The launch names a budget of the card's memory (`jaxe run
+/// The launch names a budget of the card's memory (`vicity-engine run
 /// --card-budget`), in bytes: it takes the place of the system's where it
 /// is lower. Call before the title runs.
 pub fn ask(budget: Option<u64>) {
@@ -228,11 +228,11 @@ pub(crate) fn figures() -> Option<Figures> {
     look().0
 }
 
-/// The texture detail the player asked for (`jaxe_game` `settings.rs`
+/// The texture detail the player asked for (`vicity_game` `settings.rs`
 /// `Target::TextureDetail`): how many levels below the title's choice every
 /// streamed texture is asked for, 0 to 2. The title's own band choice is
 /// replaced whole by one that takes this many bands off its answer
-/// (`apps/jaxe` `hooks.rs` `stream_band`); the title then drops the
+/// (`apps/vicity` `hooks.rs` `stream_band`); the title then drops the
 /// levels through its own jobs and sets its own views. Textures loaded
 /// whole with their resource have no bands and keep every level.
 static TEXTURE_DROP: AtomicU64 = AtomicU64::new(0);
@@ -268,7 +268,7 @@ pub fn texture_drop_status() -> String {
     if TEXTURE_DROP_PLACED.load(Relaxed) {
         String::new()
     } else {
-        jaxe_core::i18n::text("status.texture_drop_inactive").to_owned()
+        vicity_core::i18n::text("status.texture_drop_inactive").to_owned()
     }
 }
 
@@ -345,10 +345,10 @@ mod placement_budget_tests {
 /// title's resources share pages (`crate::poolheap`): on a card whose
 /// budget is under [`SHARE_UNDER`]. Sharing saves memory and nothing else,
 /// so a card with room keeps a host copy of its own for each resource.
-/// `JAXE_ALIAS_SHARE=1` or `0` says it for the run, whatever the card.
+/// `VICITY_ALIAS_SHARE=1` or `0` says it for the run, whatever the card.
 pub(crate) fn share_pool() -> bool {
     static ASKED: std::sync::LazyLock<Option<bool>> =
-        std::sync::LazyLock::new(|| match std::env::var("JAXE_ALIAS_SHARE").as_deref() {
+        std::sync::LazyLock::new(|| match std::env::var("VICITY_ALIAS_SHARE").as_deref() {
             Ok("1") => Some(true),
             Ok("0") => Some(false),
             _ => None,
@@ -366,11 +366,11 @@ pub(crate) fn share_pool() -> bool {
 /// (`crate::copyheaps`): on an AMD card whose budget is under
 /// [`SHARE_UNDER`] ([`packs_on`]), where a committed buffer of 64 KiB takes
 /// 256 KiB. Packing saves memory and nothing else, so other cards make each
-/// copy committed. `JAXE_PACK_COPIES=1` or `0` says it for the run, whatever
+/// copy committed. `VICITY_PACK_COPIES=1` or `0` says it for the run, whatever
 /// the card. Ported from a fork of this layer (GPL-3.0-or-later).
 pub(crate) fn pack_copies() -> bool {
     static ASKED: std::sync::LazyLock<Option<bool>> =
-        std::sync::LazyLock::new(|| match std::env::var("JAXE_PACK_COPIES").as_deref() {
+        std::sync::LazyLock::new(|| match std::env::var("VICITY_PACK_COPIES").as_deref() {
             Ok("1") => Some(true),
             Ok("0") => Some(false),
             _ => None,

@@ -65,12 +65,12 @@ pub(crate) struct HostHeap {
     too_long: std::sync::atomic::AtomicU32,
     /// View heaps: the bytes per element of the buffer view at each title
     /// slot, for shaders that pick a buffer by an index they compute
-    /// (`jaxe_shader::emit::SLOT_STRIDES`): an upload buffer of
+    /// (`vicity_shader::emit::SLOT_STRIDES`): an upload buffer of
     /// `SLOT_STRIDES_COUNT` dwords, its GPU address and its mapping.
     strides: Option<(ID3D12Resource, u64, usize)>,
     /// View heaps: the bytes (0, 4, 8 or 12) by which the raw buffer view
     /// at each host slot begins before the console's view it was made from
-    /// (`jaxe_shader::emit::SLOT_SHIFTS`; 0 for any other view), written
+    /// (`vicity_shader::emit::SLOT_SHIFTS`; 0 for any other view), written
     /// with the slot's descriptor ([`HostHeap::set_shift`]): as the
     /// stride table, `SLOT_STRIDES_COUNT` dwords, its GPU address and its
     /// mapping ([`Shifts`]). Every slot of the heap lies below that count.
@@ -246,9 +246,9 @@ pub(crate) fn probe_view_limit() {
         // heap's slots built in (the null slot 999,999 that ends the heap, the null slot 606,782
         // that ends the title's slots and the heap view at 606,783 after it, `title_end`). With
         // [`UNCAPPED_VIEWS`] on AMD those slots held other views: the lighting and the ray-traced
-        // shadows read garbage and the picture came out black (AMD RDNA3). `JAXE_VIEW_HEAP=uncapped`
+        // shadows read garbage and the picture came out black (AMD RDNA3). `VICITY_VIEW_HEAP=uncapped`
         // keeps the larger heap where the card takes it.
-        let uncapped = std::env::var("JAXE_VIEW_HEAP").is_ok_and(|v| v.trim().eq_ignore_ascii_case("uncapped"));
+        let uncapped = std::env::var("VICITY_VIEW_HEAP").is_ok_and(|v| v.trim().eq_ignore_ascii_case("uncapped"));
         let views = if uncapped && fits(UNCAPPED_VIEWS) {
             UNCAPPED_VIEWS
         } else {
@@ -259,14 +259,14 @@ pub(crate) fn probe_view_limit() {
             "host view heaps: hold {views} views, view indices are clamped to the null slot at the end from the first \
              shader on"
         );
-        jaxe_shader::emit::set_view_heap_limit(views - 1);
+        vicity_shader::emit::set_view_heap_limit(views - 1);
         let end = title_end(views);
         tracing::debug!(
             title_slots = end,
             "descriptor tables as lists of view slots: the title's slots end at {end}, a null slot; {SINGLES} single \
              slots and {STAGED} staged views follow"
         );
-        jaxe_shader::emit::set_view_title_limit(end);
+        vicity_shader::emit::set_view_title_limit(end);
     });
 }
 
@@ -284,7 +284,7 @@ const STAGED: u32 = 1 << 18;
 /// Where the title's slots end in a host view heap of
 /// `size` slots whose last one is null. The slot there is null too, what
 /// an index a shader computes into the heap past the title's reads
-/// (`jaxe_shader::emit::set_view_title_limit`); the single slots and
+/// (`vicity_shader::emit::set_view_title_limit`); the single slots and
 /// the staged views follow it.
 pub(super) fn title_end(size: u32) -> u32 {
     size.saturating_sub(2 + SINGLES + STAGED)
@@ -341,12 +341,12 @@ impl HostHeap {
         let null = if sampler {
             0
         } else {
-            jaxe_shader::emit::view_heap_limit()
+            vicity_shader::emit::view_heap_limit()
         };
         let (heap, count, size) = if sampler {
             // A sampler heap of the most a host takes, whatever the title's
             // count: shaders that pick a sampler by an index they compute
-            // clamp it to 2,047 (`jaxe_shader::emit::Shader::heap_handle`),
+            // clamp it to 2,047 (`vicity_shader::emit::Shader::heap_handle`),
             // and an index past a smaller heap read what the host had after
             // it. Under vkd3d-proton that stopped the card (an MMU fault in
             // the draw of PS_DecorationBlend, whose title heap has 128
@@ -425,7 +425,7 @@ impl HostHeap {
         let table = |what: &'static str| {
             (!sampler)
                 .then(|| {
-                    let bytes = u64::from(jaxe_shader::emit::SLOT_STRIDES_COUNT) * 4;
+                    let bytes = u64::from(vicity_shader::emit::SLOT_STRIDES_COUNT) * 4;
                     // Read by shaders, only written by the CPU: in the card's
                     // memory, as the lists' scratch memory.
                     let made = host.card_mapped_buffer(crate::hostmem::Pool::Bind, bytes);
@@ -456,7 +456,7 @@ impl HostHeap {
         };
         let slots_end = if sampler { count } else { dynamic_base + SINGLES + STAGED };
         // The dynamic slots that are never handed out.
-        let fixed = if cfg!(feature = "diagnostics") && jaxe_shader::emit::loop_report() { 2 } else { 1 };
+        let fixed = if cfg!(feature = "diagnostics") && vicity_shader::emit::loop_report() { 2 } else { 1 };
         let h = HostHeap {
             heap,
             cpu,
@@ -920,7 +920,7 @@ pub(crate) mod drawstat {
         tracing::debug!(
             "  title slots device calls wrote, since the start: the highest {} (the host's title slots end at {}), {past} writes at or past that end",
             highest.saturating_sub(1),
-            jaxe_shader::emit::view_title_limit(),
+            vicity_shader::emit::view_title_limit(),
         );
     }
 }
@@ -929,7 +929,7 @@ impl HostHeap {
     /// `n` consecutive free dynamic slots (view heaps only), taken until
     /// [`HostHeap::release`]: the first's index.
     pub(crate) fn dynamic(&self, n: u32) -> Option<u32> {
-        let _zone = jaxe_tracy::zone_fine!("tables: take dynamic slots");
+        let _zone = vicity_tracy::zone_fine!("tables: take dynamic slots");
         if self.sampler || n == 0 || n > self.dynamic {
             return None;
         }
@@ -986,13 +986,13 @@ impl HostHeap {
     /// Where the `size` bytes at title address `address` (a table's
     /// constant view's constants, a buffer view's bytes) lie in the heap
     /// view, in units of 16 bytes, if they lie in it on 16 bytes: what a
-    /// list's dword names with `jaxe_shader::emit::CONSTANTS_IN_HEAP`
+    /// list's dword names with `vicity_shader::emit::CONSTANTS_IN_HEAP`
     /// or `BYTES_IN_HEAP`.
     ///
     /// The heap view is a raw view of the title's graphics heap fed in the
     /// card's memory (`crate::heapfeed`: its card buffer, from the heap's
     /// title buffer's start), at the first dynamic slot of a view heap
-    /// (`jaxe_shader::emit::heap_view_slot`, the same number in every
+    /// (`vicity_shader::emit::heap_view_slot`, the same number in every
     /// translated shader). It is made once, at the first ask after the card
     /// buffer is made, and never made again or let go: an offset a list
     /// names stands for the run. Memory outside it has no offset (none),
@@ -1018,14 +1018,14 @@ impl HostHeap {
         if self.sampler || self.dynamic == 0 {
             return None;
         }
-        if self.dynamic_base != jaxe_shader::emit::heap_view_slot() {
+        if self.dynamic_base != vicity_shader::emit::heap_view_slot() {
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| {
                 tracing::warn!(
                     "heap view: none in a view heap whose first dynamic slot {} is not the slot shaders read it at ({}), \
                      its tables' constants are read through views made at each bind",
                     self.dynamic_base,
-                    jaxe_shader::emit::heap_view_slot()
+                    vicity_shader::emit::heap_view_slot()
                 );
             });
             return None;
@@ -1043,7 +1043,7 @@ impl HostHeap {
             return None;
         };
         *tried = true;
-        let len = len.min(jaxe_shader::emit::CONSTANTS_REACH);
+        let len = len.min(vicity_shader::emit::CONSTANTS_REACH);
         self.raw_at(self.dynamic_base, &buffer, 0, len);
         tracing::debug!(
             "heap view: a raw view of {from:#x}+{len:#x} of the title's graphics heap fed in the card's memory at \
@@ -1276,7 +1276,7 @@ impl HostHeap {
         }
         let stride = view.and_then(view_stride);
         if let Some((_, _, data)) = &self.strides
-            && index < jaxe_shader::emit::SLOT_STRIDES_COUNT
+            && index < vicity_shader::emit::SLOT_STRIDES_COUNT
         {
             // SAFETY: inside the mapping; shaders read it while we write (a
             // dword, either value is one the slot had).
@@ -1629,7 +1629,7 @@ impl HostHeap {
     /// any making of the record makes the slot, and a record of no view
     /// makes it null.
     fn make_from(&self, index: u32, handle: u64, by: By, again: bool) -> Option<View> {
-        let _zone = jaxe_tracy::zone_fine!("views: mirror a title slot");
+        let _zone = vicity_tracy::zone_fine!("views: mirror a title slot");
         let for_draw = by == By::Draw;
         // Diagnostics: the title slots device calls write (they must lie
         // below the host's own regions).
@@ -1974,7 +1974,7 @@ impl HostHeap {
     }
 
     /// What a shader that picks title slot `index` of this view heap reads
-    /// there, in a line (diagnostics, `JAXE_DUMP_DRAW_BYTES` `slot@`):
+    /// there, in a line (diagnostics, `VICITY_DUMP_DRAW_BYTES` `slot@`):
     /// whether the host slot is null (it holds no resource: a null view,
     /// which reads zeros), else the resource it views (dimension, size,
     /// levels, format); the view it was made from, and whether that is the
@@ -1992,7 +1992,7 @@ impl HostHeap {
     /// title's or a sampler heap.
     #[cfg(feature = "diagnostics")]
     pub(crate) fn pick_key(&self, index: u32, handle: Option<u64>) -> (u64, usize, u64, u8) {
-        let end = jaxe_shader::emit::view_title_limit();
+        let end = vicity_shader::emit::view_title_limit();
         if self.sampler || index >= self.count || (end != 0 && index >= end) {
             return (0, 0, 0, 4);
         }
@@ -2024,8 +2024,8 @@ impl HostHeap {
             return "a sampler heap".to_owned();
         }
         // A computed index is clamped to the end of the host's title slots
-        // (`jaxe_shader::emit::view_title_limit`), a null slot.
-        let end = jaxe_shader::emit::view_title_limit();
+        // (`vicity_shader::emit::view_title_limit`), a null slot.
+        let end = vicity_shader::emit::view_title_limit();
         if end != 0 && index >= end {
             return format!(
                 "CLAMPED: past the host's title slots (they end at {end}; the title's heap has {}): the program reads \
@@ -2288,7 +2288,7 @@ pub(super) type Kept = Option<ID3D12Resource>;
 /// view begins
 /// on the 16 bytes at or below the view's start, with as many more dwords,
 /// and the shader adds that shift to every byte offset through the slot and
-/// takes it from the sizes it reports (`jaxe_shader::emit::SLOT_SHIFTS`,
+/// takes it from the sizes it reports (`vicity_shader::emit::SLOT_SHIFTS`,
 /// [`HostHeap::set_shift`]): it reads the view's own bytes, and the ones
 /// before them are outside it. `None` where the bytes do not start on 4 or
 /// are not whole dwords. A view of no elements has no dwords (and is
@@ -2337,7 +2337,7 @@ static SHIFTS_SET: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomi
 impl Shifts {
     /// Over the table mapped at `card`: `SLOT_STRIDES_COUNT` dwords of zero.
     fn new(card: *mut u32) -> Self {
-        let held = (0..jaxe_shader::emit::SLOT_STRIDES_COUNT).map(|_| std::sync::atomic::AtomicU8::new(0)).collect();
+        let held = (0..vicity_shader::emit::SLOT_STRIDES_COUNT).map(|_| std::sync::atomic::AtomicU8::new(0)).collect();
         Self { card, held }
     }
 }
@@ -2560,7 +2560,7 @@ fn refusal(format: DXGI_FORMAT, first: u64, count: u32, raw: bool, unit: u64, wi
 /// for the typeless formats of 32-bit channels (R32G32B32A32, R32G32B32,
 /// R32G32, R32): its float one. The host takes no typeless typed view;
 /// translated shaders declare every typed buffer they read with float
-/// channels (`jaxe-shader` `emit/lower.rs`, `buffer_load_format_*`),
+/// channels (`vicity-shader` `emit/lower.rs`, `buffer_load_format_*`),
 /// and a load of 32-bit channels converts nothing whatever the number
 /// format, so the float format gives the shader the title's bits as any
 /// of the family would. Narrower typeless formats (whose number format
@@ -2613,7 +2613,7 @@ pub(super) enum NotFed {
 /// buffer, registered over all of it, holds the view's buffer. So the bytes
 /// such a view reads are that copy's, at their place in it, whatever the
 /// title registers or releases meanwhile: a list names them by their place
-/// in the heap view (`jaxe_shader::emit::BYTES_IN_HEAP`, `crate::draw`)
+/// in the heap view (`vicity_shader::emit::BYTES_IN_HEAP`, `crate::draw`)
 /// with no view made and no lookup, and no change can meet them.
 ///
 /// Typed views are left to [`make`]: a shader reads them through a typed

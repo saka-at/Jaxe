@@ -1,6 +1,6 @@
 //! Which title memory the title wrote since a host copy took it (decision
 //! 0007, "Copies of title memory"). The runtime reserves title GPU memory
-//! with write watching (`jaxe-hle` xmem), so the kernel keeps a dirty bit
+//! with write watching (`vicity-hle` xmem), so the kernel keeps a dirty bit
 //! per 4 KiB page; asking for a range's written pages also clears them. Host
 //! copies of the same memory can overlap (nested buffers, textures in
 //! buffers), so what one asks is kept here for the others: a journal of
@@ -28,7 +28,7 @@ pub(crate) const PAGE: usize = 64 << 10;
 const KERNEL_PAGE: usize = 4096;
 
 // The journal in shards. The pages are cut into 64 MiB stripes, and stripe
-// `s` belongs to shard `s % n` (`JAXE_WATCH_SHARDS=<n>`, 64 by default, 1
+// `s` belongs to shard `s % n` (`VICITY_WATCH_SHARDS=<n>`, 64 by default, 1
 // for one lock as before): an asking of the kernel locks the shards of its
 // range only, so refreshes of copies in different stripes no longer wait
 // for one another. The kernel's asking with reset and the noting of what it
@@ -74,7 +74,7 @@ fn next_asking() -> u64 {
     ASKED.fetch_add(1, Ordering::SeqCst) + 1
 }
 
-/// The shards in use (`JAXE_WATCH_SHARDS`, 1 to 64; 64 by default), read once.
+/// The shards in use (`VICITY_WATCH_SHARDS`, 1 to 64; 64 by default), read once.
 static SHARD_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 fn shard_count() -> usize {
@@ -82,7 +82,7 @@ fn shard_count() -> usize {
     if n != 0 {
         return n;
     }
-    let n = std::env::var("JAXE_WATCH_SHARDS").ok().and_then(|v| v.trim().parse::<usize>().ok());
+    let n = std::env::var("VICITY_WATCH_SHARDS").ok().and_then(|v| v.trim().parse::<usize>().ok());
     let n = n.map_or(SHARDS_MAX, |n| n.clamp(1, SHARDS_MAX));
     match SHARD_COUNT.compare_exchange(0, n, Ordering::Relaxed, Ordering::Relaxed) {
         Ok(_) => n,
@@ -202,7 +202,7 @@ const AHEAD_MAX: usize = (1 << 30) / PAGE;
 /// 456 ms, in one run). Ranges that are not write-watched, or lie alone, are
 /// left to `writes`.
 pub(crate) fn ask_ahead(ranges: &[(usize, usize)]) {
-    let _zone = jaxe_tracy::zone!("write watch: ask ahead");
+    let _zone = vicity_tracy::zone!("write watch: ask ahead");
     let mut pieces: Vec<(usize, usize)> = ranges
         .iter()
         .filter(|r| r.0 < r.1)
@@ -301,7 +301,7 @@ pub(crate) fn ask_ahead_done() {
 /// writes into title memory while preparing are told to the journal
 /// ([`wrote`]) or end the asking ([`ask_once_end`]).
 pub(crate) fn ask_once(ranges: &[(usize, usize)]) {
-    let _zone = jaxe_tracy::zone!("write watch: one asking");
+    let _zone = vicity_tracy::zone!("write watch: one asking");
     thread_local! {
         static PIECES: std::cell::RefCell<(Vec<(usize, usize)>, Vec<(usize, usize)>)> =
             const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
@@ -414,7 +414,7 @@ fn ask_run(held: &mut Held, ahead: &mut Ahead, pieces: &[(usize, usize)]) {
 /// them in the journal under the ahead asking `now`; false (and nothing
 /// changed) if the range is not write-watched memory of one reservation.
 fn ask_kernel(held: &mut Held, now: u64, first: usize, last: usize) -> bool {
-    let _zone = jaxe_tracy::zone!("write watch: GetWriteWatch over the asked run");
+    let _zone = vicity_tracy::zone!("write watch: GetWriteWatch over the asked run");
     use windows_sys::Win32::System::Memory::GetWriteWatch;
     const WRITE_WATCH_FLAG_RESET: u32 = 1;
     let mut count = (last - first) * PAGE / KERNEL_PAGE;
@@ -480,7 +480,7 @@ pub(crate) fn asked(start: usize, end: usize) -> Option<(u64, Vec<(usize, u64)>)
 /// kernel just reported. `None` if the memory is neither write-watched nor
 /// view memory, which is guarded.
 pub(crate) fn writes(start: usize, end: usize) -> Option<(u64, Vec<(usize, u64)>)> {
-    let _zone = jaxe_tracy::zone_fine!("write watch: writes in a range");
+    let _zone = vicity_tracy::zone_fine!("write watch: writes in a range");
     use windows_sys::Win32::System::Memory::GetWriteWatch;
     const WRITE_WATCH_FLAG_RESET: u32 = 1;
     let (first, last) = (start / PAGE, end.div_ceil(PAGE));
@@ -602,7 +602,7 @@ static GUARDS: Mutex<Guards> = Mutex::new(Guards {
 // The other addresses of a guarded block's bytes. The title shows some
 // physical pages at more than one address and writes them through one the
 // copy did not take (see [`Guards::alias`]); the runtime's own writes into
-// physical pages are told at every address they show at (`jaxe-hle`
+// physical pages are told at every address they show at (`vicity-hle`
 // xmem `written`), so only the title's threads' writes are in question.
 // Every other address of a guarded block is made read-only too, and a
 // write through one faults and marks the block written
@@ -708,7 +708,7 @@ pub(crate) fn locks_state() -> (bool, bool, String) {
 /// they were last guarded (all of a block's pages), guarding them again
 /// before the caller copies them. `None` if the memory is not a view.
 fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
-    let _zone = jaxe_tracy::zone_fine!("guards: guard a range");
+    let _zone = vicity_tracy::zone_fine!("guards: guard a range");
     // A range whose first block the guards hold already (read-only by our
     // hand, or noted absent) is a view: no question to Windows. The
     // question walks the page tables to the end of the pages that share the
@@ -735,7 +735,7 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
 /// [`guard`] for memory known to be a view, under the guards' lock
 /// throughout.
 fn guard_view(start: usize, end: usize) -> Vec<usize> {
-    let _zone = jaxe_tracy::zone_fine!("guards: guard a view");
+    let _zone = vicity_tracy::zone_fine!("guards: guard a view");
     install();
     let mut g = guards();
     let mut written = Vec::new();
@@ -838,7 +838,7 @@ fn is_view(start: usize, end: usize) -> bool {
 /// block by block if they span views, leaving out any that fail, and
 /// noting those not committed (unmapped) absent.
 fn protect(g: &mut Guards, from: usize, to: usize) {
-    let _zone = jaxe_tracy::zone!("guards: protect blocks");
+    let _zone = vicity_tracy::zone!("guards: protect blocks");
     use windows_sys::Win32::System::Memory::{PAGE_READONLY, VirtualProtect};
     let set = |from: usize, to: usize| {
         let mut old = 0;
@@ -1088,7 +1088,7 @@ fn open_into(g: &mut Guards, start: usize, end: usize, to_open: &mut Vec<usize>)
 /// Gives write access back to `to_open` (blocks [`open_into`] took off the
 /// guards), one protection change per run of adjoining blocks.
 fn open_blocks(mut to_open: Vec<usize>) {
-    let _zone = jaxe_tracy::zone!("guards: open blocks");
+    let _zone = vicity_tracy::zone!("guards: open blocks");
     use windows_sys::Win32::System::Memory::PAGE_READWRITE;
     if !to_open.is_empty() {
         to_open.sort_unstable();
@@ -1469,7 +1469,7 @@ impl Drop for Remapping {
 /// ([`title_memory_reading`]). Taken around the whole change, the unmapping
 /// and the mapping again, over all the bytes whose mapping it changes.
 ///
-/// The caller (`jaxe_hle` `XMemMapPhysicalPages`) holds its mapping table
+/// The caller (`vicity_hle` `XMemMapPhysicalPages`) holds its mapping table
 /// across this wait, so one change waiting for a reader holds up every
 /// other mapping call; the time spent here shows as "ms of them waiting for
 /// reads in place" in the mapping line of the frame report. The comment at

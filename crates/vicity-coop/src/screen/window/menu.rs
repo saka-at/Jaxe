@@ -8,7 +8,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use jaxe_abi::panel::{Band, Panel, Row, Span, Tone};
+use vicity_abi::panel::{Band, Panel, Row, Span, Tone};
 
 use crate::control;
 use crate::screen::menu::{Do, Status, address_in, run, said_now};
@@ -303,7 +303,7 @@ impl Menu {
                 let away = key == "overlay" && control::overlay(next).is_some_and(|o| o.resolved() == control::Overlay::Host);
                 if away && self.confirm_until.is_none() {
                     self.confirm_until = Some(Instant::now() + CONFIRM_FOR);
-                    self.note = Some(("Press Enter again for jaxe's overlay (closes this menu).".into(), Tone::Later));
+                    self.note = Some(("Press Enter again for ViCity's overlay (closes this menu).".into(), Tone::Later));
                     return;
                 }
                 self.confirm_until = None;

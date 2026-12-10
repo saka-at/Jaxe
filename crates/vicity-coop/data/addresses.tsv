@@ -1,5 +1,5 @@
 # Co-op's address table for the title, Xbox Series build 1.0.2.1 (PE timestamp 1794606036).
-# Tab separated. Built into jaxe.exe; a copy at <package>\coop\addresses.tsv replaces it.
+# Tab separated. Built into vicity-engine.exe; a copy at <package>\coop\addresses.tsv replaces it.
 #
 # native NAME ID RVA: a script native. Each handler holds its own 64-bit id, so every entry is
 # checked at start (the id must be found in the handler at RVA) and, where one is not, found by

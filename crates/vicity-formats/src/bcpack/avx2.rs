@@ -5,12 +5,12 @@
 //! symbols reach the records with one blend. A model's decode tables sit
 //! together ([`Model`]). The result and every record byte are the scalar
 //! lanes' (the tests in `super::tests` compare them on every layout);
-//! `JAXE_BCPACK_AVX2=0` runs the scalar lanes.
+//! `VICITY_BCPACK_AVX2=0` runs the scalar lanes.
 //!
 //! Ported from DropItLikeItsHot (`crates/larp-formats/src/bcpack/avx2.rs`,
 //! its e4d8ad75c), which ported readmet3xt-lab/foxhound 2262afb by Texbirds
 //! (`lanes_slice_avx2`, `ModelTable`, `decode_symbol_model`); GPL-3.0.
-//! Written again for jaxe's lanes.
+//! Written again for ViCity's lanes.
 
 use super::{BUCKETS, Error, LOW, MODELS, ROUND_BYTES, Tables};
 use std::arch::x86_64::*;
@@ -106,12 +106,12 @@ fn symbol(model: &Model, x: u32) -> (u8, u32) {
 }
 
 /// Whether [`super::decode`] runs these lanes: where the CPU has AVX2,
-/// unless `JAXE_BCPACK_AVX2=0`. Read once.
+/// unless `VICITY_BCPACK_AVX2=0`. Read once.
 pub(super) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         std::is_x86_feature_detected!("avx2")
-            && std::env::var_os("JAXE_BCPACK_AVX2").is_none_or(|v| v != "0")
+            && std::env::var_os("VICITY_BCPACK_AVX2").is_none_or(|v| v != "0")
     })
 }
 

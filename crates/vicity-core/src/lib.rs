@@ -1,4 +1,4 @@
-//! Shared plumbing for every jaxe crate and tool.
+//! Shared plumbing for every ViCity crate and tool.
 //!
 //! * [`config`]: where the user's files live (never inside the repository).
 //! * [`policy`]: the runtime half of rule #1, refusing to write

@@ -8,7 +8,7 @@
 //! runs only eagerly load those opening compute pipelines plus any compute
 //! pipeline previously measured slow (>= 50 ms), avoiding RAM and startup time
 //! for compute PSOs never dispatched in a session.
-//! Set `JAXE_LAZY_COMPUTE=0` to disable and eagerly preload all compute PSOs.
+//! Set `VICITY_LAZY_COMPUTE=0` to disable and eagerly preload all compute PSOs.
 
 use std::collections::HashSet;
 use std::fs;
@@ -21,7 +21,7 @@ const SLOW_FILE: &str = "slow-compute-keys.txt";
 
 pub(super) fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("JAXE_LAZY_COMPUTE").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| std::env::var_os("VICITY_LAZY_COMPUTE").is_none_or(|v| v != "0"))
 }
 
 fn read(dir: &Path) -> HashSet<String> {
@@ -61,7 +61,7 @@ pub(super) fn previous() -> Option<&'static HashSet<String>> {
             }
             tracing::info!(
                 opening_compute = keys.len(),
-                "startup: lazy compute preload active (preloading observed opening + slow compute PSOs; JAXE_LAZY_COMPUTE=0 to preload all)"
+                "startup: lazy compute preload active (preloading observed opening + slow compute PSOs; VICITY_LAZY_COMPUTE=0 to preload all)"
             );
         }
         keys
@@ -133,7 +133,7 @@ mod tests {
 
     #[test]
     fn reads_complete_openings_and_ignores_interrupted_recording() {
-        let dir = std::env::temp_dir().join(format!("jaxe-opening-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("vicity-opening-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir(&dir).unwrap();
         let a = "a".repeat(32);

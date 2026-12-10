@@ -142,17 +142,17 @@ pub const DEFAULT_LOOP_LIMIT: u32 = lower::LOOP_LIMIT;
 /// The iteration count after which a translated loop is left, per lane and
 /// per entry into the loop: [`DEFAULT_LOOP_LIMIT`].
 ///
-/// With the `diagnostics` feature, `JAXE_SHADER_LOOP_LIMIT` (decimal or
+/// With the `diagnostics` feature, `VICITY_SHADER_LOOP_LIMIT` (decimal or
 /// `0x` hex, at least 1) sets it instead. A loop that hits the limit in
 /// every lane of a full-screen pass still runs for seconds (2^20 times a
 /// 4K screen is about 10^13 iterations); a much lower limit shows whether
 /// such loops are what makes a frame slow. The value is part of the
-/// translation, so the shader cache must key on it (`jaxe-gpu`'s does).
+/// translation, so the shader cache must key on it (`vicity-gpu`'s does).
 pub fn loop_limit() -> u32 {
     static LIMIT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *LIMIT.get_or_init(|| {
         if cfg!(feature = "diagnostics") {
-            parse_loop_limit(std::env::var("JAXE_SHADER_LOOP_LIMIT").ok().as_deref())
+            parse_loop_limit(std::env::var("VICITY_SHADER_LOOP_LIMIT").ok().as_deref())
         } else {
             lower::LOOP_LIMIT
         }
@@ -160,11 +160,11 @@ pub fn loop_limit() -> u32 {
 }
 
 /// Whether a lane stopped by the iteration limit ([`loop_limit`]) says so:
-/// with the `diagnostics` feature and `JAXE_LOOP_REPORT` set (not `0`),
+/// with the `diagnostics` feature and `VICITY_LOOP_REPORT` set (not `0`),
 /// the back edge that stops it stores the program's hash and the loop
 /// header's console offset into the host's report buffer
 /// ([`loop_report_slot`], `shader::Shader::report_loop`), and the host says
-/// each loop once (`jaxe-gpu`'s `loopreport`). So one run names every
+/// each loop once (`vicity-gpu`'s `loopreport`). So one run names every
 /// program whose loop ends at the limit and not by its own test: a
 /// translation that does not end (a value two host waves do not share), or
 /// a count read from data the host has not got. The store changes the
@@ -174,7 +174,7 @@ pub fn loop_limit() -> u32 {
 pub fn loop_report() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        cfg!(feature = "diagnostics") && std::env::var_os("JAXE_LOOP_REPORT").is_some_and(|v| v != "0")
+        cfg!(feature = "diagnostics") && std::env::var_os("VICITY_LOOP_REPORT").is_some_and(|v| v != "0")
     })
 }
 
@@ -211,7 +211,7 @@ fn amd_lowering_switch(asked: &std::sync::OnceLock<Option<bool>>, name: &str, by
     amd_lowering(asked, by_default, lower::host_amd(), on_wine())
 }
 
-/// Whether this process runs under Wine (ntdll exports `wine_get_version`), as `jaxe-gpu`'s
+/// Whether this process runs under Wine (ntdll exports `wine_get_version`), as `vicity-gpu`'s
 /// `host::on_wine` tells: for the AMD lowering switches' default ([`amd_lowering`]).
 fn on_wine() -> bool {
     static WINE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -233,7 +233,7 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
-/// `JAXE_LOOP_EXIT`: a loop whose back edge is a block of its own (a latch reached from one
+/// `VICITY_LOOP_EXIT`: a loop whose back edge is a block of its own (a latch reached from one
 /// branch whose other side leaves the loop) meets its iteration limit ([`loop_limit`]) in that
 /// branch and leaves through that branch's other side, the loop's exit, as a loop whose branch
 /// goes straight back already does, instead of returning from the program at the latch
@@ -252,10 +252,10 @@ pub fn loop_exit() -> bool {
         return on;
     }
     static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    amd_lowering_switch(&ASKED, "JAXE_LOOP_EXIT", LOOP_EXIT_BY_DEFAULT)
+    amd_lowering_switch(&ASKED, "VICITY_LOOP_EXIT", LOOP_EXIT_BY_DEFAULT)
 }
 
-/// `JAXE_JOIN_EDGES`: empty edge blocks are left out of the module
+/// `VICITY_JOIN_EDGES`: empty edge blocks are left out of the module
 /// ([`bitcode::Module::skip_empty_edges`]), so that a loop whose exits all lead to one join
 /// has one exit block, as DXC's code has, not one empty block per exit, which AMD's compiler
 /// joined behind per-lane flags: in the builds this is ported from, one compute program went
@@ -272,7 +272,7 @@ pub fn join_edges() -> bool {
         return on;
     }
     static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    amd_lowering_switch(&ASKED, "JAXE_JOIN_EDGES", JOIN_EDGES_BY_DEFAULT)
+    amd_lowering_switch(&ASKED, "VICITY_JOIN_EDGES", JOIN_EDGES_BY_DEFAULT)
 }
 
 /// Whether [`join_edges`] applies to the program of hash `hash`: the switch is on and the program
@@ -293,8 +293,8 @@ pub const KEY_LOOP_EXIT: u32 = 1 << 30;
 pub const KEY_JOIN_EDGES: u32 = 1 << 31;
 
 /// The AMD lowering switches as this host takes them ([`KEY_LOOP_EXIT`], [`KEY_JOIN_EDGES`]),
-/// for the shader cache's key: `jaxe-gpu` keys on [`shader_opt`] with these bits joined to it.
-/// They are none of `JAXE_SHADER_OPT`'s (which drops them), so the word tells every
+/// for the shader cache's key: `vicity-gpu` keys on [`shader_opt`] with these bits joined to it.
+/// They are none of `VICITY_SHADER_OPT`'s (which drops them), so the word tells every
 /// combination apart; and with both switches off it is [`shader_opt`]'s value alone. Their
 /// value, not their variables: the default follows the host.
 pub fn lowering_key() -> u32 {
@@ -305,7 +305,7 @@ pub fn lowering_key() -> u32 {
 /// written (`bitcode::opt`): a set of that module's pass bits. Every pass
 /// is exact, so the switch is for telling a translator fault from a
 /// clean-up fault, and for measuring what the clean-up is worth.
-/// `JAXE_SHADER_OPT`:
+/// `VICITY_SHADER_OPT`:
 /// - unset: every pass.
 /// - `0`: none (the module as the lowering made it).
 /// - a number (decimal or `0x` hex): those passes; 1 dead code, 2 constants
@@ -322,11 +322,11 @@ pub fn lowering_key() -> u32 {
 ///   pass and native 16-bit
 ///   rounding.
 ///
-/// Part of the translation: the shader cache keys on it (`jaxe-gpu`'s
+/// Part of the translation: the shader cache keys on it (`vicity-gpu`'s
 /// does), so a run with an extra bit keeps translations of its own.
 pub fn shader_opt() -> u32 {
     static PASSES: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    let asked = *PASSES.get_or_init(|| parse_shader_opt(std::env::var("JAXE_SHADER_OPT").ok().as_deref()));
+    let asked = *PASSES.get_or_init(|| parse_shader_opt(std::env::var("VICITY_SHADER_OPT").ok().as_deref()));
     // A host device without native 16-bit operations: the rounding on the bits.
     if HOST_NATIVE_16BIT.load(std::sync::atomic::Ordering::Relaxed) == NO {
         asked & !OPT_NATIVE_F16
@@ -335,7 +335,7 @@ pub fn shader_opt() -> u32 {
     }
 }
 
-/// A bit of `JAXE_SHADER_OPT` ([`shader_opt`]): the console's 16-bit float results
+/// A bit of `VICITY_SHADER_OPT` ([`shader_opt`]): the console's 16-bit float results
 /// rounded to nearest even by the host's own conversion, `fptrunc` to a native
 /// 16-bit `half` (shader model 6.2 16-bit types, `D3D12_OPTIONS4`
 /// `Native16BitShaderOpsSupported`), in place of the rounding on the bits
@@ -348,13 +348,13 @@ pub fn shader_opt() -> u32 {
 /// ([`set_host_native_16bit`]); else the bit is dropped from [`shader_opt`].
 pub const OPT_NATIVE_F16: u32 = 128;
 
-/// A bit of `JAXE_SHADER_OPT` ([`shader_opt`]), for measuring, not exact: the
+/// A bit of `VICITY_SHADER_OPT` ([`shader_opt`]), for measuring, not exact: the
 /// console's legacy multiply (`v_mul_legacy_f32`, `0 × anything = 0`) as the
 /// plain product (`0 × inf` is NaN then), without the compares and select of
 /// its exact form, to tell what that form costs the card.
 pub const OPT_PLAIN_LEGACY_MUL: u32 = 256;
 
-/// A bit of `JAXE_SHADER_OPT` ([`shader_opt`]): the console's legacy multiply
+/// A bit of `VICITY_SHADER_OPT` ([`shader_opt`]): the console's legacy multiply
 /// (`0 × anything = 0`) as the plain product where that is not a NaN, else +0
 /// (an ordered compare of the product with itself and a select, in place of a
 /// compare of each source with zero, their or and a select). The legacy rule
@@ -367,7 +367,7 @@ pub const OPT_PLAIN_LEGACY_MUL: u32 = 256;
 /// [`OPT_PLAIN_LEGACY_MUL`] goes first where both are given.
 pub const OPT_SCRUBBED_LEGACY_MUL: u32 = 512;
 
-/// A bit of `JAXE_SHADER_OPT` ([`shader_opt`]), exact: the console's float
+/// A bit of `VICITY_SHADER_OPT` ([`shader_opt`]), exact: the console's float
 /// maximum and minimum (`v_max_f32` and kin, where -0 orders below +0) as the
 /// plain FMax/FMin, without the test for two zeros, where one source is a
 /// constant that is not a zero: two zeros of different signs never meet there,
@@ -375,12 +375,12 @@ pub const OPT_SCRUBBED_LEGACY_MUL: u32 = 512;
 /// source gives the other source on both).
 pub const OPT_MINMAX_CONST: u32 = 1024;
 
-/// A bit of `JAXE_SHADER_OPT` ([`shader_opt`]), for measuring, not exact: every
+/// A bit of `VICITY_SHADER_OPT` ([`shader_opt`]), for measuring, not exact: every
 /// float maximum and minimum as the plain FMax/FMin. Differs only in the sign
 /// of a zero result where the sources are +0 and -0 (either here).
 pub const OPT_PLAIN_MINMAX: u32 = 2048;
 
-/// A bit of `JAXE_SHADER_OPT` ([`shader_opt`]), exact: the console's float
+/// A bit of `VICITY_SHADER_OPT` ([`shader_opt`]), exact: the console's float
 /// maximum and minimum with the two-zeros test asked of the sources as floats
 /// (`a == b`) instead of on their bits. Where they are equal, the result is
 /// their bits joined (and for a maximum, or for a minimum), which is the value
@@ -392,14 +392,14 @@ pub const OPT_PLAIN_MINMAX: u32 = 2048;
 /// operation (the bits test left that to FMax/FMin's choice).
 pub const OPT_MINMAX_EQUAL: u32 = 4096;
 
-/// A bit of `JAXE_SHADER_OPT` ([`shader_opt`]), with [`OPT_NATIVE_F16`]: an
+/// A bit of `VICITY_SHADER_OPT` ([`shader_opt`]), with [`OPT_NATIVE_F16`]: an
 /// f16's bits widened to f32 (`legacyF16ToF32`) as a native `half` extended
 /// (`fpext`). Every half is exact in f32 either way; the host's compiler sees
 /// the 16-bit value and may do 16-bit arithmetic where the f32 result is
 /// narrowed again and the f32 operation on halves rounds the same.
 pub const OPT_F16_WIDEN: u32 = 32768;
 
-/// A bit of `JAXE_SHADER_OPT` ([`shader_opt`]), with [`OPT_NATIVE_F16`]: the
+/// A bit of `VICITY_SHADER_OPT` ([`shader_opt`]), with [`OPT_NATIVE_F16`]: the
 /// native `fptrunc` made to round to nearest even on every host. D3D lets a
 /// host's f32 -> f16 conversion round toward zero, and AMD's does (its
 /// compiler sets the 16-bit rounding to zero for `fptrunc`): one half-ulp off
@@ -418,7 +418,7 @@ pub(crate) fn f16_rne() -> bool {
     shader_opt() & OPT_F16_RNE != 0
 }
 
-/// A bit of `JAXE_SHADER_OPT` ([`shader_opt`]), with [`OPT_NATIVE_F16`]: the
+/// A bit of `VICITY_SHADER_OPT` ([`shader_opt`]), with [`OPT_NATIVE_F16`]: the
 /// console's f16 add, subtract and multiply (`v_add_f16`, `v_sub_f16`,
 /// `v_subrev_f16`, `v_mul_f16`) as native `half` operations where MODE rounds
 /// 16-bit results to nearest even and the instruction has no output modifier
@@ -444,7 +444,7 @@ thread_local! {
 
 /// The maxima and minima translations on this thread made in [`OPT_MINMAX_EQUAL`]'s
 /// form since the last call: the host names the programs that have them where the
-/// card fails (`jaxe-gpu`'s `minmax_watch`).
+/// card fails (`vicity-gpu`'s `minmax_watch`).
 pub fn take_minmax_equal_made() -> u32 {
     MINMAX_EQUAL_MADE.with(|made| made.replace(0))
 }
@@ -454,7 +454,7 @@ pub(crate) fn count_minmax_equal() {
     MINMAX_EQUAL_MADE.with(|made| made.set(made.get().saturating_add(1)));
 }
 
-/// The bits of `JAXE_SHADER_OPT` that are not passes.
+/// The bits of `VICITY_SHADER_OPT` that are not passes.
 const OPT_EXTRA: u32 =
     OPT_NATIVE_F16
         | OPT_PLAIN_LEGACY_MUL
@@ -484,7 +484,7 @@ pub(crate) fn native_f16() -> bool {
     shader_opt() & OPT_NATIVE_F16 != 0
 }
 
-/// `JAXE_SHADER_OPT`'s value; every pass when it is unset or
+/// `VICITY_SHADER_OPT`'s value; every pass when it is unset or
 /// unreadable.
 fn parse_shader_opt(value: Option<&str>) -> u32 {
     let parsed = value
@@ -496,7 +496,7 @@ fn parse_shader_opt(value: Option<&str>) -> u32 {
     parsed.map_or(bitcode::opt::ALL, |n| n & (bitcode::opt::ALL | OPT_EXTRA))
 }
 
-/// `JAXE_SHADER_LOOP_LIMIT`'s value; the default when it is unset,
+/// `VICITY_SHADER_LOOP_LIMIT`'s value; the default when it is unset,
 /// unreadable or 0.
 fn parse_loop_limit(value: Option<&str>) -> u32 {
     let parsed = value
@@ -630,7 +630,7 @@ pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
 /// [`translate`] with the forms of the host's wave size (or those [`lower::with_forced_wave32`]
 /// asks for).
 fn translate_for_host(container: &[u8]) -> Result<HostShader, ShaderError> {
-    let _zone = jaxe_tracy::zone!("shader: translate");
+    let _zone = vicity_tracy::zone!("shader: translate");
     let c = Container::parse(container)?;
     let native = translated_program(&c)?;
     let p = crate::spill::build(&native)?;
@@ -833,7 +833,7 @@ pub fn emit(
     io: &io::Io,
     res: &resource::Resources,
 ) -> Result<HostShader, ShaderError> {
-    let _zone = jaxe_tracy::zone!("shader: emit");
+    let _zone = vicity_tracy::zone!("shader: emit");
     ir::with_gone(by_hash::stripped_gone(c), || {
         match emit_forms(c, native, p, st, io, res) {
             // A descriptor only measured: once more with eight-dword loads taken for 2D
@@ -1188,12 +1188,12 @@ fn widen(
 
 /// The bits of a corner's vertex index in a mesh primitive export. The hardware's export
 /// gives each corner ten bits: a 9-bit index and above it the corner's edge flag (bits 9,
-/// 19 and 29), which is no part of the index. `JAXE_MESH_EDGE_FLAGS=1` reads it so;
+/// 19 and 29), which is no part of the index. `VICITY_MESH_EDGE_FLAGS=1` reads it so;
 /// without it all ten bits are taken as the index, and a primitive with an edge flag set
 /// names a vertex past the declared count and is culled.
 fn corner_index_mask() -> u32 {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *ON.get_or_init(|| std::env::var_os("JAXE_MESH_EDGE_FLAGS").is_some_and(|v| v == "1")) {
+    if *ON.get_or_init(|| std::env::var_os("VICITY_MESH_EDGE_FLAGS").is_some_and(|v| v == "1")) {
         0x1FF
     } else {
         0x3FF
@@ -1510,7 +1510,7 @@ mod opt_bits_tests {
     }
 
     /// The AMD lowering switches' bits in the cache key collide with no bit of
-    /// `JAXE_SHADER_OPT`, and that variable cannot set them.
+    /// `VICITY_SHADER_OPT`, and that variable cannot set them.
     #[test]
     fn lowering_key_bits_are_apart_from_the_opt_bits() {
         let lowering = KEY_LOOP_EXIT | KEY_JOIN_EDGES;

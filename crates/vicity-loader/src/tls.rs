@@ -10,7 +10,7 @@
 use std::ffi::c_void;
 
 use anyhow::{Result, bail};
-use jaxe_pe::ImageInfo;
+use vicity_pe::ImageInfo;
 use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
 use windows_sys::Win32::System::Memory::{
     MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_READWRITE,

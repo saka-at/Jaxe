@@ -7,12 +7,12 @@
 //! source tested bit 7 of every tag.
 //!
 //! The per-object tint lookup gives up on a missing key (on by default;
-//! `JAXE_TINT_LOOP_FIX=0` leaves the title's code as it is). An object still
+//! `VICITY_TINT_LOOP_FIX=0` leaves the title's code as it is). An object still
 //! in a view's draw list after its entry was removed from the title's tint
 //! table makes the lookup probe group after group for a key that is not
 //! there, without ever stopping at a group with an empty slot, so its render
 //! worker spins for good and no frame begins again: the permanent freeze
-//! when the house-repairs task completes (`jaxe_game::hooks::TintLookup`).
+//! when the house-repairs task completes (`vicity_game::hooks::TintLookup`).
 //!
 //! The probe's step now jumps to the check: it loads the probed group's 16
 //! tags and looks for an empty slot (0x80). A group with one means the key
@@ -22,7 +22,7 @@
 //! table are unchanged: a key's probe never passes a group with an empty
 //! slot, as the insert puts each key in the first group that has one.
 
-use jaxe_game::hooks::TintLookup;
+use vicity_game::hooks::TintLookup;
 
 /// The check placed at `at` for the lookup in the image at `base`: in the
 /// registers the step has (`eax` the probed group's index, `rdx` the
@@ -78,7 +78,7 @@ fn differences(t: &TintLookup, read: impl Fn(usize, usize) -> Vec<u8>) -> Vec<St
     .collect()
 }
 
-/// Whether `value` (of `JAXE_TINT_LOOP_FIX`) asks to leave the title's code
+/// Whether `value` (of `VICITY_TINT_LOOP_FIX`) asks to leave the title's code
 /// as it is.
 fn off(value: Option<&str>) -> bool {
     value.is_some_and(|v| v.trim() == "0")
@@ -86,18 +86,18 @@ fn off(value: Option<&str>) -> bool {
 
 /// Points the tint lookup's step at the check (`check_code`), in the image
 /// at `base`, if it is a build we have the places for
-/// (`jaxe_game::hooks::TintLookup`) and `JAXE_TINT_LOOP_FIX` is not 0. The
+/// (`vicity_game::hooks::TintLookup`) and `VICITY_TINT_LOOP_FIX` is not 0. The
 /// step, the loop head and the exit are compared first, and nothing is
 /// written, with a warning, when one differs. Call once, before the title
 /// runs.
 pub fn install(blake3_hex: &str, base: usize) {
     const WITHOUT: &str =
         "a tint lookup of a removed object can freeze the game for good (the house-repairs task)";
-    if off(std::env::var("JAXE_TINT_LOOP_FIX").ok().as_deref()) {
-        tracing::info!("hook: tint lookup left as the title has it (JAXE_TINT_LOOP_FIX=0)");
+    if off(std::env::var("VICITY_TINT_LOOP_FIX").ok().as_deref()) {
+        tracing::info!("hook: tint lookup left as the title has it (VICITY_TINT_LOOP_FIX=0)");
         return;
     }
-    let Some(t) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.tint_lookup) else {
+    let Some(t) = vicity_game::hooks::hooks(blake3_hex).and_then(|h| h.tint_lookup) else {
         tracing::warn!("hook: none for this build (tint lookup): {WITHOUT}");
         return;
     };
@@ -119,9 +119,9 @@ pub fn install(blake3_hex: &str, base: usize) {
     // and no title code runs yet; the step is two whole instructions that
     // only their first is branched to, and the check runs on the lookup's
     // frame with the step's registers.
-    match unsafe { jaxe_loader::jump_stub(base + t.step.rva, t.step.bytes, stub) } {
+    match unsafe { vicity_loader::jump_stub(base + t.step.rva, t.step.bytes, stub) } {
         Ok(at) => tracing::info!(
-            "hook: tint lookup returns on a missing key (JAXE_TINT_LOOP_FIX=0 turns it off): the step at title+{:#x} goes through {at:#x}",
+            "hook: tint lookup returns on a missing key (VICITY_TINT_LOOP_FIX=0 turns it off): the step at title+{:#x} goes through {at:#x}",
             t.step.rva
         ),
         Err(e) => tracing::warn!(
@@ -139,7 +139,7 @@ mod tests {
     const RETAIL_BUILD: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
 
     fn table() -> TintLookup {
-        jaxe_game::hooks::hooks(RETAIL_BUILD)
+        vicity_game::hooks::hooks(RETAIL_BUILD)
             .and_then(|h| h.tint_lookup)
             .expect("the build's entry")
     }

@@ -1,4 +1,4 @@
-//! Scripted gamepad input, `JAXE_INPUT_SCRIPT=<path>`: timed steps that
+//! Scripted gamepad input, `VICITY_INPUT_SCRIPT=<path>`: timed steps that
 //! press host pad slot 0's buttons, sticks and triggers, for runs nobody
 //! plays. Slot 0 is then always connected: the script's state on top of the
 //! host pad there (buttons added, a stick or trigger the script sets taking
@@ -22,14 +22,14 @@
 //! once, at the first poll at or after its moment; steps due at the same
 //! poll happen in file order. A bad line refuses the whole script.
 //!
-//! `JAXE_INPUT_LIVE=<path>`: the same steps without `<when>`, read while the
+//! `VICITY_INPUT_LIVE=<path>`: the same steps without `<when>`, read while the
 //! title runs from a file another program appends lines to (the bench
 //! driver); each whole new line happens at the next poll after it is seen
 //! (the file is looked at every 50 ms). A bad line is skipped (said in the
-//! log). Works with or without `JAXE_INPUT_SCRIPT`, and needs no focus:
+//! log). Works with or without `VICITY_INPUT_SCRIPT`, and needs no focus:
 //! pads are read whatever window is in front.
 //!
-//! `JAXE_INPUT_RECORD=<path>` writes what a person does on the pad into a
+//! `VICITY_INPUT_RECORD=<path>` writes what a person does on the pad into a
 //! script of this kind (`super::record`).
 
 use std::fmt;
@@ -191,7 +191,7 @@ struct Scripted {
     live: Option<Live>,
 }
 
-/// `JAXE_INPUT_LIVE`'s file: its whole lines taken so far, and when it was
+/// `VICITY_INPUT_LIVE`'s file: its whole lines taken so far, and when it was
 /// last looked at.
 struct Live {
     path: std::path::PathBuf,
@@ -267,7 +267,7 @@ impl Scripted {
             return;
         }
         let elapsed = now.saturating_duration_since(self.started);
-        let frame = jaxe_gpu::frame::current();
+        let frame = vicity_gpu::frame::current();
         let due = |s: &Step| match s.when {
             When::Seconds(at) => elapsed >= at,
             When::Frame(at) => frame >= at,
@@ -361,20 +361,20 @@ fn process_start() -> Instant {
     }
 }
 
-/// The host's input, with the script `JAXE_INPUT_SCRIPT` names and the
-/// lines `JAXE_INPUT_LIVE`'s file gets played on slot 0; the host's alone
+/// The host's input, with the script `VICITY_INPUT_SCRIPT` names and the
+/// lines `VICITY_INPUT_LIVE`'s file gets played on slot 0; the host's alone
 /// when neither is set (or the script is unreadable or has a bad line and
 /// there is no live file).
 pub(super) fn wrap(host: Box<dyn Source>) -> Box<dyn Source> {
     // Under the script's pad: what is written down is the person's alone
-    // (`JAXE_INPUT_RECORD`, `super::record`).
+    // (`VICITY_INPUT_RECORD`, `super::record`).
     let host = super::record::wrap(host, process_start);
-    let live = std::env::var_os("JAXE_INPUT_LIVE").filter(|p| !p.is_empty()).map(|path| {
+    let live = std::env::var_os("VICITY_INPUT_LIVE").filter(|p| !p.is_empty()).map(|path| {
         let path = std::path::PathBuf::from(path);
         tracing::info!(path = %path.display(), "input live: lines added to this file are played on pad slot 0, which is connected from now on");
         Live { path, taken: 0, looked: None }
     });
-    let steps = std::env::var_os("JAXE_INPUT_SCRIPT").filter(|p| !p.is_empty()).and_then(|path| {
+    let steps = std::env::var_os("VICITY_INPUT_SCRIPT").filter(|p| !p.is_empty()).and_then(|path| {
         let path = std::path::PathBuf::from(path);
         let text = match std::fs::read_to_string(&path) {
             Ok(text) => text,
@@ -429,7 +429,7 @@ mod tests {
 
     #[test]
     fn live_takes_whole_new_lines_once() {
-        let path = std::env::temp_dir().join(format!("jaxe-input-live-{}.txt", std::process::id()));
+        let path = std::env::temp_dir().join(format!("vicity-input-live-{}.txt", std::process::id()));
         std::fs::write(&path, "press A\nstick r 0.5 0\nbogus line\nstick r 0").unwrap();
         let mut live = Live { path: path.clone(), taken: 0, looked: None };
         let t = Instant::now();

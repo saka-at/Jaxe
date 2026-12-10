@@ -12,7 +12,7 @@
 //! at each of its fills.
 //!
 //! **What is done with it.** The front end replaces `gbuf_create_resource`
-//! (`apps/jaxe` `pieces.rs`): a buffer whose memory lies in the arena
+//! (`apps/vicity` `pieces.rs`): a buffer whose memory lies in the arena
 //! gets a piece here ([`make`]), its +0x18 stays the system copy and its
 //! +0x38 is the piece's address, and the title's readers of +0x38 as a GPU
 //! address (the root view setters, the ray-tracing geometry, its views and
@@ -659,7 +659,7 @@ pub fn make(object: usize, vtable: usize, system: usize, len: usize, bind: u16) 
         }
         return None;
     }
-    let _zone = jaxe_tracy::zone!("pieces: made");
+    let _zone = vicity_tracy::zone!("pieces: made");
     #[cfg(feature = "diagnostics")]
     let began = std::time::Instant::now();
     let kind = kind_of(vtable);

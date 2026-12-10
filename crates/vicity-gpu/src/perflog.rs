@@ -1,6 +1,6 @@
 //! The performance log: one CSV row a second, `logs\perf-<local time>.csv`
 //! under the working folder (the launcher's install folder), for benches
-//! and for finding what holds a frame up. Off unless `JAXE_PERF_LOG` is `1`
+//! and for finding what holds a frame up. Off unless `VICITY_PERF_LOG` is `1`
 //! or `on` (the bench's and the gate's settings turn it on): without it
 //! there is neither the lock at each present nor the second's thread and
 //! memory readings, only the read of a flag.
@@ -16,7 +16,7 @@
 //! were dropped so far (Ctrl+F3, [`mark`]), so that a bench run can say
 //! where it began, and last every time between the second's presents, in
 //! microseconds apart by spaces (`presents_us`): the frames themselves, of
-//! which a bench takes its 1% and 0.1% lows (tools/jaxe-gate, board.rs).
+//! which a bench takes its 1% and 0.1% lows (tools/vicity-gate, board.rs).
 //! That costs a number a frame, written with the second's row.
 //!
 //! Rows are written whole and flushed, so a run that ends in a crash keeps
@@ -27,13 +27,13 @@ use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-/// Whether the log is on: with `JAXE_PERF_LOG=1`, in any build (the gate,
+/// Whether the log is on: with `VICITY_PERF_LOG=1`, in any build (the gate,
 /// tools\gate, measures the builds people play). Off, a call here is one
 /// read of a flag.
 pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        std::env::var_os("JAXE_PERF_LOG")
+        std::env::var_os("VICITY_PERF_LOG")
             .and_then(|v| v.to_str().map(|v| v.trim().to_owned()))
             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("on"))
     })
@@ -80,7 +80,7 @@ pub(crate) struct Second {
 /// The card's clock of the second (`crate::host`'s `card_clock_line`), per
 /// frame in ms: the card's busy share by it (percent); how long the card had
 /// nothing of ours queued; of that, while the submitting thread was working
-/// (the card idle behind jaxe; the rest: idle until the title submits); the
+/// (the card idle behind ViCity; the rest: idle until the title submits); the
 /// submitting thread standing for the card; both queues with work; each
 /// queue standing at a wait for the other.
 #[derive(Clone, Copy, Default)]
@@ -108,7 +108,7 @@ preparing_ms,gpu_wait_ms,copy_ms,copy_mb,copyback_ms,copyback_mb,draws,dropped,i
 process_cpu_pct,thread1,thread1_pct,thread2,thread2_pct,thread3,thread3_pct,submit_pct,\
 ram_private_mb,ram_commit_mb,pc_free_mb,vram_used_mb,vram_budget_mb,shared_used_mb,\
 pipelines_making,shader_cache_hits,shader_cache_misses,\
-card_busy_pct,card_idle_ms,card_idle_behind_jaxe_ms,card_idle_title_ms,submit_stood_ms,card_both_queues_ms,\
+card_busy_pct,card_idle_ms,card_idle_behind_vicity_ms,card_idle_title_ms,submit_stood_ms,card_both_queues_ms,\
 graphics_waits_compute_ms,compute_waits_graphics_ms,presents_us";
 
 struct Log {
@@ -220,7 +220,7 @@ fn open() -> Option<Log> {
     });
     match made {
         Ok(out) => {
-            tracing::info!(path = %path.display(), "perf log: a row a second (JAXE_PERF_LOG=1 turned it on; Ctrl+F3 drops a mark)");
+            tracing::info!(path = %path.display(), "perf log: a row a second (VICITY_PERF_LOG=1 turned it on; Ctrl+F3 drops a mark)");
             Some(Log { out, started: std::time::Instant::now() })
         }
         Err(e) => {

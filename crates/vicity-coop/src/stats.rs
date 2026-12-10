@@ -4,7 +4,7 @@
 //! to judge a run with: every number of [`crate::report`] for both sides, the checks,
 //! and the datagram counts, each line stamped with the wall clock so that the two
 //! computers' files can be laid side by side. It is `coop-<role>.jsonl` in the `logs`
-//! folder beside the program's own (`<package>\logs`), or the file `JAXE_COOP_STATS`
+//! folder beside the program's own (`<package>\logs`), or the file `VICITY_COOP_STATS`
 //! names (`off`: none). The run before is kept as `coop-<role>.prev.jsonl`.
 
 use std::fs::File;
@@ -57,7 +57,7 @@ impl Recorder {
     /// Opens the file for this run (the one before is renamed aside). Without a place
     /// for it, or if it cannot be made, nothing is written.
     pub fn open(role: &str) -> Self {
-        let env = std::env::var("JAXE_COOP_STATS").ok();
+        let env = std::env::var("VICITY_COOP_STATS").ok();
         let exe = std::env::current_exe().ok();
         let Some(path) = path(role, env.as_deref(), exe.as_deref()) else { return Self::default() };
         Self::at(path)
@@ -107,9 +107,9 @@ mod tests {
         assert_eq!(path("host", Some("off"), None), None);
         assert_eq!(path("host", Some("C:/x/y.jsonl"), None), Some(PathBuf::from("C:/x/y.jsonl")));
         assert_eq!(path("host", None, None), None);
-        let root = std::env::temp_dir().join(format!("jaxe-coop-stats-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("vicity-coop-stats-{}", std::process::id()));
         std::fs::create_dir_all(root.join("bin")).expect("folder");
-        let exe = root.join("bin").join("jaxe.exe");
+        let exe = root.join("bin").join("vicity-engine.exe");
         // No `logs` beside `bin`: nowhere.
         assert_eq!(path("guest", None, Some(&exe)), None);
         std::fs::create_dir_all(root.join("logs")).expect("folder");
@@ -119,7 +119,7 @@ mod tests {
 
     #[test]
     fn lines_are_json_and_the_run_before_is_kept() {
-        let root = std::env::temp_dir().join(format!("jaxe-coop-stats-lines-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("vicity-coop-stats-lines-{}", std::process::id()));
         std::fs::create_dir_all(&root).expect("folder");
         let file = root.join("coop-host.jsonl");
         let mut first = Recorder::at(file.clone());

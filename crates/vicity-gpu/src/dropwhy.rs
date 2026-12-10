@@ -33,12 +33,12 @@ pub(crate) enum Why {
     /// Its host pipeline was still being made: dropped when the frame's wait for pipelines ran out (or at once,
     /// under smooth compiles).
     BeingMade = 0,
-    /// Its pipeline is left out by the AMD driver crash workaround (`JAXE_AMD_LEAVE_OUT`: two mesh programs and the
+    /// Its pipeline is left out by the AMD driver crash workaround (`VICITY_AMD_LEAVE_OUT`: two mesh programs and the
     /// dive's draw by default).
     AmdCrash = 1,
-    /// Its pipeline is left out by the AMD breakable-glass prepass workaround (`JAXE_AMD_GLASS_PREPASS`).
+    /// Its pipeline is left out by the AMD breakable-glass prepass workaround (`VICITY_AMD_GLASS_PREPASS`).
     AmdGlass = 2,
-    /// Its pipeline is left out by name (`JAXE_LEAVE_OUT`, `JAXE_SKIP_PIPELINES`).
+    /// Its pipeline is left out by name (`VICITY_LEAVE_OUT`, `VICITY_SKIP_PIPELINES`).
     Named = 3,
     /// Its host pipeline could not be made (a translation or the driver refused it).
     NotMade = 4,
@@ -53,9 +53,9 @@ const WHYS: usize = 6;
 const OP_NAMES: [&str; OPS] = ["draws", "dispatches", "indirect executions"];
 const WHY_NAMES: [&str; WHYS] = [
     "pipeline being made",
-    "left out by the AMD crash workaround (JAXE_AMD_LEAVE_OUT)",
-    "left out by the AMD glass prepass workaround (JAXE_AMD_GLASS_PREPASS)",
-    "left out by name (JAXE_LEAVE_OUT, JAXE_SKIP_PIPELINES)",
+    "left out by the AMD crash workaround (VICITY_AMD_LEAVE_OUT)",
+    "left out by the AMD glass prepass workaround (VICITY_AMD_GLASS_PREPASS)",
+    "left out by name (VICITY_LEAVE_OUT, VICITY_SKIP_PIPELINES)",
     "pipeline could not be made",
     "other (no pipeline of the call's kind, or binding, inputs or arguments)",
 ];
@@ -125,7 +125,7 @@ mod tests {
             line(&counts, 5.04, 212).as_deref(),
             Some(
                 "not run by the layer in the last 5.0 s (212 frames), in all: draws 40 (pipeline being made 37, left \
-                 out by the AMD crash workaround (JAXE_AMD_LEAVE_OUT) 3); indirect executions 1 (other (no pipeline of the call's kind, or binding, inputs or arguments) 1)"
+                 out by the AMD crash workaround (VICITY_AMD_LEAVE_OUT) 3); indirect executions 1 (other (no pipeline of the call's kind, or binding, inputs or arguments) 1)"
             )
         );
     }

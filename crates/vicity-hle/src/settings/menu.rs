@@ -3,12 +3,12 @@
 //! arrows, Enter, Escape, Tab and the page keys (`crate::modules::gameinput`
 //! gives the buttons held at each of its polls). While it is open, and
 //! until everything is let go after it closes, the title is given no pad
-//! or keyboard input. Drawn by `jaxe_gpu::overlay`.
+//! or keyboard input. Drawn by `vicity_gpu::overlay`.
 
 use std::time::{Duration, Instant};
 
-use jaxe_game::settings::{Page, Target, When};
-use jaxe_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
+use vicity_game::settings::{Page, Target, When};
+use vicity_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
 
 use crate::modules::gameinput::mnk;
 
@@ -173,7 +173,7 @@ pub fn reset_frame(why: &'static str) {
     if RUNNING.swap(true, std::sync::atomic::Ordering::AcqRel) {
         return;
     }
-    let _ = std::thread::Builder::new().name("jaxe frame reset".into()).spawn(move || {
+    let _ = std::thread::Builder::new().name("vicity frame reset".into()).spawn(move || {
         for step in 0..2 {
             {
                 let mut g = state();
@@ -198,11 +198,11 @@ pub fn reset_frame(why: &'static str) {
 /// The value of "taa" put back after [`reset_frame`].
 static REST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
 
-/// Test switch `JAXE_RESET_AT_S=<s>`: that many seconds after the start, the title's frame reset an F10 change of
+/// Test switch `VICITY_RESET_AT_S=<s>`: that many seconds after the start, the title's frame reset an F10 change of
 /// a restart-list option asks for (the renderer's resources made again), by toggling "taa" and back 2 s later.
 pub fn reset_test_thread() {
-    let Some(secs) = std::env::var("JAXE_RESET_AT_S").ok().and_then(|v| v.trim().parse::<u64>().ok()) else { return };
-    let _ = std::thread::Builder::new().name("jaxe reset test".into()).spawn(move || {
+    let Some(secs) = std::env::var("VICITY_RESET_AT_S").ok().and_then(|v| v.trim().parse::<u64>().ok()) else { return };
+    let _ = std::thread::Builder::new().name("vicity reset test".into()).spawn(move || {
         std::thread::sleep(Duration::from_secs(secs));
         for step in 0..2 {
             {
@@ -212,7 +212,7 @@ pub fn reset_test_thread() {
                 let now = s.opts[o].wanted;
                 let n = s.opts[o].def.choices.len();
                 let to = if step == 0 { Some(now.map_or(0, |i| (i + 1) % n)) } else { None };
-                tracing::info!(step, "settings: reset test toggles taa (JAXE_RESET_AT_S)");
+                tracing::info!(step, "settings: reset test toggles taa (VICITY_RESET_AT_S)");
                 change(s, o, to);
             }
             std::thread::sleep(Duration::from_secs(2));
@@ -442,7 +442,7 @@ fn act_on(s: &mut State, act: u32) {
     } else if act & CONFIRM != 0 {
         match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
             Some(var) => {
-                s.menu.note = Some(jaxe_core::i18n::format("menu.note.fixed_by_env", &[&var]));
+                s.menu.note = Some(vicity_core::i18n::format("menu.note.fixed_by_env", &[&var]));
             }
             None => s.menu.edit = Some(index(s.opts[o].wanted)),
         }
@@ -703,7 +703,7 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut col = 0usize;
     let mut is_first_word = true;
     for word in text.split_whitespace() {
-        let word_w = jaxe_core::i18n::display_width(word);
+        let word_w = vicity_core::i18n::display_width(word);
         let need_space = usize::from(!is_first_word && col > 0);
         if col > 0 && col + need_space + word_w <= width {
             let line = lines.last_mut().expect("one line at least");
@@ -723,7 +723,7 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
         } else {
             // Long CJK run or unspaced token: break on char boundaries by display width.
             if col > 0 && need_space > 0 {
-                let first_cw = word.chars().next().map_or(1, jaxe_core::i18n::char_width);
+                let first_cw = word.chars().next().map_or(1, vicity_core::i18n::char_width);
                 if col + 1 + first_cw <= width {
                     lines.last_mut().expect("one line at least").push(' ');
                     col += 1;
@@ -733,7 +733,7 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
                 }
             }
             for ch in word.chars() {
-                let cw = jaxe_core::i18n::char_width(ch);
+                let cw = vicity_core::i18n::char_width(ch);
                 if col > 0 && col + cw > width {
                     lines.push(String::new());
                     col = 0;
@@ -765,24 +765,24 @@ fn rule() -> Row {
 
 fn when_text(when: When) -> (&'static str, Tone) {
     match when {
-        When::Now => (jaxe_core::i18n::text("menu.when.now"), Tone::Now),
-        When::Reset => (jaxe_core::i18n::text("menu.when.reset"), Tone::Now),
-        When::Start(_) => (jaxe_core::i18n::text("menu.when.start"), Tone::Later),
+        When::Now => (vicity_core::i18n::text("menu.when.now"), Tone::Now),
+        When::Reset => (vicity_core::i18n::text("menu.when.reset"), Tone::Now),
+        When::Start(_) => (vicity_core::i18n::text("menu.when.start"), Tone::Later),
     }
 }
 
-fn setting_label(def: &jaxe_game::settings::Setting) -> &str {
+fn setting_label(def: &vicity_game::settings::Setting) -> &str {
     let key = format!("setting.{}.label", def.key);
-    jaxe_core::i18n::lookup(&key).unwrap_or(def.label)
+    vicity_core::i18n::lookup(&key).unwrap_or(def.label)
 }
 
-fn setting_about(def: &jaxe_game::settings::Setting) -> &str {
+fn setting_about(def: &vicity_game::settings::Setting) -> &str {
     let key = format!("setting.{}.about", def.key);
-    jaxe_core::i18n::lookup(&key).unwrap_or(def.about)
+    vicity_core::i18n::lookup(&key).unwrap_or(def.about)
 }
 
 fn title_row(page: usize) -> Row {
-    let mut title = vec![span(1, jaxe_core::i18n::text("menu.title"), Tone::Heading)];
+    let mut title = vec![span(1, vicity_core::i18n::text("menu.title"), Tone::Heading)];
     let mut column = 40;
     for (i, name) in ["Picture", "Controls", "Untested"].iter().enumerate() {
         let tone = if i == page { Tone::Value } else { Tone::Dim };
@@ -791,7 +791,7 @@ fn title_row(page: usize) -> Row {
         } else {
             format!(" {name} ")
         };
-        let width = jaxe_core::i18n::display_width(&text) as u16 + 2;
+        let width = vicity_core::i18n::display_width(&text) as u16 + 2;
         title.push(span(column, text, tone));
         column += width;
     }
@@ -1015,7 +1015,7 @@ fn show(s: &State) {
         match (&opt.env, s.menu.edit.filter(|_| selected)) {
             (Some((text, _)), _) => {
                 spans.push(span(VALUE_AT, text.clone(), Tone::Fixed));
-                spans.push(span(WHEN_AT, jaxe_core::i18n::text("menu.when.env"), Tone::Fixed));
+                spans.push(span(WHEN_AT, vicity_core::i18n::text("menu.when.env"), Tone::Fixed));
             }
             (None, Some(e)) => {
                 spans.push(span(
@@ -1051,7 +1051,7 @@ fn show(s: &State) {
     let (effect, effect_tone, state_line) = match selected {
         Some(o) => match (&o.env, o.def.env) {
             (Some((text, _)), Some(var)) => (
-                jaxe_core::i18n::format("menu.effect.env", &[&var, text]),
+                vicity_core::i18n::format("menu.effect.env", &[&var, text]),
                 Tone::Fixed,
                 String::new(),
             ),
@@ -1063,7 +1063,7 @@ fn show(s: &State) {
                     Tone::Later
                 };
                 let running = if o.wanted != o.running && !matches!(when, When::Now | When::Reset) {
-                    jaxe_core::i18n::format("menu.status.this_run", &[&o.display_text(o.running)])
+                    vicity_core::i18n::format("menu.status.this_run", &[&o.display_text(o.running)])
                 } else {
                     super::ours_status(o.def.target, o.written())
                 };
@@ -1085,16 +1085,16 @@ fn show(s: &State) {
             Band::Plain,
             vec![span(
                 1,
-                jaxe_core::i18n::text("menu.status.no_hooks"),
+                vicity_core::i18n::text("menu.status.no_hooks"),
                 Tone::Fixed,
             )],
         );
     }
     rows.push(rule());
     let hints = if s.menu.edit.is_some() {
-        jaxe_core::i18n::text("menu.hints.edit")
+        vicity_core::i18n::text("menu.hints.edit")
     } else {
-        jaxe_core::i18n::text("menu.hints.browse")
+        vicity_core::i18n::text("menu.hints.browse")
     };
     rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
     overlay::show(Panel {

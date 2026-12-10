@@ -42,7 +42,7 @@ pub fn log_crashes_to(file: std::path::PathBuf) {
         std::panic::set_hook(Box::new(move |info| {
             print(info);
             append_to_log(&format!(
-                "jaxe: panic on thread {:?}: {info}\n{}",
+                "vicity: panic on thread {:?}: {info}\n{}",
                 std::thread::current().name().unwrap_or("?"),
                 title_output()
             ));
@@ -466,7 +466,7 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
             // SAFETY: as above.
             Verdict::Full => unsafe { report("first-chance exception", info, false) },
             Verdict::Count(n) => eprintln!(
-                "jaxe: first-chance exception {:#010x} at {} again: {n} times so far (the full report is said {FULL_REPORTS} times for one fault at one place)",
+                "vicity: first-chance exception {:#010x} at {} again: {n} times so far (the full report is said {FULL_REPORTS} times for one fault at one place)",
                 code as u32,
                 locate(at)
             ),
@@ -607,7 +607,7 @@ fn access_violation_detail(
 /// See [`report_unhandled`].
 unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
     if info.is_null() {
-        let text = format!("jaxe: {what}: null exception pointers\n");
+        let text = format!("vicity: {what}: null exception pointers\n");
         eprint!("{text}");
         if to_file {
             append_to_log(&text);
@@ -617,7 +617,7 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
     // SAFETY: the system passes a valid EXCEPTION_POINTERS structure.
     let pointers = unsafe { &*info };
     if pointers.ExceptionRecord.is_null() || pointers.ContextRecord.is_null() {
-        let text = format!("jaxe: {what}: exception record or context is null\n");
+        let text = format!("vicity: {what}: exception record or context is null\n");
         eprint!("{text}");
         if to_file {
             append_to_log(&text);
@@ -652,7 +652,7 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
         text.push('\n');
     };
     line(format!(
-        "jaxe: {what} {:#010x} at {}{detail}",
+        "vicity: {what} {:#010x} at {}{detail}",
         code as u32,
         locate(at)
     ));

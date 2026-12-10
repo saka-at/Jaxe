@@ -9,7 +9,7 @@
 //! better ones, and a host has kinds: cores with a larger shared cache, or
 //! cores of a faster class.
 //!
-//! `JAXE_CORES` says what is done:
+//! `VICITY_CORES` says what is done:
 //! - `fast`, the default: the threads that run the title are bound to the
 //!   host's better cores ([`better`]), with the layer's threads that do a
 //!   frame's work beside them, and the title's masks are not passed on: the
@@ -29,7 +29,7 @@
 //!   - the layer's threads that run title code (the task queues' workers,
 //!     delayed deliveries and completions, input callbacks, suspend
 //!     routines) as each starts ([`title_thread`]);
-//!   - the layer's frame threads as each starts (`jaxe_gpu::on_frame_thread`).
+//!   - the layer's frame threads as each starts (`vicity_gpu::on_frame_thread`).
 //!
 //!   A mask a title image gives a thread with `SetThreadAffinityMask` (the
 //!   video library's, for its own threads: one console processor) is not
@@ -55,15 +55,15 @@
 //! at [`start`] (ported from DropItLikeItsHot's `larp-hle` `placement.rs`
 //! and `recordside.rs`, there from GIMZZY's larp fork v3.0.0, and from
 //! vodka's `placement.rs`, all GPL-3.0-or-later; re-implemented here):
-//! - `JAXE_DENORMALS` ([`console_float_mode`]): the title's threads flush
+//! - `VICITY_DENORMALS` ([`console_float_mode`]): the title's threads flush
 //!   denormal floats to zero (`flush`, the default) or keep the host's mode
 //!   (`keep`). Only threads that run title code; the layer's own workers
 //!   keep the host's mode.
-//! - `JAXE_PRIORITY_BOOST` ([`SetProcessPriorityBoost`]): the title's call
+//! - `VICITY_PRIORITY_BOOST` ([`SetProcessPriorityBoost`]): the title's call
 //!   that turns the host's wake-up boost off for the whole process is
 //!   answered done and not passed on (`keep`, the default), passed on and
 //!   said (`report`), or passed on as before (`off`).
-//! - `JAXE_RECORD_PRIORITY` (above, [`recording_priority`]): with it on, a
+//! - `VICITY_RECORD_PRIORITY` (above, [`recording_priority`]): with it on, a
 //!   recording thread it raised is also held there when the title later
 //!   asks a lower level for it ([`SetThreadPriority`]).
 #![allow(non_snake_case)]
@@ -189,16 +189,16 @@ fn classed_cores() -> Result<Vec<(u8, u64)>, NoCores> {
 }
 
 /// Opt-in single-CCD L3 domain pinning on symmetric multi-CCD CPUs
-/// (`JAXE_CCD_SINGLE=1`, off by default).
+/// (`VICITY_CCD_SINGLE=1`, off by default).
 fn single_ccd_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = matches!(
-            std::env::var("JAXE_CCD_SINGLE").ok().as_deref().map(str::trim),
+            std::env::var("VICITY_CCD_SINGLE").ok().as_deref().map(str::trim),
             Some("1" | "on" | "ON" | "true" | "TRUE")
         );
         if on {
-            tracing::info!("thread placement: JAXE_CCD_SINGLE=1; symmetric multi-CCD hosts pin to one L3 domain");
+            tracing::info!("thread placement: VICITY_CCD_SINGLE=1; symmetric multi-CCD hosts pin to one L3 domain");
         }
         on
     })
@@ -240,7 +240,7 @@ fn largest_cache_mask(caches: &[(u64, u64)], fast: u64, pin_single: bool) -> u64
 /// The host's better cores, as a mask of their processors: of its cores of
 /// the fastest class, those under the largest third-level cache where the
 /// sizes of those caches differ (a processor with the stacked cache on one
-/// half of its cores), or one console-sized L3 domain when `JAXE_CCD_SINGLE=1`
+/// half of its cores), or one console-sized L3 domain when `VICITY_CCD_SINGLE=1`
 /// is set on symmetric multi-CCD CPUs; else all of that class. `None` where
 /// the host does not describe its cores or has several processor groups.
 fn better() -> Option<u64> {
@@ -262,7 +262,7 @@ fn better() -> Option<u64> {
     Some(if under & fast != 0 { under & fast } else { fast })
 }
 
-/// What `JAXE_CORES` asks for (the module's text).
+/// What `VICITY_CORES` asks for (the module's text).
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Fast,
@@ -274,17 +274,17 @@ enum Mode {
 fn mode() -> Mode {
     static MODE: OnceLock<Mode> = OnceLock::new();
     *MODE.get_or_init(|| {
-        let mode = match std::env::var("JAXE_CORES").as_deref().map(str::trim) {
+        let mode = match std::env::var("VICITY_CORES").as_deref().map(str::trim) {
             Ok("title") => Mode::Title,
             Ok("free") => Mode::Free,
             Ok("fast") | Err(_) => Mode::Fast,
             Ok(other) => {
-                tracing::warn!("thread placement: JAXE_CORES={other} is none of fast, title and free; fast is used");
+                tracing::warn!("thread placement: VICITY_CORES={other} is none of fast, title and free; fast is used");
                 Mode::Fast
             }
         };
         if mode == Mode::Free {
-            tracing::info!("thread placement: JAXE_CORES=free; nothing is bound");
+            tracing::info!("thread placement: VICITY_CORES=free; nothing is bound");
         }
         mode
     })
@@ -297,14 +297,14 @@ pub fn start() {
     said_thread_settings();
     if flush_denormals() {
         // (Its threads are the title's, not Rust's, though they start in our exe.)
-        jaxe_loader::title_thread_start(title_start_address() as usize);
+        vicity_loader::title_thread_start(title_start_address() as usize);
     }
     if bound_to().is_some() || recording_on() {
-        jaxe_gpu::on_frame_thread(frame_thread);
+        vicity_gpu::on_frame_thread(frame_thread);
     }
     if bound_to().is_some() {
         #[cfg(feature = "diagnostics")]
-        jaxe_gpu::on_report(report);
+        vicity_gpu::on_report(report);
     }
 }
 
@@ -393,7 +393,7 @@ enum Kind {
     /// A thread that runs title code: the main thread, those a title image
     /// creates, the layer's threads that run title code ([`title_thread`]).
     Title,
-    /// One of the layer's frame threads (`jaxe_gpu::on_frame_thread`).
+    /// One of the layer's frame threads (`vicity_gpu::on_frame_thread`).
     Frame,
     /// Any other thread of the layer's (pipeline workers, writers, storage,
     /// XMA), or of the host libraries. (Nothing asks for a worker's settings:
@@ -403,7 +403,7 @@ enum Kind {
 }
 
 /// Whether a thread of `kind` flushes denormal floats, when `flush` is asked
-/// (`JAXE_DENORMALS`): the title's threads only. That changes the title's
+/// (`VICITY_DENORMALS`): the title's threads only. That changes the title's
 /// float results, which the source projects take to be the console's mode;
 /// the layer's own threads keep the host's.
 fn flushes(kind: Kind, flush: bool) -> bool {
@@ -414,7 +414,7 @@ fn flushes(kind: Kind, flush: bool) -> bool {
 /// bit 6) bits.
 const FTZ_DAZ: u32 = 0x8000 | 0x0040;
 
-/// `JAXE_DENORMALS` unset: flush. The source projects turn it on by default
+/// `VICITY_DENORMALS` unset: flush. The source projects turn it on by default
 /// (DropItLikeItsHot since larp-dilih 1.2.3, vodka) for the title's audio:
 /// a Windows thread starts with both bits off, and reverb tails, filters and
 /// voices fading out decay into denormal floats, which the processor handles
@@ -425,7 +425,7 @@ const FTZ_DAZ: u32 = 0x8000 | 0x0040;
 /// and 2.6 after (not measured alone, nor here).
 const DENORMALS_FLUSH_DEFAULT: bool = true;
 
-/// What `JAXE_DENORMALS` asks for: `Ok(true)` flush, `Ok(false)` keep the
+/// What `VICITY_DENORMALS` asks for: `Ok(true)` flush, `Ok(false)` keep the
 /// host's mode, `Err` neither (the value, for the warning).
 fn denormals_from(value: Option<&str>) -> Result<bool, &str> {
     match value.map(str::trim) {
@@ -436,14 +436,14 @@ fn denormals_from(value: Option<&str>) -> Result<bool, &str> {
     }
 }
 
-/// Whether the title's threads flush denormals (`JAXE_DENORMALS`), read once.
+/// Whether the title's threads flush denormals (`VICITY_DENORMALS`), read once.
 fn flush_denormals() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let value = std::env::var("JAXE_DENORMALS").ok();
+        let value = std::env::var("VICITY_DENORMALS").ok();
         denormals_from(value.as_deref()).unwrap_or_else(|other| {
             tracing::warn!(
-                "thread settings: JAXE_DENORMALS={other} is none of flush and keep; {} is used",
+                "thread settings: VICITY_DENORMALS={other} is none of flush and keep; {} is used",
                 if DENORMALS_FLUSH_DEFAULT { "flush" } else { "keep" }
             );
             DENORMALS_FLUSH_DEFAULT
@@ -452,7 +452,7 @@ fn flush_denormals() -> bool {
 }
 
 /// Sets flush-to-zero and denormals-are-zero on the calling thread, one that
-/// runs title code, when `JAXE_DENORMALS` asks for it ([`DENORMALS_FLUSH_DEFAULT`]).
+/// runs title code, when `VICITY_DENORMALS` asks for it ([`DENORMALS_FLUSH_DEFAULT`]).
 pub(crate) fn console_float_mode() {
     if flushes(Kind::Title, flush_denormals()) {
         set_ftz_daz();
@@ -497,8 +497,8 @@ extern "system" fn title_start(start: *mut c_void) -> u32 {
 }
 
 /// [`title_thread`] for a thread of the layer's that does a frame's work
-/// (`jaxe_gpu::on_frame_thread`), also raised to the task workers' priority
-/// when `JAXE_RECORD_PRIORITY=1` is set ([`raise_frame_thread`]).
+/// (`vicity_gpu::on_frame_thread`), also raised to the task workers' priority
+/// when `VICITY_RECORD_PRIORITY=1` is set ([`raise_frame_thread`]).
 fn frame_thread() {
     bind(current_thread(), Side::Layer);
     raise_frame_thread();
@@ -506,7 +506,7 @@ fn frame_thread() {
 
 /// Raises the calling layer frame thread (relay, helper, lander, memory value
 /// watcher, shadow refresh workers, texture thread, frame pacer) to
-/// `THREAD_PRIORITY_HIGHEST` when `JAXE_RECORD_PRIORITY=1` is enabled, so
+/// `THREAD_PRIORITY_HIGHEST` when `VICITY_RECORD_PRIORITY=1` is enabled, so
 /// the title's task workers do not preempt the render-to-present chain.
 fn raise_frame_thread() {
     if !raised(Kind::Frame, None, recording_on()) {
@@ -524,7 +524,7 @@ fn raise_frame_thread() {
     }
     if RAISED[2].fetch_add(1, Relaxed) == 0 {
         tracing::info!(
-            "frame threads: raised to the task workers' priority (highest) as each starts (JAXE_RECORD_PRIORITY)"
+            "frame threads: raised to the task workers' priority (highest) as each starts (VICITY_RECORD_PRIORITY)"
         );
     }
 }
@@ -563,7 +563,7 @@ pub extern "system" fn CreateThread(
     id: *mut u32,
 ) -> *mut c_void {
     let create = host!("kernel32.dll", "CreateThread": extern "system" fn(*const c_void, usize, *const c_void, *mut c_void, u32, *mut u32) -> *mut c_void);
-    // (`JAXE_DENORMALS`: the title's routine behind ours, which sets the
+    // (`VICITY_DENORMALS`: the title's routine behind ours, which sets the
     // float mode first, [`title_start`].)
     let (start, parameter, wrapped) = if !start.is_null() && flushes(Kind::Title, flush_denormals()) {
         // SAFETY: the title passes a thread start routine.
@@ -703,13 +703,13 @@ const PRIORITY_HIGHEST: i32 = 2;
 /// layer frame threads.
 static RAISED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
-/// `JAXE_RECORD_PRIORITY` unset: off. The source project's measured gain
+/// `VICITY_RECORD_PRIORITY` unset: off. The source project's measured gain
 /// (the module's text, [`DENORMALS_FLUSH_DEFAULT`]) was for its render and
 /// recording threads raised; this switch also raises the layer's frame
 /// threads and not the render thread, which that gain does not cover.
 const RECORD_PRIORITY_DEFAULT: bool = false;
 
-/// What `JAXE_RECORD_PRIORITY` asks for: on for `1`, `on`, `true`.
+/// What `VICITY_RECORD_PRIORITY` asks for: on for `1`, `on`, `true`.
 fn record_priority_from(value: Option<&str>) -> bool {
     match value.map(str::trim) {
         None => RECORD_PRIORITY_DEFAULT,
@@ -718,14 +718,14 @@ fn record_priority_from(value: Option<&str>) -> bool {
 }
 
 /// Opt-in priority boost for recording threads and layer frame threads
-/// (`JAXE_RECORD_PRIORITY=1`, off by default).
+/// (`VICITY_RECORD_PRIORITY=1`, off by default).
 fn recording_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = record_priority_from(std::env::var("JAXE_RECORD_PRIORITY").ok().as_deref());
+        let on = record_priority_from(std::env::var("VICITY_RECORD_PRIORITY").ok().as_deref());
         if on {
             tracing::info!(
-                "recording and frame threads: JAXE_RECORD_PRIORITY=1; raising to task workers' priority (highest)"
+                "recording and frame threads: VICITY_RECORD_PRIORITY=1; raising to task workers' priority (highest)"
             );
         }
         on
@@ -733,7 +733,7 @@ fn recording_on() -> bool {
 }
 
 /// Raises a thread placed strictly on the console's recording processors
-/// (8 to 12) to `THREAD_PRIORITY_HIGHEST` when `JAXE_RECORD_PRIORITY=1`.
+/// (8 to 12) to `THREAD_PRIORITY_HIGHEST` when `VICITY_RECORD_PRIORITY=1`.
 /// On the console recording threads and task workers run on disjoint cores so
 /// their Windows priorities never collide; on a PC they share cores and
 /// highest-priority task workers preempt normal-priority recording threads.
@@ -760,12 +760,12 @@ fn recording_priority(thread: *mut c_void, mask: u64) {
     if RAISED[0].fetch_add(1, Relaxed) == 0 {
         tracing::info!(
             console = listed(mask),
-            "recording threads: raised to the task workers' priority (highest) (JAXE_RECORD_PRIORITY)"
+            "recording threads: raised to the task workers' priority (highest) (VICITY_RECORD_PRIORITY)"
         );
     }
 }
 
-/// Whether `JAXE_RECORD_PRIORITY` (`on`) raises a thread of `kind`: the
+/// Whether `VICITY_RECORD_PRIORITY` (`on`) raises a thread of `kind`: the
 /// layer's frame threads as each starts, and a title thread the title places
 /// strictly on the console's recording processors (`mask`, 8 to 12).
 fn raised(kind: Kind, mask: Option<u64>, on: bool) -> bool {
@@ -833,7 +833,7 @@ fn held_priority(asked: i32, held: bool) -> i32 {
 static HELD_CALLS: AtomicU64 = AtomicU64::new(0);
 
 /// A title image's priority for a thread: the host's call as it is, but for
-/// a recording thread `JAXE_RECORD_PRIORITY` raised, which stays at least at
+/// a recording thread `VICITY_RECORD_PRIORITY` raised, which stays at least at
 /// highest ([`held_priority`]). The source project holds its raised threads
 /// the same way against the title's later calls (`recordside.rs`
 /// `title_priority`), so that they do not depend on whether the title sets a
@@ -848,7 +848,7 @@ pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> 
     if given != priority && HELD_CALLS.fetch_add(1, Relaxed) == 0 {
         tracing::info!(
             asked = priority,
-            "recording threads: the title asks a lower priority for a raised one; held at highest (JAXE_RECORD_PRIORITY)"
+            "recording threads: the title asks a lower priority for a raised one; held at highest (VICITY_RECORD_PRIORITY)"
         );
     }
     set(thread, given)
@@ -891,7 +891,7 @@ pub extern "system" fn SetThreadGroupAffinity(
     }
 }
 
-/// What `JAXE_PRIORITY_BOOST` asks for about the title's
+/// What `VICITY_PRIORITY_BOOST` asks for about the title's
 /// `SetProcessPriorityBoost`. The title turns the host's wake-up boost off
 /// for the whole process at its start (title+0x21b5cf7, the source
 /// project's reading), so the layer's threads lose it too: a thread woken
@@ -908,12 +908,12 @@ enum Boost {
     Off,
 }
 
-/// `JAXE_PRIORITY_BOOST` unset: keep. The source projects keep the boost by
+/// `VICITY_PRIORITY_BOOST` unset: keep. The source projects keep the boost by
 /// default (DropItLikeItsHot since larp-dilih 1.2.3, vodka); measured
 /// together with the denormals flushed, [`DENORMALS_FLUSH_DEFAULT`].
 const PRIORITY_BOOST_DEFAULT: Boost = Boost::Keep;
 
-/// What `JAXE_PRIORITY_BOOST` asks for; `Err` none of its values.
+/// What `VICITY_PRIORITY_BOOST` asks for; `Err` none of its values.
 fn boost_from(value: Option<&str>) -> Result<Boost, &str> {
     match value.map(str::trim) {
         None | Some("") => Ok(PRIORITY_BOOST_DEFAULT),
@@ -924,14 +924,14 @@ fn boost_from(value: Option<&str>) -> Result<Boost, &str> {
     }
 }
 
-/// `JAXE_PRIORITY_BOOST`, read once.
+/// `VICITY_PRIORITY_BOOST`, read once.
 fn boost_mode() -> Boost {
     static MODE: OnceLock<Boost> = OnceLock::new();
     *MODE.get_or_init(|| {
-        let value = std::env::var("JAXE_PRIORITY_BOOST").ok();
+        let value = std::env::var("VICITY_PRIORITY_BOOST").ok();
         boost_from(value.as_deref()).unwrap_or_else(|other| {
             tracing::warn!(
-                "thread settings: JAXE_PRIORITY_BOOST={other} is none of keep, report and off; {} is used",
+                "thread settings: VICITY_PRIORITY_BOOST={other} is none of keep, report and off; {} is used",
                 boost_text(PRIORITY_BOOST_DEFAULT)
             );
             PRIORITY_BOOST_DEFAULT
@@ -968,7 +968,7 @@ fn boost_now_text() -> &'static str {
     }
 }
 
-/// The title's `SetProcessPriorityBoost`, by `JAXE_PRIORITY_BOOST` ([`Boost`]).
+/// The title's `SetProcessPriorityBoost`, by `VICITY_PRIORITY_BOOST` ([`Boost`]).
 pub extern "system" fn SetProcessPriorityBoost(process: *mut c_void, disable: i32) -> i32 {
     let set = host!("kernel32.dll", "SetProcessPriorityBoost": extern "system" fn(*mut c_void, i32) -> i32);
     let boost = boost_mode();
@@ -978,7 +978,7 @@ pub extern "system" fn SetProcessPriorityBoost(process: *mut c_void, disable: i3
     if !boost_passed_on(boost, disable != 0) {
         tracing::info!(
             "thread settings: the title asks the process's wake-up boost off; answered done, not passed on \
-             (JAXE_PRIORITY_BOOST=keep); the boost is {} now",
+             (VICITY_PRIORITY_BOOST=keep); the boost is {} now",
             boost_now_text()
         );
         return 1;
@@ -987,7 +987,7 @@ pub extern "system" fn SetProcessPriorityBoost(process: *mut c_void, disable: i3
     tracing::info!(
         disable,
         done,
-        "thread settings: the title's SetProcessPriorityBoost, passed on as asked (JAXE_PRIORITY_BOOST={}); the boost \
+        "thread settings: the title's SetProcessPriorityBoost, passed on as asked (VICITY_PRIORITY_BOOST={}); the boost \
          is {} now",
         boost_text(boost),
         boost_now_text()
@@ -1003,8 +1003,8 @@ fn said_thread_settings() {
         denormals = if flush { "flush" } else { "keep" },
         priority_boost = boost_text(boost),
         record_priority = recording_on(),
-        "thread settings: the title's threads {} (JAXE_DENORMALS); the title's call turning the wake-up boost off \
-         {} (JAXE_PRIORITY_BOOST), the boost is {} now; recording and frame threads {} (JAXE_RECORD_PRIORITY)",
+        "thread settings: the title's threads {} (VICITY_DENORMALS); the title's call turning the wake-up boost off \
+         {} (VICITY_PRIORITY_BOOST), the boost is {} now; recording and frame threads {} (VICITY_RECORD_PRIORITY)",
         if flush { "flush denormal floats to zero, the layer's own keep the host's mode" } else { "keep the host's float mode" },
         match boost {
             Boost::Keep => "is answered done and not passed on",

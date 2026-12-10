@@ -126,9 +126,9 @@ pub fn read_version(game_dir: &Path) -> String {
 // ---------- files the engine or the launchers put into the game folder ----------
 
 // Neither launcher nor the engine writes into the game folder: the launchers write into the install, the shader
-// cache and %LOCALAPPDATA% (start.rs, addons.rs, jaxe.ps1 read GameDir only), and the engine keeps what the game
+// cache and %LOCALAPPDATA% (start.rs, addons.rs, vicity.ps1 read GameDir only), and the engine keeps what the game
 // stores, its saves, caches, patched images, logs and bindings.ini in the install's data\, bin\ and logs\ or under
-// %LOCALAPPDATA%\jaxe. The one exception is an install inside the game folder (or the game folder itself, which
+// %LOCALAPPDATA%\vicity. The one exception is an install inside the game folder (or the game folder itself, which
 // `game::guess_game_dir` allows): its files are the launcher's and not counted (`ours`).
 
 /// Whether the file `rel_lower` (relative to the game folder, lower case, `/`) belongs to an install that sits in the
@@ -1061,12 +1061,12 @@ mod tests {
         // An install in a folder of the game folder: its files are not the game's.
         let inner = g.join("ViCity");
         fs::create_dir_all(inner.join("bin")).unwrap();
-        fs::write(inner.join("bin").join("jaxe.exe"), "j").unwrap();
+        fs::write(inner.join("bin").join("vicity-engine.exe"), "j").unwrap();
         assert_eq!(unlisted(&inner), ["extra.dll"]);
         // The install is the game folder: its own entries, the title's data folder and this check's file.
         fs::create_dir_all(g.join("data").join("test0001").join("saves")).unwrap();
         fs::write(g.join("data").join("test0001").join("saves").join("s"), "s").unwrap();
-        fs::write(g.join("jaxe.ps1"), "p").unwrap();
+        fs::write(g.join("vicity.ps1"), "p").unwrap();
         let v = unlisted(&g);
         assert!(
             !v.iter().any(|p| p == "data/vicity-game-check.json"),
@@ -1074,7 +1074,7 @@ mod tests {
         );
         assert!(
             !v.iter().any(|p| p.starts_with("ViCity")
-                || p == "jaxe.ps1"
+                || p == "vicity.ps1"
                 || p.starts_with("data/test0001")),
             "{v:?}"
         );
@@ -1082,7 +1082,7 @@ mod tests {
         let other = f.t.join("install");
         let v = unlisted(&other);
         assert!(
-            v.iter().any(|p| p == "jaxe.ps1") && v.iter().any(|p| p == "ViCity/bin/jaxe.exe"),
+            v.iter().any(|p| p == "vicity.ps1") && v.iter().any(|p| p == "ViCity/bin/vicity-engine.exe"),
             "{v:?}"
         );
     }
@@ -1099,7 +1099,7 @@ mod tests {
         assert_eq!(read_version(&t.join("none")), "");
     }
 
-    /// The real game folder of this PC, read only (the one jaxe.ini names): a full check, timed. Its results go to
+    /// The real game folder of this PC, read only (the one vicity.ini names): a full check, timed. Its results go to
     /// a temporary install.
     #[test]
     #[ignore]
@@ -1108,7 +1108,7 @@ mod tests {
             return;
         };
         let s = crate::launch::Settings::from_entries(
-            &crate::settings::load(&root.join("jaxe.ini")).unwrap_or_default(),
+            &crate::settings::load(&root.join("vicity.ini")).unwrap_or_default(),
         );
         let g = PathBuf::from(s.get("GameDir"));
         println!("install {}, game folder {}", root.display(), g.display());

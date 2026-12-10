@@ -106,7 +106,7 @@ fn place(size: u64) -> Option<(ID3D12Heap, u64)> {
             slab = SLAB,
             most = MOST,
             "host copies: copies of up to {} KiB packed into heaps of {} KiB of the card's memory they share \
-             (an AMD card with a budget under the share line, or JAXE_PACK_COPIES=1)",
+             (an AMD card with a budget under the share line, or VICITY_PACK_COPIES=1)",
             MOST >> 10,
             SLAB >> 10
         );

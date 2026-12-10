@@ -1,5 +1,5 @@
-# End-to-end check of Play: the classic launcher (jaxe.ps1 -NoGui) and this launcher (vicity.exe --play) start the
-# same test install, whose bin\jaxe.exe is a stub that writes the arguments and JAXE_ environment it was started with.
+# End-to-end check of Play: the classic launcher (vicity.ps1 -NoGui) and this launcher (vicity.exe --play) start the
+# same test install, whose bin\vicity-engine.exe is a stub that writes the arguments and VICITY_ environment it was started with.
 # Per settings case, both runs' stub output, the game settings file, OptiScaler's ini and the files put in bin\, data\
 # and mods\ are compared.
 #   powershell -File launcher\tools\e2e-play.ps1 -Stub <stub.exe> -Vicity <vicity.exe> -GameDir <game folder>
@@ -11,10 +11,10 @@ $root = Join-Path $env:TEMP 'vicity-e2e'
 $cache = Join-Path $env:TEMP 'vicity-e2e-cache'
 if (Test-Path $root) { Remove-Item $root -Recurse -Force }
 New-Item -ItemType Directory -Force (Join-Path $root 'bin'), $cache | Out-Null
-Copy-Item (Join-Path $repo 'release\jaxe.ps1') $root
+Copy-Item (Join-Path $repo 'release\vicity.ps1') $root
 Copy-Item (Join-Path $repo 'release\version.txt') $root -ErrorAction SilentlyContinue
 if (-not (Test-Path (Join-Path $root 'version.txt'))) { Set-Content (Join-Path $root 'version.txt') '2026.12.09.2' }
-Copy-Item $Stub (Join-Path $root 'bin\jaxe.exe')
+Copy-Item $Stub (Join-Path $root 'bin\vicity-engine.exe')
 if ($Install) {
     Copy-Item (Join-Path $Install 'optiscaler') $root -Recurse
     New-Item -ItemType Directory -Force (Join-Path $root 'saves') | Out-Null
@@ -26,7 +26,7 @@ $cases = @(
     @{},
     @{ Profile = 'Low end'; FrameGen = 'FSR 2x'; AntiLag = 'On'; Window = 'Windowed' },
     @{ Profile = 'Ultra'; Upscaler = 'Off'; FrameGen = 'XeSS 3x'; Controls = 'Mouse and keyboard'; Intro = 'Play' },
-    @{ Profile = 'High end'; Resolution = 'Monitor'; Theme = 'Gold'; Extra = 'JAXE_FOO=1;JAXE_CARD_BUDGET_MB=7000'; StreamBudget = '4000 MB'; D_lod_scale = '0.75' },
+    @{ Profile = 'High end'; Resolution = 'Monitor'; Theme = 'Gold'; Extra = 'VICITY_FOO=1;VICITY_CARD_BUDGET_MB=7000'; StreamBudget = '4000 MB'; D_lod_scale = '0.75' },
     @{ Console = 'Series S'; CrashFix = 'On (all AMD cards)'; Hdr = 'On'; FsrVersion = '3.1 (FSR 3)'; D_texture_detail = ([char]0x2605 + ' full') },
     @{ Ultrawide = '3440x1440 (21:9)'; Mods = 'Off'; Ultimate = 'Off' }
 )
@@ -36,7 +36,7 @@ if ($Install) { $cases += @(@{ FrameGen = 'XeSS 3x (OptiScaler)' }, @{ FrameGen 
 # Between runs: logs, data and mods go; bin\ back to the stub and the downloads (xess, dlss, OptiScaler\custom).
 function Reset-Run {
     foreach ($d in 'logs', 'data', 'mods') { $p = Join-Path $root $d; if (Test-Path $p) { Remove-Item $p -Recurse -Force } }
-    Get-ChildItem (Join-Path $root 'bin') | Where-Object { $_.Name -notin 'jaxe.exe', 'xess', 'dlss', 'OptiScaler' } | Remove-Item -Recurse -Force
+    Get-ChildItem (Join-Path $root 'bin') | Where-Object { $_.Name -notin 'vicity-engine.exe', 'xess', 'dlss', 'OptiScaler' } | Remove-Item -Recurse -Force
     foreach ($f in 'plugins', 'libxess_fg.dll', 'libxell.dll') {
         $p = Join-Path (Join-Path $root 'bin\OptiScaler') $f
         if (Test-Path $p) { Remove-Item $p -Recurse -Force }
@@ -67,12 +67,12 @@ foreach ($c in $cases) {
     foreach ($k in $c.Keys) { $ini[$k] = $c[$k] }
     $text = ($ini.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" })
     Reset-Run
-    $text | Set-Content (Join-Path $root 'jaxe.ini') -Encoding UTF8
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'jaxe.ps1') -NoGui | Out-Null
+    $text | Set-Content (Join-Path $root 'vicity.ini') -Encoding UTF8
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'vicity.ps1') -NoGui | Out-Null
     Start-Sleep -Milliseconds 800
     $ps = Read-Run
     Reset-Run
-    $text | Set-Content (Join-Path $root 'jaxe.ini') -Encoding UTF8
+    $text | Set-Content (Join-Path $root 'vicity.ini') -Encoding UTF8
     $env:VICITY_ROOT = $root
     $vlog = Join-Path $env:TEMP "vicity-e2e-play-$i.txt"
     Start-Process $Vicity -ArgumentList '--play' -Wait -NoNewWindow -RedirectStandardError $vlog -RedirectStandardOutput "$vlog.out"
