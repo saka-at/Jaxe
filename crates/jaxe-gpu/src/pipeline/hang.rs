@@ -1,5 +1,5 @@
 //! The hang limit: a pipeline whose making runs past
-//! `JAXE_COMPILE_HANG_S` (120 s by default; `0`: no limit) is given up on
+//! `JAXE_COMPILE_HANG_S` (120 s by default; `0` or `off`: no limit) is given up on
 //! for the run and put in quarantine (`super::quarantine`), and the run goes
 //! on (`super::make::given_up`).
 //!
@@ -17,9 +17,10 @@
 //! (`super::make::precompile`).
 //!
 //! A driver stuck as a whole (a fault that left its lock held) holds every
-//! making: when two or more are past the limit and none ended since the
-//! earliest of them began, they are given up on but not put in quarantine
-//! ([`blamed`]); the one that faulted is there already.
+//! making, those that take the place of the ones given up on too: a making
+//! past the limit is put in quarantine only if it was the only one under way
+//! or another ended in the last [`PROGRESS`] ([`blamed`]). Else it is given
+//! up on alone; the one that faulted is in quarantine already.
 //!
 //! The limit is that of a fork of this layer (GPL-3.0-or-later): a compile
 //! run ended after 120 s without progress. The longest makings seen were 14 s
@@ -32,9 +33,11 @@ use super::make::Pending;
 
 /// The limit (`JAXE_COMPILE_HANG_S`, seconds; `0`: none).
 fn parse_limit(value: Option<&str>) -> Option<Duration> {
-    let s = value
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .unwrap_or(120);
+    let value = value.map(str::trim);
+    if matches!(value, Some("off" | "false")) {
+        return None;
+    }
+    let s = value.and_then(|v| v.parse::<u64>().ok()).unwrap_or(120);
     (s > 0).then(|| Duration::from_secs(s.max(10)))
 }
 
@@ -84,11 +87,16 @@ pub(crate) struct Overdue<T> {
     pub(crate) blamed: bool,
 }
 
-/// Whether the makings past the limit (`overdue`, the earliest begun at
-/// `earliest`) are put in quarantine: not when two or more are and no
-/// making ended since `earliest` (the driver stuck as a whole).
-fn blamed(overdue: usize, earliest: Instant, last_end: Option<Instant>) -> bool {
-    overdue < 2 || last_end.is_some_and(|end| end > earliest)
+/// How recently another making must have ended for one past the limit to be
+/// blamed ([`blamed`]): the driver was making pipelines while it was not.
+const PROGRESS: Duration = Duration::from_secs(30);
+
+/// Whether a making past the limit at `now` is put in quarantine: when no
+/// other was under way (`others`, those given up on and still in the driver
+/// among them), or another ended within [`PROGRESS`] of `now`. Not when the
+/// driver is stuck as a whole: every making waits then, and none ends.
+fn blamed(others: usize, now: Instant, last_end: Option<Instant>) -> bool {
+    others == 0 || last_end.is_some_and(|end| now.saturating_duration_since(end) < PROGRESS)
 }
 
 impl<T: Clone> InFlight<T> {
@@ -131,17 +139,7 @@ impl<T: Clone> InFlight<T> {
     /// Those past `limit` at `now` not given up on yet, now marked given up.
     fn overdue(&mut self, now: Instant, limit: Duration) -> Vec<Overdue<T>> {
         let late = |e: &Entry<T>| !e.given_up && now.saturating_duration_since(e.since) >= limit;
-        let Some(earliest) = self
-            .entries
-            .iter()
-            .filter(|e| late(e))
-            .map(|e| e.since)
-            .min()
-        else {
-            return Vec::new();
-        };
-        let count = self.entries.iter().filter(|e| late(e)).count();
-        let blamed = blamed(count, earliest, self.last_end);
+        let blamed = blamed(self.entries.len().saturating_sub(1), now, self.last_end);
         let mut out = Vec::new();
         for e in &mut self.entries {
             if late(e) {
@@ -235,6 +233,7 @@ mod tests {
         assert_eq!(parse_limit(None), Some(Duration::from_secs(120)));
         assert_eq!(parse_limit(Some(" 300 ")), Some(Duration::from_secs(300)));
         assert_eq!(parse_limit(Some("0")), None);
+        assert_eq!(parse_limit(Some(" off ")), None);
         assert_eq!(parse_limit(Some("3")), Some(Duration::from_secs(10)));
         assert_eq!(parse_limit(Some("soon")), Some(Duration::from_secs(120)));
     }
@@ -265,22 +264,50 @@ mod tests {
     #[test]
     fn a_driver_stuck_as_a_whole_blames_none() {
         let t0 = Instant::now();
+        let s = |n: u64| t0 + Duration::from_secs(n);
         let mut f = InFlight::<&str>::new();
-        f.begin("a", Some(0), t0);
-        f.begin("b", Some(1), t0 + Duration::from_secs(1));
-        let over = f.overdue(t0 + LIMIT * 2, LIMIT);
-        assert_eq!(over.len(), 2);
-        assert!(over.iter().all(|o| !o.blamed));
+        // Makings end until the driver is stuck at 200 s (a fault left its lock held).
+        let a = f.begin("a", Some(0), s(150));
+        f.begin("b", Some(1), s(199));
+        f.begin("c", Some(2), s(199));
+        f.end(a, s(200));
+        f.begin("d", Some(3), s(205));
+        // Each crosses the limit on a tick of its own, long after the last end.
+        for (at, names) in [(319, vec!["b", "c"]), (325, vec!["d"])] {
+            let over = f.overdue(s(at), LIMIT);
+            let mut over_names: Vec<_> = over.iter().map(|o| o.what).collect();
+            over_names.sort_unstable();
+            assert_eq!(over_names, names);
+            assert!(over.iter().all(|o| !o.blamed));
+        }
+        // What takes their place is stuck as well, beside them.
+        f.begin("e", Some(4), s(330));
+        let over = f.overdue(s(450), LIMIT);
+        assert_eq!((over.len(), over[0].blamed), (1, false));
+    }
 
-        // One ended after the earliest began: the driver was not stuck.
+    #[test]
+    fn a_hang_while_others_end_or_alone_is_blamed() {
+        let t0 = Instant::now();
+        let s = |n: u64| t0 + Duration::from_secs(n);
         let mut f = InFlight::<&str>::new();
-        f.begin("a", Some(0), t0);
-        let c = f.begin("c", Some(2), t0);
-        f.begin("b", Some(1), t0 + Duration::from_secs(1));
-        f.end(c, t0 + Duration::from_secs(2));
-        let over = f.overdue(t0 + LIMIT * 2, LIMIT);
-        assert_eq!(over.len(), 2);
-        assert!(over.iter().all(|o| o.blamed));
+        f.begin("hung", Some(0), s(0));
+        for n in 0..12 {
+            let other = f.begin("other", Some(1), s(n * 10));
+            f.end(other, s(n * 10 + 5));
+        }
+        let busy = f.begin("busy", Some(1), s(116));
+        let over = f.overdue(s(120), LIMIT);
+        assert_eq!(
+            (over.len(), over[0].what, over[0].blamed),
+            (1, "hung", true)
+        );
+        f.end(busy, s(121));
+        // The last one, alone at the end of a precompile, its last end long ago.
+        let mut alone = InFlight::<&str>::new();
+        alone.begin("last", Some(2), s(200));
+        let over = alone.overdue(s(320), LIMIT);
+        assert_eq!((over.len(), over[0].blamed), (1, true));
     }
 
     #[test]

@@ -1618,6 +1618,8 @@ pub(crate) fn given_up_workers() -> u64 {
 /// without it. A worker is counted out and, up to [`MAX_REPLACED`] a run, replaced; its thread is left in the
 /// driver, and leaves if it returns. A title thread's making is waited for still, by that thread.
 pub(crate) fn given_up(p: &Arc<Pending>, worker: Option<usize>, took: Duration, blamed: bool) {
+    // (Made as the limit was reached: not hung.)
+    let blamed = blamed && !matches!(p.made.get(), Some(Some(_)));
     if blamed {
         super::quarantine::record(
             &p.key,
@@ -1635,7 +1637,7 @@ pub(crate) fn given_up(p: &Arc<Pending>, worker: Option<usize>, took: Duration, 
         on = if worker.is_some() { "a worker" } else { "a title thread" },
         quarantined = blamed,
         "pipelines: a making ran past the hang limit and is given up on for this run, its thread left in the driver \
-         (JAXE_COMPILE_HANG_S; not quarantined when every making was stuck at once)"
+         (JAXE_COMPILE_HANG_S; not quarantined when the driver made nothing else meanwhile)"
     );
     if p.made.set(None).is_ok() {
         let (lock, done) = &DONE;

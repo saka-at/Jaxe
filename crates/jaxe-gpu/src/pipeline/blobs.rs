@@ -294,20 +294,23 @@ where
         access = %format_args!("{:#x}", fault.access_address),
         "host pipeline: the driver's shader compiler faulted; the pipeline is skipped (JAXE_COMPILER_GUARD)"
     );
-    FAULT.with(|f| {
-        *f.borrow_mut() = Some(format!(
-            "{:#010x} at {at} ({mode}) making {}",
-            fault.code,
-            label_now()
-        ))
-    });
+    // A fault at a load from the blob is followed by a compile ([`pipeline`]): that one says.
+    if mode == "make" {
+        FAULT.with(|f| {
+            *f.borrow_mut() = Some(format!(
+                "{:#010x} at {at} making {}",
+                fault.code,
+                label_now()
+            ))
+        });
+    }
     Err(windows::core::Error::from(
         windows::Win32::Foundation::E_FAIL,
     ))
 }
 
 thread_local! {
-    /// The last fault [`guarded`] caught on this thread, said, until taken ([`take_fault`]).
+    /// The last fault of a compile [`guarded`] caught on this thread, said, until taken ([`take_fault`]).
     static FAULT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
