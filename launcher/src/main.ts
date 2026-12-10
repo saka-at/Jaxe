@@ -212,7 +212,7 @@ const starting = () => preparing || launching;
 const ready = () => boot.rootOk && !!boot.title;
 let cache: CacheInfo | null = null;
 /** Shaders are being compiled (ahead of play): its progress so far. */
-let compiling: (Step & { fresh: boolean }) | null = demoState === "compiling" ? { say: "", done: 1830, total: 4120, secs: 96, fresh: false } : null; // i18n-ignore
+let compiling: (Step & { fresh: boolean; stopping?: boolean }) | null = demoState === "compiling" ? { say: "", done: 1830, total: 4120, secs: 96, fresh: false } : null; // i18n-ignore
 /** This window asked for the compile and waits for its answer (else the status poll ends it). */
 let compileCall = false;
 /** Changes when a compile starts and ends: a status poll begun before is stale and dropped. */
@@ -773,12 +773,12 @@ function playPage(): string {
   const quick = QUICK.map((k) => findSetting(k)).filter((s): s is Setting => !!s).map(row).join("");
   const pct = compiling ? compPct() : cache ? (cache.hasPipelines ? 100 : Math.min(95, Math.round((cache.bytes / 2.2e9) * 100))) : 0;
   const cacheLine = compiling
-    ? compiling.say ? t("ui.common.step", { step: compiling.say }) : compiling.total ? t("ui.cache.progress", { done: num(compiling.done), total: num(compiling.total), left: compLeft() }) : t("ui.cache.starting")
+    ? compiling.stopping ? t("ui.common.step", { step: t("ui.compile.stopping") }) : compiling.say ? t("ui.common.step", { step: compiling.say }) : compiling.total ? t("ui.cache.progress", { done: num(compiling.done), total: num(compiling.total), left: compLeft() }) : t("ui.cache.starting")
     : cache ? (cache.hasPipelines ? t("ui.cache.ready", { size: gb(cache.bytes) }) : t("ui.cache.first_start", { size: gb(cache.bytes) })) : t("ui.cache.looking");
   // Only with the game closed, and once a run has listed the game's shaders.
   const canCompile = ready() && !running && !starting() && !!cache?.hasPipelines;
   const cacheBtns = compiling
-    ? `<button class="btn" data-stop-compile ${compiling.say === t("ui.compile.stopping") ? "disabled" : ""}>${ICON_STOP}${esc(t("ui.common.stop"))}</button>`
+    ? `<button class="btn" data-stop-compile ${compiling.stopping ? "disabled" : ""}>${ICON_STOP}${esc(t("ui.common.stop"))}</button>`
     : `<button class="btn" data-compile="0" ${canCompile ? "" : "disabled"}>${ICON_BOLT}${esc(t("ui.cache.compile"))}</button><button class="btn" data-compile="1" ${canCompile ? "" : "disabled"}>${ICON_RESTART}${esc(t("ui.cache.rebuild"))}</button>`;
   const dir = values.GameDir;
   const folder = dir ? (dir.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? dir) : "";
@@ -974,7 +974,7 @@ function slotsRow(): string {
   const list = pslots ?? [null, null, null, null];
   const cell = (n: number) => {
     const s = list[n - 1];
-    const line = s ? `${s.profile || "Auto"} · ${slotAgo(s.saved)}` : t("ui.slots.empty");
+    const line = s ? `${profileName(s.profile || "Auto")} · ${slotAgo(s.saved)}` : t("ui.slots.empty");
     return `<div class="pslot ${s ? "on" : ""}"><span class="pl"><b>${esc(t("ui.slots.slot", { n }))}</b><small title="${esc(s?.saved ?? "")}">${esc(line)}</small></span>
       <span class="pb"><button class="btn sm" data-pslot="load:${n}" ${s && !settingsWork ? "" : "disabled"}>${esc(t("ui.slots.load"))}</button><button class="btn sm" data-pslot="save:${n}" ${settingsWork || pslotsErr ? "disabled" : ""}>${esc(t("ui.slots.save"))}</button></span></div>`;
   };
@@ -996,7 +996,7 @@ async function slotAct(what: string) {
       const r = await modal({
         icon: svg(ICON_SLIDERS),
         title: t("ui.slots.save_over_title", { n: num }),
-        body: `<p>${esc(t("ui.slots.save_over_body", { n: num, profile: s.profile || "Auto", when: slotAgo(s.saved) }))}</p>`,
+        body: `<p>${esc(t("ui.slots.save_over_body", { n: num, profile: profileName(s.profile || "Auto"), when: slotAgo(s.saved) }))}</p>`,
         buttons: [{ id: "cancel", label: t("ui.slots.cancel") }, { id: "save", label: t("ui.slots.save_over"), kind: "acc" }],
       });
       if (r !== "save") return;
@@ -1012,7 +1012,7 @@ async function slotAct(what: string) {
   const r = await modal({
     icon: svg(ICON_SLIDERS),
     title: t("ui.slots.load_title", { n: num }),
-    body: `<p>${esc(t("ui.slots.load_body", { profile: s.profile || "Auto", when: slotAgo(s.saved) }))}</p>
+    body: `<p>${esc(t("ui.slots.load_body", { profile: profileName(s.profile || "Auto"), when: slotAgo(s.saved) }))}</p>
       <p class="fine">${esc(t("ui.slots.load_fine"))}</p><div class="err" role="alert"></div>`,
     buttons: [{ id: "cancel", label: t("ui.slots.cancel") }, { id: "load", label: t("ui.slots.load"), kind: "acc" }],
     onAction: async (id, box) => {
@@ -3161,7 +3161,7 @@ async function compileShaders(fresh: boolean) {
 
 async function stopCompile() {
   if (!compiling) return;
-  compiling = { ...compiling, say: t("ui.compile.stopping") };
+  compiling = { ...compiling, say: t("ui.compile.stopping"), stopping: true };
   render();
   await call("stop_compile").catch(() => {});
 }
@@ -3209,7 +3209,8 @@ async function poll() {
 /** A new language: the window's texts at once, and the backend's (Auto's reasons, the PC setup checks, the mods' notes)
  * asked for again. No restart. */
 async function changeLanguage(name: string) {
-  await setLanguage(name);
+  // A later pick, made while this one's table loaded, wins: this one changes nothing.
+  if (!(await setLanguage(name))) return;
   try {
     await call("set_language", { name });
     const fresh = await call<Boot>("boot");
@@ -3290,7 +3291,7 @@ async function start() {
     await listen<Step>("compile-progress", (e) => {
       // None known (one that already ended, or a reloaded window the status poll catches up on), or Stop
       // pressed: the line says so until the compile's answer comes.
-      if (!compiling || compiling.say === t("ui.compile.stopping")) return;
+      if (!compiling || compiling.stopping) return;
       compiling = { ...compiling, ...e.payload };
       render();
     });

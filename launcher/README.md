@@ -97,7 +97,7 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
 - **Languages:** the classic launcher's eleven (English, Español, Português, Français, Русский, Deutsch, Türkçe,
   简体中文, 繁體中文, 한국어, 日本語), picked under System › Look › **Language**, the `Language` setting both launchers
   share in `jaxe.ini` (an unknown or missing one is English, as in `jaxe.ps1`, which does not look at the system's
-  language either). A pick changes the window at once, without a restart. Every text is in `src/locales/<code>.json`
+  language either). A pick changes the window at once, without a restart (English is in the bundle; another table loads when picked). Every text is in `src/locales/<code>.json`
   (one flat table per language, `{name}` placeholders, `.one` / `.few` / `.many` / `.other` for texts with a
   number), read by the window (`src/i18n.ts`: `t`, `tn`, `th`) and by the backend (`src-tauri/src/i18n.rs`:
   `tr!`, `trn!`) alike. English is the source and the fallback: a text a language lacks shows in English. The

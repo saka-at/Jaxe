@@ -39,7 +39,7 @@ export const languageLabel = (name: string) => {
 };
 
 /** A saved value as jaxe.ps1 reads it: a " (Spanish)" left by an older classic launcher is dropped. */
-export const languageName = (v: string) => (v ?? "").replace(/\s*\([^)]+\)$/, "").trim();
+export const languageName = (v: string) => (v ?? "").trim().replace(/\s*\([^)]+\)$/, "").trim();
 
 const EN = LANGUAGES[0];
 let cur = EN;
@@ -47,8 +47,8 @@ let table: Table = en;
 let picks = 0;
 
 /** Picks the language by its saved name (jaxe.ini's `Language`); an unknown one is English, as in jaxe.ps1. A table that
- * cannot be loaded leaves English. */
-export async function setLanguage(name: string): Promise<void> {
+ * cannot be loaded leaves English. False when a later pick came first (this one then changes nothing). */
+export async function setLanguage(name: string): Promise<boolean> {
   const l = LANGUAGES.find((x) => x.name === languageName(name)) ?? EN;
   const pick = ++picks;
   if (!loaded[l.code]) {
@@ -59,10 +59,11 @@ export async function setLanguage(name: string): Promise<void> {
     }
   }
   // A later pick that loaded first stays.
-  if (pick !== picks) return;
+  if (pick !== picks) return false;
   cur = l;
   table = loaded[l.code];
   document.documentElement.lang = l.code;
+  return true;
 }
 
 /** The language picked now (its code, as in `lang`). */

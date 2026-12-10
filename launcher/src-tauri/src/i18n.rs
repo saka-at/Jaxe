@@ -56,9 +56,12 @@ static CURRENT: AtomicUsize = AtomicUsize::new(0);
 
 /// A saved value as jaxe.ps1 reads it: a " (Spanish)" an older classic launcher left is dropped.
 pub fn language_name(v: &str) -> &str {
+    // As jaxe.ps1: `-replace '\s*\([^)]+\)$', ''` (the window's languageName does the same).
     let v = v.trim();
-    match v.rfind(" (") {
-        Some(i) if v.ends_with(')') => v[..i].trim_end(),
+    match (v.strip_suffix(')'), v.rfind('(')) {
+        (Some(inner), Some(i)) if i + 1 < inner.len() && !inner[i + 1..].contains(')') => {
+            v[..i].trim_end()
+        }
         _ => v,
     }
 }
@@ -382,6 +385,9 @@ mod tests {
     fn names_and_forms() {
         assert_eq!(language_name("Español (Spanish)"), "Español");
         assert_eq!(language_name(" Deutsch "), "Deutsch");
+        assert_eq!(language_name("Español(Spanish) "), "Español");
+        assert_eq!(language_name("Español ()"), "Español ()");
+        assert_eq!(language_name("A (b) (c)"), "A (b)");
         // (The language picked is the process's: the tests, run side by side, leave it English.)
         assert_eq!(index("Nope"), 0);
         assert_eq!(LANGUAGES[index("日本語 (Japanese)")].1, "ja");

@@ -6,10 +6,15 @@
 
 import { LANGUAGES, languageLabel, t } from "./i18n";
 
+/** A text of a setting; a setting only the classic launcher shows (UiScale, ...) may have none: then `or`. */
+const own = (k: string, or: string) => {
+  const v = t(k);
+  return v === k ? or : v;
+};
 /** A setting's name in the picked language. */
-export const labelOf = (key: string) => t(`lbl.${key}`);
+export const labelOf = (key: string) => own(`lbl.${key}`, key);
 /** A setting's help text in the picked language. */
-export const helpOf = (key: string) => t(`help.${key}`);
+export const helpOf = (key: string) => own(`help.${key}`, "");
 
 /** The top quality choice is marked with a star in the list; never saved with it. */
 export const STAR = "★ ";
