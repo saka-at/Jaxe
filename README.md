@@ -1,24 +1,319 @@
-# jaxe
+<p align="center">
+  <img src="docs/assets/banner.png" alt="ViCity: an Xbox Series compatibility layer for Windows, tuned for AMD Radeon" width="100%">
+</p>
 
-An Xbox Series compatibility layer for Windows, tuned for AMD Radeon cards (RX 6000 and newer).
+<p align="center">
+  <a href="https://github.com/saka-at/vicity/releases"><img alt="Download" src="https://img.shields.io/badge/download-releases-ff4d7e?style=for-the-badge"></a>
+  <a href="https://fluxer.gg/C2pOGQfG"><img alt="Community on Fluxer" src="https://img.shields.io/badge/community-Fluxer-ff7a55?style=for-the-badge"></a>
+  <a href="https://paypal.me/sakacom"><img alt="Support ViCity" src="https://img.shields.io/badge/support-PayPal-ff9a3c?style=for-the-badge"></a>
+  <a href="LICENSE"><img alt="Licence: GPL-3.0-or-later" src="https://img.shields.io/badge/licence-GPL--3.0--or--later-2b2233?style=for-the-badge"></a>
+</p>
 
-**Download:** [latest release](https://git.gtahub.st/MrEikka/jaxe/releases/latest). Unpack into a new folder, run
-`jaxe Launcher.cmd`, pick your own copy's folder, choose High end or Low end and press Play. The first start compiles
-shaders once (a progress bar shows it).
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#what-you-need">What you need</a> ·
+  <a href="#profiles">Profiles</a> ·
+  <a href="#the-launcher">The launcher</a> ·
+  <a href="#when-something-goes-wrong">Help</a> ·
+  <a href="#build-from-source">Build</a> ·
+  <a href="#credits-and-licence">Credits</a>
+</p>
 
-**Community:** [ViCity on Fluxer](https://fluxer.gg/C2pOGQfG): questions, help and news of new builds.
+---
 
-No game files are included. Licensed under the GNU General Public License v3.0 or later (see LICENSE); a modified
-version of GPL-3.0 code. Bundled third-party parts keep their own licences (Intel XeSS, AMD FidelityFX, OptiScaler, the mod menu).
+ViCity runs an Xbox Series game from your own copy on a Windows PC. It loads the console program as it is, answers
+the console's system calls on Windows, and turns its graphics commands into Direct3D 12 for your card. It is a fork
+of [Jaxe](https://github.com/JaxeMaster/Jaxe) with its own launcher, tuned and tested first on AMD Radeon cards
+(RX 6000 and newer). GeForce RTX and Intel Arc cards have the features it needs too.
 
-## Reading the log
+> [!IMPORTANT]
+> **No game files are included.** You need your own copy of the game, in a folder on your PC. ViCity is written
+> for one build of the game, the Xbox Series one; another version may not run.
+
+## Highlights
+
+| | |
+|---|---|
+| **Made for Radeon** | A fix for Radeon "device removed" crashes (automatic on RX 6000, one switch on newer cards), Anti-Lag 2, and FSR 4 where the card has it. |
+| **Upscaling** | FSR 4.1, 4.0 and 3.1, Intel XeSS and NVIDIA DLSS, from Native down to Ultra Performance. |
+| **Frame generation** | FSR 2x and XeSS 2x on any card (XeSS 3x and 4x on Intel Arc), more through OptiScaler, and an experimental 2x generator of ViCity's own. |
+| **One launcher** | Reads your PC, picks a profile, and explains each setting in plain words. |
+| **PC setup check** | Driver, pagefile, GPU scheduling, free disk space and more, each with what to do about it. |
+| **Safe updates** | A new build is checked against its SHA-256 before it is installed, and the files it replaces are kept until the game has started once. |
+| **Extras** | HDR10, ultrawide, DualSense haptics (over USB) and adaptive triggers, a mod menu, a mods folder, save backups. |
+| **Honest window title** | The game window names the console profile, ray tracing and upscaler, and shows the real frame rate with the generated one beside it. |
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/launcher-home.png" alt="The launcher's Home page: profile cards and what is recommended for this PC"></td>
+    <td width="50%"><img src="docs/assets/launcher-graphics.png" alt="The launcher's Graphics page: console profile, ray tracing, resolution, upscaler"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Home:</b> the profile for your PC, and Play</sub></td>
+    <td align="center"><sub><b>Graphics:</b> every setting on top of the profile</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/assets/launcher-pc-setup.png" alt="The launcher's PC setup page: checks of the driver, GPU scheduling, Game Mode and the pagefile"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><sub><b>PC setup:</b> what Windows and your driver need, checked on your PC</sub></td>
+  </tr>
+</table>
+
+<sub>The pictures show the launcher's preview with sample data, not a real PC.</sub>
+
+## Quick start
+
+> [!NOTE]
+> **No ViCity package is published yet.** Until the first one is on the
+> [Releases](https://github.com/saka-at/vicity/releases) page, ViCity has to be
+> [built from source](#build-from-source) and put into an existing Jaxe install. Ask in the
+> [community](https://fluxer.gg/C2pOGQfG) if you are stuck.
+
+With a package:
+
+1. **Unpack** it into a new, empty folder.
+2. **Start `vicity.exe`**, the launcher.
+3. **Pick your game folder**: the one that holds `MicrosoftGame.Config` and the game's `.exe`.
+4. **Leave the profile on Auto**, or choose one yourself (see [Profiles](#profiles)).
+5. **Press Play.** The first Play needs the internet: it fetches the mod menu, and DLSS (about 60 MB) on a GeForce
+   RTX card. Then the game's shaders are compiled once, with a progress bar. That can take 10 to 30 minutes; later
+   starts are quick.
+
+Open **PC setup** in the launcher before your first long session. It says if the driver is too old or the pagefile
+too small.
+
+## What you need
+
+| | |
+|---|---|
+| **Windows** | Windows 10 or 11, 64-bit |
+| **Graphics card** | One with ray tracing and mesh shaders (DirectX 12 Ultimate): Radeon RX 6000 or newer, GeForce RTX 20 or newer, or Intel Arc. The game needs ray tracing for its lighting. |
+| **Video memory** | 8 GB for Low end, 12 GB for High end, 16 GB for Ultra |
+| **Graphics driver** | AMD 24.1.1 or newer (RX 9000: 25.3.1 or newer), NVIDIA 572.16 or newer |
+| **Memory** | 16 GB of RAM for Low end, 24 GB for High end, 32 GB for Ultra |
+| **Pagefile** | Managed by Windows, or at least 32 GB |
+| **Disk** | The game, plus 20 GB or more free for the shader cache (under 5 GB is too little) |
+
+The launcher never refuses a PC. It warns on **PC setup**, and on a weaker PC it proposes lower settings and says
+why.
+
+## Profiles
+
+A profile is the base for every setting. Anything you change on the other pages sits on top of it.
+
+| Profile | Runs the game as | Meant for |
+|---|---|---|
+| **Auto** | Picked for your PC: Low end under 12 GB of video memory or 24 GB of RAM, otherwise High end | Everyone, to start with |
+| **Low end** | Series S, 1080p, upscaler on Performance, lower detail | 8 GB cards with 16 GB of RAM |
+| **High end** | Series X, 1080p, upscaler on Quality, the game's own detail | 12 GB cards and up; under 16 GB the launcher recommends Series S detail instead |
+| **★ Ultra** | Series X, 1440p, upscaler on Ultra Quality, top detail | 16 GB cards with 32 GB of RAM |
+
+On top of the profile, the **Detail preset** (Potato, Low, Medium, High, Ultra) moves textures, shadows, grass and
+the rest in one step. Ray tracing stays on in every profile. The Home page also lists what it would **recommend
+for this PC**; nothing changes until you take it.
+
+## The launcher
+
+| Page | What it is for |
+|---|---|
+| **Home** | Your PC, the profile cards, quick settings, the game folder, and Play. |
+| **Graphics** | Console profile, ray tracing, resolution, ultrawide, HDR, upscaler and its quality, FSR version, frame rate cap, frame generation, Anti-Lag 2, streaming memory, the AMD crash fix. |
+| **Detail** | The Detail preset and every single detail setting: textures, shadows, reflections, particles, motion blur, field of view, HDR brightness. |
+| **Saves** | Your saves, the backups made before each Play, and bringing a save in from or out to another PC. |
+| **System** | Window mode, controls and button icons, intro videos, the mod menu, mods, multiplayer, shader compiling, crash reports, and a field for advanced switches. |
+| **PC setup** | Checks of the driver, GPU scheduling, Game Mode, pagefile, free space, GPU timeout, long paths and Controlled folder access. One button sets the pagefile to Windows-managed, after asking. |
+| **Tools** | Updates (and going back to the version before, until the game has started once), feedback, saving the logs as one zip, the shader cache, and the install's folders. |
+
+Point at a row to read what it does. A dot marks a setting you changed from its default, and changes save by
+themselves. Keys: **F5** or **Ctrl+Enter** plays, **1** to **7** switch pages.
+
+Above Play, on every page, are **Join Fluxer**, **Support ViCity**, and the build's version with **Check updates**.
+
+More about the launcher, its command line and its tests: [launcher/README.md](launcher/README.md).
+
+## In the game
+
+| Key | What it does |
+|---|---|
+| **F3** | Performance overlay: frame rate, upscaler, frame generation, ray tracing, memory |
+| **F4** | Mod menu (VISE). It is on by default; **System › Mod menu** turns it off |
+| **F7** | Multiplayer (sixm), when turned on under System. While it is on, story missions and the mod menu are off |
+| **F10** | The game's settings menu, with the key bindings; what you change there is kept |
+| **Alt+Enter** | Switches between borderless and a window |
+
+The window title says what is really running:
+
+```
+ViCity | Series X | High end | RT on | FSR 4.1 Quality | 30 fps (60 with frame generation, held to the 60 Hz display)
+```
+
+The first frame rate is what the game draws. The one in brackets is what you see with generated frames, and it
+says so when your display holds it back.
+
+### Mods
+
+Put `.dll` or `.asi` mods into the `mods` folder of the install; they load at the next start. **System › Mods**
+turns them all off without deleting anything, to find out whether a mod causes a problem. Only use mods from people
+you trust: a mod is a program and can do anything on your PC.
+
+## When something goes wrong
+
+1. **Open PC setup** and fix what it marks. A fixed pagefile below 32 GB and an old driver are behind many crashes.
+2. **A Radeon card "lost the device"** (the game closes and the log says `device removed`): set
+   **Graphics › AMD crash fix** to **On (all AMD cards)**. On RX 6000 it is already on with Auto; on other Radeons
+   the launcher offers it after such a crash. It can make shadows flicker on RX 9000.
+3. **Things pop in late:** that is **System › Shader compiles in play** on **Smooth**, the default: the game does
+   not wait for a shader it meets for the first time. **Complete** waits instead, so nothing is missing, but the
+   game stutters until every shader is compiled.
+4. **`bin\jaxe.exe` is gone:** your antivirus may have put it in quarantine. Restore it and allow the folder.
+5. **Send it to us.** After a crash the launcher asks whether to send a report, and **Tools › Send feedback** works
+   at any time. A report holds your card, processor, memory and Windows version, the build's version, your profile,
+   the crash line, and the newest logs and settings (always with a crash report; with feedback only if you leave
+   the box ticked). Your Windows user name, PC name and IPv4 addresses are taken out of the text first. Reports go
+   to the team's channel; there is no reply. **Tools › Save logs** makes a zip instead, to attach yourself.
+6. **Ask** in the [community on Fluxer](https://fluxer.gg/C2pOGQfG), or open an
+   [issue](https://github.com/saka-at/vicity/issues).
+
+<details>
+<summary><b>Where things are stored</b></summary>
+
+| What | Where |
+|---|---|
+| Settings | `jaxe.ini` in the install folder |
+| Logs | `logs\` in the install folder (`run-*.log`, `settings-*.txt`) |
+| Saves and the game's own settings | `data\<title id>\` in the install folder |
+| Mods | `mods\` in the install folder (also read: `bin\mods` and `%LOCALAPPDATA%\jaxe\mods`) |
+| Shader cache | `%LOCALAPPDATA%\jaxe\cache`, or the folder named by `CacheDir` in `jaxe.ini` |
+| Files an update replaced | `.vicity-update\previous` in the install folder |
+
+An update keeps your settings, saves, mods, caches and logs.
+
+</details>
+
+<details>
+<summary><b>Advanced switches</b></summary>
+
+Almost everything is a setting in the launcher. For the rest, **System › Advanced switches** takes `NAME=value`
+pairs separated by `;`. They are applied last, over every other setting. The ones asked for most:
+
+| Switch | Values | What it does |
+|---|---|---|
+| `JAXE_FRAME_RATE` | `60`, `0` | Frame rate cap; `0` is uncapped |
+| `JAXE_RESOLUTION` | `3840x2160`, `2560x1440`, `1920x1080`, `1664x936`, `1280x720` | Output size |
+| `JAXE_UPSCALER` | `fsr`, `xess`, `dlss`, `off` | Upscaler |
+| `JAXE_FSR_VERSION` | `4.1`, `4.0`, `3.1` | Forces an FSR version |
+| `JAXE_FRAME_GENERATION` | `2x` | Frame generation, with `JAXE_FRAME_GENERATOR` = `fsr` or `mv` |
+| `JAXE_XESS_FG` | `2`, `3`, `4` | XeSS frame generation |
+| `JAXE_ANTILAG2` | `1` | Anti-Lag 2 on Radeon |
+| `JAXE_HDR` | `1` | HDR10 output |
+| `JAXE_PERF_OVERLAY` | `1` | Shows the F3 overlay from the start |
+| `JAXE_CAPTION` | `detail`, `short`, `off` | Window title: with frame time and draws, the old short form, or left alone |
+| `JAXE_DS_HAPTICS` | `0`, `1` | DualSense haptics off, or forced on |
+| `JAXE_NO_MODS` | `1` | Loads no mods |
+| `JAXE_SESSION_WATCH` | `0` | Turns the once-a-minute log lines off |
+
+</details>
+
+<details>
+<summary><b>Reading the log</b></summary>
 
 - `memory:` (once a minute) ends with `process commit N MB; system commit N of N MB` (`system commit unknown`
   when Windows does not say it). Commit is memory the system has promised to back with RAM or the page file.
-  Windows charges the graphics card's memory jaxe uses to it as well, so jaxe's commit is about its RAM in use plus
+  Windows charges the graphics card's memory the game uses to it as well, so its commit is about its RAM in use plus
   its VRAM in use: a high figure alone is no leak. When the system commit reaches its limit (RAM plus page file),
   allocations fail: keep the page file system managed.
 - `session watch: minute N` (once a minute): the frame rate and the wait for the GPU over the minute's seconds in
   the world, beside the best minute so far, and the memory by pool in MB with the change since the last line. A
   `session watch: frames wait for the GPU` warning says when that wait steps to 4 times the best minute's (and at
   least 20 ms), with what changed since the last good minute. `JAXE_SESSION_WATCH=0` turns both off (on by default).
+
+</details>
+
+## Build from source
+
+You need Windows, the Visual Studio C++ build tools, and a current Windows SDK (for `dxc`, the shader compiler; the
+`DXC` variable can name another one). The Rust toolchain is named in `rust-toolchain.toml`; rustup installs it by
+itself. All commands start in the repository's folder.
+
+```powershell
+# the engine  ->  target\release\jaxe.exe  and  target\shader-replace
+cargo build --release -p jaxe
+
+# the launcher  ->  launcher\src-tauri\target\release\vicity.exe   (needs Node.js and pnpm)
+cd launcher
+pnpm install
+pnpm tauri build --no-bundle
+```
+
+A full install also holds files that are not built here, such as the Direct3D 12 runtime in `bin\D3D12` and the FSR
+runtime in `bin\fsr`. So the way to try your own build is to put it into an existing install:
+
+- `target\release\jaxe.exe` into `bin\`
+- the folder `target\shader-replace` into `bin\` too (the engine does not start without its replacement shaders)
+- `vicity.exe` beside `jaxe.ps1`
+
+```powershell
+cargo test --workspace --no-fail-fast                          # the engine's tests
+cd launcher; pnpm install; pnpm build; cd src-tauri; cargo test    # the launcher's tests
+```
+
+<details>
+<summary><b>What is where in this repository</b></summary>
+
+| Path | What it holds |
+|---|---|
+| `apps/jaxe` | The program itself: start-up, the Direct3D 12 runtime it brings, mods loading |
+| `crates/jaxe-core` | What every part shares: where your files live (never inside the repository), translations |
+| `crates/jaxe-pe`, `jaxe-loader` | Reading the console program and running its code inside our process |
+| `crates/jaxe-hle` | The console's system calls, answered on Windows (input, audio, storage) |
+| `crates/jaxe-gpu` | The console's graphics on Direct3D 12: upscalers, frame generation, HDR, the window |
+| `crates/jaxe-shader` | The console's shaders turned into shaders for your card |
+| `crates/jaxe-formats`, `jaxe-pipeline` | The console's data formats, and converting game data on your PC |
+| `crates/jaxe-game` | Everything that belongs to one game: its formats and the hooks in its code |
+| `crates/jaxe-coop`, `jaxe-coop-shell`, `jaxe-abi` | Two-player co-op (see `crates/jaxe-coop/FRAMEWORK.md`) |
+| `launcher` | The ViCity launcher (Tauri 2: Rust and TypeScript) |
+| `release` | The classic PowerShell launcher and the bundled OptiScaler |
+| `tools/gate`, `tools/jaxe-gate` | Unattended test runs that judge a build: PASS, FAIL or ERROR, with frame rates |
+| `tools/jaxe-replay` | Plays one captured frame back outside the game, to study a graphics fault |
+| `tools/jaxe-bench-plugin`, `crates/jaxe-tracy` | Measuring: a benchmark plugin and the Tracy profiler's hook |
+| `tools/report-relay` | The small web service that carries crash reports and feedback to the team |
+| `shaders/replace` | Hand-written replacement shaders |
+| `locales` | The engine's translations |
+
+</details>
+
+Changes are welcome as pull requests against `main`. Say what you tested and on which card, and say so plainly when
+a change was not run in the game.
+
+## Community and support
+
+- **[Fluxer](https://fluxer.gg/C2pOGQfG):** questions, help, and news of new builds.
+- **[Issues](https://github.com/saka-at/vicity/issues):** bugs and ideas, best together with a report sent from the
+  launcher.
+- **[PayPal](https://paypal.me/sakacom):** if you want to support the work. ViCity itself is free.
+
+## Credits and licence
+
+ViCity is a fork of [Jaxe](https://github.com/JaxeMaster/Jaxe) and stands on its authors' work. Several
+improvements were ported from other projects of the same family, named in the code where they are used: larp and
+larp-amd, Darner, DropItLikeItsHot, vodka and VIctory-xmem.
+
+Licensed under the **GNU General Public License v3.0 or later** (see [LICENSE](LICENSE)); this is a modified version
+of GPL-3.0 code. Parts from others keep their own licences:
+
+| Part | From | How it gets to you |
+|---|---|---|
+| OptiScaler, MFG Unlocker | OptiScaler (GPL-3.0), dashdogy/MFG-Unlocker (MIT) | In this repository, under `release/optiscaler` |
+| D3D12 Memory Allocator | AMD GPUOpen (MIT) | Source in `crates/jaxe-gpu/d3d12ma` |
+| NVIDIA Image Scaling | NVIDIA (MIT) | Source in `crates/jaxe-gpu/src/nis` |
+| AMD FidelityFX (FSR) | AMD | In the package (`bin\fsr`), loaded when the game runs |
+| Direct3D 12 Agility SDK | Microsoft | In the package (`bin\D3D12`) |
+| Intel XeSS, NVIDIA DLSS, Apex ANR | Intel, NVIDIA, apex-compute | Downloaded by the launcher when a setting needs them, at a fixed version and checked against a known hash |
+| VISE mod menu | letilav0 (MIT) | Downloaded at the first Play, since the mod menu is on by default: its author's newest release, checked against that release's own checksums |
+| sixm multiplayer | traidy2222 (GPL-3.0) | Downloaded when you turn multiplayer on: its author's newest release, with no hash check |
+| VI-Ultrawide | outcome | Downloaded when you turn ultrawide on, at a fixed version and checked against a known hash |
+
+ViCity is not affiliated with Microsoft, Xbox, or any game publisher. All trademarks belong to their owners.
