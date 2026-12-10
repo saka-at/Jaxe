@@ -3,8 +3,8 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::ffi::c_void;
-use std::sync::{Condvar, Mutex};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::object::{self, FENCE, HRESULT, Iid, Object, S_OK, Table, This, guid};
 use crate::resource::PAGEABLE_IIDS;
@@ -48,6 +48,8 @@ pub(crate) extern "system" fn create(
     out: *mut This,
 ) -> HRESULT {
     tracing::debug!(initial, flags, "fence: made");
+    // Read now, so that a wait at the process's end needs no lock for it.
+    wait_end_on();
     let fence = Box::new(Fence {
         object: Object::new(&FUNCTIONS),
         value: AtomicU64::new(initial),
@@ -108,28 +110,183 @@ impl Drop for FenceRef {
 /// The title's call: the value.
 extern "system" fn completed(this: This) -> u64 {
     let _zone = jaxe_tracy::zone_fine!("fence: completed value");
+    // Once the run's blocking waits have ended: `UINT64_MAX`, as D3D12 has
+    // it for a removed device.
+    if ENDING.ended() {
+        return u64::MAX;
+    }
     fence(this).value.load(Ordering::Acquire)
 }
 /// The value, for the layer's own looks.
 pub(crate) fn value(this: This) -> u64 {
     fence(this).value.load(Ordering::Acquire)
 }
+/// What a blocking wait answers when the run ends before its value comes:
+/// D3D12's answer once the device is removed (`DXGI_ERROR_DEVICE_REMOVED`).
+const DEVICE_REMOVED: HRESULT = 0x887A_0005_u32 as i32;
+
+/// How often a blocking wait looks whether the run has ended ([`run_ended`]).
+const LOOK_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// How long the run must look ended before the waits end: the host's own
+/// failure ([`crate::host::fail`]), which keeps them, usually starts first.
+const GONE_FOR: std::time::Duration =
+    std::time::Duration::from_millis(if cfg!(test) { 300 } else { 2000 });
+
+/// [`wait_end_on`], read at the first fence's creation.
+static WAIT_END: OnceLock<bool> = OnceLock::new();
+
+/// Whether blocking fence waits end with the run ([`run_ended`]):
+/// `JAXE_FENCE_WAIT_END=0` turns it off, and they then stay blocked until
+/// the process ends them.
+fn wait_end_on() -> bool {
+    crate::perf_flags::env_bool(&WAIT_END, "JAXE_FENCE_WAIT_END", "blocking fence waits end with the run")
+}
+
+#[link(name = "ntdll", kind = "raw-dylib")]
+unsafe extern "system" {
+    /// Whether the process is ending (`ExitProcess` has stopped its other
+    /// threads): a BOOLEAN.
+    fn RtlDllShutdownInProgress() -> u8;
+}
+
+/// The process is ending: every other thread, those that signal fences
+/// among them, has been stopped, perhaps holding a lock. Takes no lock.
+fn process_ending() -> bool {
+    // SAFETY: a plain query.
+    unsafe { RtlDllShutdownInProgress() != 0 }
+}
+
+/// Why no signal may come any more, if none can: the host device is
+/// removed and nothing ends the run for it ([`crate::host::failing`]: a
+/// failure that ends the process with its reports keeps the waits blocked
+/// until it is done).
+fn run_ended() -> Option<&'static str> {
+    if !wait_end_on() || crate::host::failing() || !crate::host::device_gone() {
+        return None;
+    }
+    Some("the host device is removed")
+}
+
+/// The end of blocking waits: once `ended`, a blocking wait whose value has
+/// not come returns [`DEVICE_REMOVED`] instead of blocking, and the ones
+/// blocked then (`blocked`: their fences, once per waiter) are woken.
+struct Ending {
+    ended: AtomicBool,
+    blocked: Mutex<Vec<usize>>,
+}
+
+impl Ending {
+    const fn new() -> Self {
+        Self { ended: AtomicBool::new(false), blocked: Mutex::new(Vec::new()) }
+    }
+
+    fn ended(&self) -> bool {
+        self.ended.load(Ordering::SeqCst)
+    }
+
+    /// Ends the waits: `ended` is set before `blocked` is taken, so a
+    /// waiter that registers after this sees it, and each fence's lock is
+    /// taken before its waiters are woken, so one that read `ended` false
+    /// is already waiting when the wake comes. Call it holding no fence's
+    /// lock.
+    fn end(&self, why: &str) {
+        if self.ended.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let blocked = self.blocked.lock().unwrap_or_else(|e| e.into_inner());
+        for &fence in blocked.iter() {
+            // SAFETY: a fence a waiter is blocked in: the waiter is inside
+            // the title's call on it, and takes itself off `blocked` (this
+            // lock) before it returns.
+            let fence = unsafe { &*(fence as *const Fence) };
+            drop(fence.waiters.lock().unwrap_or_else(|e| e.into_inner()));
+            fence.changed.notify_all();
+        }
+        let count = blocked.len();
+        drop(blocked);
+        tracing::warn!(why, blocked = count, "fence: blocking waits end, no signal can come");
+    }
+}
+
+/// The run's.
+static ENDING: Ending = Ending::new();
+
+/// A waiter on `blocked` for as long as it lives.
+struct Blocked<'a>(&'a Ending, usize);
+
+impl<'a> Blocked<'a> {
+    fn enter(ending: &'a Ending, fence: &Fence) -> Self {
+        let at = fence as *const Fence as usize;
+        ending.blocked.lock().unwrap_or_else(|e| e.into_inner()).push(at);
+        Self(ending, at)
+    }
+}
+
+impl Drop for Blocked<'_> {
+    fn drop(&mut self) {
+        let mut blocked = self.0.blocked.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = blocked.iter().position(|&f| f == self.1) {
+            blocked.swap_remove(i);
+        }
+    }
+}
+
+/// Whether the run's blocking fence waits have ended (the host device is
+/// removed, `JAXE_FENCE_WAIT_END`).
+pub fn waits_ended() -> bool {
+    ENDING.ended()
+}
+
 impl Fence {
     /// Blocks until `self.value` reaches at least `value` (`SetEventOnCompletion`
-    /// with a null event handle). Invokes `settle` once without holding
-    /// `self.waiters` when `value` has not been reached yet, then waits on
-    /// `self.changed` under `self.waiters` so signals from [`set`] cannot be lost.
-    fn wait_null_event_with(&self, value: u64, settle: impl FnOnce()) -> HRESULT {
+    /// with a null event handle), or `ending` ends the waits
+    /// ([`DEVICE_REMOVED`]): a blocked waiter asks `gone` every [`LOOK_EVERY`]
+    /// whether the run has ended, and ends `ending` once it has said so for
+    /// [`GONE_FOR`]. Invokes `settle` once
+    /// without holding `self.waiters` when `value` has not been reached yet, then
+    /// waits on `self.changed` under `self.waiters` so signals from [`set`] cannot
+    /// be lost. Nothing is held while blocked (`Condvar::wait` lets the lock
+    /// go) and `gone` is asked with no lock held.
+    fn wait_null_event_with(
+        &self,
+        value: u64,
+        ending: &Ending,
+        gone: impl Fn() -> Option<&'static str>,
+        settle: impl FnOnce(),
+    ) -> HRESULT {
         if self.value.load(Ordering::Acquire) >= value {
             return S_OK;
         }
+        if ending.ended() {
+            return DEVICE_REMOVED;
+        }
         settle();
-        let waiters = self.waiters.lock().unwrap_or_else(|e| e.into_inner());
-        let _waiters = self
-            .changed
-            .wait_while(waiters, |_| self.value.load(Ordering::Acquire) < value)
-            .unwrap_or_else(|e| e.into_inner());
-        S_OK
+        let _blocked = Blocked::enter(ending, self);
+        let mut gone_since = None;
+        let reached = loop {
+            let waiters = self.waiters.lock().unwrap_or_else(|e| e.into_inner());
+            let (waiters, _) = self
+                .changed
+                .wait_timeout_while(waiters, LOOK_EVERY, |_| {
+                    self.value.load(Ordering::Acquire) < value && !ending.ended()
+                })
+                .unwrap_or_else(|e| e.into_inner());
+            let reached = self.value.load(Ordering::Acquire) >= value;
+            drop(waiters);
+            if reached || ending.ended() {
+                break reached;
+            }
+            match gone() {
+                Some(why) => {
+                    if gone_since.get_or_insert_with(std::time::Instant::now).elapsed() >= GONE_FOR {
+                        ending.end(why);
+                    }
+                }
+                None => gone_since = None,
+            }
+        };
+        if reached { S_OK } else { DEVICE_REMOVED }
     }
 }
 
@@ -137,7 +294,12 @@ extern "system" fn set_event_on_completion(this: This, value: u64, event: *mut c
     let _zone = jaxe_tracy::zone!("fence: SetEventOnCompletion");
     let fence = fence(this);
     if event.is_null() {
-        return fence.wait_null_event_with(value, || {
+        // The process is ending and no signal can come: answered with no
+        // lock taken and nothing logged (a stopped thread may hold either).
+        if fence.value.load(Ordering::Acquire) < value && WAIT_END.get() == Some(&true) && process_ending() {
+            return DEVICE_REMOVED;
+        }
+        return fence.wait_null_event_with(value, &ENDING, run_ended, || {
             // With submissions sent to the card and not waited for
             // (`crate::host::late`) the signal may be behind them: settle
             // them without holding `fence.waiters` before blocking.
@@ -173,12 +335,41 @@ pub(crate) fn set(this: This, value: u64) {
     });
     drop(waiters);
     fence.changed.notify_all();
+    if TITLE_WAITS.load(Ordering::Relaxed) {
+        // SAFETY: wakes threads blocked in [`wait_on_value`] on the
+        // fence's value; any address may be passed.
+        unsafe { windows_sys::Win32::System::Threading::WakeByAddressAll((&raw const fence.value).cast()) };
+    }
 }
 pub(crate) extern "system" fn signal(this: This, value: u64) -> HRESULT {
     set(this, value);
     // A queue may have waited for it: what it held runs now.
     crate::queue::release_held(false, crate::queue::Releaser::Fence);
     S_OK
+}
+
+/// Whether the title's own fence wait is ours (`apps/jaxe` `hooks.rs`
+/// `fence_wait`, `JAXE_TITLE_FENCE_WAIT=1`): [`set`] then wakes the threads
+/// it blocks on a fence's value.
+static TITLE_WAITS: AtomicBool = AtomicBool::new(false);
+
+/// The title's fence wait blocks in [`wait_on_value`] from now on.
+pub fn wake_title_waits() {
+    TITLE_WAITS.store(true, Ordering::Relaxed);
+}
+
+/// Blocks until the value at `at` (a fence's value, from its GPU address)
+/// is no longer `seen`, or `ms` pass: woken by [`set`] once
+/// [`wake_title_waits`]. False on the time passing.
+///
+/// # Safety
+///
+/// `at` is a live, aligned 64-bit value for the length of the call.
+pub unsafe fn wait_on_value(at: *const AtomicU64, seen: u64, ms: u32) -> bool {
+    // SAFETY: by contract; `seen` is ours.
+    unsafe {
+        windows_sys::Win32::System::Threading::WaitOnAddress(at.cast(), (&raw const seen).cast(), size_of::<u64>(), ms) != 0
+    }
 }
 
 extern "system" fn creation_flags(this: This) -> u32 {
@@ -321,7 +512,7 @@ mod tests {
         let f = Arc::new(TestFence::new(0));
         let settle_calls = AtomicUsize::new(0);
         let ptr = f.ptr();
-        let hr = fence(ptr).wait_null_event_with(7, || {
+        let hr = fence(ptr).wait_null_event_with(7, &Ending::new(), || None, || {
             settle_calls.fetch_add(1, Ordering::Relaxed);
             set(ptr, 7);
         });
@@ -336,12 +527,136 @@ mod tests {
             let signaller = std::thread::spawn(move || {
                 set(f_s.ptr(), target);
             });
-            let hr = fence(f.ptr()).wait_null_event_with(target, || {
+            let hr = fence(f.ptr()).wait_null_event_with(target, &Ending::new(), || None, || {
                 std::thread::yield_now();
             });
             assert_eq!(hr, S_OK);
             signaller.join().unwrap();
         }
+    }
+
+    /// Waits until `count` waiters are blocked under `ending`.
+    fn wait_until_blocked(ending: &Ending, count: usize) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while ending.blocked.lock().unwrap().len() != count {
+            assert!(Instant::now() < deadline, "no waiter blocked");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn null_event_waiter_is_released_when_the_run_ends() {
+        let f = TestFence::new(0);
+        let ending = Ending::new();
+        std::thread::scope(|s| {
+            let waiter = s.spawn(|| fence(f.ptr()).wait_null_event_with(5, &ending, || None, || {}));
+            wait_until_blocked(&ending, 1);
+            assert!(!waiter.is_finished());
+            let started = Instant::now();
+            ending.end("test");
+            assert_eq!(waiter.join().unwrap(), DEVICE_REMOVED);
+            assert!(started.elapsed() < Duration::from_secs(1));
+        });
+        assert!(ending.blocked.lock().unwrap().is_empty());
+        // The value did not move: the end released the waiter, not a signal.
+        assert_eq!(value(f.ptr()), 0);
+    }
+
+    #[test]
+    fn a_blocked_waiter_sees_the_device_gone_and_releases_the_others() {
+        let f = TestFence::new(0);
+        let other = TestFence::new(0);
+        let ending = Ending::new();
+        let removed = AtomicBool::new(false);
+        let gone = || removed.load(Ordering::Acquire).then_some("test: device removed");
+        std::thread::scope(|s| {
+            let first = s.spawn(|| fence(f.ptr()).wait_null_event_with(5, &ending, gone, || {}));
+            let second = s.spawn(|| fence(other.ptr()).wait_null_event_with(5, &ending, || None, || {}));
+            wait_until_blocked(&ending, 2);
+            // Still blocked over several looks while the device is there.
+            std::thread::sleep(LOOK_EVERY * 3);
+            assert!(!first.is_finished() && !second.is_finished());
+            let started = Instant::now();
+            removed.store(true, Ordering::Release);
+            assert_eq!(first.join().unwrap(), DEVICE_REMOVED);
+            assert_eq!(second.join().unwrap(), DEVICE_REMOVED);
+            let took = started.elapsed();
+            assert!(took >= GONE_FOR && took < GONE_FOR + LOOK_EVERY * 20, "{took:?}");
+        });
+        assert!(ending.ended());
+    }
+
+    #[test]
+    fn after_the_end_waits_return_at_once() {
+        let f = TestFence::new(3);
+        let ending = Ending::new();
+        ending.end("test");
+        let settled = AtomicBool::new(false);
+        let settle = || settled.store(true, Ordering::Relaxed);
+        // Reached: as before.
+        assert_eq!(fence(f.ptr()).wait_null_event_with(3, &ending, || None, settle), S_OK);
+        // Not reached: no block and no settling.
+        assert_eq!(fence(f.ptr()).wait_null_event_with(4, &ending, || None, settle), DEVICE_REMOVED);
+        assert!(!settled.load(Ordering::Relaxed));
+        assert!(ending.blocked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_end_racing_a_waiter_never_leaves_it_blocked() {
+        let f = TestFence::new(0);
+        for round in 0..64 {
+            let ending = Ending::new();
+            std::thread::scope(|s| {
+                let waiter = s.spawn(|| fence(f.ptr()).wait_null_event_with(1, &ending, || None, std::thread::yield_now));
+                if round % 2 == 0 {
+                    std::thread::yield_now();
+                }
+                ending.end("test");
+                assert_eq!(waiter.join().unwrap(), DEVICE_REMOVED);
+            });
+        }
+    }
+
+    #[test]
+    fn a_signal_reaches_a_waiter_while_another_fence_is_waited_for() {
+        // `set` of one fence takes only that fence's lock: a waiter blocked
+        // on another holds nothing it needs.
+        let f = TestFence::new(0);
+        let other = TestFence::new(0);
+        let ending = Ending::new();
+        std::thread::scope(|s| {
+            let blocked = s.spawn(|| fence(other.ptr()).wait_null_event_with(9, &ending, || None, || {}));
+            let waiter = s.spawn(|| fence(f.ptr()).wait_null_event_with(2, &ending, || None, || {}));
+            wait_until_blocked(&ending, 2);
+            set(f.ptr(), 2);
+            assert_eq!(waiter.join().unwrap(), S_OK);
+            assert!(!blocked.is_finished());
+            set(other.ptr(), 9);
+            assert_eq!(blocked.join().unwrap(), S_OK);
+        });
+        assert!(ending.blocked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_wait_on_the_value_is_woken_by_a_signal() {
+        wake_title_waits();
+        let f = TestFence::new(0);
+        let at = &fence(f.ptr()).value;
+        std::thread::scope(|s| {
+            let waiter = s.spawn(|| {
+                let started = Instant::now();
+                // Long enough that only the wake ends it in time; a
+                // spurious return looks again.
+                while at.load(Ordering::Acquire) == 0 {
+                    // SAFETY: the test fence's value lives through the scope.
+                    unsafe { wait_on_value(at, 0, 10_000) };
+                }
+                started.elapsed()
+            });
+            std::thread::sleep(Duration::from_millis(20));
+            set(f.ptr(), 1);
+            assert!(waiter.join().unwrap() < Duration::from_secs(5));
+        });
     }
 
     #[test]
