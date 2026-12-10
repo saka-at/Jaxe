@@ -1,0 +1,179 @@
+# Checks of every pull request and of main: the engine (build check, tests, informative clippy), the launcher
+# (front end, format, clippy, tests, parity with jaxe.ps1) and the scripts. Read-only: no secrets, no writes.
+# A package of a pull request for testers: the release workflow's dry run (label the pull request "build").
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  engine-check:
+    name: Engine build check and clippy
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - name: Shader compiler (pinned dxc, for apps/jaxe/build.rs)
+        shell: pwsh
+        run: |
+          $dxc = ./tools/package/package.ps1 -FetchDxc
+          "DXC=$dxc" >> $env:GITHUB_ENV
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: engine-check
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: cargo check -p jaxe
+        run: cargo check -p jaxe --locked
+      # The engine is not clippy-clean: the count goes to the summary, the job does not fail on it.
+      - name: cargo clippy -p jaxe (informative)
+        continue-on-error: true
+        shell: pwsh
+        env:
+          CARGO_TERM_COLOR: never
+        run: |
+          cargo clippy -p jaxe --locked --message-format short 2>&1 | Tee-Object -Variable out | Out-Host
+          $n = @($out | Select-String -Pattern ': warning: ').Count
+          "### Engine clippy: $n warnings (informative, not a failure)" >> $env:GITHUB_STEP_SUMMARY
+
+  engine-test:
+    name: Engine tests
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - name: Shader compiler (pinned dxc, for apps/jaxe/build.rs)
+        shell: pwsh
+        run: |
+          $dxc = ./tools/package/package.ps1 -FetchDxc
+          "DXC=$dxc" >> $env:GITHUB_ENV
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: engine-test
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Every test runs on the runner, the GPU ones included (WARP, or they find no card and say so), except two, by
+      # name:
+      # - jaxe-loader minidump::tests::writer_child is a helper that a sibling test starts in a child process with its
+      #   own command line. The sibling sets JAXE_MINIDUMP_WRITER for the whole test process (std::env::set_var), so
+      #   the parent's own copy of the helper, run after it, finds the variable, has no arguments and panics: a race
+      #   between two tests, not a fault of the code. The child run (inside the sibling test) is not skipped.
+      # - jaxe-gpu cardmem::tests::a_reader_never_pairs_one_looks_count_with_anothers_room is a timing test known to
+      #   fail now and then under load: it runs in the next step on its own.
+      - name: cargo test --workspace
+        run: >-
+          cargo test --workspace --no-fail-fast --locked --
+          --skip minidump::tests::writer_child
+          --skip cardmem::tests::a_reader_never_pairs_one_looks_count_with_anothers_room
+      - name: cardmem timing test (alone, up to 3 tries)
+        shell: pwsh
+        run: |
+          for ($try = 1; $try -le 3; $try++) {
+            cargo test --locked -p jaxe-gpu --lib cardmem::tests::a_reader_never_pairs_one_looks_count_with_anothers_room -- --exact
+            if (-not $LASTEXITCODE) { if ($try -gt 1) { "::warning::cardmem timing test passed on try $try" }; exit 0 }
+          }
+          exit 1
+
+  launcher:
+    name: Launcher
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: launcher
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.34.10
+          package_json_file: launcher/package.json
+          cache: true
+          cache_dependency_path: launcher/pnpm-lock.yaml
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: launcher/src-tauri -> target
+          key: launcher
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile
+      - name: pnpm build
+        run: pnpm build
+      - name: cargo fmt --check
+        working-directory: launcher/src-tauri
+        run: cargo fmt --check
+      - name: cargo clippy -D warnings
+        working-directory: launcher/src-tauri
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: cargo test
+        working-directory: launcher/src-tauri
+        run: cargo test --locked
+      - name: Parity with jaxe.ps1's Get-Launch (3000 cases)
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\parity.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:VICITY_PARITY = Join-Path $env:TEMP 'vicity-parity'
+          Set-Location src-tauri
+          cargo test --locked parity -- --nocapture
+
+  scripts:
+    name: Scripts and tools
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Windows PowerShell 5.1's parser: the one the classic launcher runs under.
+      - name: PowerShell scripts parse
+        shell: powershell
+        run: |
+          $bad = 0
+          foreach ($f in 'release\jaxe.ps1', 'tools\package\package.ps1', 'tools\gate\gate.ps1', 'launcher\tools\parity.ps1', 'launcher\tools\e2e-play.ps1') {
+            $tokens = $null; $errors = $null
+            [void][Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$tokens, [ref]$errors)
+            foreach ($e in $errors) { Write-Host "::error file=$f,line=$($e.Extent.StartLineNumber)::$($e.Message)"; $bad++ }
+            Write-Host "$f : $($errors.Count) errors"
+          }
+          if ($bad) { exit 1 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+      - name: Report relay tests (node --test)
+        working-directory: tools/report-relay
+        run: npm test
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: tools/jaxe-gate -> target
+          key: jaxe-gate
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: jaxe-gate tests
+        run: cargo test --locked --manifest-path tools/jaxe-gate/Cargo.toml

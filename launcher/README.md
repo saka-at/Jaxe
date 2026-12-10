@@ -145,10 +145,34 @@ Put `vicity.exe` in the install folder, beside `jaxe.ps1` and `bin\`. It finds t
   records its arguments and environment; the stub's record, the game settings file, OptiScaler's ini and the files
   put in place are compared.
 - `cargo test downloads -- --ignored`: every download for real (about 200 MB) into a temporary folder.
+- `$env:VICITY_PACKAGE="<folder>\jaxe-v<version>.zip"; cargo test update::tests::release_package`: a package made
+  by `tools\package\package.ps1` through the updater (its name, `SHA256SUMS.txt` beside it, unpacking, putting it over
+  an install that has a player's files, going back). The release workflow runs it on every package.
+
+GitHub runs `cargo fmt --check`, clippy, `cargo test` and the parity check on every pull request
+(`.github/workflows/ci.yml`).
+
+## Making a release
+
+Tag a commit of `main` with `v<version>` and push the tag:
+
+```powershell
+git fetch origin
+git tag v2026.12.10.1 origin/main
+git push origin v2026.12.10.1
+```
+
+The Release workflow (`.github/workflows/release.yml`) builds the engine and the launcher, makes the package with
+`tools\package\package.ps1`, checks it with the updater's test above, and publishes the release with
+`jaxe-v<version>.zip`, `SHA256SUMS.txt`, GitHub's generated notes and how to install. Every launcher's Check updates
+offers it from then on. Releases, drafts included, come only from commits on `main` (a tag elsewhere publishes
+nothing), and never twice for one version. To look at a release before it is public, run the workflow by hand
+(Actions, Release, Run workflow) with the version: it makes a draft, published on its page. For a test package without
+a release, run it with `dry_run`, from any branch, or label a pull request `build`: the package is a workflow
+artifact.
 
 ## Next steps
 
-1. Releases: publish `jaxe-v<version>.zip` with a `SHA256SUMS.txt` beside it (the updater installs nothing without
-   it).
+1. Signing: the release's files are not signed, so Windows SmartScreen warns at the first start.
 2. Languages (the classic launcher's ten translations).
 3. Retire `jaxe.ps1` once nothing needs it.

@@ -1,0 +1,278 @@
+# Builds ViCity's install package and publishes it as a GitHub release.
+#
+# Making a release: tag main's commit with v<version> and push the tag, e.g.
+#     git fetch origin
+#     git tag v2026.12.10.1 origin/main
+#     git push origin v2026.12.10.1
+# The workflow builds the engine and the launcher, assembles the package (tools/package/package.ps1: version.txt,
+# the third-party files at pinned, hash-checked versions, the check that no game or player data is in it), runs the
+# launcher's updater code over the zip, and publishes the release with jaxe-v<version>.zip and SHA256SUMS.txt (what
+# the launcher's updater installs), GitHub's generated notes and how to install.
+#
+# By hand: Actions > Release > Run workflow, with a version. "draft" (on by default) makes a draft release to look
+# at before it is public: publish it on the release's page (that makes the tag; the run the tag starts sees the
+# release and builds nothing). "dry_run" only builds the package as a workflow artifact, from any branch.
+#
+# Releases, drafts included, are made only from commits on main, never twice for one version, and never for a
+# pull request.
+#
+# Pull requests: a dry run (build and package, the zip as a workflow artifact, no release) when they change this
+# workflow, tools/package/ or release/, and on any pull request labelled "build" (a package for testers).
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version, two to four numbers (e.g. 2026.12.10.1); the release is v<version>'
+        required: true
+        type: string
+      draft:
+        description: 'Make a draft release (look at it before it is public)'
+        type: boolean
+        default: true
+      dry_run:
+        description: 'Only build the package as a workflow artifact, no release'
+        type: boolean
+        default: false
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+permissions:
+  contents: read
+
+# One run per pull request or ref; a new push to a pull request cancels its running build. Adding a label other
+# than "build" gets a group of its own, so it cancels nothing (its run builds nothing).
+concurrency:
+  group: release-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'build' && format('-label-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # Names the planned jaxe -> vicity rename changes (tools/package/package.ps1 has its own block of them).
+  PACKAGE_PREFIX: jaxe-v
+  LAUNCHER_EXE: vicity.exe
+
+jobs:
+  # Before any build: the version, whether to build, whether to release, and the release's rules.
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      build: ${{ steps.plan.outputs.build }}
+      release: ${{ steps.plan.outputs.release }}
+    steps:
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          HAS_BUILD_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'build') }}
+          PR: ${{ github.event.pull_request.number }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            push) v="${GITHUB_REF_NAME#v}" ;;
+            workflow_dispatch) v="$(printf '%s' "$INPUT_VERSION" | tr -d '[:space:]')"; v="${v#v}" ;;
+            # A test build: older than any release, so an install of it takes the newest release when offered.
+            *) v="0.0.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" ;;
+          esac
+          if ! [[ "$v" =~ ^[0-9]{1,9}(\.[0-9]{1,9}){1,3}$ ]]; then
+            echo "::error::Not a version (two to four numbers): '$v'"
+            exit 1
+          fi
+          build=true
+          release=false
+          if [ "$EVENT" = pull_request ]; then
+            if [ "$ACTION" = labeled ] && [ "$LABEL" != build ]; then
+              build=false
+            else
+              files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename')
+              if [ "$HAS_BUILD_LABEL" = true ] || grep -Eq '^(\.github/workflows/release\.yml$|tools/package/|release/)' <<< "$files"; then
+                build=true
+              else
+                build=false
+              fi
+            fi
+          elif [ "$EVENT" = push ] || [ "$INPUT_DRY_RUN" != true ]; then
+            release=true
+            tag="v$v"
+            # Only from a commit on main: a tag pushed by mistake on a branch, or a run from a branch, releases nothing.
+            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+            if [ "$status" != identical ] && [ "$status" != behind ]; then
+              echo "::error::$GITHUB_SHA is not on main ($status): no release from it. Use dry_run for a test package."
+              exit 1
+            fi
+            # Never twice. (A draft is seen here only once published; the release job checks drafts again.)
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+              if [ "$EVENT" = push ]; then
+                # The tag of a draft that was just published on its page: the release is there already.
+                echo "::notice::The release $tag exists already: nothing to build."
+                build=false
+                release=false
+              else
+                echo "::error::The release $tag exists already. Pick another version."
+                exit 1
+              fi
+            elif [ "$EVENT" = workflow_dispatch ] && gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > /dev/null 2>&1; then
+              echo "::error::The tag $tag exists already: push the tag to release it, or pick another version."
+              exit 1
+            fi
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "Version $v ($EVENT): build $build, release $release" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Build and package
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - name: Shader compiler (pinned dxc, for apps/jaxe/build.rs)
+        shell: pwsh
+        run: |
+          $dxc = ./tools/package/package.ps1 -FetchDxc
+          "DXC=$dxc" >> $env:GITHUB_ENV
+      # Saved from main and from pull requests only: a tag's cache could be used by no later run.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            . -> target
+            launcher/src-tauri -> target
+          key: release
+          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
+      - name: Build the engine (release, fat LTO)
+        run: cargo build --release -p jaxe --locked
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.34.10
+          package_json_file: launcher/package.json
+          cache: true
+          cache_dependency_path: launcher/pnpm-lock.yaml
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+      - name: Build the launcher
+        working-directory: launcher
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm tauri build --no-bundle -- --locked
+      - name: Package
+        shell: pwsh
+        run: ./tools/package/package.ps1 -Version $env:VERSION
+      - name: Check the package with the launcher's updater code
+        working-directory: launcher/src-tauri
+        shell: pwsh
+        run: |
+          $env:VICITY_PACKAGE = Join-Path $env:GITHUB_WORKSPACE "target\package\$env:PACKAGE_PREFIX$env:VERSION.zip"
+          cargo test --locked update::tests::release_package -- --exact --nocapture
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Summary
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:GITHUB_WORKSPACE "target\package"
+          $zip = Get-Item (Join-Path $dir "$env:PACKAGE_PREFIX$env:VERSION.zip")
+          $files = Get-ChildItem -Recurse -File (Join-Path $dir "$env:PACKAGE_PREFIX$env:VERSION")
+          @(
+            "### $($zip.Name)"
+            ''
+            "$($files.Count) files, $([math]::Round($zip.Length / 1MB, 1)) MB. SHA256SUMS.txt:"
+            ''
+            '```'
+            (Get-Content (Join-Path $dir 'SHA256SUMS.txt'))
+            '```'
+          ) -join "`n" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vicity-package-${{ env.VERSION }}
+          path: |
+            target/package/${{ env.PACKAGE_PREFIX }}${{ env.VERSION }}.zip
+            target/package/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  release:
+    name: GitHub release
+    needs: [prepare, build]
+    # Only when prepare said so: never for a pull request, a dry run, or a release that exists.
+    if: needs.prepare.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vicity-package-${{ needs.prepare.outputs.version }}
+          path: dist
+      - name: Check the checksum
+        working-directory: dist
+        run: sha256sum --check --strict SHA256SUMS.txt
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          EVENT: ${{ github.event_name }}
+          DRAFT: ${{ inputs.draft }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          zip="${PACKAGE_PREFIX}${VERSION}.zip"
+          # Drafts too (this token sees them): never a second release of one version.
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::A release $tag exists already (maybe a draft). Delete it or pick another version."
+            exit 1
+          fi
+          args=(--repo "$GITHUB_REPOSITORY" --title "ViCity $VERSION" --notes-file notes.md --generate-notes)
+          if [ "$EVENT" = push ]; then
+            args+=(--verify-tag)
+          else
+            # By hand: the tag is made from this run's commit (for a draft, when it is published).
+            args+=(--target "$GITHUB_SHA")
+            if [ "$DRAFT" != false ]; then args+=(--draft); fi
+          fi
+          cat > notes.md <<'EOF'
+          ## How to install
+
+          1. Download **@ZIP@** below.
+          2. Unpack it into a new, empty folder.
+          3. Start **@LAUNCHER@**.
+          4. Pick your game folder: the one that holds `MicrosoftGame.Config` and the game's `.exe`. No game files are
+             included: you need your own copy of the game.
+          5. Press **Play**. The first Play needs the internet, and the game's shaders are compiled once (10 to 30
+             minutes, with a progress bar).
+
+          Windows SmartScreen may warn when you start @LAUNCHER@, because the files are not signed: choose
+          **More info**, then **Run anyway**. The zip's SHA-256 is in `SHA256SUMS.txt` (in PowerShell:
+          `Get-FileHash @ZIP@`).
+
+          Already have ViCity? **Check updates** in the launcher installs this version and keeps your settings, saves
+          and mods.
+
+          EOF
+          sed -i -e "s/@ZIP@/$zip/g" -e "s/@LAUNCHER@/$LAUNCHER_EXE/g" notes.md
+          gh release create "$tag" "${args[@]}" "dist/$zip" dist/SHA256SUMS.txt
+          echo "Release $tag: $(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,isDraft --jq '.url + " (draft: " + (.isDraft|tostring) + ")"')" >> "$GITHUB_STEP_SUMMARY"

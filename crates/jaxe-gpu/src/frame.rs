@@ -130,8 +130,8 @@ pub(crate) extern "system" fn set_interval(
         us => Duration::from_micros(u64::from(us)),
     };
     // The title makes its interval a whole fraction of the display (60 / 40 rounds to 1: a 40 cap ran at 60, only
-    // 30 worked). The cap asked for (JAXE_FRAME_RATE) is the shortest a frame may take; 0 (no cap) leaves it alone.
-    let capped = cap_interval().map_or(asked, |cap| asked.max(cap));
+    // 30 worked). The cap asked for (JAXE_FRAME_RATE) is the frame's interval ([`under_player_cap`]).
+    let capped = under_player_cap(asked, cap_interval());
     // Frame generation's cap for the display's refresh on top ([`follow`]).
     let interval = under_cap(capped, crate::fgrate::cap());
     HELD.store(interval > capped, Ordering::Relaxed);
@@ -146,15 +146,49 @@ pub(crate) extern "system" fn set_interval(
     S_OK
 }
 
-/// The frame time of the cap the player picked (`JAXE_FRAME_RATE`, 1 to 1000 a second); `None` without one or at 0.
-fn cap_interval() -> Option<Duration> {
-    static CAP: OnceLock<Option<Duration>> = OnceLock::new();
+/// The shortest frame interval when uncapped (1000 a second).
+const UNCAPPED: Duration = Duration::from_millis(1);
+
+/// The cap the player picked (`JAXE_FRAME_RATE`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cap {
+    /// None set: the title's own interval.
+    None,
+    /// 0: no cap at all.
+    Uncapped,
+    /// 1 to 1000 a second: the frame's interval.
+    Rate(Duration),
+}
+
+/// The interval for the title's `asked` under the player's `cap`, before frame generation's ([`under_cap`]). The
+/// display reported to the title is 60 Hz (`dxgi::display_hz`), so the title's fastest is a sixtieth (its own cap of
+/// 120 rounded to the display): a faster cap (75, 90, 120) gives it way (taking the longer of the two held them all
+/// at 60), while a slower interval the title asks for itself (30) stays. Uncapped: frames may begin a millisecond
+/// apart, as fast as the PC runs (the title's 1/60 would still hold them to 60). Ported from Jaxe v2026.12.10.1; unlike
+/// there, Uncapped also keeps a slower interval the title asks for itself, as a cap does: its menus and videos ask
+/// for a flat 33.3 ms (`jaxe_loader::frame_rate`), which a millisecond would spin through.
+fn under_player_cap(asked: Duration, cap: Cap) -> Duration {
+    match cap {
+        Cap::None => asked,
+        Cap::Uncapped if asked <= SIXTIETH => UNCAPPED,
+        Cap::Uncapped => asked,
+        Cap::Rate(cap) if asked <= SIXTIETH => cap,
+        Cap::Rate(cap) => asked.max(cap),
+    }
+}
+
+/// The cap the player picked (`JAXE_FRAME_RATE`: 1 to 1000 a second, 0 uncapped).
+fn cap_interval() -> Cap {
+    static CAP: OnceLock<Cap> = OnceLock::new();
     *CAP.get_or_init(|| cap_from(std::env::var("JAXE_FRAME_RATE").ok().as_deref()))
 }
 
-fn cap_from(v: Option<&str>) -> Option<Duration> {
-    let rate = v?.trim().parse::<u32>().ok().filter(|r| (1..=1000).contains(r))?;
-    Some(Duration::from_secs_f64(1.0 / f64::from(rate)))
+fn cap_from(v: Option<&str>) -> Cap {
+    match v.and_then(|v| v.trim().parse::<u32>().ok()) {
+        Some(0) => Cap::Uncapped,
+        Some(r @ 1..=1000) => Cap::Rate(Duration::from_secs_f64(1.0 / f64::from(r))),
+        _ => Cap::None,
+    }
 }
 
 #[cfg(test)]
@@ -163,15 +197,63 @@ mod cap_tests {
 
     #[test]
     fn cap_is_the_shortest_frame() {
-        assert_eq!(cap_from(None), None);
-        assert_eq!(cap_from(Some("0")), None);
-        assert_eq!(cap_from(Some("x")), None);
-        let forty = cap_from(Some("40")).unwrap();
+        assert_eq!(cap_from(None), Cap::None);
+        assert_eq!(cap_from(Some("0")), Cap::Uncapped);
+        assert_eq!(cap_from(Some(" 0 ")), Cap::Uncapped);
+        assert_eq!(cap_from(Some("x")), Cap::None);
+        assert_eq!(cap_from(Some("1001")), Cap::None);
+        assert_eq!(cap_from(Some("-1")), Cap::None);
+        let Cap::Rate(forty) = cap_from(Some("40")) else { panic!() };
         assert_eq!(forty, Duration::from_millis(25));
         // 40 over the title's 60 interval: 25 ms; 30 keeps the title's 33.3 ms.
-        assert_eq!(Duration::from_micros(16_667).max(forty), forty);
-        let thirty = cap_from(Some("30")).unwrap();
-        assert!(thirty.as_micros() == 33_333 && Duration::from_micros(33_333).max(thirty) == thirty);
+        assert_eq!(under_player_cap(SIXTIETH, Cap::Rate(forty)), forty);
+        let Cap::Rate(thirty) = cap_from(Some("30")) else { panic!() };
+        assert!(thirty.as_micros() == 33_333 && under_player_cap(Duration::from_micros(33_333), Cap::Rate(thirty)) == thirty);
+    }
+
+    /// The interval a cap gives with the title at its fastest (a sixtieth, or 0: none set) and at its own 30, and
+    /// what frame generation's cap for the display's refresh makes of it.
+    #[test]
+    fn caps_above_sixty_and_uncapped_pass_the_titles_sixtieth() {
+        let rate = |v: &str| under_player_cap(SIXTIETH, cap_from(Some(v)));
+        let us = |d: Duration| d.as_micros();
+        // No cap: the title's own.
+        assert_eq!(under_player_cap(SIXTIETH, Cap::None), SIXTIETH);
+        assert_eq!(us(rate("30")), 33_333);
+        assert_eq!(rate("60"), Duration::from_secs_f64(1.0 / 60.0));
+        assert_eq!(us(rate("75")), 13_333);
+        assert_eq!(us(rate("120")), 8_333);
+        assert_eq!(rate("0"), UNCAPPED);
+        // An interval the title asks for itself that is slower than a sixtieth (its 30) is kept under a faster cap,
+        // and lengthened by a slower one.
+        let thirtieth = Duration::from_micros(33_333);
+        assert_eq!(under_player_cap(thirtieth, cap_from(Some("120"))), thirtieth);
+        assert_eq!(under_player_cap(thirtieth, cap_from(Some("20"))), Duration::from_millis(50));
+        assert_eq!(under_player_cap(thirtieth, Cap::None), thirtieth);
+        // Uncapped keeps the title's own slower interval too (its menus' and videos' 33.3 ms), as 120 does.
+        assert_eq!(under_player_cap(thirtieth, Cap::Uncapped), thirtieth);
+        assert_eq!(under_player_cap(Duration::ZERO, Cap::Uncapped), UNCAPPED);
+
+        // Frame generation 2x on a 60 Hz display: every cap faster than 30 is held to 30, uncapped too; 30 is not
+        // held (it already fits).
+        let fg60 = crate::fgrate::cap_for(60_000, 2);
+        for v in ["60", "75", "120", "0"] {
+            assert_eq!(under_cap(rate(v), fg60), fg60.unwrap(), "cap {v} under 2x at 60 Hz");
+        }
+        assert_eq!(under_cap(rate("30"), fg60), rate("30"));
+        // 2x on 144 Hz (72): 60 is not held, 75, 120 and uncapped are held to 72; 3x on 240 Hz (80): 120 held to 80.
+        let fg144 = crate::fgrate::cap_for(144_000, 2);
+        assert_eq!(under_cap(rate("60"), fg144), rate("60"));
+        for v in ["75", "120", "0"] {
+            assert_eq!(under_cap(rate(v), fg144), fg144.unwrap(), "cap {v} under 2x at 144 Hz");
+        }
+        let fg240 = crate::fgrate::cap_for(240_000, 3);
+        assert_eq!(under_cap(rate("120"), fg240), fg240.unwrap());
+        assert_eq!(us(fg240.unwrap()), 12_500);
+        // Without frame generation's cap (off, nothing generated, refresh not known) each cap stands as it is.
+        for v in ["30", "60", "75", "120", "0"] {
+            assert_eq!(under_cap(rate(v), None), rate(v));
+        }
     }
 
     #[test]

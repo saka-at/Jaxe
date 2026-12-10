@@ -1428,4 +1428,87 @@ mod tests {
         fs::write(pkg.join("bin"), "file").unwrap();
         assert!(plan(&pkg, &root, "1", "2").is_err());
     }
+
+    /// A real release package through this updater: `VICITY_PACKAGE=<folder>\jaxe-v<version>.zip`, with the
+    /// `SHA256SUMS.txt` that `tools/package/package.ps1` writes beside it (the release workflow runs this on every
+    /// package it makes). Its name, its checksum line, the checked copy, unpacking, the package's root, and putting it
+    /// over an older install keep the player's files and go back.
+    #[test]
+    fn release_package() {
+        let Some(zip) = std::env::var_os("VICITY_PACKAGE").map(PathBuf::from) else {
+            return;
+        };
+        let name = zip.file_name().unwrap().to_str().unwrap().to_owned();
+        let version = package_version(&name)
+            .expect("named jaxe-v<version>.zip")
+            .to_owned();
+        let sums = fs::read_to_string(zip.with_file_name(SUMS)).expect("SHA256SUMS.txt beside it");
+        let sha = parse_sums(&sums, &name).expect("one SHA-256 for the package");
+        let len = fs::metadata(&zip).unwrap().len();
+        assert!(len > 0 && len <= MAX_PACKAGE);
+        let t = TempDir::new("updtest-release").unwrap();
+        let copy = t.join(&name);
+        save_checked(
+            &mut fs::File::open(&zip).unwrap(),
+            &copy,
+            len,
+            &sha,
+            &|_| {},
+        )
+        .unwrap();
+        unpack(&copy, &t.join("new")).unwrap();
+        let pkg = package_root(&t.join("new")).unwrap();
+        assert_eq!(
+            pkg,
+            t.join("new"),
+            "the package's files are at the zip's top"
+        );
+        assert_eq!(
+            fs::read_to_string(pkg.join("version.txt")).unwrap().trim(),
+            version
+        );
+        for need in [
+            LAUNCHER,
+            "jaxe.ps1",
+            "bin/jaxe.exe",
+            "bin/D3D12/D3D12Core.dll",
+        ] {
+            assert!(pkg.join(need).is_file(), "{need} is in the package");
+        }
+        for kept in KEEP {
+            assert!(
+                !pkg.join(kept).exists(),
+                "{kept} (the player's) is not in the package"
+            );
+        }
+        // Over an older install that has the player's files.
+        let root = t.join("install");
+        let w = |p: &str, s: &str| {
+            let p = root.join(p);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, s).unwrap();
+        };
+        w("jaxe.ps1", "old ps");
+        w(LAUNCHER, "old launcher");
+        w("bin/jaxe.exe", "old exe");
+        w("version.txt", "2026.12.09.3");
+        w("jaxe.ini", "Profile=Ultra");
+        w("data/1A2B3C4D/saves/slot", "save");
+        w("mods/my.asi", "mod");
+        w("bin/bindings.ini", "MoveUp = Up");
+        let mut j = plan(&pkg, &root, "2026.12.09.3", &version).unwrap();
+        assert!(replaced_launcher(&j));
+        apply(&root, &pkg, &mut j).unwrap();
+        let r = |p: &str| fs::read(root.join(p)).unwrap();
+        assert_eq!(r("version.txt"), version.as_bytes());
+        assert_ne!(r("bin/jaxe.exe"), b"old exe");
+        assert_eq!(r("jaxe.ini"), b"Profile=Ultra");
+        assert_eq!(r("data/1A2B3C4D/saves/slot"), b"save");
+        assert_eq!(r("mods/my.asi"), b"mod");
+        assert_eq!(r("bin/bindings.ini"), b"MoveUp = Up");
+        rollback(&root).unwrap();
+        assert_eq!(r("bin/jaxe.exe"), b"old exe");
+        assert_eq!(r(LAUNCHER), b"old launcher");
+        assert!(!root.join("bin/D3D12").exists());
+    }
 }
