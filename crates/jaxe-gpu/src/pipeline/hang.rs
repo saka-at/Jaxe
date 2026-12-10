@@ -24,13 +24,14 @@
 //!
 //! A driver stuck as a whole (a fault that left its lock held) holds every
 //! making in the driver, those that take the place of the ones given up on too:
-//! a making past the limit in the driver is put in quarantine only if no other
-//! making is in the driver but those past the limit at the same moment (at the
-//! end of a queue, the slow ones are the last), or the driver created a
-//! pipeline in the last [`PROGRESS`] ([`blamed`]). Else it is given up on alone;
-//! the one that faulted is in quarantine already. A making past the limit in
-//! our translator is put in quarantine whatever the driver does: the driver has
-//! no part in it.
+//! a making past the limit whose time went mostly to the driver is put in
+//! quarantine only if no other making is in the driver now, or the driver
+//! created a pipeline in the last [`PROGRESS`] ([`blamed`]). Else it is given
+//! up on alone; the one that faulted is in quarantine already. A making whose
+//! time went mostly to our translator is put in quarantine whatever the driver
+//! does: the driver has no part in that time, and makings in our translator
+//! (the last ones of a queue, slow together on one shader, among them) say
+//! nothing of whether the driver is stuck.
 //!
 //! The limit is that of a fork of this layer (GPL-3.0-or-later): a compile
 //! run ended after 120 s without progress. The longest makings seen were 14 s
@@ -101,8 +102,8 @@ pub(crate) struct InFlight<T> {
 }
 
 /// One that ran past the limit: what, by whom, for how long, how much of it in
-/// our translator, in which phase it is ([`Phase`]), and whether it is put in
-/// quarantine ([`blamed`]).
+/// our translator, which phase most of it went to ([`Phase`]), and whether it is
+/// put in quarantine ([`blamed`]).
 pub(crate) struct Overdue<T> {
     pub(crate) what: T,
     pub(crate) worker: Option<usize>,
@@ -129,11 +130,11 @@ impl<T> Overdue<T> {
         match self.phase {
             Phase::Translator => format!(
                 "slow translation: making it took over {s} s, {t} s of them in our translator (translating its \
-                 shaders or waiting for their translation), and it was still there: {shaders}"
+                 shaders or waiting for their translation): {shaders}"
             ),
             Phase::Driver => format!(
-                "hung: making it took over {s} s, {} s of them in the driver's compiler ({t} s in our translator \
-                 before): {shaders}",
+                "hung: making it took over {s} s, {} s of them in the driver's compiler ({t} s in our translator): \
+                 {shaders}",
                 s.saturating_sub(t)
             ),
         }
@@ -145,12 +146,11 @@ impl<T> Overdue<T> {
 /// did not end.
 const PROGRESS: Duration = Duration::from_secs(30);
 
-/// Whether a making past the limit at `now` in `phase` is put in quarantine:
-/// in our translator, always (the driver has no part in it); in the driver,
-/// when no other making was in the driver but those past the limit at this
-/// moment (`others`: those given up on before and still in the driver among
-/// them; the last ones of a queue, slow together, leave the driver nothing else
-/// to create), or the driver created a pipeline within [`PROGRESS`] of `now`
+/// Whether a making past the limit at `now` whose time went mostly to `phase` is
+/// put in quarantine: our translator, always (the driver has no part in it);
+/// the driver, when no other making is in the driver now (`others`: those given
+/// up on and still in the driver among them; makings in our translator do not
+/// count), or the driver created a pipeline within [`PROGRESS`] of `now`
 /// (`progress`: compiled or loaded from its blob, `super::blobs::MADE` and
 /// `LOADED`; makings that reach no driver, passed over for their blob on disk
 /// or left out, do not count). Not when the driver is stuck as a whole: every
@@ -226,18 +226,23 @@ impl<T: Clone> InFlight<T> {
     /// Those past `limit` at `now` not given up on yet, now marked given up.
     fn overdue(&mut self, now: Instant, limit: Duration) -> Vec<Overdue<T>> {
         let late = |e: &Entry<T>| !e.given_up && now.saturating_duration_since(e.since) >= limit;
-        // Those in the driver that are not past the limit now: a driver stuck as a whole holds them too.
-        let waiting = self.entries.iter().filter(|e| e.translating.is_none() && !late(e)).count();
+        // Those in the driver now: a driver stuck as a whole holds every one of them.
+        let in_driver = self.entries.iter().filter(|e| e.translating.is_none()).count();
         let mut out = Vec::new();
         for e in &mut self.entries {
             if late(e) {
                 e.given_up = true;
-                let phase = if e.translating.is_some() { Phase::Translator } else { Phase::Driver };
+                let took = now - e.since;
+                // Where its time went, not where it is at this moment: a making that translated for
+                // 115 s and is 5 s into the driver was slow in our translator.
+                let translating = e.in_translation(now);
+                let phase = if translating * 2 >= took { Phase::Translator } else { Phase::Driver };
+                let waiting = in_driver - usize::from(e.translating.is_none());
                 out.push(Overdue {
                     what: e.what.clone(),
                     worker: e.worker,
-                    took: now - e.since,
-                    translating: e.in_translation(now),
+                    took,
+                    translating,
                     phase,
                     blamed: blamed(phase, waiting, now, self.progress),
                 });
@@ -455,14 +460,54 @@ mod tests {
         let s = |n: u64| t0 + Duration::from_secs(n);
         let mut f = InFlight::<&str>::new();
         // The driver's last creation before the queue ran out; three makings of one pixel
-        // program are what is left, and they are slow together.
+        // program are what is left: one translates it, two wait for that translation, a second
+        // apart; one more waits in the driver, which creates nothing.
         f.driver_made(s(2));
-        for what in ["a", "b", "c"] {
-            f.begin(what, Some(0), s(3));
+        for (n, what) in ["a", "b", "c"].into_iter().enumerate() {
+            let m = f.begin(what, Some(n), s(3 + n as u64));
+            f.translation(m, true, s(3 + n as u64));
         }
-        let over = f.overdue(s(123), LIMIT);
+        f.begin("in the driver", Some(3), s(60));
+        let mut blamed = Vec::new();
+        for at in 123..=125 {
+            for o in f.overdue(s(at), LIMIT) {
+                assert_eq!(o.phase, Phase::Translator);
+                blamed.extend(o.blamed.then_some(o.what));
+            }
+        }
+        assert_eq!(blamed, ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn makings_held_in_the_driver_after_a_pause_blame_none() {
+        let t0 = Instant::now();
+        let s = |n: u64| t0 + Duration::from_secs(n);
+        let mut f = InFlight::<&str>::new();
+        f.driver_made(s(0));
+        for (n, what) in ["a", "b", "c"].into_iter().enumerate() {
+            f.begin(what, Some(n), s(1));
+        }
+        // The PC slept; after it the driver is stuck and holds all three, timed from the resumption.
+        f.resumed(s(600));
+        let over = f.overdue(s(720), LIMIT);
         assert_eq!(over.len(), 3);
-        assert!(over.iter().all(|o| o.blamed && o.phase == Phase::Driver));
+        assert!(over.iter().all(|o| !o.blamed && o.phase == Phase::Driver));
+    }
+
+    #[test]
+    fn the_phase_is_where_the_time_went() {
+        let t0 = Instant::now();
+        let s = |n: u64| t0 + Duration::from_secs(n);
+        let mut f = InFlight::<&str>::new();
+        let m = f.begin("translated long", Some(0), s(0));
+        f.translation(m, true, s(0));
+        f.translation(m, false, s(115));
+        // Another making waits in the driver, which creates nothing: no matter for a slow translation.
+        f.begin("waiting", Some(1), s(10));
+        let over = f.overdue(s(120), LIMIT);
+        let o = &over[0];
+        assert_eq!((o.what, o.phase, o.blamed), ("translated long", Phase::Translator, true));
+        assert_eq!(o.translating, Duration::from_secs(115));
     }
 
     #[test]
@@ -500,7 +545,7 @@ mod tests {
         let o = &over[0];
         assert_eq!((o.phase, o.translating, o.blamed), (Phase::Driver, Duration::from_secs(50), true));
         let why = o.why("[shaders]");
-        assert!(why.starts_with("hung: making it took over 130 s, 80 s of them in the driver's compiler (50 s in our translator before)"), "{why}");
+        assert!(why.starts_with("hung: making it took over 130 s, 80 s of them in the driver's compiler (50 s in our translator)"), "{why}");
     }
 
     #[test]
