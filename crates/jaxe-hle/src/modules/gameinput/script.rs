@@ -28,6 +28,9 @@
 //! (the file is looked at every 50 ms). A bad line is skipped (said in the
 //! log). Works with or without `JAXE_INPUT_SCRIPT`, and needs no focus:
 //! pads are read whatever window is in front.
+//!
+//! `JAXE_INPUT_RECORD=<path>` writes what a person does on the pad into a
+//! script of this kind (`super::record`).
 
 use std::fmt;
 use std::time::{Duration, Instant};
@@ -37,7 +40,7 @@ use super::{
     RIGHT_STICK, Source, UP, VIEW, X, Y,
 };
 
-const BUTTONS: [(&str, u32); 14] = [
+pub(super) const BUTTONS: [(&str, u32); 14] = [
     ("A", A),
     ("B", B),
     ("X", X),
@@ -363,6 +366,9 @@ fn process_start() -> Instant {
 /// when neither is set (or the script is unreadable or has a bad line and
 /// there is no live file).
 pub(super) fn wrap(host: Box<dyn Source>) -> Box<dyn Source> {
+    // Under the script's pad: what is written down is the person's alone
+    // (`JAXE_INPUT_RECORD`, `super::record`).
+    let host = super::record::wrap(host, process_start);
     let live = std::env::var_os("JAXE_INPUT_LIVE").filter(|p| !p.is_empty()).map(|path| {
         let path = std::path::PathBuf::from(path);
         tracing::info!(path = %path.display(), "input live: lines added to this file are played on pad slot 0, which is connected from now on");
@@ -409,6 +415,12 @@ pub(super) fn wrap(host: Box<dyn Source>) -> Box<dyn Source> {
         triggers: [None; 2],
         live,
     })
+}
+
+/// How many steps `text` holds as a script, or its first bad line.
+#[cfg(test)]
+pub(super) fn parse_for_tests(text: &str) -> Result<usize, (usize, String)> {
+    parse(text).map(|steps| steps.len())
 }
 
 #[cfg(test)]

@@ -36,7 +36,7 @@ pub const SCHEMA: &str = "vicity-gate-summary/1";
 /// Settings that name a run's own output files: they differ from run to run
 /// and say nothing about what was measured. (The input played is compared by
 /// the hash gate.ps1 records of it, not by its path.)
-pub const PER_RUN_SETTINGS: &[&str] = &["JAXE_INPUT_LIVE", "JAXE_INPUT_SCRIPT", "JAXE_CAPTURE"];
+pub const PER_RUN_SETTINGS: &[&str] = &["JAXE_INPUT_LIVE", "JAXE_INPUT_SCRIPT", "JAXE_CAPTURE", "JAXE_INPUT_RECORD"];
 /// The frame cap's setting: the launcher's `JAXE_FRAME_RATE`, frames a
 /// second, 0 for none.
 pub const FRAME_CAP_SETTING: &str = "JAXE_FRAME_RATE";
@@ -174,6 +174,9 @@ pub struct Gate {
     pub stop_how: Option<String>,
     pub memory_stop: Option<String>,
     pub killed: Option<String>,
+    /// What a person did on the pad during the run (`person input: ...`:
+    /// the layer's recording, counted by the gate).
+    pub person_input: Option<String>,
     pub ended_by_itself: Option<String>,
     pub commit_left_min_mb: Option<f64>,
     /// Seconds into the run of that low.
@@ -233,6 +236,9 @@ pub struct Summary {
     pub messages: Vec<Message>,
     /// Lines of kinds there was no room for (64 kinds a level).
     pub messages_left_out: u64,
+    /// The rows of the layer's performance log, one a second, when the
+    /// report was given it (`--perf`; [`crate::perf`]).
+    pub perf: Vec<crate::perf::Row>,
     pub events: Events,
     pub exit_code: Option<u32>,
     pub end_how: Option<String>,
@@ -511,6 +517,7 @@ pub fn summarise(log_name: &str, text: &str, thresholds: &Thresholds) -> Summary
         errors: BTreeMap::new(),
         messages: Vec::new(),
         messages_left_out: 0,
+        perf: Vec::new(),
         events: Events::default(),
         exit_code: None,
         end_how: None,
@@ -553,11 +560,7 @@ pub fn summarise(log_name: &str, text: &str, thresholds: &Thresholds) -> Summary
             _ => {}
         }
         match p.level {
-            "WARN" | "ERROR" => {
-                if !note_message(&mut s.messages, p.level, p.target, p.t, p.msg) {
-                    s.messages_left_out += 1;
-                }
-            }
+            "WARN" | "ERROR" if !note_message(&mut s.messages, p.level, p.target, p.t, p.msg) => s.messages_left_out += 1,
             _ => {}
         }
         if own {
@@ -774,6 +777,8 @@ fn gate_line(t: f64, msg: &str, s: &mut Summary) {
         g.no_device_stop = Some(what.trim_start_matches([' ', ':']).to_owned());
     } else if let Some(what) = msg.strip_prefix("device-loss stop") {
         g.device_loss_stop = Some(what.trim_start_matches([' ', ':']).to_owned());
+    } else if let Some(what) = msg.strip_prefix("person input: ") {
+        g.person_input = Some(what.to_owned());
     } else if let Some(what) = msg.strip_prefix("killed") {
         g.killed = Some(what.trim_start_matches([' ', ':']).to_owned());
     } else if let Some(what) = msg.strip_prefix("ended by itself") {
@@ -958,6 +963,9 @@ fn judge(s: &mut Summary, frames: Vec<Frame>, play_clock: Option<f64>, ended_at:
     }
     // Worth knowing, not failing.
     let n = &mut s.notes;
+    if let Some(p) = &s.gate.person_input {
+        n.push(format!("a person used the pad during the run: {p}"));
+    }
     if let Some(k) = &s.gate.killed {
         n.push(format!("the gate killed jaxe.exe: {k}"));
     }
@@ -1086,6 +1094,32 @@ struct Stats {
 }
 
 impl Summary {
+    /// The performance log's rows of gameplay (after the skip, to its end).
+    pub fn per_second_gameplay(&self) -> Option<crate::perf::Stats> {
+        let (a, b) = (self.play_start?, self.play_end?);
+        crate::perf::stats(&self.perf, a + self.thresholds.skip_s, b)
+    }
+
+    /// The performance log's rows of each segment that ended.
+    pub fn per_second_segments(&self) -> Vec<(&str, crate::perf::Stats)> {
+        self.gate
+            .segments
+            .iter()
+            .filter_map(|seg| Some((seg.name.as_str(), crate::perf::stats(&self.perf, seg.start, seg.end?)?)))
+            .collect()
+    }
+
+    fn per_second_json(&self) -> Json {
+        if self.perf.is_empty() {
+            return Json::Null;
+        }
+        let segments = self.per_second_segments().into_iter().map(|(name, st)| st.json().with("name", name)).collect();
+        Json::obj()
+            .with("rows", self.perf.len() as u64)
+            .with("gameplay", self.per_second_gameplay().map_or(Json::Null, |st| st.json()))
+            .with("segments", Json::Arr(segments))
+    }
+
     fn stats(&self, f: impl Fn(&Frame) -> f64) -> Stats {
         let v = sorted(self.window.iter().map(|&i| f(&self.frames[i])));
         Stats {
@@ -1241,6 +1275,8 @@ impl Summary {
             .with("warns_by_module", map(&self.warns))
             .with("errors_by_module", map(&self.errors))
             .with("messages_left_out", self.messages_left_out)
+            .with("per_second", self.per_second_json())
+            .with("person_input", self.gate.person_input.as_deref())
             .with(
                 "messages",
                 Json::Arr(
@@ -1397,6 +1433,13 @@ impl Summary {
                 }
             }
         }
+        // By the second (the layer's performance log), when the report has it.
+        if let Some(st) = self.per_second_gameplay() {
+            let _ = writeln!(o, "per second   gameplay, {}", st.text());
+        }
+        for (name, st) in self.per_second_segments() {
+            let _ = writeln!(o, "per second   {name}, {}", st.text());
+        }
         let _ = writeln!(
             o,
             "frame gap    longest {:.1} s in gameplay (from {}), {:.1} s in the run",
@@ -1440,7 +1483,7 @@ impl Summary {
         }
         // What they say: every ERROR, then the WARNs, the most frequent first.
         let mut shown: Vec<&Message> = self.messages.iter().collect();
-        shown.sort_by(|a, b| (a.level != "ERROR", std::cmp::Reverse(a.count)).cmp(&(b.level != "ERROR", std::cmp::Reverse(b.count))));
+        shown.sort_by_key(|m| (m.level != "ERROR", std::cmp::Reverse(m.count)));
         for m in shown.iter().take(12) {
             let _ = writeln!(o, "  {:<5} x{:<4} {} {}: {}", m.level, m.count, format_time(m.first), m.target, m.text);
         }
@@ -1651,6 +1694,27 @@ mod tests {
         assert_eq!(s.messages.iter().filter(|m| m.level == "WARN").count(), 64);
         assert_eq!(s.messages_left_out, 6);
         assert!(s.text().contains("6 lines of kinds not kept"));
+    }
+
+    #[test]
+    fn the_performance_logs_rows_are_told_by_segment() {
+        let mut log = gate_run(60.0, 420.0, 40.0);
+        log += &gate(60.0, "play clock starts at 60 s");
+        log += &gate(100.0, "segment downtown starts");
+        log += &gate(160.0, "segment downtown ends");
+        log += &gate(400.0, "person input: 12 steps by a person on the pad, 3 of them inside segments");
+        let mut s = summarise("x.log", &log, &Thresholds::default());
+        assert_eq!(s.to_json().get("per_second"), Some(&Json::Null));
+        let rows: String = (0..400).map(|i| format!("{},{},25,30,{}
+", ((T0 + i as f64) * 1000.0) as u64, if i < 100 { 60 } else { 45 }, if i == 130 { 120 } else { 35 })).collect();
+        s.perf = crate::perf::parse(&format!("unix_ms,fps,present_p50_ms,present_p99_ms,present_max_ms
+{rows}")).unwrap();
+        let segments = s.per_second_segments();
+        assert_eq!(segments.len(), 1);
+        assert_eq!((segments[0].0, segments[0].1.seconds, segments[0].1.fps_median, segments[0].1.over_100), ("downtown", 60, 45.0, 1));
+        assert!(s.text().contains("per second   downtown, 60 s: fps median 45"), "{}", s.text());
+        assert!(matches!(s.to_json().at(&["per_second", "segments"]), Some(Json::Arr(a)) if a.len() == 1));
+        assert!(s.notes.iter().any(|n| n.contains("a person used the pad during the run: 12 steps")));
     }
 
     #[test]

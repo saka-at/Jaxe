@@ -28,6 +28,7 @@ pub mod mnk;
 pub mod mouse;
 mod native_mouse;
 mod playstation;
+mod record;
 mod script;
 mod sdl;
 mod stats;

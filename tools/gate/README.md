@@ -56,6 +56,9 @@ Everything of a run goes to its own folder under `%LOCALAPPDATA%\vicity\jaxe-gat
 | `gate-lines.txt` | the gate's lines, written as the run goes |
 | `frames\` | pictures the layer saved: one right before each segment's clock starts, and the frames whose number is a power of two |
 | `vise.log` | the mod menu's log, when the run had world steps |
+| `perf.csv` | the layer's performance log of the run, a row a second |
+| `input-recorded.txt` | what a person did on the pad during the run, as an input script |
+| `input-recorded-segments.txt` | of that, the steps inside segments, as a scenario's pad steps |
 
 The exit code is the verdict: 0 PASS, 2 FAIL, 3 ERROR (3 also when something of the install could not be put
 back: the lines above it say what and where its copy is). 1: the gate itself failed.
@@ -86,6 +89,47 @@ that reason, but the frames whose number is a power of two are saved wherever th
 of it off; whether a run had pictures is recorded (`gate.pictures`), and `compare` refuses to compare one with the
 other. Look at the pictures when a scenario is new: a teleport that the script confirms can still land inside a
 building.
+
+## By the second
+
+The log's frame lines come every five seconds. The gate also turns on the layer's performance log
+(`JAXE_PERF_LOG=1`, `logs\perf-<time>.csv`), which has a row a second with the second's rate, the times between
+its presents (median, 95th and 99th percentile, the longest), the CPU the process took with its busiest threads,
+and memory. The report tells them for gameplay and for each segment (`per second ...` lines, `per_second` in
+`summary.json`): the 5th and 1st percentile and the lowest of the seconds' rates, the seconds with a frame over
+50 and 100 ms, the busiest thread. The verdict and `compare` still stand on the frame lines.
+
+A row is written at the first present a second or more after the last, so a freeze of ten seconds is one row and
+not ten: it shows in `longest`, and counts once in the percentiles and in the seconds over 50 and 100 ms. A
+segment's first second is left out, so a minute has 59 or 60 rows, and a segment of a few seconds has too few
+for its percentiles to mean much.
+
+The layer writes that log in every build from this tree on; an older build (`-Exe`) writes none and the report
+leaves those lines out. `-More @{ JAXE_PERF_LOG = '0' }` turns it off. With it on, the layer samples its threads
+and the memory once a second, which a game started by hand does not do; what that costs has not been measured.
+
+`JAXE_PERF_LOG` is among the settings `compare` checks. A run from before the gate turned it on compared with one
+from after differs in it as well as in what is being compared: give `--intended` both (`build,JAXE_PERF_LOG`).
+
+## Recording a route
+
+The layer writes down what a person does on the pad during a run (`JAXE_INPUT_RECORD`, set by the gate):
+buttons as they go down and up, sticks and triggers as they move, each with its moment. Two uses:
+
+- A run nobody should have touched says so when somebody did: the report has the note `a person used the pad
+  during the run: N steps ..., M of them inside segments`.
+- A route driven once becomes a scenario: start a run with a long segment (`-Foreground`, so that the game is in
+  front as when played), drive, and take the segment's lines from `input-recorded-segments.txt` into the scenario
+  as its pad steps. They are in the scenario's own form, seconds from the segment's start.
+
+Only the pad is recorded, not mouse and keyboard, and only a person's: the gate's own presses and the scenario's
+steps are not in it. Every pad of the PC counts, as the game takes them all. What is held when a segment starts
+(a trigger pressed since the warm-up) is written at its second 0, and a segment the run ends in counts up to
+where it ended, so a route can be driven until the game is closed.
+
+A route played again meets other traffic and other people on the street, and the gate sends a step within about
+0.15 s of its moment; it is the same input, not the same drive. A stick that does not come back to its middle
+(further out than 0.15 of its way) is written as held, and the note then tells of a person where there was none.
 
 ## Scenarios
 
