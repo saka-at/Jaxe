@@ -1824,6 +1824,9 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
         }
     }
     tracing::error!("{text}");
+    // No signal may come any more: the title's blocking fence waits return
+    // (`DXGI_ERROR_DEVICE_REMOVED`) instead of holding its threads.
+    crate::fence::end_waits("host GPU failure");
     // Compiled pipelines still queued for the disk are written first (they need no device): a crash otherwise lost
     // them, and every start after it compiled them again.
     crate::pipeline::save_pipeline_cache();

@@ -1142,6 +1142,18 @@ pub struct Speech {
     pub prepare_with_dsp: Function,
 }
 
+/// The title's wait for one of its fences to reach a value, which spins on
+/// the fence's memory (its GPU address), and the comparison it is given in
+/// the common case.
+#[derive(Debug, Clone, Copy)]
+pub struct FenceWait {
+    /// `wait(fence, expected, desc, mode)`: `desc` holds a context (+0) and
+    /// a comparison function (+8).
+    pub wait: Function,
+    /// Offset in the image of the default comparison function.
+    pub default_compare: usize,
+}
+
 /// The hooks of one build.
 #[derive(Debug, Clone, Copy)]
 pub struct Hooks {
@@ -1170,6 +1182,8 @@ pub struct Hooks {
     /// `WaitFrameEventX(origin)`. A record that has its token passes it,
     /// and the item makes no device call.
     pub post_frame_token: Option<Function>,
+    /// The title's own wait for a fence (`apps/jaxe` `hooks.rs` `fence_wait`).
+    pub fence_wait: Option<FenceWait>,
     pub global_tables: Option<GlobalTables>,
     pub descriptor_tables: Option<DescriptorTables>,
     pub wcheap: Option<WcHeapWrites>,
@@ -1426,6 +1440,16 @@ const HOOKS: &[Hooks] = &[Hooks {
         rva: 0x248_44D0,
         entry: &[0x48, 0x83, 0xEC, 0x58, 0x48, 0x8B, 0x05, 0x2D, 0x9E, 0x86, 0x04],
         rip_relative: &[7],
+    }),
+    // Ported from larp (`larp-game` `hooks.rs`, GPL-3.0-or-later).
+    fence_wait: Some(FenceWait {
+        wait: Function {
+            rva: 0x4FB_0AD0,
+            // Eight pushes and `sub rsp, 58h`.
+            entry: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x58],
+            rip_relative: &[],
+        },
+        default_compare: 0x10_A330,
     }),
     render_phases: Some(RenderPhases {
         // Two loads from the record (`mov edx, [rcx+18h]`, `mov rax,

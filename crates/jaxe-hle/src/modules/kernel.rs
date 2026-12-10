@@ -237,6 +237,9 @@ pub extern "system" fn OutputDebugStringW(text: *const u16) {
 /// the code and the caller, then exits on the host.
 pub extern "C" fn exit(code: i32) -> ! {
     tracing::info!(code, from = %host::callers(), "title: exits");
+    // The exit's handlers run on this thread and the process's end stops
+    // the threads that signal fences: a blocking wait in them must not hang.
+    jaxe_gpu::fence::end_waits("the title exits");
     super::xgamesave::written();
     host::exit(code)
 }
