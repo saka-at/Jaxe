@@ -828,13 +828,17 @@ interface ModalOpts {
   buttons: ModalButton[];
   /** Wires the body's fields once it is shown. */
   onOpen?: (box: HTMLElement) => void;
+  /** Typed text a click beside the dialog must not throw away. */
+  dirty?: (box: HTMLElement) => boolean;
   /** A button pressed: false keeps the dialog open (a check failed, a send went wrong). */
   onAction?: (id: string, box: HTMLElement) => Promise<boolean | void> | boolean | void;
 }
 let modalOpen = false;
 
-/** A dialog in the launcher's own look. The pressed button's id, or null (Esc, a click beside it). */
+/** A dialog in the launcher's own look. The pressed button's id, or null (Esc, a click beside it, or another
+ *  dialog already open: one at a time). */
 function modal(o: ModalOpts): Promise<string | null> {
+  if (modalOpen) return Promise.resolve(null);
   return new Promise((resolve) => {
     const before = document.activeElement as HTMLElement | null;
     hideTip(true);
@@ -861,6 +865,8 @@ function modal(o: ModalOpts): Promise<string | null> {
     // Keys stay in the dialog (F5, the page's digits): Esc closes it, Tab goes round its own fields. Keys on its
     // fields reach them first (Enter in the key field) and stop at the dialog; keys from outside it stop at once.
     const handle = (e: KeyboardEvent) => {
+      // The browser's own reload (F5, Ctrl+R) would end the launcher's page, the dialog and a send with it.
+      if (e.key === "F5" || (e.ctrlKey && (e.key === "r" || e.key === "R"))) { e.preventDefault(); return; }
       if (e.key === "Escape") { e.preventDefault(); if (!busy) done(null); return; }
       if (e.key !== "Tab") return;
       const f = [...box.querySelectorAll<HTMLElement>("button:not(:disabled), textarea, input")];
@@ -877,7 +883,7 @@ function modal(o: ModalOpts): Promise<string | null> {
     };
     document.addEventListener("keydown", key, true);
     wrap.addEventListener("keydown", (e) => { e.stopPropagation(); handle(e); });
-    wrap.addEventListener("pointerdown", (e) => { if (e.target === wrap && !busy) done(null); });
+    wrap.addEventListener("pointerdown", (e) => { if (e.target === wrap && !busy && !o.dirty?.(box)) done(null); });
     box.querySelectorAll<HTMLButtonElement>("[data-m]").forEach((b) => (b.onclick = async () => {
       if (busy) return;
       if (o.onAction) {
@@ -903,6 +909,7 @@ function modalError(box: HTMLElement, text: string) {
 const PRIVACY = "Your user name, the PC's name and network addresses are taken out.";
 
 async function feedback() {
+  if (modalOpen) return;
   await flush();
   await modal({
     icon: ICON_CHAT,
@@ -913,6 +920,7 @@ async function feedback() {
       <div class="under"><label class="check"><input type="checkbox" id="fb-logs" checked><i></i><span>Attach the newest logs and settings</span></label><span class="count" id="fb-count">0 / 1500</span></div>
       <p class="fine">${esc(PRIVACY)}</p><div class="err" role="alert"></div>`,
     buttons: [{ id: "cancel", label: "Cancel" }, { id: "send", label: "Send", kind: "acc" }],
+    dirty: (box) => !!box.querySelector<HTMLTextAreaElement>("#fb-text")?.value.trim(),
     onOpen: (box) => {
       const t = box.querySelector<HTMLTextAreaElement>("#fb-text")!;
       const c = box.querySelector<HTMLElement>("#fb-count")!;
@@ -945,6 +953,7 @@ async function saveLogs() {
 }
 
 async function testerKey() {
+  if (modalOpen) return;
   await flush();
   const has = !!(values.TesterKey ?? "").trim();
   await modal({
@@ -983,6 +992,9 @@ async function crashCheck() {
   try {
     const c = await call<Crash | null>("crash_check").catch(() => null);
     if (!c) return;
+    // The crash is remembered as asked about now: a dialog the user opened meanwhile (feedback) goes first, and the
+    // question waits for it rather than stacking on it.
+    while (modalOpen) await new Promise((r) => setTimeout(r, 300));
     const mode = values.CrashReports ?? "Ask";
     if (mode === "Always") {
       // Chosen by the user: sent without a question; only a report that arrived is mentioned.

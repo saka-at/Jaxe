@@ -314,7 +314,15 @@ fn saved(root: &Path) -> (launch::Settings, Option<String>) {
 
 /// A crash of the game the launcher has not asked about yet (see `reports::check`); remembered as asked about.
 #[tauri::command]
-fn crash_check(app: State<'_, App>) -> Option<reports::Crash> {
+async fn crash_check(handle: AppHandle) -> Option<reports::Crash> {
+    // Off the window's thread: the newest error log is read whole.
+    tauri::async_runtime::spawn_blocking(move || crash_check_now(&handle.state::<App>()))
+        .await
+        .ok()
+        .flatten()
+}
+
+fn crash_check_now(app: &App) -> Option<reports::Crash> {
     let root = app.install().ok()?;
     let (s, tid) = saved(root);
     let ini = root.join("jaxe.ini");
@@ -348,7 +356,8 @@ async fn send_report(
         let ctx = reports::Ctx {
             root: &root,
             title_id,
-            version: game::version(&root),
+            // The version jaxe.ps1 reports (its fallbacks included), so both launchers name an install alike.
+            version: game::release_version(&root),
             hw: &app.hardware,
             profile: s.get("Profile").to_owned(),
             lang: s.get("Language").to_owned(),

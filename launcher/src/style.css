@@ -397,7 +397,7 @@ input.text::placeholder { color: var(--faint); }
 /* ---- toast -------------------------------------------------------------------------- */
 
 .toast {
-  position: fixed; left: calc(var(--rail) + (100vw - var(--rail)) / 2); bottom: 26px; z-index: 60; width: max-content; max-width: min(520px, calc(100vw - var(--rail) - 60px));
+  position: fixed; left: calc(var(--rail) + (100vw - var(--rail)) / 2); bottom: 26px; z-index: 70; width: max-content; max-width: min(520px, calc(100vw - var(--rail) - 60px));
   display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px 14px; border-radius: 14px; overflow: hidden; pointer-events: none;
   background: var(--surface-hi); border: 1px solid var(--edge-hi); color: var(--ink); font-size: 13px; line-height: 1.5;
   box-shadow: 0 24px 50px -16px rgba(0, 0, 0, 0.75); white-space: pre-wrap;
