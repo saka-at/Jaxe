@@ -83,11 +83,13 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   saves, the game's storage and its temporary drive) and puts it back after the last run, after Stop, a crash of the
   game, or (at the launcher's next start) a crash or close of the launcher; a run's logs (`*.log`, `logs\`) and the
   shader cache are kept, and a link (junction) inside those folders is left as it is (what it points to is not
-  copied). The copy is held by a lock file there, so a second launcher window neither runs a Tune nor puts the copy
-  back at the same time. Until it is all put back (a file still in use), Play, saving settings, the saves', mods' and
-  Tools' actions and updates refuse (each tries the put-back again first), since the put-back would undo them. The
-  runs' games are in a Windows job object, so they end with the launcher, as does a game a run's game started in its
-  place. The runs skip the rolling save backup (Tune's copy covers the saves). Differences from the classic one:
+  copied; a link to a folder that is not there stops Tune before it changes anything). The copy is held by a lock
+  file there, so a second launcher window neither runs a Tune nor puts the copy back at the same time. Until it is
+  all put back (a file still in use, or a game running), Play, saving settings, the saves', mods' and Tools' actions
+  and updates refuse (Play and the slower ones try the put-back again first), since the put-back would undo them; a
+  part of the copy that has gone is reported and not waited for. Tune does not start during an update, and stops if
+  a game is started outside it. The runs' games are in a Windows job object, so they end with the launcher, as does
+  a game a run's game started in its place; a game the job cannot take is ended at once. The runs skip the rolling save backup (Tune's copy covers the saves). Differences from the classic one:
   Stop; nothing applied by itself; field of view, HDR, exposure, film grain, lens flares, sharpening and motion blur
   stay the player's (the classic one reset every Detail row); no suggestion without a reading; a run past midnight
   still counts; everything put back; the window offers the classic list of frame rates, the command line takes any
