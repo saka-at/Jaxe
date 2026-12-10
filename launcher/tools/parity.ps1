@@ -11,7 +11,7 @@ New-Item -ItemType Directory -Force $out | Out-Null
 
 # The functions and tables Get-Launch uses, from the script itself.
 $ast = [Management.Automation.Language.Parser]::ParseFile($ps1, [ref]$null, [ref]$null)
-$want = 'Remove-Star', 'Get-Profile', 'Get-ThemeHex', 'Get-UltrawideSize', 'Get-Launch'
+$want = 'Remove-Star', 'Get-Profile', 'Get-ThemeHex', 'Get-UltrawideSize', 'Get-SwitchName', 'Get-Launch'
 foreach ($f in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $want -contains $n.Name }, $false)) {
     . ([scriptblock]::Create($f.Extent.Text))
 }
@@ -55,7 +55,11 @@ $opts = [ordered]@{
     DepthOfField = 'Off', 'On'
     RayTracing = 'Profile', 'Off (experimental)', 'Off', 'off (EXPERIMENTAL)'
     Theme = 'Purple', 'Red', 'Midnight', 'Santos', 'Gold', 'Synth', 'Slate', 'Nope'
-    Extra = '', '', '', 'JAXE_FOO=1', 'JAXE_COOP=1; JAXE_FRAME_RATE=90', ' JAXE_CARD_BUDGET_MB=7000 ;JAXE_UPSCALER=xess', 'jaxe_lower=a b ;NOTJAXE=1;JAXE_=2', 'JAXE_FG_REFRESH_CAP=0', 'JAXE_FG_REFRESH_CAP=off; JAXE_FRAME_RATE=30', 'JAXE_FRAME_RATE=+45', 'JAXE_FRAME_RATE=00060 ;JAXE_FG_REFRESH_CAP=FALSE', 'JAXE_CAPTION_NOTE=My own; JAXE_CAPTION=detail', ' JAXE_CAPTION_NOTE= ' 
+    Extra = '', '', '', 'JAXE_FOO=1', 'JAXE_COOP=1; JAXE_FRAME_RATE=90', ' JAXE_CARD_BUDGET_MB=7000 ;JAXE_UPSCALER=xess', 'jaxe_lower=a b ;NOTJAXE=1;JAXE_=2', 'JAXE_FG_REFRESH_CAP=0', 'JAXE_FG_REFRESH_CAP=off; JAXE_FRAME_RATE=30', 'JAXE_FRAME_RATE=+45', 'JAXE_FRAME_RATE=00060 ;JAXE_FG_REFRESH_CAP=FALSE', 'JAXE_CAPTION_NOTE=My own; JAXE_CAPTION=detail', ' JAXE_CAPTION_NOTE= ',
+        # The three spellings of a switch (any letter case; the later wins), the card budget in each, and names dropped.
+        'CAPTION=detail', 'VICITY_CAPTION=detail', 'caption_note=Mine ; Vicity_Caption=a;JAXE_CAPTION=b ;caption=c', 'AMBIENT=0.5; vicity_rt=off',
+        'upscaler=xess;VICITY_UPSCALER_SCALE=0.5', 'frame_rate=45 ;FG_REFRESH_CAP=0', 'card_budget_mb=6000; VICITY_CARD_BUDGET_MB=7000', 'JAXE_CARD_BUDGET_MB=x;CARD_BUDGET_MB=5000',
+        'VICITY_JAXE_X=1;JAXE_VICITY_Y=2;vicity_=3;A-B=4; X Y=5;COOP=1;caption =z', 'VICITY_CAPTION_NOTE=Mine;JAXE_CAPTION_NOTE=Yours'
     D_texture_detail = 'Profile', 'full', '1 level down', ([char]0x2605 + ' full')
     D_lod_scale = 'Profile', '0.5', '1.5'
     D_global_illumination_quality = 'Profile', 'low', 'high'

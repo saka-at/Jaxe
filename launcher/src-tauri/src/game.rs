@@ -129,23 +129,6 @@ pub fn cache_info(dir: &Path) -> CacheInfo {
     }
 }
 
-/// Opens the classic launcher (every tool not moved here yet).
-pub fn classic(root: &Path) -> std::io::Result<()> {
-    let script = root.join("jaxe.ps1");
-    let mut cmd = Command::new("powershell.exe");
-    cmd.args([
-        "-NoProfile",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-WindowStyle",
-        "Hidden",
-        "-File",
-    ])
-    .arg(&script)
-    .current_dir(root);
-    cmd.spawn().map(drop)
-}
-
 /// Opens a folder (made first) in Explorer.
 pub fn open_folder(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;

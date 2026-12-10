@@ -17,7 +17,11 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   shows each step; a game already running asks to end it first.
 - **Graphics, Detail, System:** every setting of the classic launcher's tabs of the same name, with its help text
   (point at a row). Rows that do nothing on this card are hidden (Anti-Lag 2, FSR version and the AMD crash fix on
-  NVIDIA). A dot marks a setting changed from its default. Changes save by themselves.
+  NVIDIA). A dot marks a setting changed from its default. Changes save by themselves. **Advanced switches**
+  (System) takes the engine's switches as `NAME=value ; NAME=value`, a name alone (`CAPTION=detail`) or with
+  `VICITY_` or `JAXE_` before it, in any letter case; each reaches the engine as `JAXE_<NAME>`, the later of two
+  spellings wins (`launch.rs` `switch`, `jaxe.ps1` Get-SwitchName). Outside the launcher a variable needs a prefix:
+  the engine copies `VICITY_<NAME>` to `JAXE_<NAME>` when that is not set, and reads no names without one.
 - **Mods:** every `.dll` and `.asi` mod the engine loads at its start (the top of `mods\`, `bin\mods\` and
   `%LOCALAPPDATA%\jaxe\mods\`, as `apps/jaxe/src/mods.rs` reads them), with its size, date, version and product name
   (from its version resource) and SHA-256, and the `Mods` setting as the master switch. A mod is turned off by moving
@@ -41,7 +45,7 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
 - **Tools:** updates (the newest release of `saka-at/vicity` and its notes; on Install the package is downloaded,
   checked against the SHA-256 in the release's `SHA256SUMS.txt`, and put in place with the replaced files kept in
   `.vicity-update\previous` until the game has started once; `jaxe.ini`, saves, mods, caches and logs stay), logs,
-  mods, saves, shader cache and install folders, and the classic launcher for the tools not moved here yet.
+  mods, saves, shader cache and install folders.
 - **Above Play** (every page): **Join Fluxer** opens the ViCity community (https://fluxer.gg/C2pOGQfG) and
   **Support ViCity** the PayPal page, in the browser; then the build's version with **Check updates** (it runs
   Tools > Updates' check and shows it there). The window passes only a link's id; the address is fixed in

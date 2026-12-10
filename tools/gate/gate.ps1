@@ -586,7 +586,14 @@ foreach ($k in $Set.Keys) { $over[[string]$k] = [string]$Set[$k] }
 if ($anyWorld) { $over['ModMenu'] = 'On'; $over['Multiplayer'] = 'Off' }
 if (-not $Foreground -and -not $over.Contains('Controls')) { $over['Controls'] = 'Controller only' }
 $extra = [ordered]@{}
-foreach ($kv in ([string]$(if ($over.Contains('Extra')) { $over['Extra'] } else { $iniSet['Extra'] }) -split ';')) { if ($kv.Trim() -match '^(JAXE_\w+)=(.*)$') { $extra[$Matches[1]] = $Matches[2].Trim() } }
+# The install's switches as the launcher takes them (jaxe.ps1 Get-SwitchName): NAME, VICITY_NAME or JAXE_NAME in any
+# letter case, each the engine's JAXE_NAME; the later of two spellings wins.
+foreach ($kv in ([string]$(if ($over.Contains('Extra')) { $over['Extra'] } else { $iniSet['Extra'] }) -split ';')) {
+    if ($kv.Trim() -cmatch '^([A-Za-z0-9_]+)=(.*)$') {
+        $gv = $Matches[2].Trim(); $gk = $Matches[1].ToUpperInvariant() -creplace '^(JAXE_|VICITY_)', ''
+        if ($gk) { $extra["JAXE_$gk"] = $gv }
+    }
+}
 foreach ($k in $sc.Env.Keys) { $extra[$k] = [string]$sc.Env[$k] }
 foreach ($k in $More.Keys) { if ([string]$k -notmatch '^JAXE_\w+$' -or [string]$More[$k] -match ';') { Stop-NotStarted "-More $k=$($More[$k]): a JAXE_ name and a value without ;" $null }; $extra[[string]$k] = [string]$More[$k] }
 # A script of an earlier run's (the launcher's Tune) would press beside the gate's.
