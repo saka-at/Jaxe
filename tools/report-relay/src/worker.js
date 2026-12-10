@@ -462,7 +462,7 @@ export default {
         const url = new URL(request.url);
         if (url.pathname === '/admin' || url.pathname.startsWith('/admin/')) return admin(request, env, url);
         if (url.pathname !== '/v1/report') {
-            return url.pathname === '/' ? new Response('jaxe report relay\n') : fail(404, 'not_found');
+            return url.pathname === '/' ? new Response('ViCity report relay\n') : fail(404, 'not_found');
         }
         if (request.method !== 'POST') return fail(405, 'method');
         // The launcher is no browser: a request a web page made (it carries Origin) is not one of ours.
