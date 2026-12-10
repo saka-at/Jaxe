@@ -31,7 +31,8 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
 
-/// The process's allocator (feature `mimalloc`, on by default): mimalloc v3,
+/// The process's allocator (feature `mimalloc`, off by default; `cargo build
+/// -p jaxe --release --features mimalloc` turns it on): mimalloc v3,
 /// whose per-thread heaps keep the translation and pipeline workers and the
 /// title's recording threads from queueing on the system heap's lock. Only
 /// what goes through Rust's global allocator comes from it (ours, and the
@@ -45,7 +46,9 @@ use clap::{Parser, Subcommand, ValueEnum};
 /// before the low bank (logging allocates first): with the executable's
 /// high-entropy ASLR that was above 4 GiB, and the low bank kept 4031 MiB
 /// with either allocator (`jaxe inspect`, six runs each).
-/// `--no-default-features`: the system's heap, as before.
+/// Without the feature: the system's heap. With it the process held about
+/// 250 MB more working set and 970 MB more commit for no frame rate gained
+/// (`city`, RX 9070 XT / 9800X3D), so it is not the default.
 /// Ported from larp (`apps/larp/src/main.rs`, GPL-3.0-or-later),
 /// re-implemented here.
 #[cfg(all(feature = "mimalloc", not(feature = "diagnostics")))]

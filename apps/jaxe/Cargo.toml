@@ -32,9 +32,12 @@ mimalloc = { workspace = true, optional = true }
 iced-x86.workspace = true
 
 [features]
-default = ["mimalloc"]
+default = []
 # The process's global allocator is mimalloc (`main.rs`). Chosen when the
-# program is built: `--no-default-features` builds it on the system's heap.
+# program is built, and off by default: `--features mimalloc` turns it on.
+# Measured on an RX 9070 XT / Ryzen 7 9800X3D (scenario `city`, two runs
+# each): about 250 MB more working set and 970 MB more commit, and no frame
+# rate gained (49.1 / 49.2 fps with it, 47.3 / 48.7 without).
 mimalloc = ["dep:mimalloc"]
 # Debug-level logs and the debugging switches (frame capture, stack dumps,
 # the host debug layer, scripted keys). Off in a plain release build.
