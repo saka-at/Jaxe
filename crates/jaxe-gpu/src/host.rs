@@ -13688,6 +13688,23 @@ impl Plots {
     }
 }
 
+/// Beside the line of times between presents: the title threads' waits for pipelines not made yet since it
+/// ([`crate::pipeline::take_waits`]), said only where there were any. The longest wait is the figure to hold
+/// against that line's longest time (#12): the sum is each thread's own time, and threads wait at once.
+fn pipeline_waits_line() {
+    let [waits, us, longest_us, compute] = crate::pipeline::take_waits();
+    if waits == 0 {
+        return;
+    }
+    tracing::info!(
+        "pipelines: title threads' waits for a pipeline not made yet over these frames: {waits} ({compute} for a \
+         compute pipeline), the longest {:.1} ms, {:.1} ms summed over the threads; not made yet (queued too): {}",
+        longest_us as f64 / 1e3,
+        us as f64 / 1e3,
+        crate::pipeline::making(),
+    );
+}
+
 /// The frame rate, shown in the window's caption every second and logged
 /// every few seconds.
 struct Meter {
@@ -13990,6 +14007,7 @@ impl Meter {
             let window = self.logged.elapsed().as_secs_f64();
             self.logged = std::time::Instant::now();
             self.intervals_line();
+            pipeline_waits_line();
             crate::reflex::line();
             if fg.on() {
                 tracing::info!(
