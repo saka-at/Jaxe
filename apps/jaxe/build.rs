@@ -188,6 +188,11 @@ fn replacements_in(sources: &Path, out: &Path, stamp: &Path) {
     let defines: Vec<&str> = defines().into_iter().filter(|(_, on)| *on).map(|(name, _)| name).collect();
     let changed = changed_defines(stamp);
     let every = !changed.is_empty() && include_names_any(&shaders, &changed);
+    // Taken away before anything is compiled: a run that fails or is stopped part way leaves the outputs
+    // of either choice, and the next build then compiles those sources again, whichever its choice is.
+    if !changed.is_empty() {
+        let _ = std::fs::remove_file(stamp);
+    }
     let mut compiler: Option<PathBuf> = None;
     let mut failed: Vec<String> = Vec::new();
     for path in &files {
