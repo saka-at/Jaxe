@@ -71,6 +71,10 @@ mod constcheck;
 pub mod passrec;
 #[cfg(feature = "diagnostics")]
 mod copystat;
+/// The counting allocator the `jaxe` binary's diagnostics builds put in
+/// front of their global allocator (`copystat`'s memory lines).
+#[cfg(feature = "diagnostics")]
+pub use copystat::Counting;
 pub mod descriptor;
 pub mod device;
 mod display_awake;
