@@ -781,9 +781,10 @@ function Set-Vise($on) {
 # host DLL the mods folder loader loads, which runs mods\sixm\*.dll), with sixm.dll from its newest release. The last
 # release with that package is $SixmHostTag: its tree (the host, and larp_freemode.dll for a world with no mission
 # running) is what multiplayer has run on with this engine, so that one is fetched, its zip checked against a known
-# SHA-256. sixm's later releases have another host (sixm_host.dll, a file of each release from p11.90) and no
-# larp_freemode.dll: not seen working here, so only what an install with no sixm gets when the standalone package
-# cannot be had (it is moved to the standalone tree the next time that can be). In mods\ only
+# SHA-256; an install on that tree keeps it and gets only the new sixm.dll. sixm's later releases have another host
+# (sixm_host.dll, a file of each release from p11.90) and no larp_freemode.dll: not seen working here, so only what
+# an install that is not on the standalone tree gets when the standalone package cannot be had (it is moved to the
+# standalone tree the next time that can be). In mods\ only
 # while the option is on. sixm updates itself in game (F8, update now); Tools > Update Multiplayer fetches the newest.
 $SixmRepo = 'traidy2222/sixm'
 $SixmDir = Join-Path $Root 'sixm'
@@ -792,6 +793,10 @@ $SixmHostTag = 'p11.34'
 $SixmHostZip = 'sixm-standalone-p11.zip'
 $SixmHostSha = '75c9a20d72ddf57edd34805b72463fe44e326fe577ec9b2982c3973d3d92950f'
 function Get-Sixm([bool]$fresh = $false) {
+    # A swap cut short (below) after the old tree was moved aside: that one is put back.
+    if (-not (Test-Path -LiteralPath (Join-Path $SixmDir 'mods')) -and (Test-Path -LiteralPath (Join-Path $SixmDir 'mods.old') -PathType Container)) {
+        try { Rename-Item -LiteralPath (Join-Path $SixmDir 'mods.old') 'mods' } catch { }
+    }
     $have = -not @($SixmNeed | Where-Object { -not (Test-Path -LiteralPath (Join-Path $SixmDir "mods\$_")) })
     if ($have -and -not $fresh -and $script:sixmChecked) { return $true }
     $script:sixmChecked = $true
@@ -821,21 +826,24 @@ function Get-Sixm([bool]$fresh = $false) {
         $standalone = Test-Path -LiteralPath (Join-Path $SixmDir 'mods\sixm\larp_freemode.dll')
         if ($same -and $standalone) { return $true }
         $x = Join-Path $tmp 'x\mods'
-        try {
+        if ($have -and $standalone) {
+            # Its host is the standalone one already: kept, so this needs nothing but the newest release.
+            New-Item -ItemType Directory -Force (Join-Path $tmp 'x') | Out-Null
+            Copy-Item -LiteralPath (Join-Path $SixmDir 'mods') $x -Recurse -Force
+        } else { try {
             $zip = Join-Path $tmp 'standalone.zip'
             & $get ([pscustomobject]@{ name = $SixmHostZip; digest = "sha256:$SixmHostSha"
                     browser_download_url = "https://github.com/$SixmRepo/releases/download/$SixmHostTag/$SixmHostZip" }) $zip
             Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $tmp 'x')
         } catch {
-            # An install on the standalone tree stays as it is; one already on a release's own host and up to date too.
-            if ($have -and $standalone) { throw }
+            # One already on a release's own host and up to date stays as it is.
             if ($same) { return $true }
             $hostFile = $client.assets | Where-Object { $_.name -eq 'sixm_host.dll' } | Select-Object -First 1
             if (-not $hostFile) { throw }
             if (Test-Path -LiteralPath (Join-Path $tmp 'x')) { Remove-Item -LiteralPath (Join-Path $tmp 'x') -Recurse -Force }
             New-Item -ItemType Directory -Force $x | Out-Null
             & $get $hostFile (Join-Path $x 'sixm_host.dll')
-        }
+        } }
         New-Item -ItemType Directory -Force (Join-Path $x 'sixm') | Out-Null
         $c = $client.assets | Where-Object { $_.name -eq 'sixm.dll' } | Select-Object -First 1
         & $get $c (Join-Path $x 'sixm\sixm.dll')
@@ -848,8 +856,13 @@ function Get-Sixm([bool]$fresh = $false) {
         New-Item -ItemType Directory -Force $SixmDir | Out-Null
         foreach ($p in $new, $old) { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } }
         Copy-Item -LiteralPath $x $new -Recurse -Force
-        if (Test-Path -LiteralPath $to) { Rename-Item -LiteralPath $to 'mods.old' }
-        try { Rename-Item -LiteralPath $new 'mods' }
+        # A rename is tried for a second: a scanner that has a file of the folder open for a moment denies it.
+        $mv = {
+            param($p, $name)
+            for ($i = 0; ; $i++) { try { Rename-Item -LiteralPath $p $name; return } catch { if ($i -ge 4) { throw }; Start-Sleep -Milliseconds 250 } }
+        }
+        if (Test-Path -LiteralPath $to) { & $mv $to 'mods.old' }
+        try { & $mv $new 'mods' }
         catch { if (Test-Path -LiteralPath $old) { Rename-Item -LiteralPath $old 'mods' }; throw }
         Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
         Set-Content -LiteralPath (Join-Path $SixmDir 'version.txt') $client.tag_name
