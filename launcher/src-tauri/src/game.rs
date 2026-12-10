@@ -152,6 +152,25 @@ pub fn open_folder(dir: &Path) -> std::io::Result<()> {
     Command::new("explorer.exe").arg(dir).spawn().map(drop)
 }
 
+/// A message box with OK (for `--play`, which has no window of its own).
+#[cfg(windows)]
+pub fn message(title: &str, text: &str) {
+    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MessageBoxW};
+    use windows::core::HSTRING;
+    // SAFETY: two NUL-terminated strings that outlive the call; no owner window.
+    unsafe {
+        MessageBoxW(
+            None,
+            &HSTRING::from(text),
+            &HSTRING::from(title),
+            MB_OK | MB_ICONWARNING,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn message(_title: &str, _text: &str) {}
+
 /// The process ids of every running `jaxe.exe`.
 #[cfg(windows)]
 pub fn game_pids() -> Vec<u32> {

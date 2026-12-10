@@ -16,6 +16,7 @@ mod settings;
 mod shaders;
 mod start;
 mod update;
+mod verify;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -50,6 +51,12 @@ struct App {
     mods_io: Mutex<()>,
     /// The mod picked to add, copied aside until it is confirmed (`mods_inspect`, `mods_add`).
     mod_stage: Mutex<Option<mods::Staged>>,
+    /// Guards the game-file check's results file (`verify`).
+    verify_io: Mutex<()>,
+    /// The full game-file check runs (`verify_full`).
+    verifying: AtomicBool,
+    /// Stop was pressed for the full check (or Play started).
+    verify_stop: AtomicBool,
 }
 
 /// Clears `preparing` (or `compiling`) however Play (or the compile) ends.
@@ -236,6 +243,14 @@ async fn play(
     tauri::async_runtime::spawn_blocking(move || {
         let app = h.state::<App>();
         let _preparing = Preparing(&app.preparing);
+        // The game files: a full check that runs stops (the game reads them now), and missing or differing files
+        // start the game only once the player has acknowledged exactly them ("game-files": the window asks).
+        app.verify_stop.store(true, Ordering::SeqCst);
+        if let Some(r) = quick_check(&app, &root)
+            && r.needs_ack()
+        {
+            return Err("game-files".to_owned());
+        }
         if game::running() {
             if !force {
                 return Err("running".to_owned());
@@ -885,6 +900,96 @@ fn mods_forget(app: State<'_, App>) {
     }
 }
 
+// ---- the game files (see `verify`) ----
+
+/// The game folder the settings name (or the one found by itself).
+fn game_dir_of(root: &Path) -> Option<PathBuf> {
+    let (s, _) = saved(root);
+    if s.get("GameDir").trim().is_empty() {
+        game::guess_game_dir(root)
+    } else {
+        Some(PathBuf::from(s.get("GameDir").trim()))
+    }
+}
+
+/// The quick check of the game folder (None with no game folder yet).
+fn quick_check(app: &App, root: &Path) -> Option<verify::Report> {
+    let dir = game_dir_of(root)?;
+    let cx = verify::Ctx {
+        root,
+        game_dir: &dir,
+        lock: &app.verify_io,
+    };
+    Some(verify::check(&cx, false, &AtomicBool::new(false), &|_| {}))
+}
+
+/// The quick check: every listed file there with the right size, the executable and the small files hashed.
+#[tauri::command]
+async fn verify_quick(handle: AppHandle) -> Reply<Option<verify::Report>> {
+    let root = handle.state::<App>().install()?.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || quick_check(&handle.state::<App>(), &root))
+        .await
+        .map_err(err)
+}
+
+/// The full check: every listed file hashed that has not been since it last changed, telling the window how far it
+/// is (`verify-progress`). Stop (or Play) ends it; what was hashed is kept.
+#[tauri::command]
+async fn verify_full(handle: AppHandle) -> Reply<Option<verify::Report>> {
+    let app = handle.state::<App>();
+    let root = app.install()?.to_path_buf();
+    if app
+        .verifying
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("The game files are already being checked.".into());
+    }
+    app.verify_stop.store(false, Ordering::SeqCst);
+    let h = handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = h.state::<App>();
+        let _verifying = Preparing(&app.verifying);
+        let dir = game_dir_of(&root).ok_or("Pick the game folder first.")?;
+        let cx = verify::Ctx {
+            root: &root,
+            game_dir: &dir,
+            lock: &app.verify_io,
+        };
+        let step = |p: verify::Progress| {
+            let _ = h.emit("verify-progress", p);
+        };
+        Ok(Some(verify::check(&cx, true, &app.verify_stop, &step)))
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Stops the full check; what it hashed is kept.
+#[tauri::command]
+fn verify_stop(app: State<'_, App>) {
+    app.verify_stop.store(true, Ordering::SeqCst);
+}
+
+/// The player ticked "I understand the risk" for the differing files of `signature` (a report's). Play starts
+/// only while the files are still exactly those.
+#[tauri::command]
+async fn verify_ack(handle: AppHandle, signature: String) -> Reply<()> {
+    let root = handle.state::<App>().install()?.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = handle.state::<App>();
+        let dir = game_dir_of(&root).ok_or("Pick the game folder first.")?;
+        let cx = verify::Ctx {
+            root: &root,
+            game_dir: &dir,
+            lock: &app.verify_io,
+        };
+        verify::acknowledge(&cx, &signature)
+    })
+    .await
+    .map_err(err)?
+}
+
 // ---- PC setup (see `pcsetup`) ----
 
 #[tauri::command]
@@ -939,6 +1044,9 @@ fn main() {
         release: Mutex::new(None),
         mods_io: Mutex::new(()),
         mod_stage: Mutex::new(None),
+        verify_io: Mutex::new(()),
+        verifying: AtomicBool::new(false),
+        verify_stop: AtomicBool::new(false),
     };
     // `vicity.exe --info`: what the launcher sees (install, settings, PC, Auto), as JSON, for bug reports.
     if std::env::args().any(|a| a == "--info") {
@@ -977,6 +1085,19 @@ fn main() {
         if game::running() {
             eprintln!("The game is already running.");
             std::process::exit(1);
+        }
+        // Missing or differing game files: only once the player has acknowledged exactly them in the window.
+        if let Some(r) = quick_check(&app, &root)
+            && r.needs_ack()
+        {
+            let text = format!(
+                "{}\n\nThe game was not started. Open ViCity and press Play to see the files and confirm that you \
+                 understand the risk; after that this shortcut starts the game while the files stay the same.",
+                verify::warning(&r)
+            );
+            eprintln!("{text}");
+            game::message("ViCity: the game files differ", &text);
+            std::process::exit(3);
         }
         let choices = BTreeMap::new();
         let inp = start::Input {
@@ -1036,7 +1157,11 @@ fn main() {
             mods_remove,
             mods_inspect,
             mods_add,
-            mods_forget
+            mods_forget,
+            verify_quick,
+            verify_full,
+            verify_stop,
+            verify_ack
         ])
         .build(tauri::generate_context!())
         .expect("the launcher window could not start")
