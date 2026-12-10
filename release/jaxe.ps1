@@ -1403,7 +1403,10 @@ function Install-Update($r) {
             Copy-Item -LiteralPath $item.FullName -Destination $Root -Recurse -Force
         }
         Show-Msg "Updated to $($r.tag_name). The launcher starts again." | Out-Null
-        Start-Process -FilePath (Join-Path $Root 'jaxe Launcher.cmd') -WorkingDirectory $Root
+        # An older install starts again through its .cmd; a package has none, so the script starts itself.
+        $cmd = Join-Path $Root 'jaxe Launcher.cmd'
+        if (Test-Path -LiteralPath $cmd) { Start-Process -FilePath $cmd -WorkingDirectory $Root }
+        else { Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$PSCommandPath`"" -WorkingDirectory $Root }
         if ($f) { $f.Close() }
     } catch { Show-Msg "Update failed: $($_.Exception.Message)`nYour settings and saves were not touched; the release page opens." 'OK' 'Error' | Out-Null; Start-Process $page }
     finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue } }
