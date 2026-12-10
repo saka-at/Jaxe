@@ -165,6 +165,27 @@ fn get_vise(d: &Dirs) -> bool {
     .is_ok()
 }
 
+/// VISE's own scripts that are not put in bin\scripts, and are taken out of it where an earlier version put them:
+/// its sample trainer (quick actions on F4 to F11 and Page Up/Down, keys the game and the engine use: F10
+/// teleported to the waypoint) and its reminder (a log line a second).
+const VISE_NOT: [&str; 2] = ["vise_trainer.luau", "reminder.luau"];
+
+/// VISE's scripts (not the examples, not `VISE_NOT`) and the bundled community mods (`root\vise-scripts`) into
+/// bin\scripts: the player's own edits stay.
+fn put_vise_scripts(vise: &Path, root: &Path, bin: &Path) {
+    let scripts = bin.join("scripts");
+    let _ = fetch::copy_tree(
+        &vise.join("scripts"),
+        &scripts,
+        Existing::Keep,
+        &["examples"],
+    );
+    for f in VISE_NOT {
+        let _ = fs::remove_file(scripts.join(f));
+    }
+    let _ = fetch::copy_tree(&root.join("vise-scripts"), &scripts, Existing::Keep, &[]);
+}
+
 /// `Set-Vise`: the mod menu's files in bin\ while it is on; off takes its
 /// proxy and core away (its settings and scripts stay). Whether it is on.
 pub fn set_vise(d: &Dirs, on: bool) -> bool {
@@ -185,19 +206,7 @@ pub fn set_vise(d: &Dirs, on: bool) -> bool {
         for p in ["vise-luau.asi", "vise-menu.asi", "vise-vfs.asi"] {
             let _ = fs::copy(vise.join("plugins").join(p), bin.join("plugins").join(p));
         }
-        // Its scripts (not the examples) and the bundled community mods: the player's own edits stay.
-        let _ = fetch::copy_tree(
-            &vise.join("scripts"),
-            &bin.join("scripts"),
-            Existing::Keep,
-            &["examples"],
-        );
-        let _ = fetch::copy_tree(
-            &d.root.join("vise-scripts"),
-            &bin.join("scripts"),
-            Existing::Keep,
-            &[],
-        );
+        put_vise_scripts(&vise, &d.root, bin);
         let ini = bin.join("vise.ini");
         if let Ok(raw) = fs::read_to_string(&ini) {
             // Read as .NET's ReadAllText reads it: without a byte-order mark.
@@ -935,6 +944,41 @@ pub fn get_anr(d: &Dirs) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vise_sample_trainer_and_reminder_are_not_put_in_scripts() {
+        let t = TempDir::new("addons-vise-scripts").unwrap();
+        let (vise, bin) = (t.join("vise"), t.join("bin"));
+        for f in [
+            "vise_trainer.luau",
+            "reminder.luau",
+            "menu.luau",
+            "examples/x.luau",
+        ] {
+            let p = vise.join("scripts").join(f);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, "vise").unwrap();
+        }
+        fs::create_dir_all(t.join("vise-scripts")).unwrap();
+        fs::write(t.join("vise-scripts").join("mod.luau"), "bundled").unwrap();
+        // What an earlier version put there, and the player's own edit of another script.
+        let scripts = bin.join("scripts");
+        fs::create_dir_all(&scripts).unwrap();
+        fs::write(scripts.join("vise_trainer.luau"), "old").unwrap();
+        fs::write(scripts.join("menu.luau"), "mine").unwrap();
+        fs::write(scripts.join("own.luau"), "mine").unwrap();
+        put_vise_scripts(&vise, &t.0, &bin);
+        let mut have: Vec<_> = fs::read_dir(&scripts)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        have.sort();
+        assert_eq!(have, ["menu.luau", "mod.luau", "own.luau"]);
+        assert_eq!(
+            fs::read_to_string(scripts.join("menu.luau")).unwrap(),
+            "mine"
+        );
+    }
 
     #[test]
     fn update_puts_the_fresh_sixm_dll_in_mods() {
