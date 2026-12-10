@@ -47,6 +47,8 @@ let progress = demoState === "preparing" ? "Downloading the mod menu (VISE)" : "
 let playGen = 0;
 /** Between the click and the backend's answer (a poll then must not re-enable Play). */
 let launching = false;
+/** The "end it and start again?" question is open: the page still shows the running game. */
+let asking = false;
 const starting = () => preparing || launching;
 const ready = () => boot.rootOk && !!boot.title;
 let cache: CacheInfo | null = null;
@@ -184,7 +186,7 @@ function control(s: Setting): string {
   const text = optLabel(s, cur);
   const dot = text.indexOf(" \u00b7 ");
   const label = dot > 0 ? `${esc(text.slice(0, dot))} <em>${esc(text.slice(dot + 1))}</em>` : esc(text);
-  return `<button class="dd ${menu?.key === s.key ? "open" : ""}" data-dd="${s.key}" aria-haspopup="listbox"><span class="v">${label}</span>${CHEVRON}</button>`;
+  return `<button class="dd ${menu?.key === s.key ? "open" : ""}" data-dd="${s.key}" aria-haspopup="listbox" ${menu?.key === s.key ? 'aria-expanded="true"' : ""}><span class="v">${label}</span>${CHEVRON}</button>`;
 }
 
 function row(s: Setting): string {
@@ -271,12 +273,13 @@ function closeMenu() {
   setTimeout(() => el.remove(), 170);
 }
 
-/** Keys while a menu is open; true when the menu took the key. */
+/** Keys while a menu is open; true when the menu took the key (others, like F5, go on as usual). */
 function menuKey(e: KeyboardEvent): boolean {
   if (!menu) return false;
   const n = menu.el.children.length;
   const k = e.key;
-  if (k === "Escape" || k === "Tab") { const b = menu.btn; closeMenu(); if (k === "Escape") b.focus(); }
+  if (k === "Tab") { closeMenu(); return false; }
+  if (k === "Escape") { const b = menu.btn; closeMenu(); b.focus(); }
   else if (k === "ArrowDown") mark(menu.act + 1);
   else if (k === "ArrowUp") mark(menu.act - 1);
   else if (k === "Home") mark(0);
@@ -284,7 +287,7 @@ function menuKey(e: KeyboardEvent): boolean {
   else if (k === "PageDown") mark(menu.act + 8);
   else if (k === "PageUp") mark(menu.act - 8);
   else if (k === "Enter" || k === " ") pick((menu.el.children[menu.act] as HTMLElement).dataset.v!);
-  else return true;
+  else return false;
   e.preventDefault();
   return true;
 }
@@ -348,7 +351,7 @@ const ICON_FOLDER = '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h
 const ICON_RESTART = '<svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 3v5h5"/></svg>';
 
 function hero(): string {
-  const busy = starting();
+  const busy = preparing || (launching && !asking);
   const [tone, eyebrow] = !boot.rootOk ? ["bad", "Install problem"] : !boot.title ? ["warn", "One step left"] : busy ? ["busy", "Preparing"] : running ? ["", "Game running"] : ["", "Ready"];
   const headline = !boot.rootOk ? "Install not found" : !boot.title ? "Find your game" : busy ? "Getting ready" : running ? "Game on" : "Ready to play";
   let below: string;
@@ -565,6 +568,8 @@ function setHelp(key?: string) {
 // ---- rendering: the page is rebuilt as text and the live DOM brought in line with it,
 // so what stays stays (its CSS transitions run) and only what is new animates in.
 
+const LIVE = ["--mx", "--my", "--mxp", "--myp"];
+
 function morph(from: Node, to: Node) {
   const fe = from as Element;
   const te = to as Element;
@@ -577,7 +582,13 @@ function morph(from: Node, to: Node) {
     return;
   }
   for (const a of [...fe.attributes]) if (!te.hasAttribute(a.name)) fe.removeAttribute(a.name);
-  for (const a of [...te.attributes]) if (fe.getAttribute(a.name) !== a.value) fe.setAttribute(a.name, a.value);
+  for (const a of [...te.attributes]) {
+    if (fe.getAttribute(a.name) === a.value) continue;
+    // The pointer's light and the Play button's lean are set live, not by the template: kept.
+    const live = a.name === "style" ? LIVE.map((p) => [p, (fe as HTMLElement).style.getPropertyValue(p)]).filter(([, v]) => v) : [];
+    fe.setAttribute(a.name, a.value);
+    for (const [p, v] of live) (fe as HTMLElement).style.setProperty(p, v);
+  }
   // A text box being typed in keeps what is typed.
   if (fe instanceof HTMLInputElement && fe !== document.activeElement && fe.value !== (te as HTMLInputElement).value) fe.value = (te as HTMLInputElement).value;
   const a = [...from.childNodes];
@@ -598,6 +609,7 @@ function render() {
     shownPage = page;
     closeMenu();
     entered = performance.now();
+    helpKey = "\0";
   }
   const body = page === "play" ? playPage() : page === "tools" ? toolsPage() : settingsPage(page);
   // The page-enter animation runs once; a render while it runs keeps the class so it is not cut short.
@@ -658,7 +670,7 @@ function wire(m: HTMLElement) {
   );
   m.querySelectorAll<HTMLButtonElement>("[data-dd]").forEach((b) => {
     b.onclick = () => openMenu(b);
-    b.onkeydown = (e) => { if (!menu && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); openMenu(b); } };
+    b.onkeydown = (e) => { if (!menu && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); e.stopPropagation(); openMenu(b); } };
   });
   m.querySelectorAll<HTMLInputElement>("input[type=range]").forEach((r) => {
     const s = findSetting(r.dataset.key!)!;
@@ -746,8 +758,9 @@ async function doPlay() {
   // The game runs (or is stuck with no window): Play ends it and starts again, once confirmed.
   let force = false;
   if (running) {
-    render();
-    if (!(await ask(END_ASK, { title: "ViCity", kind: "warning" }))) {
+    asking = true;
+    const end = await ask(END_ASK, { title: "ViCity", kind: "warning" }).finally(() => (asking = false));
+    if (!end) {
       launching = false;
       render();
       return;
@@ -769,7 +782,9 @@ async function doPlay() {
       started = await call<Started>("play", { force, detailChoices: detailChoices() });
     } catch (e) {
       if (String(e) !== "running") throw e;
-      const end = await ask(END_ASK, { title: "ViCity", kind: "warning" });
+      asking = true;
+      render();
+      const end = await ask(END_ASK, { title: "ViCity", kind: "warning" }).finally(() => (asking = false));
       if (!end) return;
       started = await call<Started>("play", { force: true, detailChoices: detailChoices() });
     }
