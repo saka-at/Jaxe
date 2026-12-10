@@ -1071,12 +1071,15 @@ mod tests {
         on.run(&calls, true);
         on.other.take().expect("started").join().unwrap();
         let ops = on.ops();
-        assert_eq!(
-            ops.last(),
-            Some(&Op::Other),
-            "another submission got between the groups: {ops:?}"
-        );
-        assert_eq!(seen(&off.ops()), seen(&ops[..ops.len() - 1]));
+        // The other submission may come before or after the title's signal
+        // (a call of its own, made once the lock is free again): what it
+        // must not do is come before the last group's flight.
+        let other = ops.iter().position(|o| *o == Op::Other).expect("the other submission ran");
+        let last_flight = ops.iter().rposition(|o| matches!(o, Op::Flight(_))).expect("a group was sent");
+        assert!(other > last_flight, "another submission got between the groups: {ops:?}");
+        let mut ours = ops.clone();
+        ours.remove(other);
+        assert_eq!(seen(&off.ops()), seen(&ours));
         signals_follow_their_work(&ops);
         assert!(take_held(on.lock).is_none());
     }
