@@ -197,23 +197,28 @@ An update keeps your settings, saves, mods, caches and logs.
 <summary><b>Advanced switches</b></summary>
 
 Almost everything is a setting in the launcher. For the rest, **System › Advanced switches** takes `NAME=value`
-pairs separated by `;`. They are applied last, over every other setting. The ones asked for most:
+pairs separated by `;`, for example `CAPTION=detail ; FRAME_RATE=60`. They are applied last, over every other
+setting. A name also works with `VICITY_` or `JAXE_` before it, in any letter case (`CAPTION`, `VICITY_CAPTION` and
+`JAXE_CAPTION` are one switch; the later one given wins). A variable set outside the launcher (a shortcut, a
+console) needs the prefix, `VICITY_CAPTION` or `JAXE_CAPTION`: the engine reads no names without one from the
+environment, where names like `RT`, `HDR` or `DUMPS` belong to other programs too, and when both are set the `JAXE_`
+one wins. The ones asked for most:
 
 | Switch | Values | What it does |
 |---|---|---|
-| `JAXE_FRAME_RATE` | `60`, `0` | Frame rate cap; `0` is uncapped |
-| `JAXE_RESOLUTION` | `3840x2160`, `2560x1440`, `1920x1080`, `1664x936`, `1280x720` | Output size |
-| `JAXE_UPSCALER` | `fsr`, `xess`, `dlss`, `off` | Upscaler |
-| `JAXE_FSR_VERSION` | `4.1`, `4.0`, `3.1` | Forces an FSR version |
-| `JAXE_FRAME_GENERATION` | `2x` | Frame generation, with `JAXE_FRAME_GENERATOR` = `fsr` or `mv` |
-| `JAXE_XESS_FG` | `2`, `3`, `4` | XeSS frame generation |
-| `JAXE_ANTILAG2` | `1` | Anti-Lag 2 on Radeon |
-| `JAXE_HDR` | `1` | HDR10 output |
-| `JAXE_PERF_OVERLAY` | `1` | Shows the F3 overlay from the start |
-| `JAXE_CAPTION` | `detail`, `short`, `off` | Window title: with frame time and draws, the old short form, or left alone |
-| `JAXE_DS_HAPTICS` | `0`, `1` | DualSense haptics off, or forced on |
-| `JAXE_NO_MODS` | `1` | Loads no mods |
-| `JAXE_SESSION_WATCH` | `0` | Turns the once-a-minute log lines off |
+| `FRAME_RATE` | `60`, `0` | Frame rate cap; `0` is uncapped |
+| `RESOLUTION` | `3840x2160`, `2560x1440`, `1920x1080`, `1664x936`, `1280x720` | Output size |
+| `UPSCALER` | `fsr`, `xess`, `dlss`, `off` | Upscaler |
+| `FSR_VERSION` | `4.1`, `4.0`, `3.1` | Forces an FSR version |
+| `FRAME_GENERATION` | `2x` | Frame generation, with `FRAME_GENERATOR` = `fsr` or `mv` |
+| `XESS_FG` | `2`, `3`, `4` | XeSS frame generation |
+| `ANTILAG2` | `1` | Anti-Lag 2 on Radeon |
+| `HDR` | `1` | HDR10 output |
+| `PERF_OVERLAY` | `1` | Shows the F3 overlay from the start |
+| `CAPTION` | `detail`, `short`, `off` | Window title: with frame time and draws, the old short form, or left alone |
+| `DS_HAPTICS` | `0`, `1` | DualSense haptics off, or forced on |
+| `NO_MODS` | `1` | Loads no mods |
+| `SESSION_WATCH` | `0` | Turns the once-a-minute log lines off |
 
 </details>
 
@@ -228,7 +233,8 @@ pairs separated by `;`. They are applied last, over every other setting. The one
 - `session watch: minute N` (once a minute): the frame rate and the wait for the GPU over the minute's seconds in
   the world, beside the best minute so far, and the memory by pool in MB with the change since the last line. A
   `session watch: frames wait for the GPU` warning says when that wait steps to 4 times the best minute's (and at
-  least 20 ms), with what changed since the last good minute. `JAXE_SESSION_WATCH=0` turns both off (on by default).
+  least 20 ms), with what changed since the last good minute. `SESSION_WATCH=0` in Advanced switches turns both
+  off (on by default).
 
 </details>
 

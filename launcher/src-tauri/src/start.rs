@@ -523,13 +523,7 @@ pub(crate) fn saved_settings(inp: &Input) -> R<Settings> {
     let extra: Vec<&str> = s
         .get("Extra")
         .split(';')
-        .filter(|kv| {
-            !kv.is_empty()
-                && !kv
-                    .trim_start()
-                    .to_ascii_uppercase()
-                    .starts_with("JAXE_INPUT_SCRIPT=")
-        })
+        .filter(|kv| !kv.is_empty() && !launch::is_input_script(kv))
         .collect();
     let extra = extra.join(";");
     s.set("Extra", &extra);
@@ -730,7 +724,7 @@ pub fn start(inp: &Input, say: &dyn Fn(&str)) -> R<(Started, Child)> {
 }
 
 /// The engine's environment: the install's folders, then the plan's (an empty value takes one away). None of
-/// this process's own JAXE_ variables go with it (`clear_jaxe_env`).
+/// this process's own JAXE_ or VICITY_ variables go with it (`clear_jaxe_env`).
 pub(crate) fn engine_env(
     root: &Path,
     d: &Dirs,
@@ -768,12 +762,13 @@ pub(crate) fn engine_env(
     env
 }
 
-/// Takes this process's JAXE_ variables away from a command (the plan sets the engine's own).
+/// Takes this process's JAXE_ and VICITY_ variables away from a command (the plan sets the engine's own; the engine
+/// takes `VICITY_<NAME>` as `JAXE_<NAME>`). A gate run's `VICITY_GATE_` ones stay, as `jaxe.ps1` keeps them.
 pub(crate) fn clear_jaxe_env(cmd: &mut Command) {
     for (k, _) in std::env::vars_os() {
-        if k.to_string_lossy()
-            .to_ascii_uppercase()
-            .starts_with("JAXE_")
+        let k_up = k.to_string_lossy().to_ascii_uppercase();
+        if k_up.starts_with("JAXE_")
+            || (k_up.starts_with("VICITY_") && !k_up.starts_with("VICITY_GATE_"))
         {
             cmd.env_remove(&k);
         }

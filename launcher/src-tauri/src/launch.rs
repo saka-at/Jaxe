@@ -439,7 +439,7 @@ fn refresh_note(fg_pick: &str, rate: &str, switch: &str, hz: u32) -> Option<Stri
     let shown_hz = (mhz + 500) / 1000;
     Some(
         if ["0", "off", "false"].iter().any(|v| is(switch.trim(), v)) {
-            format!(", more than this {shown_hz} Hz display shows (JAXE_FG_REFRESH_CAP=0)")
+            format!(", more than this {shown_hz} Hz display shows (FG_REFRESH_CAP=0)")
         } else {
             format!(
                 ", game held to {} fps on this {shown_hz} Hz display",
@@ -449,37 +449,34 @@ fn refresh_note(fg_pick: &str, rate: &str, switch: &str, hz: u32) -> Option<Stri
     )
 }
 
-/// The value of `JAXE_CARD_BUDGET_MB=<digits>` anywhere in the switches.
-fn card_budget(extra: &str) -> Option<String> {
-    let low = extra.to_ascii_lowercase();
-    let key = "jaxe_card_budget_mb=";
-    let mut from = 0;
-    while let Some(i) = low[from..].find(key) {
-        let at = from + i + key.len();
-        let digits: String = extra[at..]
-            .chars()
-            .take_while(char::is_ascii_digit)
-            .collect();
-        if !digits.is_empty() {
-            return Some(digits);
-        }
-        from = at;
-    }
-    None
+/// The engine's name of an Advanced switch typed as `NAME`, `VICITY_NAME` or `JAXE_NAME`, in any letter case:
+/// `JAXE_NAME` (`Get-SwitchName`). The field passes no other variable through, so every name gets the prefix.
+/// None for a prefix with nothing after it.
+pub fn switch_name(k: &str) -> Option<String> {
+    let k = k.to_ascii_uppercase();
+    let rest = k
+        .strip_prefix("JAXE_")
+        .or_else(|| k.strip_prefix("VICITY_"))
+        .unwrap_or(&k);
+    (!rest.is_empty()).then(|| format!("JAXE_{rest}"))
 }
 
-/// One Advanced switch, `JAXE_<word>=value`.
-fn switch(kv: &str) -> Option<(&str, &str)> {
+/// One Advanced switch, `<name>=value` with a name of ASCII letters, digits and `_`: the engine's name and the value.
+fn switch(kv: &str) -> Option<(String, &str)> {
     let kv = kv.trim();
     let (k, v) = kv.split_once('=')?;
-    if !starts(k, "JAXE_")
-        || k.len() <= 5
-        || !k.chars().all(|c| c.is_alphanumeric() || c == '_')
+    if k.is_empty()
+        || !k.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
         || v.contains('\n')
     {
         return None;
     }
-    Some((k, v.trim()))
+    Some((switch_name(k)?, v.trim()))
+}
+
+/// Whether an entry of the switches sets `JAXE_INPUT_SCRIPT` (the Tune benchmark's scripted pad presses).
+pub fn is_input_script(kv: &str) -> bool {
+    switch(kv).is_some_and(|(k, _)| k == "JAXE_INPUT_SCRIPT")
 }
 
 /// `Get-Launch`.
@@ -798,7 +795,7 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     let extra = s.get("Extra");
     for kv in extra.split(';') {
         if let Some((k, v)) = switch(kv) {
-            e.set(k, v);
+            e.set(&k, v);
         }
     }
     e.remove("JAXE_COOP");
@@ -834,7 +831,14 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
         cmd.push("--stream-budget".into());
         cmd.push(budget.to_string());
     }
-    if let Some(mb) = card_budget(extra) {
+    // Testing: CARD_BUDGET_MB=<MB> in the switches runs the game as if the card's budget were that.
+    let mb: String = e
+        .get("JAXE_CARD_BUDGET_MB")
+        .unwrap_or_default()
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    if !mb.is_empty() {
         cmd.push("--card-budget".into());
         cmd.push(mb);
     }
@@ -1114,6 +1118,75 @@ mod tests {
             note(&[("Profile", "High end"), ("Extra", "JAXE_CAPTION_NOTE=Mine")]),
             "Mine"
         );
+        assert_eq!(
+            note(&[("Profile", "High end"), ("Extra", "caption_note=Mine")]),
+            "Mine"
+        );
+    }
+
+    #[test]
+    fn switch_spellings() {
+        let amd = hw("AMD Radeon RX 9070 XT", "RDNA4", false, 16, 32, 16);
+        let env = |extra: &str| plan(&amd, &settings(&[("Extra", extra)]), &Ctx::default()).env;
+        // Three spellings of one switch, in any letter case: the engine's JAXE_ name.
+        for extra in [
+            "CAPTION=detail",
+            "VICITY_CAPTION=detail",
+            "JAXE_CAPTION=detail",
+            " caption= detail ",
+            "Vicity_Caption=detail",
+        ] {
+            let e = env(extra);
+            assert_eq!(e.get("JAXE_CAPTION"), Some("detail"), "{extra:?}");
+            assert!(
+                e.0.iter().all(|(k, _)| *k == k.to_ascii_uppercase()),
+                "{extra:?}"
+            );
+        }
+        // The later of two spellings wins.
+        let e = env("CAPTION=one; JAXE_CAPTION=two ;vicity_caption=three");
+        assert_eq!(e.get("JAXE_CAPTION"), Some("three"));
+        assert_eq!(e.0.iter().filter(|(k, _)| is(k, "JAXE_CAPTION")).count(), 1);
+        // Over the launcher's own value, in any spelling.
+        assert_eq!(env("AMBIENT=0.5").get("JAXE_AMBIENT"), Some("0.5"));
+        assert_eq!(env("upscaler=xess").get("JAXE_UPSCALER"), Some("xess"));
+        // One prefix is taken off, not two; a prefix alone or a name that is not one is dropped.
+        assert_eq!(env("VICITY_JAXE_X=1").get("JAXE_JAXE_X"), Some("1"));
+        assert_eq!(env("JAXE_VICITY_X=1").get("JAXE_VICITY_X"), Some("1"));
+        for bad in [
+            "JAXE_=1",
+            "VICITY_=1",
+            "=1",
+            "A B=1",
+            "A-B=1",
+            "\u{e9}=1",
+            "X=a\nb",
+            "CAPTION =1",
+        ] {
+            assert_eq!(env(bad).0, env("").0, "{bad:?}");
+        }
+        // CARD_BUDGET_MB in any spelling, the last one given.
+        let p = plan(
+            &amd,
+            &settings(&[("Extra", "card_budget_mb=6000;VICITY_CARD_BUDGET_MB=7000")]),
+            &Ctx::default(),
+        );
+        assert_eq!(p.cmd[p.cmd.len() - 2..], ["--card-budget", "7000"]);
+        // The Tune benchmark's switch, in every spelling.
+        for kv in [
+            "JAXE_INPUT_SCRIPT=x",
+            " input_script=x",
+            "Vicity_Input_Script=x",
+        ] {
+            assert!(is_input_script(kv), "{kv:?}");
+        }
+        for kv in [
+            "JAXE_INPUT_SCRIPTS=x",
+            "INPUT_SCRIPT",
+            "JAXE_JAXE_INPUT_SCRIPT=x",
+        ] {
+            assert!(!is_input_script(kv), "{kv:?}");
+        }
     }
 
     #[test]
@@ -1202,7 +1275,7 @@ mod tests {
         );
         assert_eq!(
             refresh_note("FSR 2x", "60", " OFF ", 60).as_deref(),
-            Some(", more than this 60 Hz display shows (JAXE_FG_REFRESH_CAP=0)")
+            Some(", more than this 60 Hz display shows (FG_REFRESH_CAP=0)")
         );
         // Fits the display, refresh not known, frame generation off: nothing said.
         assert_eq!(refresh_note("FSR 2x", "30", "", 60), None);

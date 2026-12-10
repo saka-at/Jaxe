@@ -17,7 +17,11 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   shows each step; a game already running asks to end it first.
 - **Graphics, Detail, System:** every setting of the classic launcher's tabs of the same name, with its help text
   (point at a row). Rows that do nothing on this card are hidden (Anti-Lag 2, FSR version and the AMD crash fix on
-  NVIDIA). A dot marks a setting changed from its default. Changes save by themselves.
+  NVIDIA). A dot marks a setting changed from its default. Changes save by themselves. **Advanced switches**
+  (System) takes the engine's switches as `NAME=value ; NAME=value`, a name alone (`CAPTION=detail`) or with
+  `VICITY_` or `JAXE_` before it, in any letter case; each reaches the engine as `JAXE_<NAME>`, the later of two
+  spellings wins (`launch.rs` `switch`, `jaxe.ps1` Get-SwitchName). Outside the launcher a variable needs a prefix:
+  the engine copies `VICITY_<NAME>` to `JAXE_<NAME>` when that is not set, and reads no names without one.
 - **Mods:** every `.dll` and `.asi` mod the engine loads at its start (the top of `mods\`, `bin\mods\` and
   `%LOCALAPPDATA%\jaxe\mods\`, as `apps/jaxe/src/mods.rs` reads them), with its size, date, version and product name
   (from its version resource) and SHA-256, and the `Mods` setting as the master switch. A mod is turned off by moving

@@ -23,6 +23,7 @@ mod shader;
 mod subrender;
 mod tint_lookup;
 mod translate;
+mod vicity_env;
 mod ziplogs;
 
 use std::path::PathBuf;
@@ -185,6 +186,8 @@ enum Console {
 }
 
 fn main() -> Result<()> {
+    // Before anything reads a switch: VICITY_<NAME> as JAXE_<NAME> where that is not set.
+    vicity_env::apply();
     jaxe_core::logging::init();
     // Before any library or thread of ours takes the low 4 GiB: the title's
     // 32-bit memory needs nearly all of it (`jaxe_hle::reserve_low_bank`).
