@@ -359,9 +359,9 @@ pub fn profile(hw: &Hardware, s: &Settings) -> String {
         return p.to_owned();
     }
     if hw.vram_gb < 12 || hw.ram_gb < 24 {
-        "Low end".into()
+        "Low end".into() // i18n-ignore: a setting's value (checked against jaxe.ps1)
     } else {
-        "High end".into()
+        "High end".into() // i18n-ignore: a setting's value (checked against jaxe.ps1)
     }
 }
 
@@ -383,7 +383,7 @@ pub fn ultrawide_size(pick: &str, ctx: &Ctx) -> Option<String> {
 }
 
 /// The engine's own frame generation from the game's motion vectors (any card), marked experimental.
-const MV_2X: &str = "MV 2x (experimental)";
+const MV_2X: &str = "MV 2x (experimental)"; // i18n-ignore: a setting's value (checked against jaxe.ps1)
 
 /// "XeSS 3x (OptiScaler)" -> 3: the digit in `<prefix> <d>x<suffix>`.
 fn fg_count(pick: &str, prefix: &str, suffix: &str) -> Option<u32> {
@@ -439,10 +439,10 @@ fn refresh_note(fg_pick: &str, rate: &str, switch: &str, hz: u32) -> Option<Stri
     let shown_hz = (mhz + 500) / 1000;
     Some(
         if ["0", "off", "false"].iter().any(|v| is(switch.trim(), v)) {
-            format!(", more than this {shown_hz} Hz display shows (FG_REFRESH_CAP=0)")
+            format!(", more than this {shown_hz} Hz display shows (FG_REFRESH_CAP=0)") // i18n-ignore: the summary (checked against jaxe.ps1)
         } else {
             format!(
-                ", game held to {} fps on this {shown_hz} Hz display",
+                ", game held to {} fps on this {shown_hz} Hz display", // i18n-ignore: the summary (checked against jaxe.ps1)
                 (mhz / n + 500) / 1000
             )
         },
@@ -482,7 +482,7 @@ pub fn is_input_script(kv: &str) -> bool {
 /// `Get-Launch`.
 pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     let prof = profile(hw, s);
-    let low = is(&prof, "Low end");
+    let low = is(&prof, "Low end"); // i18n-ignore: a setting's value (checked against jaxe.ps1)
     let ultra = is(&prof, "Ultra");
     let mut e = Env::default();
     let mut opti = None;
@@ -516,9 +516,11 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
         }
     };
     let mut console = unstar(&pick(s.get("Console"), "Series X", "Series S")).to_owned();
+    // i18n-ignore-start: setting values (checked against jaxe.ps1)
     if is(&console, "Ultra PC") {
         console = "Series X".into();
     }
+    // i18n-ignore-end
     let rate = pick(s.get("FrameRate"), "60", "60");
     let mut res = pick(s.get("Resolution"), "1080p", "1080p");
     if ultra && is(s.get("Resolution"), "Profile") {
@@ -551,7 +553,7 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
         uq = "Quality".into();
     }
     if ultra && is(s.get("UpscaleQuality"), "Profile") {
-        uq = "Ultra Quality".into();
+        uq = "Ultra Quality".into(); // i18n-ignore: a setting's value (checked against jaxe.ps1)
     }
     let fg30 = is(&rate, "30 game, 60 shown");
     e.set(
@@ -681,6 +683,7 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
         "JAXE_BORDERLESS",
         if is(window, "Windowed") { "0" } else { "1" },
     );
+    // i18n-ignore-start: setting values (checked against jaxe.ps1)
     let controls = s.get("Controls");
     e.set(
         "JAXE_CONTROLS",
@@ -715,6 +718,7 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     } else if is(crash_fix, "Off") {
         e.set("JAXE_HEAP_FIRST_LANE", "0");
     }
+    // i18n-ignore-end
     if is(s.get("CrashData"), "On") {
         e.set("JAXE_D3D12_DRED", "1");
     }
@@ -769,7 +773,7 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     }
     // Ray tracing Off (experimental, not yet seen on screen): no host ray tracing, and the layer's ambient estimate
     // in place of the ray-traced indirect light. Only this exact pick: an older "Off" does nothing.
-    let rt_off = is(s.get("RayTracing"), "Off (experimental)");
+    let rt_off = is(s.get("RayTracing"), "Off (experimental)"); // i18n-ignore: a setting's value (checked against jaxe.ps1)
     if rt_off {
         e.set("JAXE_RT", "off");
         e.set("JAXE_AMBIENT", "0.8");
@@ -876,10 +880,10 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     if !e.val("JAXE_ANTILAG2").is_empty() {
         sum.push_str(", Anti-Lag 2");
     } else if is(s.get("AntiLag"), "On") {
-        sum.push_str(", Anti-Lag 2 OFF (it works with frame gen Off or FSR 2x only)");
+        sum.push_str(", Anti-Lag 2 OFF (it works with frame gen Off or FSR 2x only)"); // i18n-ignore: the summary (checked against jaxe.ps1)
     }
     if rt_off {
-        sum.push_str(", ray tracing off (experimental)");
+        sum.push_str(", ray tracing off (experimental)"); // i18n-ignore: the summary (checked against jaxe.ps1)
     }
     Plan {
         profile: prof,

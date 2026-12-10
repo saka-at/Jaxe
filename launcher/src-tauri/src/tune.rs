@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use crate::fetch::R;
 use crate::game;
 use crate::hardware::Hardware;
+use crate::i18n::tr;
 use crate::launch::Settings;
 use crate::start;
 
@@ -49,6 +50,7 @@ pub struct Step {
 }
 
 /// `$TuneSteps`, in order: the most detail first.
+// i18n-ignore-start: the report file's step names (English; `--tune` shows `step_shown`)
 pub const STEPS: [Step; 6] = [
     Step {
         name: "the profile's detail",
@@ -96,6 +98,20 @@ pub const STEPS: [Step; 6] = [
         ],
     },
 ];
+// i18n-ignore-end
+
+/// A step's name in the player's words (`--tune`'s report; English: the report file's [`STEPS`] name).
+fn step_shown(i: usize) -> String {
+    match i {
+        0 => tr!("tune.step_1"),
+        1 => tr!("tune.step_2"),
+        2 => tr!("tune.step_3"),
+        3 => tr!("tune.step_4"),
+        4 => tr!("tune.step_5"),
+        5 => tr!("tune.step_6"),
+        _ => "?".to_owned(),
+    }
+}
 
 /// The world-detail settings a run starts from the profile's values for (the classic launcher set every `D_`
 /// setting to Profile; the picture and comfort ones, field of view, HDR, exposure, film grain, lens flares,
@@ -427,6 +443,7 @@ pub fn decide(target: u32, runs: &[Run]) -> Outcome {
 }
 
 /// The report file's text (`logs\tune-*.txt`, the classic launcher's format, in English).
+// i18n-ignore-start: the report file stays English (`report_shown` is the player's)
 pub fn report_text(
     target: u32,
     runs: &[Run],
@@ -457,6 +474,43 @@ pub fn report_text(
         lines.push(match r.fps {
             Some(f) => format!("{}: {f} fps", name(r.step)),
             None => format!("{}: no reading", name(r.step)),
+        });
+    }
+    lines.iter().map(|l| format!("{l}\r\n")).collect()
+}
+// i18n-ignore-end
+
+/// [`report_text`] in the player's language, for `--tune`'s output (the same lines; English: the same text).
+pub fn report_shown(
+    target: u32,
+    runs: &[Run],
+    o: &Outcome,
+    stopped: bool,
+    failed: Option<&str>,
+) -> String {
+    let head = match (o.kept, o.reached) {
+        (Some(k), true) => tr!("tune.report.reached", step = step_shown(k), target = target),
+        (Some(k), false) => tr!(
+            "tune.report.closest",
+            target = target,
+            step = step_shown(k),
+            fps = o.fps.unwrap_or_default()
+        ),
+        (None, _) => tr!("tune.report.none"),
+    };
+    let mut lines = vec![head];
+    if stopped {
+        lines.push(tr!("tune.report.stopped"));
+    }
+    if let Some(e) = failed {
+        lines.push(tr!("tune.report.failed", error = e));
+    }
+    lines.push(tr!("tune.report.nothing_changed"));
+    lines.push(String::new());
+    for r in runs {
+        lines.push(match r.fps {
+            Some(f) => tr!("tune.report.run_fps", step = step_shown(r.step), fps = f),
+            None => tr!("tune.report.run_none", step = step_shown(r.step)),
         });
     }
     lines.iter().map(|l| format!("{l}\r\n")).collect()
@@ -716,10 +770,7 @@ impl Guard {
     pub fn take(root: &Path, rels: &[String]) -> R<Guard> {
         let dir = work_dir(root);
         if dir.join("journal.json").exists() || dir.join("backup").exists() {
-            return Err(format!(
-                "An earlier Tune's copy of your files is still in {}: it is put back first (start the launcher again).",
-                dir.display()
-            ));
+            return Err(tr!("tune.copy_still_there", path = dir.display()));
         }
         let bk = dir.join("backup");
         let made = (|| -> io::Result<Vec<Entry>> {
@@ -734,9 +785,9 @@ impl Guard {
                 }
                 if is_link(&src) && fs::metadata(&src).is_err() {
                     // A link to a drive that is not there: it would read as missing, and be removed at the end.
-                    return Err(io::Error::other(format!(
-                        "{} points to a folder that is not there",
-                        src.display()
+                    return Err(io::Error::other(tr!(
+                        "tune.link_missing",
+                        path = src.display()
                     )));
                 }
                 let kind = match fs::metadata(&src) {
@@ -762,9 +813,7 @@ impl Guard {
             Ok(e) => e,
             Err(e) => {
                 let _ = fs::remove_dir_all(&bk);
-                return Err(format!(
-                    "A copy of your files could not be made, so Tune did not start ({e})."
-                ));
+                return Err(tr!("tune.copy_failed", error = e));
             }
         };
         let g = Guard {
@@ -776,9 +825,7 @@ impl Guard {
         };
         if let Err(e) = g.write() {
             let _ = fs::remove_dir_all(&bk);
-            return Err(format!(
-                "A copy of your files could not be made, so Tune did not start ({e})."
-            ));
+            return Err(tr!("tune.copy_failed", error = e));
         }
         Ok(g)
     }
@@ -872,7 +919,7 @@ impl Guard {
                 }
                 Kind::File => {
                     if !b.is_file() {
-                        lost.push(format!("{}: the copy is missing", b.display()));
+                        lost.push(tr!("tune.copy_missing", path = b.display()));
                         continue;
                     }
                     if same_file(&b, &cur) {
@@ -890,7 +937,7 @@ impl Guard {
                 }
                 Kind::Dir => {
                     if !b.is_dir() {
-                        lost.push(format!("{}: the copy is missing", b.display()));
+                        lost.push(tr!("tune.copy_missing", path = b.display()));
                         continue;
                     }
                     if cur.exists()
@@ -1003,9 +1050,9 @@ fn recover_held(root: &Path, game_runs: fn() -> bool) -> Option<Vec<String>> {
     let Some(g) = Guard::load(root).or_else(|| Guard::rebuild(root)) else {
         // Neither the journal nor the copy: nothing to put back with.
         let _ = fs::remove_file(dir.join("journal.json"));
-        return Some(vec![format!(
-            "{}: Tune's copy of your files is missing, so they could not be put back.",
-            dir.join("backup").display()
+        return Some(vec![tr!(
+            "tune.copy_lost",
+            path = dir.join("backup").display()
         )]);
     };
     if let Some(pid) = g.journal.game_pid
@@ -1015,9 +1062,7 @@ fn recover_held(root: &Path, game_runs: fn() -> bool) -> Option<Vec<String>> {
     }
     if game_runs() {
         // A game started meanwhile (the classic launcher): its files are not put back under it.
-        return Some(vec![
-            "The game is running: what Tune changed is put back once it has closed.".into(),
-        ]);
+        return Some(vec![tr!("tune.game_running")]);
     }
     Some(g.restore())
 }
@@ -1074,19 +1119,14 @@ pub struct Ctx<'a> {
 /// returns (see [`Guard`]).
 pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
     if !(1..=MAX_TARGET).contains(&target) {
-        return Err(format!(
-            "{target} fps is not a frame rate Tune can aim for (1 to {MAX_TARGET})."
-        ));
+        return Err(tr!("tune.bad_target", target = target, max = MAX_TARGET));
     }
     let root = cx.root;
     if game::running() {
-        return Err("Close the game first.".into());
+        return Err(tr!("main.close_game"));
     }
     if !root.join("bin").join("jaxe.exe").is_file() {
-        return Err(format!(
-            "bin\\jaxe.exe is missing from {}.\nExtract the release zip again (some antivirus tools quarantine it).",
-            root.display()
-        ));
+        return Err(tr!("start.no_engine", path = root.display()));
     }
     let choices = std::collections::BTreeMap::new();
     let inp = start::Input {
@@ -1100,24 +1140,16 @@ pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
     let game_dir = PathBuf::from(saved.get("GameDir"));
     let title = game::read_title(&game_dir)
         .filter(|t| !saved.get("GameDir").is_empty() && game_dir.join(&t.exe).is_file())
-        .ok_or(
-            "Pick the game folder first (the one with MicrosoftGame.Config and the game's .exe).",
-        )?;
+        .ok_or_else(|| tr!("start.pick_game_dir"))?;
     if held_elsewhere(&root.join(crate::update::WORK).join("lock")) {
-        return Err("An update is being installed. Tune once it is done.".into());
+        return Err(tr!("main.tune.updating"));
     }
     // Held until everything is put back: another launcher leaves the copy alone meanwhile.
-    let held = lock(root).map_err(|_| {
-        "Tune already runs in another ViCity window (or puts an earlier Tune's files back)."
-            .to_owned()
-    })?;
+    let held = lock(root).map_err(|_| tr!("tune.elsewhere"))?;
     if let Some(p) = recover_held(root, game::running)
         && !p.is_empty()
     {
-        return Err(format!(
-            "An earlier Tune's files could not all be put back:\n{}",
-            p.join("\n")
-        ));
+        return Err(tr!("tune.not_all_put_back", problems = p.join("\n")));
     }
     let mut runs: Vec<Run> = Vec::new();
     let say = |phase: &'static str, step: usize, secs: u64, runs: &[Run]| {
@@ -1142,10 +1174,12 @@ pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
     let script = std::env::temp_dir().join("vicity-tune-input.txt");
     guard.note(None, Some(&script));
     let mut stopped = false;
-    let mut failed = None;
+    // Why a start failed: (the report file's English, the window's words).
+    let mut failed: Option<(String, String)> = None;
     let job = Job::new();
     if let Err(e) = fs::write(&script, INPUT_SCRIPT) {
-        failed = Some(format!("{}: {e}", script.display()));
+        let why = format!("{}: {e}", script.display());
+        failed = Some((why.clone(), why));
     }
     for (i, st) in STEPS.iter().enumerate() {
         if failed.is_some() {
@@ -1157,7 +1191,10 @@ pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
         }
         if game::running() {
             // Started from another launcher window or the classic launcher: two games would share the GPU.
-            failed = Some("The game was started outside Tune, so Tune stopped.".to_owned());
+            failed = Some((
+                "The game was started outside Tune, so Tune stopped.".to_owned(), // i18n-ignore: the report file's
+                tr!("tune.outside"),
+            ));
             break;
         }
         say("preparing", i, 0, &runs);
@@ -1169,7 +1206,7 @@ pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
         let (started, child) = match start::start_with(&inp, &|_| {}, &opts) {
             Ok(x) => x,
             Err(e) => {
-                failed = Some(e);
+                failed = Some((e.clone(), e));
                 break;
             }
         };
@@ -1183,10 +1220,13 @@ pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
             // Without the job, a game it started would outlive the launcher: no run like that.
             end_game(cx.game, pid, Duration::ZERO);
             guard.note(None, None);
-            failed = Some(
+            failed = Some((
+                // i18n-ignore-start: the report file's
                 "Windows did not let the launcher keep track of the game, so Tune stopped."
                     .to_owned(),
-            );
+                // i18n-ignore-end
+                tr!("tune.no_job"),
+            ));
             break;
         }
         let err_log = PathBuf::from(format!("{}.err", started.log));
@@ -1270,7 +1310,7 @@ pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
     drop(job);
     let restore_problems = if game::running() {
         // A game started meanwhile (another window, the classic launcher): its files are not put back under it.
-        vec!["The game is running: what Tune changed is put back once it has closed.".to_owned()]
+        vec![tr!("tune.game_running")]
     } else {
         guard.restore()
     };
@@ -1282,7 +1322,13 @@ pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
         .kept
         .map(|k| recommend(cx.hw.rtx, target, k))
         .unwrap_or_default();
-    let text = report_text(target, &runs, &outcome, stopped, failed.as_deref());
+    let text = report_text(
+        target,
+        &runs,
+        &outcome,
+        stopped,
+        failed.as_ref().map(|f| f.0.as_str()),
+    );
     let file = root
         .join("logs")
         .join(format!("tune-{}.txt", start::stamp()));
@@ -1295,7 +1341,7 @@ pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
         outcome,
         picks,
         stopped,
-        failed,
+        failed: failed.map(|f| f.1),
         restore_problems,
         file: file.display().to_string(),
     })
@@ -1675,6 +1721,26 @@ mod tests {
         assert!(t.starts_with("No step reached 90 fps; the closest: draw distance 0.75, grass 0.25, small objects 2 (61.25 fps).\r\nStopped before the end.\r\nThe game did not start: boom\r\n"));
         let t = report_text(60, &[], &decide(60, &[]), false, None);
         assert!(t.starts_with("No run gave a frame rate reading"));
+        // `--tune`'s report is the file's, in English word for word.
+        for (target, stopped, failed) in [
+            (60, false, None),
+            (90, true, Some("boom")),
+            (30, false, None),
+        ] {
+            let all = [
+                run(0, Some(48.0)),
+                run(1, None),
+                run(2, Some(61.25)),
+                run(5, Some(29.5)),
+            ];
+            for runs in [&all[..], &[]] {
+                let o = decide(target, runs);
+                assert_eq!(
+                    report_shown(target, runs, &o, stopped, failed),
+                    report_text(target, runs, &o, stopped, failed)
+                );
+            }
+        }
     }
 
     // ---- putting back, on temporary folders ----
