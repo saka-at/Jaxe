@@ -1500,6 +1500,65 @@ fn inflate(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
 }
 
 fn inflate_into(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
+    if use_libdeflate() {
+        inflate_libdeflate(source, out)
+    } else {
+        inflate_zlib_rs(source, out)
+    }
+}
+
+/// `JAXE_DSTORAGE_INFLATE`: what inflates zlib streams. Unset (or
+/// `libdeflate`): libdeflate, in one call into the whole destination (every
+/// request knows its destination's size, which is all it needs). `zlib`:
+/// zlib-rs, streaming, as before. Both give the same bytes and the same
+/// failures ([`inflate`]), so the store's entries stand either way. The
+/// store already serves repeated BCPack requests without inflating; this
+/// is for the others (the store's misses, zlib-only requests).
+///
+/// Ported from vodka (`LARP_INFLATE=zlib` reverts, commit 682324b) and
+/// VIctory-xmem (`VICTORY_DSTORAGE_LIBDEFLATE`, commit 3b72421), both
+/// GPL-3.0-or-later; libdeflate itself is MIT.
+fn use_libdeflate() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = libdeflate_from(std::env::var("JAXE_DSTORAGE_INFLATE").ok().as_deref());
+        tracing::debug!(
+            inflate = if on { "libdeflate" } else { "zlib-rs" },
+            "dstorage: zlib streams (JAXE_DSTORAGE_INFLATE)"
+        );
+        on
+    })
+}
+
+fn libdeflate_from(text: Option<&str>) -> bool {
+    !matches!(text.map(str::trim), Some("zlib" | "zlib-rs" | "0"))
+}
+
+/// [`inflate`] by libdeflate, one decompressor per worker.
+fn inflate_libdeflate(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
+    thread_local! {
+        static WHOLE: std::cell::RefCell<libdeflater::Decompressor> =
+            std::cell::RefCell::new(libdeflater::Decompressor::new());
+    }
+    WHOLE.with_borrow_mut(|whole| {
+        // An empty destination: a 1-byte one, so that a stream with bytes
+        // in it fails below as zlib-rs's does, and libdeflate is never
+        // handed an empty slice's dangling pointer.
+        let out_len = out.len();
+        let mut scratch = [0u8; 1];
+        let dest = if out_len == 0 { &mut scratch[..] } else { out };
+        match whole.zlib_decompress(source, dest) {
+            Ok(written) if written <= out_len => Ok(written),
+            other => {
+                tracing::debug!(?other, "dstorage: zlib stream (libdeflate)");
+                Err(INVALID_DATA)
+            }
+        }
+    })
+}
+
+/// [`inflate`] by zlib-rs, streaming into `out`.
+fn inflate_zlib_rs(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
     thread_local! {
         static INFLATE: std::cell::RefCell<zlib_rs::Inflate> =
             std::cell::RefCell::new(zlib_rs::Inflate::new(true, 15));
@@ -2084,6 +2143,88 @@ mod queue_tests {
                 });
             }
         });
+    }
+
+    /// libdeflate and zlib-rs agree on every stream: the bytes, a stream
+    /// shorter than its destination, one longer, an empty one, bytes after
+    /// the stream, and broken ones.
+    #[test]
+    fn both_inflaters_give_the_same_results() {
+        let zlib = |data: &[u8], level: i32| {
+            let mut c =
+                libdeflater::Compressor::new(libdeflater::CompressionLvl::new(level).unwrap());
+            let mut out = vec![0u8; c.zlib_compress_bound(data.len())];
+            let n = c.zlib_compress(data, &mut out).unwrap();
+            out.truncate(n);
+            out
+        };
+        // Compressible with some noise, and pure noise (stored blocks).
+        let mut x = 0x1234_5678u32;
+        let mut noise = |n: usize| -> Vec<u8> {
+            (0..n)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 17;
+                    x ^= x << 5;
+                    x as u8
+                })
+                .collect()
+        };
+        let text: Vec<u8> = (0..300_000u32)
+            .map(|i| b"dstorage "[(i % 9) as usize] ^ ((i / 4096) as u8 & 3))
+            .collect();
+        let random = noise(70_000);
+        let mut cases: Vec<(Vec<u8>, usize)> = Vec::new();
+        for data in [&text[..], &random[..], &text[..1], &[][..]] {
+            for level in [0, 1, 6, 12] {
+                let stream = zlib(data, level);
+                for room in [
+                    data.len(),
+                    data.len() + 100,
+                    data.len().saturating_sub(1),
+                    0,
+                ] {
+                    cases.push((stream.clone(), room));
+                }
+                let mut trailing = stream.clone();
+                trailing.extend_from_slice(b"after the stream");
+                cases.push((trailing, data.len()));
+                let mut adler = stream.clone();
+                *adler.last_mut().unwrap() ^= 1;
+                cases.push((adler, data.len()));
+                cases.push((stream[..stream.len() - 1].to_vec(), data.len()));
+                cases.push((stream[..stream.len() / 2].to_vec(), data.len()));
+                let mut header = stream.clone();
+                header[0] ^= 0x10;
+                cases.push((header, data.len()));
+            }
+        }
+        cases.push((Vec::new(), 16));
+        cases.push((noise(64), 1024));
+        let mut agreed_ok = 0;
+        for (i, (stream, room)) in cases.iter().enumerate() {
+            let (mut a, mut b) = (vec![0u8; *room], vec![0u8; *room]);
+            let by_libdeflate = inflate_libdeflate(stream, &mut a);
+            let by_zlib_rs = inflate_zlib_rs(stream, &mut b);
+            assert_eq!(
+                by_libdeflate,
+                by_zlib_rs,
+                "case {i}: {} bytes into {room}",
+                stream.len()
+            );
+            if let Ok(n) = by_libdeflate {
+                assert_eq!(a[..n], b[..n], "case {i}");
+                agreed_ok += 1;
+            }
+        }
+        // Both kinds were seen: streams that inflate and ones that fail.
+        assert!(
+            agreed_ok > 20 && agreed_ok < cases.len(),
+            "{agreed_ok} of {}",
+            cases.len()
+        );
+        assert!(libdeflate_from(None) && libdeflate_from(Some("libdeflate")));
+        assert!(!libdeflate_from(Some(" zlib ")) && !libdeflate_from(Some("0")));
     }
 
     fn queue_for_test() -> *mut Instance<Queue> {
