@@ -252,10 +252,10 @@ async fn compile_shaders(handle: AppHandle, fresh: bool) -> Reply<shaders::Compi
         None
     };
     if let Some(why) = busy {
+        app.stop.store(false, Ordering::SeqCst);
         app.compiling.store(false, Ordering::SeqCst);
         return Err(why.into());
     }
-    app.stop.store(false, Ordering::SeqCst);
     let h = handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let app = h.state::<App>();
@@ -270,7 +270,10 @@ async fn compile_shaders(handle: AppHandle, fresh: bool) -> Reply<shaders::Compi
         let step = |s: shaders::Step| {
             let _ = h.emit("compile-progress", s);
         };
-        shaders::compile(&inp, fresh, &step, &app.compile, &app.stop)
+        // A Stop pressed before this call came counts (the window shows Stop at once); it is spent here.
+        let done = shaders::compile(&inp, fresh, &step, &app.compile, &app.stop);
+        app.stop.store(false, Ordering::SeqCst);
+        done
     })
     .await
     .map_err(err)?

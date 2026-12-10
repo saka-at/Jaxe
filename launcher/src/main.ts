@@ -907,9 +907,10 @@ async function compileShaders(fresh: boolean) {
   try {
     const r = await call<Compiled | null>("compile_shaders", { fresh });
     if (r?.stopped) toast("Compile stopped. What was done is kept; the game builds the rest as it goes.");
+    else if (r && r.total === 0) toast("Every shader the game has met is compiled already. The game starts without compiling.");
     else if (r) {
       const slow = r.left ? ` The driver was slow on ${num(r.left)}: the game builds those.` : "";
-      toast(`${num(r.total)} shaders compiled in ${minutes(r.secs)}.${slow} The game starts without compiling now, until the next update or driver.`);
+      toast(`${num(r.total - r.left)} shaders compiled in ${minutes(r.secs)}.${slow} The game starts without compiling now, until the next update or driver.`);
     }
   } catch (e) {
     toast(String(e), true);
@@ -983,9 +984,10 @@ async function start() {
       render();
     });
     await listen<Step>("compile-progress", (e) => {
-      // Stop pressed: the line says so until the compile's answer comes.
-      if (compiling?.say === "Stopping") return;
-      compiling = { ...(compiling ?? { fresh: false }), ...e.payload };
+      // None known (one that already ended, or a reloaded window the status poll catches up on), or Stop
+      // pressed: the line says so until the compile's answer comes.
+      if (!compiling || compiling.say === "Stopping") return;
+      compiling = { ...compiling, ...e.payload };
       render();
     });
   }

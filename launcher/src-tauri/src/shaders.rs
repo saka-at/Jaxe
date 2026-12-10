@@ -48,13 +48,16 @@ pub struct Compiled {
 /// The engine's "nothing to compile yet" exit.
 const NOTHING: i32 = 3;
 
-/// The game's lists of what to build (in `pipelines\`): what a run met, not
-/// what was built of it. A rebuild keeps them.
-const LISTS: [&str; 3] = [
+/// The game's lists of what to build and when (in `pipelines\`): what runs
+/// met, not what was built of it. A rebuild keeps them.
+const LISTS: [&str; 4] = [
     "created-pipelines.bin",
     "created-shaders.bin",
     "quad-pipelines.txt",
+    "slow-compute-keys.txt",
 ];
+/// The compute pipelines the opening scene used (`.keys` files), kept too.
+const OPENING: &str = "opening-compute-v1";
 
 /// Whether a folder holds only what the engine keeps in its cache: a rebuild
 /// moves the whole folder, which must not take a user's other files along (a
@@ -70,7 +73,8 @@ fn only_cache(dir: &Path) -> Result<(), String> {
                 "shaders" | "pipelines" | "images" | "dstorage"
             )
         } else {
-            name.ends_with(".txt") || name.ends_with(".bin")
+            name == "minmax-equal-programs.txt"
+                || (name.starts_with("pack-merged-") && name.ends_with(".txt"))
         };
         if !ours {
             return Err(format!(
@@ -83,8 +87,49 @@ fn only_cache(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Sets the cache aside as `cache-old-<time>` beside it (only the newest such
-/// one kept), then brings back the game's lists. The folder set aside.
+/// A folder a rebuild set aside: `cache-old-yyyyMMdd-HHmmss`, nothing else.
+fn is_old(name: &str) -> bool {
+    let Some(t) = name.strip_prefix("cache-old-") else {
+        return false;
+    };
+    let b = t.as_bytes();
+    b.len() == 15
+        && b[8] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 8 || c.is_ascii_digit())
+}
+
+/// The game's lists copied from a set-aside cache into a new one.
+fn bring_lists(old: &Path, cache: &Path) -> Result<(), String> {
+    let to = cache.join("pipelines");
+    fs::create_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
+    for f in LISTS {
+        let from = old.join("pipelines").join(f);
+        if from.is_file() {
+            fs::copy(&from, to.join(f)).map_err(|e| format!("{}: {e}", from.display()))?;
+        }
+    }
+    let from = old.join("pipelines").join(OPENING);
+    if from.is_dir() {
+        let to = to.join(OPENING);
+        fs::create_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
+        for e in fs::read_dir(&from)
+            .map_err(|e| format!("{}: {e}", from.display()))?
+            .flatten()
+        {
+            if e.file_type().is_ok_and(|t| t.is_file()) {
+                fs::copy(e.path(), to.join(e.file_name()))
+                    .map_err(|err| format!("{}: {err}", e.path().display()))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Sets the cache aside as `cache-old-<time>` beside it and brings back the
+/// game's lists; then only this newest set-aside folder is kept. The folder
+/// set aside. Lists that cannot be brought back put the old cache back.
 fn set_aside(cache: &Path) -> R<Option<PathBuf>> {
     if !cache.is_dir() {
         return Ok(None);
@@ -97,28 +142,24 @@ fn set_aside(cache: &Path) -> R<Option<PathBuf>> {
     })?;
     only_cache(cache)?;
     let old = parent.join(format!("cache-old-{}", start::stamp()));
+    if old.exists() {
+        return Err("A rebuild was started a moment ago. Try again in a few seconds.".into());
+    }
     fs::rename(cache, &old).map_err(|e| {
         format!("The shader cache could not be set aside ({e}). Close anything that uses it (the game, a compile), then try again.")
     })?;
-    let mut olds: Vec<PathBuf> = fs::read_dir(parent)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .filter(|e| e.file_name().to_string_lossy().starts_with("cache-old-"))
-        .map(|e| e.path())
-        .collect();
-    olds.sort();
-    olds.pop();
-    for o in olds {
-        let _ = fs::remove_dir_all(o);
+    if let Err(e) = bring_lists(&old, cache) {
+        let _ = fs::remove_dir_all(cache);
+        let _ = fs::rename(&old, cache);
+        return Err(format!(
+            "The game's shader lists could not be kept ({e}). The cache is as it was."
+        ));
     }
-    let to = cache.join("pipelines");
-    fs::create_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
-    for f in LISTS {
-        let from = old.join("pipelines").join(f);
-        if from.is_file() {
-            fs::copy(&from, to.join(f)).map_err(|e| format!("{}: {e}", from.display()))?;
+    // Older set-aside caches go: only folders of that exact name, never the one just made.
+    for e in fs::read_dir(parent).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if is_old(&name) && e.file_type().is_ok_and(|t| t.is_dir()) && e.path() != old {
+            let _ = fs::remove_dir_all(e.path());
         }
     }
     Ok(Some(old))
@@ -234,7 +275,7 @@ pub fn compile(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    if stop.load(Ordering::SeqCst) {
+    if code != Some(0) && stop.load(Ordering::SeqCst) {
         return Ok(Compiled {
             total,
             left,
@@ -247,6 +288,15 @@ pub fn compile(
         Some(0) => Ok(Compiled {
             total,
             left,
+            secs,
+            stopped: false,
+            log: log.display().to_string(),
+        }),
+        // The lists are there: the engine found every shader in them built already (its queue drained before it
+        // looked).
+        Some(NOTHING) if cache.join("pipelines").join(LISTS[0]).is_file() => Ok(Compiled {
+            total: 0,
+            left: 0,
             secs,
             stopped: false,
             log: log.display().to_string(),
@@ -306,7 +356,18 @@ mod tests {
         .unwrap();
         fs::write(cache.join("pipelines").join("blobs").join("a"), b"blob").unwrap();
         fs::write(cache.join("minmax-equal-programs.txt"), b"x").unwrap();
+        fs::create_dir_all(cache.join("pipelines").join("opening-compute-v1")).unwrap();
+        fs::write(
+            cache
+                .join("pipelines")
+                .join("opening-compute-v1")
+                .join("k.keys"),
+            b"k",
+        )
+        .unwrap();
         fs::create_dir_all(base.join("cache-old-20000101-000000")).unwrap();
+        // Sorts after any date: must neither be kept as the newest nor be deleted.
+        fs::create_dir_all(base.join("cache-old-zz-mine")).unwrap();
         let old = set_aside(&cache).unwrap().unwrap();
         assert!(old.join("pipelines").join("blobs").join("a").is_file());
         assert_eq!(
@@ -315,7 +376,16 @@ mod tests {
         );
         assert!(!cache.join("pipelines").join("blobs").exists());
         assert!(!cache.join("shaders").exists());
+        assert!(
+            cache
+                .join("pipelines")
+                .join("opening-compute-v1")
+                .join("k.keys")
+                .is_file()
+        );
         assert!(!base.join("cache-old-20000101-000000").exists());
+        assert!(base.join("cache-old-zz-mine").is_dir());
+        assert!(old.is_dir());
         fs::remove_dir_all(&base).unwrap();
     }
 
@@ -326,9 +396,9 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         let cache = base.join("Games");
         fs::create_dir_all(cache.join("shaders")).unwrap();
-        fs::write(cache.join("notes.docx"), b"mine").unwrap();
+        fs::write(cache.join("notes.txt"), b"mine").unwrap();
         assert!(set_aside(&cache).is_err());
-        assert!(cache.join("notes.docx").is_file());
+        assert!(cache.join("notes.txt").is_file());
         fs::remove_dir_all(&base).unwrap();
     }
 }
