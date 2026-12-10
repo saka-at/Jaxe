@@ -4712,8 +4712,9 @@ enum Late {
     /// bytes, and the value of the flight's host queue fence from which the
     /// card has run everything before the write ([`Sent`]'s `writes`).
     Write(usize, crate::queue::Written, usize, u64),
-    /// A fence (its address) signalled behind the flights before it.
-    Signal(usize, u64),
+    /// A fence signalled behind the flights before it (a reference held:
+    /// the title may release the fence before the flights land).
+    Signal(crate::fence::FenceRef, u64),
 }
 
 struct Line {
@@ -5777,7 +5778,7 @@ fn stale_under_flights(runs: &[&HostList]) -> bool {
 /// A fence signal on a queue ([`late`]): goes behind the flights in the
 /// air, if there are any, and is set when they are settled. Whether it
 /// did; if not the caller sets the fence now.
-pub(crate) fn late_signal(fence: usize, value: u64) -> bool {
+pub(crate) fn late_signal(fence: crate::object::This, value: u64) -> bool {
     if !late() {
         return false;
     }
@@ -5785,7 +5786,7 @@ pub(crate) fn late_signal(fence: usize, value: u64) -> bool {
     if line.line.is_empty() && !line.settling {
         return false;
     }
-    line.line.push(Late::Signal(fence, value));
+    line.line.push(Late::Signal(crate::fence::FenceRef::retain(fence), value));
     LATE_STATS[14].fetch_add(1, Ordering::Relaxed);
     drop(line);
     // A signal alone (behind a settle under way) has no flight to wake
@@ -7760,6 +7761,11 @@ impl Host {
                 for handle in drained.mirrors {
                     crate::descriptor::mirror_now(handle);
                 }
+                // (`JAXE_FILLED_LEVELS`) Slots whose texture's first level
+                // with bytes changed.
+                for handle in drained.remakes {
+                    crate::descriptor::remake(handle, crate::descriptor::host::By::Drain);
+                }
             }
             let tail_us = t2.elapsed().as_micros() as u64;
             if has_mips && !has_drain_uploads {
@@ -9006,7 +9012,7 @@ impl Host {
                     landed.push((flight.lists, flight.order));
                 }
                 Late::Write(at, what, bytes, _) => what.write(at as *mut u8, bytes),
-                Late::Signal(fence, value) => crate::fence::set(fence as crate::object::This, value),
+                Late::Signal(fence, value) => crate::fence::set(fence.this(), value),
             }
         }
         if last > 0 {
@@ -10297,7 +10303,7 @@ impl Host {
                         #[cfg(not(feature = "diagnostics"))]
                         {
                             let _waiting = crate::submitzones::within(crate::submitzones::Kind::Landings);
-                            WaitForSingleObject(self.event, INFINITE);
+                            wait_card(self.event, "a host submission");
                         }
                         stood(started);
                         working(true);
