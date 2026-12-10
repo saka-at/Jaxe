@@ -48,6 +48,8 @@ pub(crate) extern "system" fn create(
     out: *mut This,
 ) -> HRESULT {
     tracing::debug!(initial, flags, "fence: made");
+    // Read now, so that a wait at the process's end needs no lock for it.
+    wait_end_on();
     let fence = Box::new(Fence {
         object: Object::new(&FUNCTIONS),
         value: AtomicU64::new(initial),
@@ -87,12 +89,42 @@ pub(crate) fn value(this: This) -> u64 {
 /// D3D12's answer once the device is removed (`DXGI_ERROR_DEVICE_REMOVED`).
 const DEVICE_REMOVED: HRESULT = 0x887A_0005_u32 as i32;
 
-/// Whether the run's end ([`end_waits`]) releases blocking fence waits
-/// (`JAXE_FENCE_WAIT_END=0` turns it off: they then stay blocked until
-/// the process ends them).
+/// How often a blocking wait looks whether the run has ended ([`run_ended`]).
+const LOOK_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// [`wait_end_on`], read at the first fence's creation.
+static WAIT_END: OnceLock<bool> = OnceLock::new();
+
+/// Whether blocking fence waits end with the run ([`run_ended`]):
+/// `JAXE_FENCE_WAIT_END=0` turns it off, and they then stay blocked until
+/// the process ends them.
 fn wait_end_on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    crate::perf_flags::env_bool(&ON, "JAXE_FENCE_WAIT_END", "blocking fence waits end with the run")
+    crate::perf_flags::env_bool(&WAIT_END, "JAXE_FENCE_WAIT_END", "blocking fence waits end with the run")
+}
+
+#[link(name = "ntdll", kind = "raw-dylib")]
+unsafe extern "system" {
+    /// Whether the process is ending (`ExitProcess` has stopped its other
+    /// threads): a BOOLEAN.
+    fn RtlDllShutdownInProgress() -> u8;
+}
+
+/// The process is ending: every other thread, those that signal fences
+/// among them, has been stopped, perhaps holding a lock. Takes no lock.
+fn process_ending() -> bool {
+    // SAFETY: a plain query.
+    unsafe { RtlDllShutdownInProgress() != 0 }
+}
+
+/// Why no signal may come any more, if none can: the host device is
+/// removed and nothing ends the run for it ([`crate::host::failing`]: a
+/// failure that ends the process with its reports keeps the waits blocked
+/// until it is done).
+fn run_ended() -> Option<&'static str> {
+    if !wait_end_on() || crate::host::failing() {
+        return None;
+    }
+    crate::descriptor::host::device_removed().map(|_| "the host device is removed")
 }
 
 /// The end of blocking waits: once `ended`, a blocking wait whose value has
@@ -115,9 +147,12 @@ impl Ending {
     /// Ends the waits: `ended` is set before `blocked` is taken, so a
     /// waiter that registers after this sees it, and each fence's lock is
     /// taken before its waiters are woken, so one that read `ended` false
-    /// is already waiting when the wake comes.
-    fn end(&self) -> usize {
-        self.ended.store(true, Ordering::SeqCst);
+    /// is already waiting when the wake comes. Call it holding no fence's
+    /// lock.
+    fn end(&self, why: &str) {
+        if self.ended.swap(true, Ordering::SeqCst) {
+            return;
+        }
         let blocked = self.blocked.lock().unwrap_or_else(|e| e.into_inner());
         for &fence in blocked.iter() {
             // SAFETY: a fence a waiter is blocked in: the waiter is inside
@@ -127,11 +162,11 @@ impl Ending {
             drop(fence.waiters.lock().unwrap_or_else(|e| e.into_inner()));
             fence.changed.notify_all();
         }
-        blocked.len()
+        tracing::warn!(why, blocked = blocked.len(), "fence: blocking waits end, no signal can come");
     }
 }
 
-/// The run's: ended by [`end_waits`].
+/// The run's.
 static ENDING: Ending = Ending::new();
 
 /// A waiter on `blocked` for as long as it lives.
@@ -154,20 +189,8 @@ impl Drop for Blocked<'_> {
     }
 }
 
-/// The run ends (the host device failed or was removed, the title exits):
-/// blocking fence waits (`SetEventOnCompletion` with a null event) whose
-/// value has not come return `DXGI_ERROR_DEVICE_REMOVED`, now and from
-/// here on, rather than waiting for signals that may never come. Unless
-/// `JAXE_FENCE_WAIT_END=0`.
-pub fn end_waits(why: &str) {
-    if !wait_end_on() || ENDING.ended() {
-        return;
-    }
-    let woken = ENDING.end();
-    tracing::info!(why, woken, "fence: blocking waits end with the run");
-}
-
-/// Whether [`end_waits`] has ended the run's waits.
+/// Whether the run's blocking fence waits have ended (the host device is
+/// removed, `JAXE_FENCE_WAIT_END`).
 pub fn waits_ended() -> bool {
     ENDING.ended()
 }
@@ -175,12 +198,19 @@ pub fn waits_ended() -> bool {
 impl Fence {
     /// Blocks until `self.value` reaches at least `value` (`SetEventOnCompletion`
     /// with a null event handle), or `ending` ends the waits
-    /// ([`DEVICE_REMOVED`]). Invokes `settle` once without holding
-    /// `self.waiters` when `value` has not been reached yet, then waits on
-    /// `self.changed` under `self.waiters` so signals from [`set`] cannot be lost.
-    /// Nothing is held while blocked but what `Condvar::wait` gives back:
-    /// [`set`] takes `self.waiters` as before.
-    fn wait_null_event_with(&self, value: u64, ending: &Ending, settle: impl FnOnce()) -> HRESULT {
+    /// ([`DEVICE_REMOVED`]): a blocked waiter asks `gone` every [`LOOK_EVERY`]
+    /// whether the run has ended, and if so ends `ending`. Invokes `settle` once
+    /// without holding `self.waiters` when `value` has not been reached yet, then
+    /// waits on `self.changed` under `self.waiters` so signals from [`set`] cannot
+    /// be lost. Nothing is held while blocked (`Condvar::wait` lets the lock
+    /// go) and `gone` is asked with no lock held.
+    fn wait_null_event_with(
+        &self,
+        value: u64,
+        ending: &Ending,
+        gone: impl Fn() -> Option<&'static str>,
+        settle: impl FnOnce(),
+    ) -> HRESULT {
         if self.value.load(Ordering::Acquire) >= value {
             return S_OK;
         }
@@ -189,13 +219,23 @@ impl Fence {
         }
         settle();
         let _blocked = Blocked::enter(ending, self);
-        let waiters = self.waiters.lock().unwrap_or_else(|e| e.into_inner());
-        let waiters = self
-            .changed
-            .wait_while(waiters, |_| self.value.load(Ordering::Acquire) < value && !ending.ended())
-            .unwrap_or_else(|e| e.into_inner());
-        let reached = self.value.load(Ordering::Acquire) >= value;
-        drop(waiters);
+        let reached = loop {
+            let waiters = self.waiters.lock().unwrap_or_else(|e| e.into_inner());
+            let (waiters, _) = self
+                .changed
+                .wait_timeout_while(waiters, LOOK_EVERY, |_| {
+                    self.value.load(Ordering::Acquire) < value && !ending.ended()
+                })
+                .unwrap_or_else(|e| e.into_inner());
+            let reached = self.value.load(Ordering::Acquire) >= value;
+            drop(waiters);
+            if reached || ending.ended() {
+                break reached;
+            }
+            if let Some(why) = gone() {
+                ending.end(why);
+            }
+        };
         if reached { S_OK } else { DEVICE_REMOVED }
     }
 }
@@ -204,7 +244,12 @@ extern "system" fn set_event_on_completion(this: This, value: u64, event: *mut c
     let _zone = jaxe_tracy::zone!("fence: SetEventOnCompletion");
     let fence = fence(this);
     if event.is_null() {
-        return fence.wait_null_event_with(value, &ENDING, || {
+        // The process is ending and no signal can come: answered with no
+        // lock taken and nothing logged (a stopped thread may hold either).
+        if fence.value.load(Ordering::Acquire) < value && WAIT_END.get() == Some(&true) && process_ending() {
+            return DEVICE_REMOVED;
+        }
+        return fence.wait_null_event_with(value, &ENDING, run_ended, || {
             // With submissions sent to the card and not waited for
             // (`crate::host::late`) the signal may be behind them: settle
             // them without holding `fence.waiters` before blocking.
@@ -417,7 +462,7 @@ mod tests {
         let f = Arc::new(TestFence::new(0));
         let settle_calls = AtomicUsize::new(0);
         let ptr = f.ptr();
-        let hr = fence(ptr).wait_null_event_with(7, &Ending::new(), || {
+        let hr = fence(ptr).wait_null_event_with(7, &Ending::new(), || None, || {
             settle_calls.fetch_add(1, Ordering::Relaxed);
             set(ptr, 7);
         });
@@ -432,7 +477,7 @@ mod tests {
             let signaller = std::thread::spawn(move || {
                 set(f_s.ptr(), target);
             });
-            let hr = fence(f.ptr()).wait_null_event_with(target, &Ending::new(), || {
+            let hr = fence(f.ptr()).wait_null_event_with(target, &Ending::new(), || None, || {
                 std::thread::yield_now();
             });
             assert_eq!(hr, S_OK);
@@ -454,11 +499,11 @@ mod tests {
         let f = TestFence::new(0);
         let ending = Ending::new();
         std::thread::scope(|s| {
-            let waiter = s.spawn(|| fence(f.ptr()).wait_null_event_with(5, &ending, || {}));
+            let waiter = s.spawn(|| fence(f.ptr()).wait_null_event_with(5, &ending, || None, || {}));
             wait_until_blocked(&ending, 1);
             assert!(!waiter.is_finished());
             let started = Instant::now();
-            assert_eq!(ending.end(), 1);
+            ending.end("test");
             assert_eq!(waiter.join().unwrap(), DEVICE_REMOVED);
             assert!(started.elapsed() < Duration::from_secs(1));
         });
@@ -468,15 +513,39 @@ mod tests {
     }
 
     #[test]
+    fn a_blocked_waiter_sees_the_device_gone_and_releases_the_others() {
+        let f = TestFence::new(0);
+        let other = TestFence::new(0);
+        let ending = Ending::new();
+        let removed = AtomicBool::new(false);
+        let gone = || removed.load(Ordering::Acquire).then_some("test: device removed");
+        std::thread::scope(|s| {
+            let first = s.spawn(|| fence(f.ptr()).wait_null_event_with(5, &ending, gone, || {}));
+            let second = s.spawn(|| fence(other.ptr()).wait_null_event_with(5, &ending, || None, || {}));
+            wait_until_blocked(&ending, 2);
+            // Still blocked over several looks while the device is there.
+            std::thread::sleep(LOOK_EVERY * 3);
+            assert!(!first.is_finished() && !second.is_finished());
+            let started = Instant::now();
+            removed.store(true, Ordering::Release);
+            assert_eq!(first.join().unwrap(), DEVICE_REMOVED);
+            assert_eq!(second.join().unwrap(), DEVICE_REMOVED);
+            assert!(started.elapsed() < LOOK_EVERY * 10);
+        });
+        assert!(ending.ended());
+    }
+
+    #[test]
     fn after_the_end_waits_return_at_once() {
         let f = TestFence::new(3);
         let ending = Ending::new();
-        assert_eq!(ending.end(), 0);
+        ending.end("test");
         let settled = AtomicBool::new(false);
+        let settle = || settled.store(true, Ordering::Relaxed);
         // Reached: as before.
-        assert_eq!(fence(f.ptr()).wait_null_event_with(3, &ending, || settled.store(true, Ordering::Relaxed)), S_OK);
+        assert_eq!(fence(f.ptr()).wait_null_event_with(3, &ending, || None, settle), S_OK);
         // Not reached: no block and no settling.
-        assert_eq!(fence(f.ptr()).wait_null_event_with(4, &ending, || settled.store(true, Ordering::Relaxed)), DEVICE_REMOVED);
+        assert_eq!(fence(f.ptr()).wait_null_event_with(4, &ending, || None, settle), DEVICE_REMOVED);
         assert!(!settled.load(Ordering::Relaxed));
         assert!(ending.blocked.lock().unwrap().is_empty());
     }
@@ -487,11 +556,11 @@ mod tests {
         for round in 0..64 {
             let ending = Ending::new();
             std::thread::scope(|s| {
-                let waiter = s.spawn(|| fence(f.ptr()).wait_null_event_with(1, &ending, std::thread::yield_now));
+                let waiter = s.spawn(|| fence(f.ptr()).wait_null_event_with(1, &ending, || None, std::thread::yield_now));
                 if round % 2 == 0 {
                     std::thread::yield_now();
                 }
-                ending.end();
+                ending.end("test");
                 assert_eq!(waiter.join().unwrap(), DEVICE_REMOVED);
             });
         }
@@ -505,8 +574,8 @@ mod tests {
         let other = TestFence::new(0);
         let ending = Ending::new();
         std::thread::scope(|s| {
-            let blocked = s.spawn(|| fence(other.ptr()).wait_null_event_with(9, &ending, || {}));
-            let waiter = s.spawn(|| fence(f.ptr()).wait_null_event_with(2, &ending, || {}));
+            let blocked = s.spawn(|| fence(other.ptr()).wait_null_event_with(9, &ending, || None, || {}));
+            let waiter = s.spawn(|| fence(f.ptr()).wait_null_event_with(2, &ending, || None, || {}));
             wait_until_blocked(&ending, 2);
             set(f.ptr(), 2);
             assert_eq!(waiter.join().unwrap(), S_OK);

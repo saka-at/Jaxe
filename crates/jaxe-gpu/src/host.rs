@@ -1790,10 +1790,19 @@ pub(crate) fn frame_thread() {
     }
 }
 
+/// Set when [`fail`] starts: the process ends once its reports are written.
+static FAILING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a host GPU failure is ending the run ([`fail`]).
+pub(crate) fn failing() -> bool {
+    FAILING.load(Ordering::SeqCst)
+}
+
 /// Ends the run on a host GPU failure: what failed, the removal reason and
 /// the debug layer's first error, if any (`JAXE_D3D12_DEBUG=1` names
 /// the command, on a D3D12 that has the layer).
 pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
+    FAILING.store(true, Ordering::SeqCst);
     let mut text = what.to_string();
     let mut removed = false;
     if let Some(host) = host() {
@@ -1824,9 +1833,6 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
         }
     }
     tracing::error!("{text}");
-    // No signal may come any more: the title's blocking fence waits return
-    // (`DXGI_ERROR_DEVICE_REMOVED`) instead of holding its threads.
-    crate::fence::end_waits("host GPU failure");
     // Compiled pipelines still queued for the disk are written first (they need no device): a crash otherwise lost
     // them, and every start after it compiled them again.
     crate::pipeline::save_pipeline_cache();
