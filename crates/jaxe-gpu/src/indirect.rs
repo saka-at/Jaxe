@@ -645,6 +645,60 @@ fn big_render() -> bool {
     })
 }
 
+/// Whether every indirect draw, mesh dispatch and dispatch is clamped
+/// ([`bound`]) before the GPU reads it (`JAXE_INDIRECT_CLAMP=1`; off by
+/// default). Off, a record is executed where the title wrote it, as made,
+/// and only the dispatches of [`bounded`]'s split are clamped
+/// (`crate::draw` `execute_indirect`): nothing bounds such a record, and
+/// one its writer did not fill (a pass of the title's dropped, left out or
+/// translated wrongly) runs as the memory holds it, up to a device removal.
+/// On, the header's bounds and the list's budget apply to every record, for
+/// a clamp pass and a barrier per execution. A fork of this layer (Darner,
+/// GPL-3.0-or-later) went back to clamping every record after its direct
+/// records lost the card in 8 of 10 runs. Read once; the log says which
+/// path runs.
+pub(crate) fn clamp_all() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = clamp_all_from(std::env::var("JAXE_INDIRECT_CLAMP").ok().as_deref());
+        if on {
+            tracing::info!(
+                "indirect: every indirect draw and dispatch is clamped before the GPU reads it (JAXE_INDIRECT_CLAMP=1)"
+            );
+        } else {
+            tracing::info!(
+                "indirect: records are executed where the title wrote them, unclamped, but for dispatches executed \
+                 in parts (JAXE_INDIRECT_CLAMP=1 clamps all)"
+            );
+        }
+        on
+    })
+}
+
+/// [`clamp_all`] from the switch's value: on for `1` only.
+fn clamp_all_from(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v.trim() == "1")
+}
+
+/// Records, in `list`, the clamp of `records` records of `kind` (PC
+/// numbering), `stride` bytes apart at `src`, bounded by the count at
+/// `count` if given, into a place of the list's scratch buffer of their own
+/// ([`clamp_into_at`]), for [`clamp_all`]. The scratch buffer, and where
+/// in it the records are; `None`, with nothing recorded, if the layout,
+/// the clamp or the list's budget is not there.
+pub(crate) fn bound(
+    list: &HostList,
+    (kind, stride, records): (u32, u32, u32),
+    src: (&ID3D12Resource, u64),
+    count: Option<(&ID3D12Resource, u64)>,
+) -> Option<(ID3D12Resource, u64)> {
+    let spec = (kind, stride, records);
+    let bytes = validate_layout(spec, src.1, count.map(|(_, at)| at))?;
+    let (c, budget) = (clamp()?, list.budget()?);
+    let (dst, at) = list.indirect_slot(bytes)?;
+    clamp_into_at(list, c, (&dst, at), budget, src, count, spec, 0).then_some((dst, at))
+}
+
 /// Diagnostics: in `list`, before the execution of the record at `src` of a
 /// program [`bounded`] exempts, one group of the clamp's pipeline that reads
 /// the record and notes in the list's budget words whether a dimension
@@ -1119,6 +1173,237 @@ mod clamp_shader_tests {
             assert_eq!(*wrap_budget_p.add(0), 1u32 << 29, "budget must saturate at BUDGET");
             assert_eq!(*wrap_budget_p.add(5), 56, "records 8..64 (56 records) must be clamped");
             assert_eq!(*wrap_budget_p.add(6), 64, "all 64 records counted");
+        }
+    }
+}
+
+#[cfg(test)]
+mod clamp_all_tests {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, IDXGIAdapter, IDXGIFactory4};
+    use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
+    use windows::core::Interface;
+
+    use super::{clamp_all_from, make_for, record_clamp_at, validate_layout};
+
+    #[test]
+    fn the_switch_is_on_for_1_only() {
+        assert!(!clamp_all_from(None));
+        assert!(clamp_all_from(Some("1")));
+        assert!(clamp_all_from(Some(" 1\n")));
+        for off in ["", "0", "2", "on", "true", "11"] {
+            assert!(!clamp_all_from(Some(off)), "{off:?}");
+        }
+    }
+
+    #[test]
+    fn every_kind_the_switch_clamps_has_a_layout() {
+        // Draw, indexed draw, dispatch, mesh dispatch at their smallest
+        // strides: the scratch place is stride times records.
+        assert_eq!(validate_layout((0, 16, 4), 16, Some(8)), Some(64));
+        assert_eq!(validate_layout((1, 20, 3), 0, None), Some(60));
+        assert_eq!(validate_layout((2, 12, 1), 4, None), Some(12));
+        assert_eq!(validate_layout((10, 12, 7), 0, Some(0)), Some(84));
+        // Wider strides (root arguments before the record) are taken.
+        assert_eq!(validate_layout((0, 32, 2), 0, None), Some(64));
+        // No records: an empty place.
+        assert_eq!(validate_layout((0, 16, 0), 0, None), Some(0));
+        // Too narrow, unaligned stride, record or count, an unknown kind.
+        assert_eq!(validate_layout((1, 16, 1), 0, None), None);
+        assert_eq!(validate_layout((0, 18, 1), 0, None), None);
+        assert_eq!(validate_layout((0, 16, 1), 2, None), None);
+        assert_eq!(validate_layout((0, 16, 1), 0, Some(6)), None);
+        assert_eq!(validate_layout((3, 16, 1), 0, None), None);
+        // A place past 32 bits of bytes is refused, not wrapped.
+        assert_eq!(validate_layout((0, 16, 1 << 28), 0, None), None);
+        assert_eq!(validate_layout((0, 16, (1 << 28) - 1), 0, None), Some(u64::from(u32::MAX) - 15));
+    }
+
+    /// A mapped buffer the CPU and the GPU both read and write, its words
+    /// set to `fill`.
+    fn shared(device: &ID3D12Device, words: usize, fill: u32) -> (ID3D12Resource, *mut u32) {
+        let heap = D3D12_HEAP_PROPERTIES {
+            Type: D3D12_HEAP_TYPE_CUSTOM,
+            CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_WRITE_BACK,
+            MemoryPoolPreference: D3D12_MEMORY_POOL_L0,
+            ..Default::default()
+        };
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+            Width: (words * 4) as u64,
+            Height: 1,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+            ..Default::default()
+        };
+        let mut buf: Option<ID3D12Resource> = None;
+        let mut ptr = std::ptr::null_mut();
+        // SAFETY: creation and mapping of a CPU-visible buffer of `words` words, all set.
+        unsafe {
+            let common = D3D12_RESOURCE_STATE_COMMON;
+            device
+                .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, common, None, &mut buf)
+                .expect("CreateCommittedResource");
+            let b = buf.expect("buffer");
+            b.Map(0, None, Some(&mut ptr)).expect("Map");
+            let p = ptr.cast::<u32>();
+            for i in 0..words {
+                p.add(i).write(fill);
+            }
+            (b, p)
+        }
+    }
+
+    /// The clamp `JAXE_INDIRECT_CLAMP=1` puts before every execution, run on
+    /// the software adapter: a count buffer, an indexed draw's other words,
+    /// a dispatch that is not split, a mesh dispatch, and records at offsets
+    /// in their buffers as the scratch's places are.
+    #[test]
+    fn the_clamp_bounds_every_kind_on_the_software_adapter() {
+        const FILL: u32 = 0xAAAA_AAAA;
+        // SAFETY: plain factory and device creation.
+        let device = unsafe {
+            let factory: IDXGIFactory4 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).expect("DXGI factory");
+            let adapter: IDXGIAdapter = factory.EnumWarpAdapter().expect("software adapter");
+            let mut device: Option<ID3D12Device> = None;
+            D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_11_0, &mut device).expect("D3D12 device on WARP");
+            device.expect("device")
+        };
+        let clamp = make_for(&device).expect("clamp pipeline");
+
+        // Draws, 4 records from byte 16, a count of 3 at byte 8 of its buffer.
+        let (draw_src, p) = shared(&device, 64, 0);
+        let (draw_count, count_p) = shared(&device, 4, 0);
+        let (draw_dst, draw_dst_p) = shared(&device, 64, FILL);
+        let (draw_budget, draw_budget_p) = shared(&device, 64, 0);
+        let draws: [[u32; 4]; 4] = [
+            [3, 2, 7, 9],              // as made
+            [4, u32::MAX, 1, 2],       // instances cut to 2^26 / 4
+            [1 << 23, 1, 3, 4],        // a slot nothing filled: empty
+            [5, 5, 5, 5],              // past the count: not written
+        ];
+        // SAFETY: within the mapped buffers.
+        unsafe {
+            for (i, r) in draws.iter().enumerate() {
+                for (w, v) in r.iter().enumerate() {
+                    p.add(4 + i * 4 + w).write(*v);
+                }
+            }
+            count_p.add(2).write(3);
+        }
+
+        // Indexed draws, stride 20: counts clamped, the other words copied.
+        let (index_src, p) = shared(&device, 64, 0);
+        let (index_dst, index_dst_p) = shared(&device, 64, FILL);
+        let (index_budget, _) = shared(&device, 64, 0);
+        let indexed: [[u32; 5]; 2] = [[36, 1, 5, 7, 9], [u32::MAX, u32::MAX, 1, 2, 3]];
+        // SAFETY: within the mapped buffer.
+        unsafe {
+            for (i, r) in indexed.iter().enumerate() {
+                for (w, v) in r.iter().enumerate() {
+                    p.add(i * 5 + w).write(*v);
+                }
+            }
+        }
+
+        // Dispatches, not split: 65,535 a dimension, 2^20 groups at most.
+        let (dispatch_src, p) = shared(&device, 64, 0);
+        let (dispatch_dst, dispatch_dst_p) = shared(&device, 64, FILL);
+        let (dispatch_budget, dispatch_budget_p) = shared(&device, 64, 0);
+        let dispatches: [[u32; 3]; 3] = [[70_000, 1, 1], [2048, 1024, 1], [8, 8, 2]];
+        // SAFETY: within the mapped buffer.
+        unsafe {
+            for (i, r) in dispatches.iter().enumerate() {
+                for (w, v) in r.iter().enumerate() {
+                    p.add(i * 3 + w).write(*v);
+                }
+            }
+        }
+
+        // Mesh dispatches: one-dimensional, a slot nothing filled empty.
+        let (mesh_src, p) = shared(&device, 64, 0);
+        let (mesh_dst, mesh_dst_p) = shared(&device, 64, FILL);
+        let (mesh_budget, _) = shared(&device, 64, 0);
+        let meshes: [[u32; 3]; 2] = [[100, 3, 0], [u32::MAX, u32::MAX, u32::MAX]];
+        // SAFETY: within the mapped buffer.
+        unsafe {
+            for (i, r) in meshes.iter().enumerate() {
+                for (w, v) in r.iter().enumerate() {
+                    p.add(i * 3 + w).write(*v);
+                }
+            }
+        }
+
+        // SAFETY: plain queue, list and fence use; the buffers live to the end.
+        unsafe {
+            let desc = D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() };
+            let queue: ID3D12CommandQueue = device.CreateCommandQueue(&desc).expect("CreateCommandQueue");
+            let alloc: ID3D12CommandAllocator =
+                device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).expect("CreateCommandAllocator");
+            let list: ID3D12GraphicsCommandList =
+                device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &alloc, None).expect("CreateCommandList");
+            let budget = |b: &ID3D12Resource| b.GetGPUVirtualAddress();
+            assert!(record_clamp_at(
+                &clamp,
+                &list,
+                (&draw_dst, 32),
+                budget(&draw_budget),
+                (&draw_src, 16),
+                Some((&draw_count, 8)),
+                (0, 16, 4),
+                0,
+            ));
+            let (dst, src) = ((&index_dst, 0), (&index_src, 0));
+            assert!(record_clamp_at(&clamp, &list, dst, budget(&index_budget), src, None, (1, 20, 2), 0));
+            assert!(record_clamp_at(
+                &clamp,
+                &list,
+                (&dispatch_dst, 0),
+                budget(&dispatch_budget),
+                (&dispatch_src, 0),
+                None,
+                (2, 12, 3),
+                0,
+            ));
+            let (dst, src) = ((&mesh_dst, 0), (&mesh_src, 0));
+            assert!(record_clamp_at(&clamp, &list, dst, budget(&mesh_budget), src, None, (10, 12, 2), 0));
+            list.Close().expect("Close");
+            queue.ExecuteCommandLists(&[Some(list.cast().expect("command list"))]);
+            let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).expect("CreateFence");
+            let event = CreateEventW(None, false, false, None).expect("CreateEventW");
+            queue.Signal(&fence, 1).expect("Signal");
+            fence.SetEventOnCompletion(1, event).expect("SetEventOnCompletion");
+            WaitForSingleObject(event, INFINITE);
+            let _ = CloseHandle(event);
+            assert!(device.GetDeviceRemovedReason().is_ok(), "device removed");
+
+            let words = |p: *mut u32, at: usize, n: usize| (0..n).map(|i| p.add(at + i).read()).collect::<Vec<u32>>();
+            // Draws, written from byte 32 of the scratch.
+            assert_eq!(words(draw_dst_p, 0, 8), vec![FILL; 8], "nothing before the place");
+            assert_eq!(words(draw_dst_p, 8, 4), [3, 2, 7, 9]);
+            assert_eq!(words(draw_dst_p, 12, 4), [4, 1 << 24, 1, 2]);
+            assert_eq!(words(draw_dst_p, 16, 4), [0, 0, 3, 4]);
+            assert_eq!(words(draw_dst_p, 20, 4), vec![FILL; 4], "past the count");
+            assert_eq!(draw_budget_p.read(), 6 + (1 << 26), "the list's budget charged");
+            assert_eq!(draw_budget_p.add(5).read(), 2, "two records changed");
+            assert_eq!(draw_budget_p.add(6).read(), 3, "three records counted");
+            // Indexed draws.
+            assert_eq!(words(index_dst_p, 0, 5), [36, 1, 5, 7, 9]);
+            assert_eq!(words(index_dst_p, 5, 5), [0, 0, 1, 2, 3]);
+            // Dispatches.
+            assert_eq!(words(dispatch_dst_p, 0, 3), [65_535, 1, 1]);
+            assert_eq!(words(dispatch_dst_p, 3, 3), [0, 0, 0], "2^21 groups: empty");
+            assert_eq!(words(dispatch_dst_p, 6, 3), [8, 8, 2]);
+            assert_eq!(dispatch_budget_p.read(), (65_535 + 128) * 64);
+            // Mesh dispatches.
+            assert_eq!(words(mesh_dst_p, 0, 3), [100, 1, 0]);
+            assert_eq!(words(mesh_dst_p, 3, 3), [0, 0, 0]);
         }
     }
 }
