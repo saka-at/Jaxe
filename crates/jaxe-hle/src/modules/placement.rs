@@ -295,6 +295,10 @@ fn mode() -> Mode {
 /// as they start ([`frame_thread`]). Called once, before any title code runs.
 pub fn start() {
     said_thread_settings();
+    if flush_denormals() {
+        // (Its threads are the title's, not Rust's, though they start in our exe.)
+        jaxe_loader::title_thread_start(title_start_address() as usize);
+    }
     if bound_to().is_some() || recording_on() {
         jaxe_gpu::on_frame_thread(frame_thread);
     }
@@ -476,6 +480,12 @@ struct Start {
     parameter: *mut c_void,
 }
 
+/// [`title_start`]'s address, as the title's threads are made with it and
+/// the loader is told it.
+fn title_start_address() -> *const c_void {
+    title_start as *const c_void
+}
+
 /// Where a title image's new thread starts when its threads flush
 /// denormals: the float mode first, then the title's own routine.
 extern "system" fn title_start(start: *mut c_void) -> u32 {
@@ -559,7 +569,7 @@ pub extern "system" fn CreateThread(
         // SAFETY: the title passes a thread start routine.
         let routine = unsafe { std::mem::transmute::<*const c_void, extern "system" fn(*mut c_void) -> u32>(start) };
         let wrapped = Box::into_raw(Box::new(Start { start: routine, parameter }));
-        (title_start as *const c_void, wrapped.cast::<c_void>(), Some(wrapped))
+        (title_start_address(), wrapped.cast::<c_void>(), Some(wrapped))
     } else {
         (start, parameter, None)
     };
@@ -729,8 +739,14 @@ fn recording_on() -> bool {
 /// highest-priority task workers preempt normal-priority recording threads.
 fn recording_priority(thread: *mut c_void, mask: u64) {
     if !raised(Kind::Title, Some(mask), recording_on()) {
+        if recording_on() {
+            // (Placed elsewhere: no longer held.)
+            hold(thread, false);
+        }
         return;
     }
+    // (Held first: a call of the title's on it from now on keeps it raised.)
+    hold(thread, true);
     let set = host!("kernel32.dll", "SetThreadPriority": extern "system" fn(*mut c_void, i32) -> i32);
     if set(thread, PRIORITY_HIGHEST) == 0 {
         if RAISED[1].fetch_add(1, Relaxed) == 0 {
@@ -741,12 +757,6 @@ fn recording_priority(thread: *mut c_void, mask: u64) {
         }
         return;
     }
-    let id = thread_id(thread);
-    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
-    if id != 0 && !held.contains(&id) {
-        held.push(id);
-    }
-    drop(held);
     if RAISED[0].fetch_add(1, Relaxed) == 0 {
         tracing::info!(
             console = listed(mask),
@@ -766,9 +776,46 @@ fn raised(kind: Kind, mask: Option<u64>, on: bool) -> bool {
     }
 }
 
-/// The ids of the title threads [`recording_priority`] raised, which
-/// [`SetThreadPriority`] holds there.
-static HELD: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+/// The title threads [`recording_priority`] raised, which
+/// [`SetThreadPriority`] holds there: each one's id, with a handle of ours
+/// to it that keeps the id from going to another thread while it is listed.
+static HELD: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
+
+/// Lists `thread` in [`HELD`] (`on`) or takes it off; threads that ended
+/// are let go.
+fn hold(thread: *mut c_void, on: bool) {
+    /// `DUPLICATE_SAME_ACCESS`.
+    const SAME_ACCESS: u32 = 2;
+    /// `STILL_ACTIVE`.
+    const RUNNING: u32 = 259;
+    let close = host!("kernel32.dll", "CloseHandle": extern "system" fn(*mut c_void) -> i32);
+    let exit_code = host!("kernel32.dll", "GetExitCodeThread": extern "system" fn(*mut c_void, *mut u32) -> i32);
+    let id = thread_id(thread);
+    if id == 0 {
+        return;
+    }
+    let mut own: *mut c_void = std::ptr::null_mut();
+    if on {
+        let duplicate = host!("kernel32.dll", "DuplicateHandle": extern "system" fn(*mut c_void, *mut c_void, *mut c_void, *mut *mut c_void, u32, i32, u32) -> i32);
+        let process = host!("kernel32.dll", "GetCurrentProcess": extern "system" fn() -> *mut c_void)();
+        if duplicate(process, thread, process, &mut own, 0, 0, SAME_ACCESS) == 0 {
+            // (Without a handle its id could go to another thread: not held.)
+            return;
+        }
+    }
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    held.retain(|&(listed, handle)| {
+        let mut code = 0u32;
+        let keep = listed != id && exit_code(handle as *mut c_void, &mut code) != 0 && code == RUNNING;
+        if !keep {
+            close(handle as *mut c_void);
+        }
+        keep
+    });
+    if on {
+        held.push((id, own as usize));
+    }
+}
 
 fn thread_id(thread: *mut c_void) -> u32 {
     host!("kernel32.dll", "GetThreadId": extern "system" fn(*mut c_void) -> u32)(thread)
@@ -795,7 +842,7 @@ pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> 
     let set = host!("kernel32.dll", "SetThreadPriority": extern "system" fn(*mut c_void, i32) -> i32);
     let held = recording_on() && {
         let id = thread_id(thread);
-        id != 0 && HELD.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
+        id != 0 && HELD.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|&(listed, _)| listed == id)
     };
     let given = held_priority(priority, held);
     if given != priority && HELD_CALLS.fetch_add(1, Relaxed) == 0 {
@@ -930,7 +977,8 @@ pub extern "system" fn SetProcessPriorityBoost(process: *mut c_void, disable: i3
     }
     if !boost_passed_on(boost, disable != 0) {
         tracing::info!(
-            "thread settings: the title asks the process's wake-up boost off; answered done, not passed on              (JAXE_PRIORITY_BOOST=keep); the boost is {} now",
+            "thread settings: the title asks the process's wake-up boost off; answered done, not passed on \
+             (JAXE_PRIORITY_BOOST=keep); the boost is {} now",
             boost_now_text()
         );
         return 1;
@@ -939,7 +987,8 @@ pub extern "system" fn SetProcessPriorityBoost(process: *mut c_void, disable: i3
     tracing::info!(
         disable,
         done,
-        "thread settings: the title's SetProcessPriorityBoost, passed on as asked (JAXE_PRIORITY_BOOST={}); the boost          is {} now",
+        "thread settings: the title's SetProcessPriorityBoost, passed on as asked (JAXE_PRIORITY_BOOST={}); the boost \
+         is {} now",
         boost_text(boost),
         boost_now_text()
     );
@@ -954,7 +1003,8 @@ fn said_thread_settings() {
         denormals = if flush { "flush" } else { "keep" },
         priority_boost = boost_text(boost),
         record_priority = recording_on(),
-        "thread settings: the title's threads {} (JAXE_DENORMALS); the title's call turning the wake-up boost off          {} (JAXE_PRIORITY_BOOST), the boost is {} now; recording and frame threads {} (JAXE_RECORD_PRIORITY)",
+        "thread settings: the title's threads {} (JAXE_DENORMALS); the title's call turning the wake-up boost off \
+         {} (JAXE_PRIORITY_BOOST), the boost is {} now; recording and frame threads {} (JAXE_RECORD_PRIORITY)",
         if flush { "flush denormal floats to zero, the layer's own keep the host's mode" } else { "keep the host's float mode" },
         match boost {
             Boost::Keep => "is answered done and not passed on",
@@ -1106,6 +1156,29 @@ mod thread_settings_tests {
         for asked in [15, 0x10000, 0x20000] {
             assert_eq!(held_priority(asked, true), asked, "{asked:#x}");
         }
+    }
+
+    /// A held thread is listed by id while it runs, taken off when asked,
+    /// and let go once it has ended.
+    #[test]
+    fn held_threads_listed_while_they_run() {
+        use std::os::windows::io::AsRawHandle;
+        let listed = |id: u32| HELD.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|&(held, _)| held == id);
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let worker = std::thread::spawn(move || wait.recv().ok());
+        let handle = worker.as_raw_handle();
+        let id = thread_id(handle);
+        assert_ne!(id, 0);
+        hold(handle, true);
+        assert!(listed(id));
+        hold(handle, false);
+        assert!(!listed(id));
+        hold(handle, true);
+        go.send(()).unwrap();
+        worker.join().unwrap();
+        // (Any other thread's call lets the ended one go.)
+        hold(current_thread(), false);
+        assert!(!listed(id));
     }
 
     #[test]

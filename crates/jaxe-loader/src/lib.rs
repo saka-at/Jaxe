@@ -51,7 +51,7 @@ pub use replay::{MAX_ADDED, detour_found, replay_bytes, replay_dirty, replay_for
 pub use hooks::watchdog_heartbeat;
 pub use resolve::{ImportResolver, Provenance, Resolution};
 pub use stacks::{dump_stacks, dump_stacks_on_schedule};
-pub use threads::disable_thread_calls;
+pub use threads::{disable_thread_calls, title_thread_start};
 pub use thunks::UnimplementedPolicy;
 pub use tls::title_tls_index;
 #[cfg(feature = "diagnostics")]
