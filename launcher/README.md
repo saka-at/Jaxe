@@ -41,7 +41,7 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
 - **Tools:** updates (the newest release of `saka-at/vicity` and its notes; on Install the package is downloaded,
   checked against the SHA-256 in the release's `SHA256SUMS.txt`, and put in place with the replaced files kept in
   `.vicity-update\previous` until the game has started once; `jaxe.ini`, saves, mods, caches and logs stay), logs,
-  mods, saves, shader cache and install folders, and the classic launcher for the tools not moved here yet.
+  mods, saves, shader cache and install folders.
 - **Above Play** (every page): **Join Fluxer** opens the ViCity community (https://fluxer.gg/C2pOGQfG) and
   **Support ViCity** the PayPal page, in the browser; then the build's version with **Check updates** (it runs
   Tools > Updates' check and shows it there). The window passes only a link's id; the address is fixed in

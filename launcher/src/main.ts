@@ -144,7 +144,7 @@ function demoCheck(): GameCheck {
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!demo) return invoke<T>(cmd, args);
   const fake: Record<string, unknown> = {
-    boot: demoBoot, status: ["running", "preparing", "compiling"].includes(demoState) ? demoState : "idle", save_settings: null, play: null, open_folder: null, open_classic: null,
+    boot: demoBoot, status: ["running", "preparing", "compiling"].includes(demoState) ? demoState : "idle", save_settings: null, play: null, open_folder: null,
     compile_shaders: null, stop_compile: null,
     crash_check: demoState === "crash" ? { deviceRemoved: false } : null, send_report: "Sent. Thank you!",
     save_logs: "C:\\Users\\you\\Desktop\\jaxe-logs-20261210-101500.zip",
@@ -808,7 +808,6 @@ const TOOLS: { title: string; text: string; act: string; icon: string }[] = [
   { title: "Saves", text: "Your saves, their backups, import and export.", act: "go:saves", icon: '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>' },
   { title: "Shader cache", text: "Compiled shaders, shared by every install.", act: "open:cache", icon: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>' },
   { title: "Install folder", text: "Where ViCity, jaxe.ps1 and bin live.", act: "open:install", icon: ICON_FOLDER.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
-  { title: "Classic launcher", text: "The tools of the classic launcher not moved here yet.", act: "classic", icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>' },
 ];
 const ARROW = '<svg viewBox="0 0 24 24"><path d="M7 17L17 7M8 7h9v9"/></svg>';
 
@@ -857,7 +856,7 @@ function updatesCard(i: number): string {
 }
 
 function toolsPage(): string {
-  return `<section class="head reveal" style="--i:0"><h1>${words("Tools")}</h1><p>Updates, feedback and logs, this launcher's look, its folders, and the classic launcher.</p></section>
+  return `<section class="head reveal" style="--i:0"><h1>${words("Tools")}</h1><p>Updates, feedback and logs, this launcher's look and its folders.</p></section>
   ${updatesCard(1)}
   <section class="card reveal" style="--i:2">
     <div class="ch"><div><h2>Look</h2><p class="desc">This launcher's colours. The game's menus have their own theme under System.</p></div></div>
@@ -1704,10 +1703,6 @@ async function act(a: string) {
   if (a === "feedback") return feedback();
   if (a === "savelogs") return saveLogs();
   if (a === "tester") return testerKey();
-  if (a === "classic") {
-    await flush();
-    try { await call("open_classic"); toast("Opening the classic launcher\u2026"); } catch (e) { toast(String(e), true); }
-  }
 }
 
 // ---- dialogs ------------------------------------------------------------------

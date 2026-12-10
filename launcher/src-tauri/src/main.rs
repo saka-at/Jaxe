@@ -571,11 +571,6 @@ fn open_folder(app: State<'_, App>, which: String, extra: Option<String>) -> Rep
     game::open_folder(&dir).map_err(err)
 }
 
-#[tauri::command]
-fn open_classic(app: State<'_, App>) -> Reply<()> {
-    game::classic(app.install()?).map_err(err)
-}
-
 // ---- updates (see `update`) ----
 
 /// The newest release and its notes, against the install's version. Nothing is downloaded.
@@ -1143,7 +1138,6 @@ fn main() {
             import_saves,
             export_saves,
             open_folder,
-            open_classic,
             update_check,
             update_kept,
             update_page,
