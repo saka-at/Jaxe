@@ -6,7 +6,7 @@
 //! while (the stall observer's first report, `JAXE_STALL_S`, 20 s by
 //! default: before the title's own watchdog ends the process at 30 s). Done
 //! differently here: the dump holds no heap and no data sections (see
-//! [`dump_type`]), only the newest [`KEEP`] are kept, and it is written from
+//! [`dump_type`]), only the newest [`KEEP`] of each kind are kept, and it is written from
 //! outside the process.
 //!
 //! `MiniDumpWriteDump` suspends every other thread of the process it dumps
@@ -17,7 +17,8 @@
 //! (a copy of the program, [`write`]) on this process, and waits for it. A
 //! request is a few atomic stores and `SetEvent`: the exception filter
 //! allocates nothing and takes no lock for it, and waits at most
-//! [`CRASH_WAIT_MS`] for the dump. Its exception pointers stay valid while
+//! [`CRASH_WAIT_MS`] for the dump (and at most [`BUSY_WAIT_MS`] before
+//! that for a hang dump being written). Its exception pointers stay valid while
 //! it waits; the child reads them from this process.
 //!
 //! The dumps go to `logs\dumps` (a folder of their own, which none of the
@@ -42,13 +43,15 @@ use windows_sys::Win32::System::Threading::{
     ResetEvent, SetEvent, Sleep, WaitForSingleObject,
 };
 
-/// Dumps kept in the folder: the newest ones.
-pub const KEEP: usize = 4;
+/// Dumps kept in the folder: the newest crash dumps and, apart from them,
+/// the newest hang dumps (a run of stalls does not push out a crash's).
+pub const KEEP: usize = 3;
 /// Hang dumps written per run at most.
 const MAX_HANG_DUMPS: u32 = 3;
-/// How long a crashing thread waits for its dump (and, before that, for a
-/// hang dump being written to end).
+/// How long a crashing thread waits for its dump.
 const CRASH_WAIT_MS: u32 = 30_000;
+/// How long it waits before that for a hang dump being written to end.
+const BUSY_WAIT_MS: u32 = 10_000;
 /// How long the child may take before it is ended.
 const CHILD_WAIT_MS: u32 = 60_000;
 /// `CREATE_NO_WINDOW`.
@@ -75,11 +78,14 @@ impl Reason {
 /// arguments; [`write`]'s four follow), the two events and our thread.
 struct Setup {
     dir: PathBuf,
+    /// The folder as the log names it: its last two parts (no user name).
+    label: String,
     command: Vec<OsString>,
     /// Auto-reset: a request is waiting.
     wake: usize,
     /// Manual-reset: the request's dump is done (or failed).
     done: usize,
+    /// Our thread's id; 0 until it runs (no request is made before).
     thread: AtomicU32,
 }
 
@@ -129,7 +135,24 @@ fn is_ours(name: &str) -> bool {
     name.starts_with("jaxe-") && name.ends_with(".dmp")
 }
 
-/// Removes our dumps in `dir` but the newest `keep`.
+/// The kind of one of our dumps, for [`prune`]: the reason in its name.
+fn kind(name: &str) -> &str {
+    name.trim_end_matches(".dmp")
+        .rsplit('-')
+        .next()
+        .unwrap_or("")
+}
+
+/// The last two parts of `dir`, as the log names it.
+fn label(dir: &Path) -> String {
+    let parts: Vec<String> = dir
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    parts[parts.len().saturating_sub(2)..].join("\\")
+}
+
+/// Removes our dumps in `dir` but the newest `keep` of each kind.
 fn prune(dir: &Path, keep: usize) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -141,8 +164,26 @@ fn prune(dir: &Path, keep: usize) {
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
     dumps.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
-    for (_, path) in dumps.into_iter().skip(keep) {
-        let _ = std::fs::remove_file(path);
+    let mut seen: Vec<(String, usize)> = Vec::new();
+    for (_, path) in dumps {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let k = kind(&name).to_owned();
+        let n = match seen.iter_mut().find(|s| s.0 == k) {
+            Some(s) => {
+                s.1 += 1;
+                s.1
+            }
+            None => {
+                seen.push((k, 1));
+                1
+            }
+        };
+        if n > keep {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 
@@ -172,6 +213,7 @@ fn start(dir: PathBuf, command: Vec<OsString>) {
         return;
     }
     let setup = Setup {
+        label: label(&dir),
         dir,
         command,
         wake: wake as usize,
@@ -205,7 +247,8 @@ fn start(dir: PathBuf, command: Vec<OsString>) {
         });
     match spawned {
         Ok(_) => tracing::info!(
-            "minidumps: a crash and a stall write one to logs\\dumps (thread stacks and modules, no heap; kept on this PC, the newest {KEEP}; JAXE_DUMPS=0 turns them off)"
+            "minidumps: a crash and a stall write one to {} (thread stacks and modules, no heap; kept on this PC, the newest {KEEP} of each; JAXE_DUMPS=0 turns them off)",
+            SETUP.get().map_or("", |s| s.label.as_str())
         ),
         Err(e) => tracing::warn!("minidumps: none this run (thread not started: {e})"),
     }
@@ -232,8 +275,9 @@ fn serve(setup: &Setup) {
         Ok(()) => {
             WRITTEN.fetch_add(1, Ordering::Relaxed);
             format!(
-                "jaxe: {} minidump {name} written to logs\\dumps (every thread's stack and the module list; it stays on this PC)",
-                reason.word()
+                "jaxe: {} minidump {name} written to {} (every thread's stack and the module list; it stays on this PC)",
+                reason.word(),
+                setup.label
             )
         }
         Err(e) => format!("jaxe: {} minidump not written: {e}", reason.word()),
@@ -334,11 +378,12 @@ pub unsafe fn crash_dump(info: *const EXCEPTION_POINTERS) {
     let Some(setup) = SETUP.get() else { return };
     // SAFETY: a plain query.
     let me = unsafe { GetCurrentThreadId() };
-    // Our own thread cannot wait for itself.
-    if me == setup.thread.load(Ordering::Acquire) || CRASHED.swap(true, Ordering::AcqRel) {
+    // Our thread not running (none to wait for), or our thread itself.
+    let writer = setup.thread.load(Ordering::Acquire);
+    if writer == 0 || me == writer || CRASHED.swap(true, Ordering::AcqRel) {
         return;
     }
-    if !take(CRASH_WAIT_MS) {
+    if !take(BUSY_WAIT_MS) {
         return;
     }
     ask(setup, Reason::Crash, info as usize, me);
@@ -351,7 +396,10 @@ pub unsafe fn crash_dump(info: *const EXCEPTION_POINTERS) {
 /// being written.
 pub fn hang_dump() {
     let Some(setup) = SETUP.get() else { return };
-    if HANGS.load(Ordering::Relaxed) >= MAX_HANG_DUMPS || !take(0) {
+    if setup.thread.load(Ordering::Acquire) == 0
+        || HANGS.load(Ordering::Relaxed) >= MAX_HANG_DUMPS
+        || !take(0)
+    {
         return;
     }
     HANGS.fetch_add(1, Ordering::Relaxed);
@@ -492,6 +540,16 @@ mod tests {
         assert!(off(Some(" off ")));
         assert_eq!(file_name("crash", 17, 42), "jaxe-17-42-crash.dmp");
         assert!(is_ours(&file_name("hang", 1, 2)));
+        assert_eq!(kind(&file_name("hang", 1, 2)), "hang");
+        assert_eq!(kind(&file_name("crash", 1, 2)), "crash");
+        assert_eq!(
+            label(Path::new(r"C:\Users\someone\jaxe\logs\dumps")),
+            r"logs\dumps"
+        );
+        assert_eq!(
+            label(Path::new(r"D:\jaxe\data\4D5D7E4B\dumps")),
+            r"4D5D7E4B\dumps"
+        );
         assert!(!is_ours("run-1.log.err") && !is_ours("jaxe-1.log") && !is_ours("other.dmp"));
         use windows_sys::Win32::System::Diagnostics::Debug::{
             MiniDumpWithDataSegs, MiniDumpWithFullMemory, MiniDumpWithHandleData,
@@ -514,10 +572,14 @@ mod tests {
     #[test]
     fn only_our_newest_dumps_are_kept() {
         let dir = folder("prune");
-        for i in 0..7u64 {
-            let p = dir.join(file_name("hang", 100 + i, 1));
+        // Every crash dump older than every hang dump.
+        let names = (0..7u64)
+            .map(|i| (file_name("hang", 100 + i, 1), 1_000_000 + i))
+            .chain((0..5u64).map(|i| (file_name("crash", 50 + i, 1), 500_000 + i)));
+        for (name, secs) in names {
+            let p = dir.join(name);
             std::fs::write(&p, b"MDMP").unwrap();
-            let t = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000 + i);
+            let t = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(secs);
             std::fs::File::options()
                 .write(true)
                 .open(&p)
@@ -532,7 +594,11 @@ mod tests {
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         left.sort();
-        let mut want: Vec<String> = (3..7u64).map(|i| file_name("hang", 100 + i, 1)).collect();
+        // The newest of each kind.
+        let mut want: Vec<String> = (4..7u64)
+            .map(|i| file_name("hang", 100 + i, 1))
+            .chain((2..5u64).map(|i| file_name("crash", 50 + i, 1)))
+            .collect();
         want.push("notes.txt".into());
         want.sort();
         assert_eq!(left, want);
