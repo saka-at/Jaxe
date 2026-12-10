@@ -2178,6 +2178,35 @@ mod tests {
         fs::remove_dir(&link).unwrap();
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn the_job_takes_a_process_and_ends_it_and_what_it_started() {
+        // A process that starts another and waits (as a game that starts itself again would leave one behind).
+        let mut c = std::process::Command::new("cmd")
+            .args([
+                "/C",
+                "start",
+                "/B",
+                "/WAIT",
+                "ping",
+                "-n",
+                "60",
+                "127.0.0.1",
+            ])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let job = Job::new();
+        assert!(job.add(&c));
+        std::thread::sleep(Duration::from_millis(500));
+        job.end_all();
+        let t0 = Instant::now();
+        while c.try_wait().unwrap().is_none() && t0.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(c.try_wait().unwrap().is_some());
+    }
+
     #[test]
     fn guarded_places() {
         let g = guarded("7952987A");
