@@ -292,6 +292,9 @@ pub(crate) struct Shader {
     pub flags: u64,
     /// Every UAV heap handle is rasterizer ordered (`by_hash::ORDERED_VIEWS`).
     pub ordered_views: bool,
+    /// Every UAV heap handle is globally coherent (`super::lower::coherent_views`: a compute
+    /// program that hands data between its threads through views across group barriers).
+    pub coherent_views: bool,
     /// A compute shader with this thread-group size.
     pub threads: Option<[u32; 3]>,
     /// The wave size a compute shader requires (`WaveSize`).
@@ -381,6 +384,7 @@ impl Shader {
             root_uavs: Vec::new(),
             flags: 0,
             ordered_views: false,
+            coherent_views: false,
             threads: None,
             wave_size: None,
             lds_dwords: 0,
@@ -437,6 +441,8 @@ impl Shader {
         opcode: u32,
         args: &[V],
     ) -> V {
+        #[cfg(test)]
+        EMITTED.with(|e| e.borrow_mut().0.push(name.to_owned()));
         // A buffer offset or element index stays below 2 GiB of bytes.
         // Offsets the title computes from data wrap to near 2^32 (a record
         // before the first, `(x - 1) * stride`); the console reads zeros
@@ -661,6 +667,8 @@ impl Shader {
     }
 
     pub fn annotate(&mut self, block: usize, h: V, props0: u32, props1: u32) -> V {
+        #[cfg(test)]
+        EMITTED.with(|e| e.borrow_mut().1.push((props0, props1)));
         let p = [self.m.i32(props0), self.m.i32(props1)];
         let p = self.m.aggregate(self.t.props, &p);
         self.op(
@@ -683,7 +691,7 @@ impl Shader {
         nonuniform: bool,
         props: (u32, u32),
     ) -> V {
-        // On AMD RDNA 2 under Windows (`super::lower::heap_first_lane`): in a pixel program, an
+        // On AMD cards (`super::lower::heap_first_lane`): in a pixel program, an
         // index without the non-uniform mark is read as one value for the wave first, ahead of
         // the clamps below, so the driver makes the handle from a scalar (a tester's
         // measurements on an RX 6750 XT: the pixel programs drawn with the indirect mesh draws
@@ -750,6 +758,8 @@ impl Shader {
         } else {
             props.0
         };
+        // a UAV of a program of coherent views: globally coherent (bit 14)
+        let props0 = if self.coherent_views && props0 & 0x1000 != 0 { props0 | 0x4000 } else { props0 };
         self.annotate(block, h, props0, props.1)
     }
 
@@ -1272,6 +1282,21 @@ impl Shader {
         }
         Some(self.m.md_node(list))
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What the shaders made on this thread emitted ([`take_emitted`]): the `dx.op` functions
+    /// called, by `<class>.<overload>`, and the properties of every handle annotated.
+    static EMITTED: std::cell::RefCell<(Vec<String>, Vec<(u32, u32)>)> =
+        const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+}
+
+/// What the shaders made on this thread emitted since the last call: the `dx.op` calls and the
+/// handle properties, in order.
+#[cfg(test)]
+pub(crate) fn take_emitted() -> (Vec<String>, Vec<(u32, u32)>) {
+    EMITTED.take()
 }
 
 #[cfg(test)]

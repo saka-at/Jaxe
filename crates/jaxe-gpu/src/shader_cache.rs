@@ -72,11 +72,14 @@ pub(crate) fn build() -> &'static [u8; 32] {
         hash.update(&jaxe_shader::emit::view_heap_limit().to_le_bytes());
         hash.update(&jaxe_shader::emit::view_title_limit().to_le_bytes());
         // And whether the host runs waves of 32 (wave64 programs are made
-        // for them then) and whether AMD BVH atomic fences are active.
+        // for them then) and whether the AMD workarounds are active (their
+        // defaults follow the host, which their variables do not show).
         hash.update(&[
             u8::from(jaxe_shader::emit::host_uses_wave32()),
             u8::from(jaxe_shader::emit::bvh_fences_enabled()),
             u8::from(jaxe_shader::emit::heap_first_lane()),
+            u8::from(jaxe_shader::emit::no_live_quads()),
+            u8::from(jaxe_shader::emit::coherent_views()),
         ]);
         // And the programs whose heap indices are marked non-uniform: their default list
         // depends on the host (RDNA 2), not only on JAXE_HEAP_NONUNIFORM.

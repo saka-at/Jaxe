@@ -2161,9 +2161,107 @@ pub fn set_host_rdna2(on: bool) {
     HOST_RDNA2.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+static HOST_WINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Tells the translator whether the process runs under Wine (`jaxe-gpu`'s `host::on_wine`):
+/// there the programs go to vkd3d-proton and Mesa's driver, not AMD's Windows driver
+/// (amdxc64), whose faults and caches [`NO_LIVE_QUADS_HOSTS`] and [`COHERENT_VIEWS_HOSTS`] meet.
+pub fn set_host_wine(on: bool) {
+    HOST_WINE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The hosts an AMD workaround of the translation is on for when its switch is not set: each
+/// workaround's default is one constant of this type ([`HEAP_FIRST_LANE_HOSTS`],
+/// [`NO_LIVE_QUADS_HOSTS`], [`COHERENT_VIEWS_HOSTS`]), so that it is changed in one place.
+/// A change of one changes the translations of the hosts it adds or drops: the shader cache
+/// keys on the switches' values, so those hosts translate their shaders again once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code, reason = "the defaults a constant can be moved to"))]
+pub(crate) enum OnHosts {
+    /// No host: on only where its switch is `1`.
+    NoHost,
+    /// AMD RDNA 2 hosts ([`set_host_rdna2`]).
+    Rdna2,
+    /// Every AMD host ([`set_host_amd`]).
+    Amd,
+    /// Every AMD host not under Wine ([`set_host_wine`]): AMD's Windows driver.
+    AmdOutsideWine,
+}
+
+impl OnHosts {
+    /// Whether a host that is AMD's (`amd`), RDNA 2 (`rdna2`) and under Wine (`wine`) is one.
+    pub(crate) fn takes(self, amd: bool, rdna2: bool, wine: bool) -> bool {
+        match self {
+            OnHosts::NoHost => false,
+            OnHosts::Rdna2 => amd && rdna2,
+            OnHosts::Amd => amd,
+            OnHosts::AmdOutsideWine => amd && !wine,
+        }
+    }
+
+    /// Whether this host is one.
+    fn here(self) -> bool {
+        let load = |b: &std::sync::atomic::AtomicBool| b.load(std::sync::atomic::Ordering::Relaxed);
+        self.takes(load(&HOST_IS_AMD), load(&HOST_RDNA2), load(&HOST_WINE))
+    }
+}
+
+/// The AMD workarounds with an [`OnHosts`] default, by their place in [`AMD_FIXES_HERE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AmdFix {
+    HeapFirstLane,
+    NoLiveQuads,
+    CoherentViews,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Each [`AmdFix`] as one test's thread has it ([`with_amd_fix`]), whatever the host and
+    /// the environment say.
+    static AMD_FIXES_HERE: std::cell::Cell<[Option<bool>; 3]> = const { std::cell::Cell::new([None; 3]) };
+}
+
+/// `f` with `fix` on or off on this thread alone.
+#[cfg(test)]
+pub(crate) fn with_amd_fix<R>(fix: AmdFix, on: bool, f: impl FnOnce() -> R) -> R {
+    let was = AMD_FIXES_HERE.get();
+    let mut now = was;
+    now[fix as usize] = Some(on);
+    AMD_FIXES_HERE.set(now);
+    let r = f();
+    AMD_FIXES_HERE.set(was);
+    r
+}
+
+/// An AMD workaround's value: its variable `name` (`1` on, `0` off), else its default
+/// `hosts` on this host.
+fn amd_fix(fix: AmdFix, name: &str, hosts: OnHosts) -> bool {
+    #[cfg(test)]
+    if let Some(on) = AMD_FIXES_HERE.get()[fix as usize] {
+        return on;
+    }
+    let _ = fix;
+    match std::env::var(name).ok().as_deref().map(str::trim) {
+        Some("1") => true,
+        Some("0") => false,
+        _ => hosts.here(),
+    }
+}
+
+/// Where [`heap_first_lane`] is on by default: every AMD card.
+///
+/// Before, RDNA 2 only (as measured here, below). larp-amd (GPL-3.0-or-later,
+/// `LARP_HEAP_FIRST_LANE`) has it on every AMD card under Windows: its testers' view heap page
+/// faults (`0x887A0006`) in pixel programs were on RDNA 2, 3 and 4 (its issues #151 and #636);
+/// Darner lists it in its AMD build too (`DARNER_HEAP_FIRST_LANE`). Kept on under Wine as before,
+/// where an RDNA 2 card had it: no harm is reported there, and the index it reads is the same
+/// in every lane by D3D12's rules.
+pub(crate) const HEAP_FIRST_LANE_HOSTS: OnHosts = OnHosts::Amd;
+
 /// Whether a heap index that is not marked non-uniform is read as one value for the wave
 /// (`WaveReadLaneFirst`) before its handle is made ([`super::shader::Shader::heap_handle`]):
-/// on by default on [`set_host_rdna2`] hosts, else off; `JAXE_HEAP_FIRST_LANE=0|1` overrides.
+/// on by default where [`HEAP_FIRST_LANE_HOSTS`] says, else off; `JAXE_HEAP_FIRST_LANE=0|1`
+/// overrides.
 ///
 /// Why: AMD's Windows driver for RDNA 2 (amdxc64, GFX10.3) makes a wrong address from
 /// `createHandleFromHeap` with an index loaded per lane inside a pixel program's divergent
@@ -2174,14 +2272,54 @@ pub fn set_host_rdna2(on: bool) {
 /// An index without the non-uniform mark is the same in every lane by D3D12's rules, so this
 /// changes no result where the rules hold.
 pub fn heap_first_lane() -> bool {
-    match std::env::var("JAXE_HEAP_FIRST_LANE").ok().as_deref().map(str::trim) {
-        Some("1") => true,
-        Some("0") => false,
-        _ => {
-            HOST_IS_AMD.load(std::sync::atomic::Ordering::Relaxed)
-                && HOST_RDNA2.load(std::sync::atomic::Ordering::Relaxed)
-        }
-    }
+    amd_fix(AmdFix::HeapFirstLane, "JAXE_HEAP_FIRST_LANE", HEAP_FIRST_LANE_HOSTS)
+}
+
+/// Where [`no_live_quads`] is on by default: every AMD card outside Wine.
+///
+/// Before, no card (the form did not exist here). larp-amd (GPL-3.0-or-later,
+/// `LARP_NO_LIVE_QUADS`, its issues #353 and #430) has it on every AMD card under Windows:
+/// pixel programs of the other form removed the device seconds into the world (`0x887A0006`,
+/// a page fault at an address inside no allocation) on an RX 6800 XT, RX 6950 XT, RX 6600
+/// and RX 9070 XT (driver 32.0.21045.29003), each such program alone; with every one in this
+/// form the world ran on (88 minutes on the RX 6950 XT). Why the driver faults is not known.
+/// Darner lists it in its AMD build (`DARNER_NO_LIVE_QUADS`). Off under Wine, as there: Mesa's
+/// compiler runs the other form, and this one gave rainbow glass and lamps on an RX 9070 XT
+/// under Proton (larp-amd #1087).
+pub(crate) const NO_LIVE_QUADS_HOSTS: OnHosts = OnHosts::AmdOutsideWine;
+
+/// Whether every pixel program is translated with its killed lanes leaving at the kill
+/// (`structure::without_live_quads`), not going on with their quad as the console's
+/// whole-quad mode has them (the quad's four lanes asked for its live bits, `isHelperLane`
+/// and four `QuadReadLaneAt`, `Lower::quad_live`): on by default where [`NO_LIVE_QUADS_HOSTS`]
+/// says, else off; `JAXE_NO_LIVE_QUADS=0|1` overrides. It is the form such a program falls
+/// back to when the other does not translate. Its cost: a killed lane is no quad partner past
+/// the kill, so derivatives (texture detail) at the edge of an alpha-tested surface can differ.
+/// Ported from larp-amd (GPL-3.0-or-later; `emit::NoLiveQuads`), re-implemented here.
+pub fn no_live_quads() -> bool {
+    amd_fix(AmdFix::NoLiveQuads, "JAXE_NO_LIVE_QUADS", NO_LIVE_QUADS_HOSTS)
+}
+
+/// Where [`coherent_views`] is on by default: every AMD card outside Wine.
+///
+/// larp-amd (GPL-3.0-or-later, `LARP_COHERENT_VIEWS`, its issue #1119; ported there from
+/// CNF-Larp-linux-amd) has it on every AMD card: on RDNA a thread group runs on a WGP, two CUs
+/// with a vector cache each, where the console runs it on one CU, so a read after the group
+/// barrier can see bytes the other CU rewrote as they were (NPC mouths torn in compute program
+/// 0aa7934094794dbf). NVIDIA's SM has no such split and would pay for nothing. Off under Wine
+/// here: there dxil-spirv marks a heap UAV handle that is only read `NonWritable` and RADV
+/// keeps its loads in the CU's cache whatever the mark, which larp-amd meets with a store that
+/// writes nothing on each such handle (`written_too`), not ported here.
+pub(crate) const COHERENT_VIEWS_HOSTS: OnHosts = OnHosts::AmdOutsideWine;
+
+/// Whether a compute program that hands data between its threads through views across its
+/// group barriers (it writes views, reads views and has an `s_barrier`) has every UAV heap
+/// handle globally coherent (`globallycoherent`, [`super::shader::Shader::coherent_views`]):
+/// on by default where [`COHERENT_VIEWS_HOSTS`] says, else off; `JAXE_COHERENT_VIEWS=0|1`
+/// overrides. Its cost: those views' reads and writes bypass the CU's own cache. Ported from
+/// larp-amd (GPL-3.0-or-later; `emit::coherent_views_enabled`), re-implemented here.
+pub fn coherent_views() -> bool {
+    amd_fix(AmdFix::CoherentViews, "JAXE_COHERENT_VIEWS", COHERENT_VIEWS_HOSTS)
 }
 
 /// Programs whose every non-constant heap index is marked non-uniform (`NonUniformResourceIndex`)
@@ -2785,6 +2923,16 @@ impl<'a> Lower<'a> {
             matches!(i.fields, Fields::Image { .. } | Fields::Buffer { .. })
                 && (i.name().contains("store") || i.name().contains("atomic"))
         });
+        // A compute program whose threads hand each other data through views across its group
+        // barriers (writes and reads of views, `s_barrier`): its UAVs globally coherent on the
+        // hosts of [`coherent_views`], where a group runs on two CUs with a cache each.
+        s.coherent_views = x.native.stage == HwStage::Cs
+            && writes_uavs
+            && insts().any(|i| i.name() == "s_barrier")
+            && insts().any(|i| {
+                matches!(i.fields, Fields::Image { .. } | Fields::Buffer { .. }) && i.name().contains("load")
+            })
+            && coherent_views();
         let mut console_lanes = false;
         // LDS accesses get a group barrier each (a console wave split in two host waves)
         let mut split_lds = false;
