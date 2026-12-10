@@ -382,6 +382,9 @@ pub fn ultrawide_size(pick: &str, ctx: &Ctx) -> Option<String> {
     (!first.is_empty()).then(|| first.to_owned())
 }
 
+/// The engine's own frame generation from the game's motion vectors (any card), marked experimental.
+const MV_2X: &str = "MV 2x (experimental)";
+
 /// "XeSS 3x (OptiScaler)" -> 3: the digit in `<prefix> <d>x<suffix>`.
 fn fg_count(pick: &str, prefix: &str, suffix: &str) -> Option<u32> {
     let head = format!("{prefix} ");
@@ -595,7 +598,7 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
         if is(&up, "Off") { "1/1" } else { "default" }.into(),
     );
     game.insert("taa".into(), "default".into());
-    let fg_ups: &[&str] = if is(&fg_pick, "FSR 2x") {
+    let fg_ups: &[&str] = if is(&fg_pick, "FSR 2x") || is(&fg_pick, MV_2X) {
         &["dlss", "fsr", "xess"]
     } else {
         &["fsr", "xess"]
@@ -621,6 +624,13 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
         if hw.family != "RDNA4" {
             e.set("JAXE_FSR_FG_VERSION", "3.1");
         }
+    } else if is(&fg_pick, MV_2X) {
+        // The engine's own frame generation from the game's motion vectors and depth, on any card
+        // (crates/jaxe-gpu/src/mvfg.rs); experimental, 2x only.
+        e.set("JAXE_FRAME_GENERATION", "2x");
+        e.set("JAXE_FRAME_GENERATOR", "mv");
+        game.insert("frame_generation".into(), "2x".into());
+        game.insert("frame_generator".into(), "mv".into());
     } else if let Some(n) = fg_count(&fg_pick, "XeSS", " (OptiScaler)") {
         e.set("JAXE_XESS_FG", n.to_string());
         e.set("JAXE_XESS_FG_UNCAPPED", "1");
@@ -1062,6 +1072,36 @@ mod tests {
         assert_eq!(p.env.get("JAXE_XESS_FG"), Some("2"));
         assert_eq!(p.env.get("JAXE_FRAME_RATE"), Some("30"));
         assert!(p.summary.contains("+ XeSS 2x frame gen"));
+        // The engine's own (experimental): 2x, from whichever upscaler of the engine's is on.
+        let p = plan(
+            &amd,
+            &settings(&[("FrameGen", "MV 2x (experimental)"), ("Upscaler", "XeSS")]),
+            &Ctx::default(),
+        );
+        assert_eq!(p.env.get("JAXE_FRAME_GENERATION"), Some("2x"));
+        assert_eq!(p.env.get("JAXE_FRAME_GENERATOR"), Some("mv"));
+        assert_eq!(p.env.get("JAXE_UPSCALER"), Some("xess"));
+        assert_eq!(
+            p.game.get("frame_generator").map(String::as_str),
+            Some("mv")
+        );
+        assert!(p.opti.is_none());
+        assert!(p.env.get("JAXE_FSR_FG_VERSION").is_none());
+        let p = plan(
+            &amd,
+            &settings(&[("FrameGen", "MV 2x (experimental)"), ("Upscaler", "Off")]),
+            &Ctx::default(),
+        );
+        assert_eq!(p.env.get("JAXE_UPSCALER"), Some("fsr"));
+        assert_eq!(p.env.get("JAXE_UPSCALER_SCALE"), Some("1.0"));
+        // DLSS is kept as the upscaler that gives it its inputs, as for FSR 2x.
+        let p = plan(
+            &hw("NVIDIA GeForce RTX 4070", "Other", true, 12, 32, 16),
+            &settings(&[("FrameGen", "MV 2x (experimental)"), ("Upscaler", "DLSS")]),
+            &Ctx::default(),
+        );
+        assert_eq!(p.env.get("JAXE_UPSCALER"), Some("dlss"));
+        assert_eq!(p.env.get("JAXE_FRAME_GENERATOR"), Some("mv"));
     }
 
     #[test]
