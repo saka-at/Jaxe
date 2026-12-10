@@ -7,6 +7,7 @@ mod addons;
 mod fetch;
 mod game;
 mod hardware;
+mod i18n;
 mod launch;
 mod mods;
 mod pcsetup;
@@ -199,6 +200,12 @@ fn save_settings(app: State<'_, App>, values: BTreeMap<String, String>) -> Reply
         values.insert("SmoothOnce".into(), "4".into());
     }
     settings::save(&ini, &values).map(drop).map_err(err)
+}
+
+/// The window's language changed (the `Language` setting, saved by `save_settings`): the backend's texts follow.
+#[tauri::command]
+fn set_language(name: String) {
+    i18n::set_language(&name);
 }
 
 /// Checks a picked game folder: the title in it, or why it is not one.
@@ -1656,6 +1663,14 @@ fn main() {
         );
         return;
     }
+    // The language the settings name, for what the launcher says from here on (the window tells it again; `--info` and
+    // `--plan` above stay English, for bug reports).
+    if let Ok(root) = app.install()
+        && let Ok(entries) = settings::load(&root.join("jaxe.ini"))
+        && let Some((_, lang)) = entries.iter().find(|(k, _)| k == "Language")
+    {
+        i18n::set_language(lang);
+    }
     // An update cut short is undone; what one left behind goes. A Tune cut short (the launcher closed or crashed
     // mid-run) is put back.
     if let Ok(root) = app.install() {
@@ -1744,6 +1759,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             boot,
             save_settings,
+            set_language,
             check_game_dir,
             play,
             status,

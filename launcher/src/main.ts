@@ -5,7 +5,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { logo } from "./logo";
 import guides from "./guides.json";
-import { DEFAULTS, PAGES, PROFILES, QUICK, STAR, choiceLists, findSetting, help, unstar, type Ctx, type Setting } from "./schema";
+import { DEFAULTS, PAGES, PROFILES, QUICK, STAR, choiceLists, findSetting, helpOf, labelOf, unstar, type Ctx, type Setting } from "./schema";
+import { setLanguage, t, th, tn } from "./i18n";
 
 // ---- backend ----------------------------------------------------------------
 
@@ -239,8 +240,10 @@ const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document) => r
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 function set(key: string, value: string) {
+  const lang = key === "Language" && value !== values.Language;
   values[key] = value;
   pending[key] = value;
+  if (lang) void changeLanguage(value);
   // The classic launcher drops an Ultra PC pick unless its "Show Ultra PC pill" is on.
   if (key === "Console" && unstar(value) === "Ultra PC") { values.ShowUltraPill = "On"; pending.ShowUltraPill = "On"; }
   clearTimeout(saveTimer);
@@ -351,7 +354,7 @@ function recCard(i: number): string {
   const r = boot.recommend;
   const rows = r.picks.map((p) => {
     const cur = values[p.key] ?? DEFAULTS[p.key] ?? "";
-    const label = findSetting(p.key)?.label ?? p.key;
+    const label = labelOf(p.key);
     const now = same(cur, p.value) ? `<em>${esc(p.value)}, as set</em>` : `${esc(shown(p.key, unstar(cur)))} → <b>${esc(p.value)}</b>`;
     return `<div class="rec-row ${same(cur, p.value) ? "kept" : ""}"><span class="rk">${esc(label)}</span><span class="rv">${now}</span><small>${esc(p.why)}</small></div>`;
   }).join("");
@@ -385,8 +388,8 @@ const CHEVRON = '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" stroke-linecap=
 const INFO = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.6v.1"/></svg>';
 
 function optLabel(s: Setting, c: string): string {
-  const t = c === "Profile" ? shown(s.key, c) : c;
-  return s.best === c ? STAR + t : t;
+  const v = c === "Profile" ? shown(s.key, c) : s.show ? s.show(c) : c;
+  return s.best === c ? STAR + v : v;
 }
 
 function control(s: Setting): string {
@@ -416,7 +419,7 @@ function control(s: Setting): string {
 function row(s: Setting): string {
   const changed = (values[s.key] ?? "") !== (DEFAULTS[s.key] ?? "");
   return `<div class="row">
-    <div class="rl" data-tip="${s.key}"><span class="lbl">${esc(s.label)}</span><button class="info" aria-label="What ${esc(s.label)} does">${INFO}</button><span class="ch-dot ${changed ? "on" : ""}"></span></div>
+    <div class="rl" data-tip="${s.key}"><span class="lbl">${esc(labelOf(s.key))}</span><button class="info" aria-label="${esc(t("row.what", { name: labelOf(s.key) }))}">${INFO}</button><span class="ch-dot ${changed ? "on" : ""}"></span></div>
     <div class="rc">${control(s)}</div>
   </div>`;
 }
@@ -534,8 +537,7 @@ function tipContent(id: string): [string, string] | null {
 
 Files not changed since they were last checked are not read again. Nothing is uploaded and nothing in the game folder is changed.`)];
   const s = findSetting(id);
-  const body = help[id];
-  return s && body ? [s.label, para(body)] : null;
+  return s ? [labelOf(s.key), para(helpOf(s.key))] : null;
 }
 
 function showTip(t: HTMLElement) {
@@ -747,17 +749,21 @@ function hero(): string {
 }
 
 const LEVEL: Record<string, number> = { "Low end": 2, "High end": 3, Ultra: 4 };
-const PROFILE_LINE: Record<string, string> = { Auto: "", "Low end": "Series S · 8 GB", "High end": "Series X · 12 GB", Ultra: "Maxed · 16 GB" };
+/** A profile's name in the picked language (the value saved stays "Low end", "High end", "Ultra"). */
+const profileName = (key: string) => {
+  const p = PROFILES.find((x) => x.key === key);
+  return p ? t(`profile.${p.id}.name`) : key;
+};
 
 function playPage(): string {
   const hw = boot.hardware;
   const pi = PROFILES.findIndex((p) => p.key === values.Profile);
   const profiles = PROFILES.map((p) => {
     const lv = LEVEL[p.key === "Auto" ? boot.auto.profile : p.key] ?? 2;
-    const line = p.key === "Auto" ? `This PC: ${boot.auto.profile}` : PROFILE_LINE[p.key];
+    const line = p.key === "Auto" ? t("profile.auto.line", { profile: profileName(boot.auto.profile) }) : t(`profile.${p.id}.line`);
     return `<button class="pcard ${values.Profile === p.key ? "on" : ""}" data-profile="${p.key}" ${p.key === "Auto" ? 'data-tip="@auto"' : ""}>
       <span class="bars">${[1, 2, 3, 4].map((n) => `<i class="${n <= lv ? "f" : ""}"></i>`).join("")}</span>
-      <b>${esc(p.name)}</b><small>${esc(line)}</small></button>`;
+      <b>${esc((p.key === "Ultra" ? STAR : "") + profileName(p.key))}</b><small>${esc(line)}</small></button>`;
   }).join("");
   const quick = QUICK.map((k) => findSetting(k)).filter((s): s is Setting => !!s).map(row).join("");
   const pct = compiling ? compPct() : cache ? (cache.hasPipelines ? 100 : Math.min(95, Math.round((cache.bytes / 2.2e9) * 100))) : 0;
@@ -815,11 +821,11 @@ function playPage(): string {
 function settingsPage(id: string): string {
   const p = PAGES.find((x) => x.id === id)!;
   let i = 1;
-  return `<section class="head reveal" style="--i:0"><h1>${words(p.title)}</h1><p>${esc(p.sub)}</p></section>
+  return `<section class="head reveal" style="--i:0"><h1>${words(t(`page.${p.id}.title`))}</h1><p>${esc(t(`page.${p.id}.sub`))}</p></section>
   ${p.groups
     .map((g) => {
       const rows = g.rows.filter((r) => !r.when || r.when(ctx()));
-      return rows.length ? `<section class="card reveal" style="--i:${i++}"><div class="ch"><h2>${esc(g.title)}</h2></div><div class="rows">${rows.map(row).join("")}</div></section>` : "";
+      return rows.length ? `<section class="card reveal" style="--i:${i++}"><div class="ch"><h2>${esc(t(`group.${g.id}`))}</h2></div><div class="rows">${rows.map(row).join("")}</div></section>` : "";
     })
     .join("")}
   <div class="pagefoot reveal" style="--i:${i}">${id === "system" ? `<button class="btn" data-act="switches">${svg(ICON_SLIDERS)}Switches guide</button><button class="btn" data-act="controls">${svg(ICON_PAD)}Controls guide</button>` : ""}<button class="btn" id="reset-page">${ICON_RESTART}Reset this page</button></div>`;
@@ -1021,7 +1027,6 @@ async function slotAct(what: string) {
 // -- settings: export, import, resets --
 
 /** A setting's name as the pages show it. */
-const labelOf = (k: string) => findSetting(k)?.label ?? k;
 
 async function exportSettings() {
   if (settingsWork || modalOpen) return;
@@ -1331,8 +1336,10 @@ async function importOtherInstall() {
 
 // -- the Switches guide --
 
-interface SwitchRow { name: string; example: string; text: string }
+interface SwitchRow { name: string; example: string }
 const SWITCHES: SwitchRow[] = guides.switches;
+/** A switch's text in the picked language (switch.<NAME>). */
+const switchText = (r: SwitchRow) => t(`switch.${r.name}`);
 /** A switch the launcher never sets shows its stock default instead of "(not set)". */
 const SW_FALLBACK: Record<string, string> = { JAXE_OWNED_SLAB: "0" };
 const NOT_SET = "(not set)";
@@ -1362,7 +1369,7 @@ async function switchesGuide() {
   await read();
   const hw = hwSwitches();
   const shortOf = (n: string) => n.slice(5);
-  const textOf = (r: SwitchRow) => r.text.replace(/\bJAXE_(?=[A-Z0-9])/g, "");
+  const textOf = (r: SwitchRow) => switchText(r).replace(/\bJAXE_(?=[A-Z0-9])/g, "");
   const valOf = (env: Record<string, string>, n: string) => env[n] ?? SW_FALLBACK[n] ?? NOT_SET;
   let sel = -1;
   const rowHtml = (r: SwitchRow, i: number) => {
@@ -1381,7 +1388,7 @@ async function switchesGuide() {
     wide: true,
     icon: svg(ICON_SLIDERS),
     title: "Switches",
-    body: `<p class="fine">${esc(guides.switchesNote)}</p>
+    body: `<p class="fine">${esc(t("switches.note"))}</p>
       <div class="sw-head" aria-hidden="true"><span>Switch name</span><span>Stock default</span><span>Current active value</span></div>
       <div class="sw-list" role="listbox" aria-label="Switches">${SWITCHES.map(rowHtml).join("")}</div>
       <div class="sw-ins"><label for="sw-val">Value</label><input class="text" id="sw-val" spellcheck="false" autocomplete="off"><button class="btn" data-sw-ins>Insert switch</button></div>
@@ -1431,14 +1438,17 @@ async function switchesGuide() {
 
 async function controlsGuide() {
   if (modalOpen) return;
-  const card = (c: { title: string; rows: string[][] }) =>
-    `<div class="gcard"><h3>${esc(c.title)}</h3><dl>${c.rows.map(([k, a]) => `<dt>${esc(k)}</dt><dd>${esc(a)}</dd>`).join("")}</dl></div>`;
-  const [foot, veh, every, keys, hot] = guides.controls.cards;
+  // A card's texts are controls.<card>.title and controls.<card>.<row>.key / .does (guides.json has how many rows).
+  const card = (c: { id: string; rows: number }) => {
+    const rows = Array.from({ length: c.rows }, (_, i) => `<dt>${esc(t(`controls.${c.id}.${i + 1}.key`))}</dt><dd>${esc(t(`controls.${c.id}.${i + 1}.does`))}</dd>`);
+    return `<div class="gcard"><h3>${esc(t(`controls.${c.id}.title`))}</h3><dl>${rows.join("")}</dl></div>`;
+  };
+  const [foot, veh, every, keys, hot] = guides.controls;
   await modal({
     wide: true,
     icon: svg(ICON_PAD),
     title: "Controls: keyboard, mouse and hotkeys",
-    body: `<p class="fine">${esc(guides.controls.note)}</p>
+    body: `<p class="fine">${esc(t("controls.note"))}</p>
       <div class="gcols"><div class="gcol">${card(foot)}${card(veh)}</div><div class="gcol">${card(every)}${card(keys)}${card(hot)}</div></div><div class="err" role="alert"></div>`,
     buttons: [{ id: "bindings", label: "Open bindings.ini", kind: "lead" }, { id: "close", label: "Close", kind: "acc" }],
     // The focus goes to Close, at the foot: the guide still opens at its top.
@@ -1453,18 +1463,18 @@ async function controlsGuide() {
 
 // -- the Changelog --
 
-/** The release notes shipped with this build (the classic launcher's stacked English notes). */
-const STACKED = guides.releaseNotes;
+/** The release notes shipped with this build (the classic launcher's stacked notes, in the picked language). */
+const stacked = () => t("notes.release");
 /** Versions the stacked notes cover: a newer release goes on top of them. */
 const STACKED_VERSIONS = ["2026.12.09.1", "2026.12.09.2"];
 
 /** Official Release (`Get-ReleaseDisplay`): the newest release of this build on top of the stacked notes when it is
  * newer than they are, else the stacked notes. */
 function releaseText(): string {
-  if (!upd || STACKED_VERSIONS.includes(upd.latest)) return STACKED;
+  if (!upd || STACKED_VERSIONS.includes(upd.latest)) return stacked();
   const head = fmt("OFFICIAL RELEASE: {0}  (v{1})", upd.name || upd.latest, upd.latest) + (upd.published ? `\n${fmt("Published: {0}", upd.published)}` : "");
   const body = upd.notes.trim() || "This release has no notes.";
-  return `${head}\n\n${body}\n\n------------------------------------------------------------\n\n${STACKED}`;
+  return `${head}\n\n${body}\n\n------------------------------------------------------------\n\n${stacked()}`;
 }
 
 async function changelog() {
@@ -1474,9 +1484,9 @@ async function changelog() {
     box.querySelectorAll<HTMLButtonElement>("[data-log]").forEach((b) => b.classList.toggle("on", b.dataset.log === view));
     const thumb = box.querySelector<HTMLElement>(".seg");
     if (thumb) thumb.style.setProperty("--i", view === "release" ? "0" : "1");
-    const t = box.querySelector<HTMLElement>(".logtext")!;
-    t.textContent = view === "launcher" ? guides.launcherNotes : updChecking && !upd ? "Loading the official release notes..." : releaseText();
-    t.scrollTop = 0;
+    const text = box.querySelector<HTMLElement>(".logtext")!;
+    text.textContent = view === "launcher" ? t("notes.launcher") : updChecking && !upd ? "Loading the official release notes..." : releaseText();
+    text.scrollTop = 0;
   };
   await modal({
     wide: true,
@@ -2253,7 +2263,7 @@ function tuneLayer(): string {
   const r = tuneRep;
   const [head, why] = tuneHead(r);
   const diff = tuneDiff(r);
-  const rows = diff.map(([k, v]) => `<li><b>${esc(findSetting(k)?.label ?? k)}</b>: ${esc(shown(k, unstar(values[k] ?? DEFAULTS[k] ?? "")))} → ${esc(v)}</li>`).join("");
+  const rows = diff.map(([k, v]) => `<li><b>${esc(labelOf(k))}</b>: ${esc(shown(k, unstar(values[k] ?? DEFAULTS[k] ?? "")))} → ${esc(v)}</li>`).join("");
   const notes = [
     r.stopped ? `<p>${esc(fmt(TUNE.stoppedNote, r.runs.length, r.steps))}</p>` : "",
     r.failed ? `<p class="warnbox">${esc(fmt(TUNE.failedNote, r.failed))}</p>` : "",
@@ -2640,9 +2650,10 @@ function wire(m: HTMLElement) {
   const reset = m.querySelector<HTMLButtonElement>("#reset-page");
   if (reset) reset.onclick = () => {
     const p = PAGES.find((x) => x.id === page)!;
-    for (const g of p.groups) for (const r of g.rows) set(r.key, DEFAULTS[r.key] ?? "");
+    // The language stays, as in the classic launcher's Reset tab.
+    for (const g of p.groups) for (const r of g.rows) if (r.key !== "Language") set(r.key, DEFAULTS[r.key] ?? "");
     render();
-    toast(`${p.title} back to defaults`);
+    toast(t("page.reset.done", { page: t(`page.${p.id}.title`) }));
   };
 }
 
@@ -3227,9 +3238,30 @@ async function poll() {
 }
 
 
+/** A new language: the window's texts at once, and the backend's (Auto's reasons, the PC setup checks, the mods' notes)
+ * asked for again. No restart. */
+async function changeLanguage(name: string) {
+  setLanguage(name);
+  try {
+    await call("set_language", { name });
+    const fresh = await call<Boot>("boot");
+    boot = { ...boot, auto: fresh.auto, recommend: fresh.recommend, rootProblem: fresh.rootProblem };
+  } catch { /* the backend's texts change at the next start */ }
+  const m = $("#main");
+  const top = m.scrollTop;
+  shell();
+  shownPage = "";
+  render();
+  $("#main").scrollTop = top;
+  if (checks) loadChecks();
+  if (page === "mods") loadMods();
+}
+
 async function start() {
   boot = await call<Boot>("boot");
   for (const [k, v] of Object.entries(boot.settings)) values[k] = v;
+  setLanguage(values.Language ?? "English");
+  if (!demo) await call("set_language", { name: values.Language ?? "English" }).catch(() => {});
   // Tune aims at the frame rate cap set, when it is one of Tune's.
   if (TUNE_TARGETS.includes(values.FrameRate)) tuneTarget = values.FrameRate;
   const want = location.hash.slice(1);
