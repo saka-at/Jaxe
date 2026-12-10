@@ -107,6 +107,7 @@ pub mod root;
 pub mod rootsize;
 mod residency;
 mod rt;
+mod ambient;
 mod nodof;
 mod sampler;
 pub mod screenshot;

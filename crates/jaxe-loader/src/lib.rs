@@ -32,6 +32,7 @@ pub mod callhook;
 pub mod frame_rate;
 mod relocate;
 mod replay;
+pub mod rt_prune;
 pub mod resolve;
 mod stacks;
 mod threads;

@@ -23,7 +23,8 @@ pub fn run(
     let cfg = jaxe_core::Config::load()?;
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let prepared = jaxe_loader::prepare(&original)?;
-    let hash = prepared.original_hash.to_hex();
+    let original_hash = prepared.original_hash;
+    let hash = original_hash.to_hex();
     let build = jaxe_game::identify(&hash);
     match build {
         Some(build) => println!("build          {} ({hash})", build.label),
@@ -69,6 +70,16 @@ pub fn run(
         let done = unsafe { apply(image.base(), size, 1000, &sim) };
         println!("game speed     the timers' step follows real time at any frame rate ({:?})", done);
         timers(image.base(), size);
+    }
+    // With host ray tracing off, the title's ray-tracing work that finds nothing left out
+    // (`JAXE_RT_PRUNE=1` with `JAXE_RT=off`; experimental).
+    #[cfg(windows)]
+    if jaxe_loader::rt_prune::asked() {
+        let size = image.info().size_of_image as usize;
+        // SAFETY: the image stays mapped and nothing of it has run yet.
+        let done = unsafe { jaxe_loader::rt_prune::apply(image.base(), size, &original_hash, &jaxe_loader::rt_prune::SITES) };
+        let changed = done.iter().filter(|d| **d == jaxe_loader::frame_rate::Patched::Done).count();
+        println!("rt prune       {changed} of {} sites of ray-tracing work that finds nothing left out", jaxe_loader::rt_prune::SITES.len());
     }
     // A size check (under 2 MB) the title asserts with int3 on bigger output sizes (crashed boot at
     // 1440p on Series X for one tester): the int3 becomes a nop, the title goes on.

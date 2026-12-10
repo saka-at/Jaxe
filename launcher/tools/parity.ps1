@@ -53,6 +53,7 @@ $opts = [ordered]@{
     Ultimate = 'Off', 'On'
     Vignette = 'Off', 'On'
     DepthOfField = 'Off', 'On'
+    RayTracing = 'Profile', 'Off (experimental)', 'Off', 'off (EXPERIMENTAL)'
     Theme = 'Purple', 'Red', 'Midnight', 'Santos', 'Gold', 'Synth', 'Slate', 'Nope'
     Extra = '', '', '', 'JAXE_FOO=1', 'JAXE_COOP=1; JAXE_FRAME_RATE=90', ' JAXE_CARD_BUDGET_MB=7000 ;JAXE_UPSCALER=xess', 'jaxe_lower=a b ;NOTJAXE=1;JAXE_=2', 'JAXE_FG_REFRESH_CAP=0', 'JAXE_FG_REFRESH_CAP=off; JAXE_FRAME_RATE=30', 'JAXE_FRAME_RATE=+45', 'JAXE_FRAME_RATE=00060 ;JAXE_FG_REFRESH_CAP=FALSE'
     D_texture_detail = 'Profile', 'full', '1 level down', ([char]0x2605 + ' full')

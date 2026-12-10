@@ -4780,7 +4780,62 @@ impl State {
         crate::passrec::after(list, recorded);
         #[cfg(feature = "diagnostics")]
         self.note_views(list, true, None);
+        // The stand-in for the traced indirect light (`JAXE_AMBIENT`, with `JAXE_RT=off`).
+        if crate::ambient::on()
+            && ![x, y, z].contains(&0)
+            && let Some(role) = p.stages.first().and_then(|s| crate::ambient::role(&s.shader.hash))
+            && self.ambient(list, p, role)
+        {
+            self.host_compute_lost();
+        }
         DISPATCHED.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// After a dispatch of `p`, one of the title's programs the stand-in for the traced indirect
+    /// light follows (`crate::ambient`, `role`): the views it takes, from the tables the dispatch
+    /// read, and two slots of the bound view heap for its own. Whether it recorded anything
+    /// (it set its own compute root signature and pipeline then).
+    fn ambient(&mut self, list: &HostList, p: &HostPipeline, role: crate::ambient::Role) -> bool {
+        use crate::ambient::{DEPTH, LIGHT, RADIANCE, Role};
+        if !crate::ambient::ready(role) {
+            return false;
+        }
+        let Some(t) = p.stages.first().map(|s| s.translated()) else {
+            return false;
+        };
+        // The title's view at a place the program reads as `kind`.
+        let roots = self.roots_ref(true);
+        let view_at = |kind: ResourceType, (slot, offset): (u8, u32)| {
+            t.used.iter().find(|u| u.kind == kind && u.root == RootType::Table && (u.slot, u.table_offset_dwords) == (slot, offset))?;
+            let Some(&Root::Table(table)) = roots.get(usize::from(slot)) else {
+                return None;
+            };
+            crate::descriptor::view(table + u64::from(offset) * 4)
+        };
+        let at = if role == Role::Resolve { LIGHT } else { RADIANCE };
+        let Some(image) = crate::ambient::image(role, view_at(ResourceType::Uav, at).as_ref()) else {
+            return false;
+        };
+        let depth = match role {
+            Role::Resolve => match crate::ambient::depth(view_at(ResourceType::Srv, DEPTH).as_ref(), image.size) {
+                Some(depth) => Some(depth),
+                None => return false,
+            },
+            Role::Radiance => None,
+        };
+        let Some(heap) = (self.heaps[0] != 0).then(|| crate::descriptor::heap(self.heaps[0] as This)) else {
+            return false;
+        };
+        let Some(host) = heap.host() else {
+            return false;
+        };
+        let heap_key = std::ptr::from_ref(heap) as usize;
+        let (Some(srv), Some(uav)) = (self.single(heap_key, host), self.single(heap_key, host)) else {
+            once!("indirect light's stand-in: no free slot in the view heap, not run");
+            return false;
+        };
+        let slots = [srv, uav].map(|i| (host.cpu(i), host.gpu_handle(i)));
+        crate::ambient::after(list, role, &image, depth.as_ref(), slots)
     }
 
     /// With the pass recorder on (`crate::passrec`), before an execution of
