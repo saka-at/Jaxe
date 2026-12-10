@@ -953,9 +953,11 @@ static FUNCTIONS: Table<24> = {
 
 mod blobs;
 mod created;
+mod hang;
 pub(crate) mod host;
 mod make;
 mod opening;
+mod quarantine;
 
 /// Has the blobs' writer append to the lists of the title's creations
 /// (`blobs::save_soon`); called by the host's sweep.
@@ -1008,10 +1010,26 @@ pub(crate) fn prepare_host() {
 /// At the end of a run: the pipelines' blobs still queued are written
 /// (`blobs::end`), and the title's creations the lists on disk lack
 /// (`created::save`).
+///
+/// A worker given up on in a making (`hang`) is still in the driver: the
+/// process then ends here, its blobs and lists written, without the driver's
+/// unloading (which could wait on what that thread holds), with the line the
+/// caller would say.
 pub fn precompile() -> Result<u64, String> {
     crate::host::host().ok_or("no D3D12 device")?;
     let made = make::precompile();
     save_pipeline_cache();
+    let hung = make::given_up_workers();
+    if hung > 0 && made > 0 {
+        use std::io::Write;
+        println!("done: {made} pipelines ready ({hung} the driver hung on are skipped from now on)");
+        let _ = std::io::stdout().flush();
+        // SAFETY: ends this process; nothing of it runs after.
+        unsafe {
+            use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+            let _ = TerminateProcess(GetCurrentProcess(), 0);
+        }
+    }
     Ok(made)
 }
 

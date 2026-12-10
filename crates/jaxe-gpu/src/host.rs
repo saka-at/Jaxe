@@ -14758,6 +14758,14 @@ impl Host {
             .map(|d| (d.VendorId, d.DeviceId))
     }
 
+    /// The host GPU's user-mode driver version (DXGI's `CheckInterfaceSupport`), if it says.
+    pub(crate) fn driver_version(&self) -> Option<i64> {
+        // SAFETY: a plain query of a live adapter with a valid interface id.
+        self.adapter
+            .as_ref()
+            .and_then(|a| unsafe { a.CheckInterfaceSupport(&IDXGIDevice::IID) }.ok())
+    }
+
     /// Whether the host GPU adapter is an AMD GPU (`VendorId == 0x1002`).
     pub(crate) fn is_amd(&self) -> bool {
         self.adapter
