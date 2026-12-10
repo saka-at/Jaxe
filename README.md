@@ -71,7 +71,7 @@ of [Jaxe](https://github.com/JaxeMaster/Jaxe) with its own launcher, tuned and t
 > [!NOTE]
 > **No ViCity package is published yet.** Until the first one is on the
 > [Releases](https://github.com/saka-at/vicity/releases) page, ViCity has to be
-> [built from source](#build-from-source) and put into an existing Jaxe install. Ask in the
+> [built from source](#build-from-source) and packaged with `tools\package\package.ps1`. Ask in the
 > [community](https://fluxer.gg/C2pOGQfG) if you are stuck.
 
 With a package:
@@ -269,8 +269,10 @@ pnpm install
 pnpm tauri build --no-bundle
 ```
 
-A full install also holds files that are not built here, such as the Direct3D 12 runtime in `bin\D3D12` and the FSR
-runtime in `bin\fsr`. So the way to try your own build is to put it into an existing install:
+A full install also holds files that are not built here: the Direct3D 12 runtime in `bin\D3D12`, the FSR runtime in
+`bin\fsr`, SDL3 and the Visual C++ runtime. `tools\package\package.ps1 -Version <version>` downloads them at fixed
+versions, checks each against its SHA-256, and makes a complete package of your build in `target\package` (the same
+script makes the releases). To try a build in an existing install instead, put:
 
 - `target\release\jaxe.exe` into `bin\`
 - the folder `target\shader-replace` into `bin\` too (the engine does not start without its replacement shaders)
@@ -332,6 +334,8 @@ of GPL-3.0 code. Parts from others keep their own licences:
 | NVIDIA Image Scaling | NVIDIA (MIT) | Source in `crates/jaxe-gpu/src/nis` |
 | AMD FidelityFX (FSR) | AMD | In the package (`bin\fsr`), loaded when the game runs |
 | Direct3D 12 Agility SDK | Microsoft | In the package (`bin\D3D12`) |
+| SDL3 | The SDL project (zlib) | In the package (`bin\SDL3.dll`), for game pads |
+| Visual C++ runtime | Microsoft | In the package (`bin\`), so no separate install is needed |
 | Intel XeSS, NVIDIA DLSS, Apex ANR | Intel, NVIDIA, apex-compute | Downloaded by the launcher when a setting needs them, at a fixed version and checked against a known hash |
 | VISE mod menu | letilav0 (MIT) | Downloaded at the first Play, since the mod menu is on by default: its author's newest release, checked against that release's own checksums |
 | sixm multiplayer | traidy2222 (GPL-3.0) | Downloaded when you turn multiplayer on: its author's newest release, with no hash check |

@@ -1,0 +1,7 @@
+# The GitHub Actions the workflows use (pinned to commits): a weekly pull request when one has a new version.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
