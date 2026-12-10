@@ -112,7 +112,7 @@ pub(crate) fn build() -> &'static [u8; 32] {
             tracing::info!(
                 loop_exit = jaxe_shader::emit::loop_exit(),
                 join_edges = jaxe_shader::emit::join_edges(),
-                "AMD lowering switches on (JAXE_LOOP_EXIT, JAXE_JOIN_EDGES)"
+                "AMD lowering switches on (JAXE_LOOP_EXIT; JAXE_JOIN_EDGES, for the classified light gathers only)"
             );
         }
         hash.update(&(jaxe_shader::emit::shader_opt() | lowering).to_le_bytes());

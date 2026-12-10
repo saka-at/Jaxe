@@ -178,22 +178,29 @@ pub fn loop_report() -> bool {
     })
 }
 
-/// Whether the lowering switches for AMD's D3D12 shader compiler ([`loop_exit`],
-/// [`join_edges`]) are on by default on an AMD card on Windows. Off for now: they were
-/// measured in the builds they are ported from, never on a Radeon in this one. Once an A/B
-/// run with the benchmark gate (`tools/gate`) says so, this becomes `true`, and the default
-/// is then on where the host GPU is AMD's ([`set_host_amd`]) and the process is not under Wine
-/// (never measured under vkd3d-proton), as in those builds.
-const AMD_LOWERING_BY_DEFAULT: bool = false;
+/// Whether [`loop_exit`] is on by default on an AMD card outside Wine: no. Upstream (v2026.12.10.1)
+/// took it back to opt-in after players saw frames of 5-11 s with it on (a lane stopped at the
+/// iteration limit runs on after the loop).
+const LOOP_EXIT_BY_DEFAULT: bool = false;
+
+/// Whether [`join_edges`] is on by default on an AMD card outside Wine: yes, for the classified
+/// light gathers alone (`shader::JOIN_EDGE_PROGRAMS`), as upstream ships it since v2026.12.10.1
+/// (192 -> 168 VGPRs on RDNA 4 there; over every program it gave players freezes of 5-12 s).
+/// Upstream's default is every card outside Wine; ours is AMD's only: the register counts it
+/// lowers are AMD's compiler's, nothing was measured on another card's, and there the
+/// translation stays as it was.
+const JOIN_EDGES_BY_DEFAULT: bool = true;
 
 /// An AMD lowering switch's value: what the environment asks (`asked`, from `1` / `0`), else
-/// the default (`by_default`, [`AMD_LOWERING_BY_DEFAULT`]) on an AMD host (`amd`) outside Wine.
+/// the default (`by_default`) on an AMD host (`amd`) outside Wine (never measured under
+/// vkd3d-proton).
 fn amd_lowering(asked: Option<bool>, by_default: bool, amd: bool, wine: bool) -> bool {
     asked.unwrap_or(by_default && amd && !wine)
 }
 
-/// An AMD lowering switch named `name`, `asked` keeping what the environment says.
-fn amd_lowering_switch(asked: &std::sync::OnceLock<Option<bool>>, name: &str) -> bool {
+/// An AMD lowering switch named `name` whose default on an AMD host outside Wine is
+/// `by_default`, `asked` keeping what the environment says.
+fn amd_lowering_switch(asked: &std::sync::OnceLock<Option<bool>>, name: &str, by_default: bool) -> bool {
     let asked = *asked.get_or_init(
         || match std::env::var(name).ok().as_deref().map(str::trim) {
             Some("1") => Some(true),
@@ -201,7 +208,7 @@ fn amd_lowering_switch(asked: &std::sync::OnceLock<Option<bool>>, name: &str) ->
             _ => None,
         },
     );
-    amd_lowering(asked, AMD_LOWERING_BY_DEFAULT, lower::host_amd(), on_wine())
+    amd_lowering(asked, by_default, lower::host_amd(), on_wine())
 }
 
 /// Whether this process runs under Wine (ntdll exports `wine_get_version`), as `jaxe-gpu`'s
@@ -220,7 +227,8 @@ fn on_wine() -> bool {
 
 #[cfg(test)]
 thread_local! {
-    /// [`loop_exit`] and [`join_edges`] for one test's thread alone.
+    /// [`loop_exit`] and [`join_edges`] for one test's thread alone ([`join_edges_for`]: for
+    /// every program).
     pub(crate) static AMD_LOWERING_HERE: std::cell::Cell<Option<(bool, bool)>> =
         const { std::cell::Cell::new(None) };
 }
@@ -234,8 +242,8 @@ thread_local! {
 /// the whole program live through its loops: in the builds this is ported from,
 /// CS_Gather_Classified_19 took 256 VGPRs with spills, and 144 without (measured by CNF-Larp
 /// on an RX 7900 XT). A lane stopped by the limit then goes on after the loop (a pixel lane is
-/// no longer discarded there). `1` on, `0` off, else the default: off on every card for now
-/// ([`AMD_LOWERING_BY_DEFAULT`]). Part of the translation: the shader cache keys on its value
+/// no longer discarded there). `1` on, `0` off, else the default: off on every card
+/// ([`LOOP_EXIT_BY_DEFAULT`]; upstream's players saw frames of 5-11 s with it on). Part of the translation: the shader cache keys on its value
 /// as this host takes it ([`lowering_key`]). Ported from larp-amd, DropItLikeItsHot and Darner
 /// (GPL-3.0-or-later; `emit::loop_exit`), re-implemented here.
 pub fn loop_exit() -> bool {
@@ -244,7 +252,7 @@ pub fn loop_exit() -> bool {
         return on;
     }
     static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    amd_lowering_switch(&ASKED, "JAXE_LOOP_EXIT")
+    amd_lowering_switch(&ASKED, "JAXE_LOOP_EXIT", LOOP_EXIT_BY_DEFAULT)
 }
 
 /// `JAXE_JOIN_EDGES`: empty edge blocks are left out of the module
@@ -252,8 +260,10 @@ pub fn loop_exit() -> bool {
 /// has one exit block, as DXC's code has, not one empty block per exit, which AMD's compiler
 /// joined behind per-lane flags: in the builds this is ported from, one compute program went
 /// from 144 to 72 VGPRs and another from 96 to 45 (measured by CNF-Larp on an RX 7900 XT).
-/// Exact: no instruction moves. `1` on, `0` off, else the default: off on every card for now
-/// ([`AMD_LOWERING_BY_DEFAULT`]). Part of the translation: the shader cache keys on its value
+/// Exact: no instruction moves. Only for the classified light gathers
+/// (`shader::JOIN_EDGE_PROGRAMS`, [`join_edges_for`]): over every program upstream's players saw
+/// freezes of 5-12 s. `1` on, `0` off, else the default: on on an AMD card outside Wine, off
+/// elsewhere ([`JOIN_EDGES_BY_DEFAULT`]). Part of the translation: the shader cache keys on its value
 /// as this host takes it ([`lowering_key`]). Ported from larp-amd, DropItLikeItsHot and Darner
 /// (GPL-3.0-or-later; `emit::join_edges`), re-implemented here.
 pub fn join_edges() -> bool {
@@ -262,7 +272,18 @@ pub fn join_edges() -> bool {
         return on;
     }
     static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    amd_lowering_switch(&ASKED, "JAXE_JOIN_EDGES")
+    amd_lowering_switch(&ASKED, "JAXE_JOIN_EDGES", JOIN_EDGES_BY_DEFAULT)
+}
+
+/// Whether [`join_edges`] applies to the program of hash `hash`: the switch is on and the program
+/// is one of the classified light gathers (`shader::JOIN_EDGE_PROGRAMS`). A test that sets
+/// [`AMD_LOWERING_HERE`] has it for every program.
+pub(crate) fn join_edges_for(hash: u64) -> bool {
+    #[cfg(test)]
+    if let Some((_, on)) = AMD_LOWERING_HERE.get() {
+        return on;
+    }
+    join_edges() && shader::JOIN_EDGE_PROGRAMS.binary_search(&hash).is_ok()
 }
 
 /// A bit of [`lowering_key`]: [`loop_exit`] is on.
@@ -1512,6 +1533,24 @@ mod opt_bits_tests {
             assert!(!amd_lowering(Some(false), true, amd, wine));
             assert_eq!(amd_lowering(None, true, amd, wine), amd && !wine);
         }
+    }
+
+    /// Unasked, loop exit is off on every host, and join edges on on an AMD host outside Wine
+    /// alone (upstream v2026.12.10.1's policy, on AMD's cards only).
+    #[test]
+    fn the_amd_lowering_defaults() {
+        for (amd, wine) in [(true, false), (true, true), (false, false), (false, true)] {
+            assert!(!amd_lowering(None, LOOP_EXIT_BY_DEFAULT, amd, wine));
+            assert_eq!(amd_lowering(None, JOIN_EDGES_BY_DEFAULT, amd, wine), amd && !wine);
+        }
+    }
+
+    /// The light gathers are in order and once each (`join_edges_for` searches them), and are
+    /// upstream's 64.
+    #[test]
+    fn the_join_edge_programs_are_in_order() {
+        assert_eq!(shader::JOIN_EDGE_PROGRAMS.len(), 64);
+        assert!(shader::JOIN_EDGE_PROGRAMS.windows(2).all(|w| w[0] < w[1]));
     }
 
     /// The key word follows the switches as this thread takes them.
