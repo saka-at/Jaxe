@@ -1999,6 +1999,15 @@ pub fn settings(blake3_hex: &str, base: usize) {
             Err(e) => tracing::debug!("settings: frame_settings_mgr_update at title+{:#x} not placed: {e}; its calls are not counted", f.rva),
         }
     }
+    // The title's LOD global, from the code that copies the block's lod_scale into it.
+    // SAFETY: the table is for this exact image (its hash), mapped at `base`; 16 bytes of its code.
+    let code = unsafe { std::slice::from_raw_parts((base + m.lod_scale_store) as *const u8, 16) };
+    if code[..12] == jaxe_game::hooks::LOD_SCALE_STORE {
+        let disp = i32::from_le_bytes([code[12], code[13], code[14], code[15]]);
+        jaxe_hle::settings::watch_lod_scale((base + m.lod_scale_store + 16).wrapping_add_signed(disp as isize));
+    } else {
+        tracing::warn!("settings: the lod_scale store at title+{:#x} is not the code the table names: the LOD scale is not watched", m.lod_scale_store);
+    }
     jaxe_hle::settings::hooked(m, live);
 }
 

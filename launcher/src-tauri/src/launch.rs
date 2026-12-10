@@ -74,6 +74,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("D_motion_blur", "Profile"),
     ("D_upscaler_sharpening", "Profile"),
     ("D_exposure", "Profile"),
+    ("DetailPreset", "Profile"),
+    ("RecommendSeen", ""),
 ];
 
 /// The settings as `jaxe.ps1` Load-Settings holds them: every default, with
@@ -244,6 +246,83 @@ const ULTRA_GAME: &[(&str, &str)] = &[
     ("global_illumination_quality", "high"),
 ];
 
+/// The Detail page's presets, potato to ultra (`$PresetGame`): each the whole
+/// set of the game's own settings in place of the profile's; `default` for a key
+/// it leaves out. Every key is one of [`GAME_KEYS`], so leaving a preset writes
+/// the title's own value back. Low is Low end's and Ultra is Ultra's, High the
+/// title's own (High end); Potato and Medium are the steps between. Ray-tracing
+/// structures at low from Potato to Medium and sun ray-traced shadows never below
+/// medium are ported from larp DropItLikeItsHot (GPL-3.0-or-later; its 1.2.3:
+/// 32.8 fps and 3.2 long frames a minute against 28.8 and 10.3, RTX 5080 at
+/// 1440p); the five steps follow VIctory-xmem's presets (GPL-3.0-or-later).
+pub const DETAIL_PRESETS: &[(&str, &[(&str, &str)])] = &[
+    ("Potato", POTATO_GAME),
+    ("Low", LOW_PRESET),
+    ("Medium", MEDIUM_GAME),
+    ("High", &[]),
+    ("Ultra", ULTRA_GAME),
+];
+
+/// Potato: Low end's, textures two levels down, small objects culled sooner (the
+/// Tune's last world step: world detail 0.5, grass 0.25, small objects 4).
+const POTATO_GAME: &[(&str, &str)] = &[
+    ("texture_detail", "2 levels down"),
+    ("lod_scale", "0.5"),
+    ("grass_lod", "0.25"),
+    ("small_cull_threshold", "4"),
+    ("volumetrics_quality", "low"),
+    ("directional_shadow_quality", "low"),
+    ("reflection_quality", "low"),
+    ("particle_quality", "low"),
+    ("hair_gpu_memory_budget", "low"),
+    ("texture_streaming_quality", "low"),
+    ("global_illumination_quality", "medium"),
+    ("rt_directional_shadows", "medium"),
+    ("bvh_quality", "low"),
+];
+
+/// Low: Low end's ([`LOW_GAME`]), ray-tracing structures at low.
+const LOW_PRESET: &[(&str, &str)] = &[
+    ("texture_detail", "1 level down"),
+    ("lod_scale", "0.5"),
+    ("grass_lod", "0.25"),
+    ("small_cull_threshold", "2"),
+    ("volumetrics_quality", "low"),
+    ("directional_shadow_quality", "low"),
+    ("reflection_quality", "low"),
+    ("particle_quality", "low"),
+    ("hair_gpu_memory_budget", "low"),
+    ("texture_streaming_quality", "low"),
+    ("global_illumination_quality", "medium"),
+    ("bvh_quality", "low"),
+];
+
+/// Medium: full textures, the rest a step under the title's own.
+const MEDIUM_GAME: &[(&str, &str)] = &[
+    ("texture_detail", "full"),
+    ("lod_scale", "0.75"),
+    ("grass_lod", "0.5"),
+    ("small_cull_threshold", "1"),
+    ("volumetrics_quality", "medium"),
+    ("directional_shadow_quality", "medium"),
+    ("reflection_quality", "medium"),
+    ("particle_quality", "medium"),
+    ("hair_gpu_memory_budget", "medium"),
+    ("texture_streaming_quality", "medium"),
+    ("global_illumination_quality", "medium"),
+    ("bvh_quality", "low"),
+];
+
+/// The preset a `DetailPreset` value names (any case, the star dropped); `None`
+/// for Profile and anything else.
+pub fn detail_preset(v: &str) -> Option<&'static [(&'static str, &'static str)]> {
+    let v = unstar(v);
+    DETAIL_PRESETS
+        .iter()
+        .find(|(n, _)| is(n, v))
+        .map(|(_, t)| *t)
+}
+
 fn lookup(table: &[(&str, &'static str)], k: &str) -> Option<&'static str> {
     table.iter().find(|(tk, _)| *tk == k).map(|(_, v)| *v)
 }
@@ -348,8 +427,12 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     let mut e = Env::default();
     let mut opti = None;
     let mut game: BTreeMap<String, String> = BTreeMap::new();
+    // A Detail preset in place of the profile's detail.
+    let preset = detail_preset(s.get("DetailPreset"));
     for &k in GAME_KEYS {
-        let v = if ultra && let Some(v) = lookup(ULTRA_GAME, k) {
+        let v = if let Some(t) = preset {
+            lookup(t, k).unwrap_or("default")
+        } else if ultra && let Some(v) = lookup(ULTRA_GAME, k) {
             v
         } else if low && let Some(v) = lookup(LOW_GAME, k) {
             v
@@ -675,6 +758,9 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
         format!("{up} {uq}")
     };
     let mut sum = format!("{prof}  |  {console}, {res_text}, {up_text}, {rate} fps");
+    if preset.is_some() {
+        sum.push_str(&format!(", {} detail", unstar(s.get("DetailPreset"))));
+    }
     if !is(&fg_pick, "Off") {
         sum.push_str(&format!(" + {fg_pick} frame gen"));
     }
@@ -770,6 +856,58 @@ mod tests {
             ]
         );
         assert_eq!(p.game["lod_scale"], "0.5");
+    }
+
+    #[test]
+    fn detail_presets() {
+        let amd = hw("AMD Radeon RX 9070 XT", "RDNA4", false, 16, 32, 16);
+        let game = |pairs: &[(&str, &str)]| plan(&amd, &settings(pairs), &Ctx::default()).game;
+        // Profile (or anything not a preset): the profile's detail, as before.
+        assert_eq!(game(&[]), game(&[("DetailPreset", "Profile")]));
+        assert_eq!(game(&[("DetailPreset", "Nope")]), game(&[]));
+        // Every preset sets only keys every start writes, so leaving it writes the title's own back.
+        for (name, table) in DETAIL_PRESETS {
+            for (k, _) in *table {
+                assert!(GAME_KEYS.contains(k), "{name}: {k}");
+            }
+            let g = game(&[("DetailPreset", name)]);
+            for k in GAME_KEYS {
+                assert!(g.contains_key(*k), "{name}: {k}");
+            }
+            // Global illumination never ultra; ray-traced sun shadows never low.
+            assert_ne!(g["global_illumination_quality"], "ultra", "{name}");
+            assert_ne!(g["rt_directional_shadows"], "low", "{name}");
+        }
+        let g = game(&[("DetailPreset", "potato")]);
+        assert_eq!(g["texture_detail"], "2 levels down");
+        assert_eq!(g["lod_scale"], "0.5");
+        assert_eq!(g["bvh_quality"], "low");
+        // Low is Low end's detail with the ray-tracing structures at low; Ultra is Ultra's; High the title's own.
+        let low_end = plan(&amd, &settings(&[("Profile", "Low end")]), &Ctx::default()).game;
+        let mut low = game(&[("DetailPreset", "Low")]);
+        assert_eq!(
+            low.insert("bvh_quality".into(), "default".into())
+                .as_deref(),
+            Some("low")
+        );
+        assert_eq!(low, low_end);
+        let ultra = plan(&amd, &settings(&[("Profile", "Ultra")]), &Ctx::default()).game;
+        assert_eq!(game(&[("DetailPreset", "\u{2605} Ultra")]), ultra);
+        assert_eq!(game(&[("DetailPreset", "High")]), game(&[]));
+        // The preset over a Low end profile; a Detail pick over the preset.
+        let p = plan(
+            &amd,
+            &settings(&[
+                ("Profile", "Low end"),
+                ("DetailPreset", "Medium"),
+                ("D_lod_scale", "1"),
+            ]),
+            &Ctx::default(),
+        );
+        assert_eq!(p.game["texture_detail"], "full");
+        assert_eq!(p.game["lod_scale"], "1");
+        assert_eq!(p.cmd, ["--console", "series-s"]);
+        assert!(p.summary.contains(", Medium detail"), "{}", p.summary);
     }
 
     #[test]

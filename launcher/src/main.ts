@@ -9,8 +9,11 @@ import { DEFAULTS, PAGES, PROFILES, QUICK, STAR, findSetting, help, unstar, type
 
 interface Hardware { gpu: string; family: string; vendor: string; rtx: boolean; vramGb: number; ramGb: number; threads: number; cpu: string; monitorWidth: number; monitorHeight: number }
 interface Auto { profile: string; upscaler: string; why: string[] }
+/** Settings recommended for this PC (`hardware::recommend`): taken only when the player says so. */
+interface Pick { key: string; value: string; why: string }
+interface Recommendation { signature: string; picks: Pick[]; notes: string[] }
 interface Title { exe: string; titleId: string }
-interface Boot { root: string; rootOk: boolean; rootProblem: string | null; version: string; launcherVersion: string; settings: Record<string, string>; title: Title | null; hardware: Hardware; auto: Auto }
+interface Boot { root: string; rootOk: boolean; rootProblem: string | null; version: string; launcherVersion: string; settings: Record<string, string>; title: Title | null; hardware: Hardware; auto: Auto; recommend: Recommendation }
 interface CacheInfo { path: string; bytes: number; files: number; hasPipelines: boolean }
 /** The shader compile's progress (`compile-progress`): a step before it runs, then the count. */
 interface Step { say: string; done: number; total: number; secs: number }
@@ -27,6 +30,18 @@ const demoBoot: Boot = {
   settings: { GameDir: demoState === "nofolder" ? "" : "D:\\Games\\Title" }, title: demoState === "nofolder" ? null : { exe: "game.exe", titleId: "1A2B3C4D" },
   hardware: { gpu: "NVIDIA GeForce RTX 5050", family: "Other", vendor: "NVIDIA", rtx: true, vramGb: 8, ramGb: 16, threads: 12, cpu: "AMD Ryzen 5 7600 6-Core Processor", monitorWidth: 2560, monitorHeight: 1440 },
   auto: { profile: "Low end", upscaler: "DLSS Performance", why: ["8 GB graphics memory: Low end (High end needs 12 GB+)", "16 GB RAM: Low end (High end needs 24 GB+)", "GeForce RTX: DLSS upscaling (in place of FSR 3.1)"] },
+  recommend: {
+    signature: "1|NVIDIA GeForce RTX 5050|8|16|12",
+    picks: [
+      { key: "DetailPreset", value: "Low", why: "Low: 8 GB graphics memory" },
+      { key: "Console", value: "Series S", why: "Series S: 8 GB graphics memory (Series X needs 16 GB+; 12 GB cards ran at 10-25 fps on it)" },
+      { key: "Upscaler", value: "DLSS", why: "GeForce RTX: DLSS" },
+      { key: "UpscaleQuality", value: "Balanced", why: "Balanced: renders at 0.58 of the size, the mode most reported on 8 GB cards" },
+      { key: "FrameGen", value: "Off", why: "Off: on cards under 12 GB it lowered the base rate" },
+      { key: "StreamBudget", value: "Auto", why: "Auto: below it streaming starves (stuck menus, a crash under about 2500 MB), above it the card evicts" },
+    ],
+    notes: [],
+  },
 };
 /** Made-up saves, dated from now. */
 function demoSaves() {
@@ -198,6 +213,51 @@ function shown(key: string, v: string): string {
   return v;
 }
 
+
+// ---- recommended for this PC ----------------------------------------------------
+
+/** The recommendation card was asked for again after it was hidden (this session). */
+let recOpen = false;
+const same = (a: string, b: string) => unstar(a).toLowerCase() === b.toLowerCase();
+/** The recommended picks that differ from what is set now. */
+function recDiff(): Pick[] {
+  return boot.recommend.picks.filter((p) => !same(values[p.key] ?? DEFAULTS[p.key] ?? "", p.value));
+}
+/** Hidden once taken or hidden for this PC (`RecommendSeen`), until asked for again. */
+const recHidden = () => values.RecommendSeen === boot.recommend.signature && !recOpen;
+
+function recCard(i: number): string {
+  if (!recDiff().length || recHidden()) return "";
+  const r = boot.recommend;
+  const rows = r.picks.map((p) => {
+    const cur = values[p.key] ?? DEFAULTS[p.key] ?? "";
+    const label = findSetting(p.key)?.label ?? p.key;
+    const now = same(cur, p.value) ? `<em>${esc(p.value)}, as set</em>` : `${esc(shown(p.key, unstar(cur)))} → <b>${esc(p.value)}</b>`;
+    return `<div class="rec-row ${same(cur, p.value) ? "kept" : ""}"><span class="rk">${esc(label)}</span><span class="rv">${now}</span><small>${esc(p.why)}</small></div>`;
+  }).join("");
+  const notes = r.notes.map((n) => `<p class="rec-note">${esc(n)}</p>`).join("");
+  return `<section class="card reveal" style="--i:${i}">
+    <div class="ch"><div><h2>Recommended for this PC</h2><p class="desc">From its graphics memory, RAM, processor and card. Nothing changes unless you take it. Taken, these rows are set as shown and a profile card no longer changes them; each stays yours to change.</p></div></div>
+    <div class="rec">${rows}</div>${notes}
+    <div class="btns"><button class="btn acc" data-rec="apply">Use these</button><button class="btn" data-rec="hide">Hide</button></div>
+  </section>`;
+}
+
+function recAct(what: string) {
+  const r = boot.recommend;
+  if (what === "apply") {
+    const diff = recDiff();
+    for (const p of diff) set(p.key, p.value);
+    toast(`${diff.length} recommended setting${diff.length === 1 ? "" : "s"} taken`);
+  }
+  if (what === "show") {
+    recOpen = true;
+  } else {
+    recOpen = false;
+    set("RecommendSeen", r.signature);
+  }
+  render();
+}
 
 // ---- controls -----------------------------------------------------------------
 
@@ -570,9 +630,10 @@ function playPage(): string {
   const gpu = hw.gpu ? `your ${hw.gpu}` : "this PC";
   return `${hero()}
   <section class="card reveal" style="--i:1">
-    <div class="ch"><div><h2>Profile</h2><p class="desc">The base for every setting. Auto picks <b>${esc(boot.auto.profile)}</b> for ${esc(gpu)}.</p></div></div>
+    <div class="ch"><div><h2>Profile</h2><p class="desc">The base for every setting. Auto picks <b>${esc(boot.auto.profile)}</b> for ${esc(gpu)}.</p></div>${recHidden() && recDiff().length ? `<button class="btn" data-rec="show">Recommended</button>` : ""}</div>
     <div class="pcards"><span class="hl" style="--i:${pi}"></span>${profiles}</div>
   </section>
+  ${recCard(1)}
   <section class="grid">
     <div class="card s7 reveal" style="--i:2">
       <div class="ch"><div><h2>Quick settings</h2><p class="desc">The rest is under Graphics, Detail and System.</p></div></div>
@@ -1050,6 +1111,7 @@ function wire(m: HTMLElement) {
   m.querySelectorAll<HTMLInputElement>("input.text").forEach((t) => (t.onchange = () => { set(t.dataset.key!, t.value.trim()); render(); }));
   m.querySelectorAll<HTMLButtonElement>("[data-profile]").forEach((b) => (b.onclick = () => { set("Profile", b.dataset.profile!); render(); }));
   m.querySelectorAll<HTMLButtonElement>("[data-open]").forEach((b) => (b.onclick = () => openFolder(b.dataset.open!)));
+  m.querySelectorAll<HTMLButtonElement>("[data-rec]").forEach((b) => (b.onclick = () => recAct(b.dataset.rec!)));
   m.querySelectorAll<HTMLButtonElement>("[data-compile]").forEach((b) => (b.onclick = () => compileShaders(b.dataset.compile === "1")));
   m.querySelectorAll<HTMLButtonElement>("[data-stop-compile]").forEach((b) => (b.onclick = stopCompile));
   m.querySelectorAll<HTMLButtonElement>("[data-act]").forEach((b) => (b.onclick = () => act(b.dataset.act!)));
