@@ -131,12 +131,27 @@ pub(crate) fn note(given: &str) -> String {
             if !out.is_empty() && !out.ends_with(' ') {
                 out.push(' ');
             }
-        } else if !c.is_control() {
+        } else if !c.is_control() && !invisible(c) {
             out.push(c);
         }
     }
     let cut: String = out.chars().take(NOTE_MAX).collect();
     cut.trim_end().to_owned()
+}
+
+/// A format character that shows nothing but can reorder or hide the text around it (direction marks and
+/// overrides, zero-width characters, the soft hyphen, the byte order mark).
+fn invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{AD}'
+            | '\u{61C}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{FEFF}'
+    )
 }
 
 /// A runtime's version name as the caption shows it: its first number, to two parts ("4.1.0"
@@ -178,24 +193,16 @@ pub(crate) fn mode_words(name: &str) -> String {
 
 /// The upscaler answering now, from the layer's state; `None` while none answers.
 pub(crate) fn upscaler_now() -> Option<Upscaler> {
-    let which = crate::dlss::answering()?;
-    let [rw, _, ow, _] = crate::dlss::sizes();
+    let answer = crate::dlss::answering()?;
+    let [rw, ow] = answer.widths;
     let by_ratio =
         (rw > 0 && ow > 0).then(|| mode_by_ratio(f64::from(ow) / f64::from(rw)).to_owned());
-    let (name, version, mode) = match which {
-        crate::dlss::DLSS => ("DLSS", None, by_ratio),
-        crate::dlss::FSR => (
-            "FSR",
-            crate::fsr::running_version()
-                .as_deref()
-                .and_then(short_version),
-            by_ratio,
-        ),
-        crate::dlss::XESS => (
-            "XeSS",
-            crate::xess::version().as_deref().and_then(short_version),
-            crate::xess::mode().map(mode_words).or(by_ratio),
-        ),
+    let version = answer.version.as_deref().and_then(short_version);
+    let (name, mode) = match answer.upscaler {
+        crate::dlss::DLSS => ("DLSS", by_ratio),
+        crate::dlss::FSR => ("FSR", by_ratio),
+        // XeSS's mode is the one its context was made with.
+        crate::dlss::XESS => ("XeSS", crate::xess::mode().map(mode_words).or(by_ratio)),
         _ => return None,
     };
     Some(Upscaler {
@@ -397,6 +404,7 @@ mod tests {
             "High end, Medium detail"
         );
         assert_eq!(note("a\u{0}b\u{1b}[31mc"), "ab[31mc");
+        assert_eq!(note("High\u{202E}dne\u{200B} hgiH\u{FEFF}"), "Highdne hgiH");
         assert_eq!(note(&"é".repeat(100)).chars().count(), NOTE_MAX);
         // A cut that ends at a space leaves none behind.
         assert_eq!(
