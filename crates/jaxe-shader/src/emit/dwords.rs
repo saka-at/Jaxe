@@ -81,13 +81,14 @@ pub(super) fn mad_u64_u32(
     let b = m.cast(c, Cast::ZExt, b, i64t);
     let product = m.bin(c, Bin::Mul, a, b);
     let r = m.bin(c, Bin::Add, product, x);
+    // (Without `carry_dwords` in the order the lowering made it before, compare then split, so
+    // that its code stays byte for byte as it was.)
+    let carry = (!carry_dwords).then(|| m.cmp(c, pred::IULT, r, x));
     let (lo, hi) = split(m, c, r);
-    let carry = if carry_dwords {
+    let carry = carry.unwrap_or_else(|| {
         let x = split(m, c, x);
         compare(m, c, "lt", false, (lo, hi), x).expect("an ordering compare")
-    } else {
-        m.cmp(c, pred::IULT, r, x)
-    };
+    });
     (lo, hi, carry)
 }
 
