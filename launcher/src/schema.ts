@@ -42,7 +42,7 @@ export const DEFAULTS: Record<string, string> = {
   GameDir: "", Profile: "Auto", Console: "Profile", Resolution: "Profile", Upscaler: "Profile", UpscaleQuality: "Profile",
   FrameRate: "Profile", FrameGen: "Off", AntiLag: "Off", CrashFix: "Auto", Compile: "Smooth", ModMenu: "On", Window: "Borderless",
   Controls: "Auto", Overlay: "Off", Intro: "Skip", Ultrawide: "Off", Prompts: "Auto", FirstPerson: "Off", Hdr: "Off",
-  FsrVersion: "Auto", CrashData: "Off", CrashReports: "Ask", Extra: "", CacheDir: "", Theme: "Purple", StreamBudget: "Auto", Vignette: "Off",
+  FsrVersion: "Auto", RayTracing: "Profile", CrashData: "Off", CrashReports: "Ask", Extra: "", CacheDir: "", Theme: "Purple", StreamBudget: "Auto", Vignette: "Off",
   CompileThreads: "Auto", Multiplayer: "Off", DepthOfField: "Off", Ultimate: "On", Mods: "On",
   D_texture_detail: "Profile", D_texture_streaming_quality: "Profile", D_lod_scale: "Profile", D_grass_lod: "Profile",
   D_small_cull_threshold: "Profile", D_directional_shadow_quality: "Profile", D_reflection_quality: "Profile",
@@ -75,6 +75,8 @@ export const PAGES: Page[] = [
     groups: [
       { title: "Picture", rows: [
         { key: "Console", label: "Console profile", choices: ["Profile", "Ultra PC", "Series X", "Series S"], best: "Ultra PC" },
+        // Experimental, not yet seen on screen: offered in its own list, not as a profile's pick.
+        { key: "RayTracing", label: "Ray tracing", choices: ["Profile", "Off (experimental)"] },
         { key: "Resolution", label: "Resolution", choices: ["Profile", "Monitor", "Game", "4K", "1440p", "1080p", "936p", "720p"] },
         { key: "Ultrawide", label: "Ultrawide", choices: ["Off", "Auto (this monitor)", "2560x1080 (21:9)", "3440x1440 (21:9)", "3840x1600 (21:9)", "5120x2160 (21:9)", "3840x1080 (32:9)", "5120x1440 (32:9)"] },
         { key: "Hdr", label: "HDR", choices: ["Off", "On"] },
