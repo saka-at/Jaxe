@@ -12,9 +12,12 @@
 //! percent of one core: `crate::overlay::threads`), memory (the process's
 //! private memory resident and committed, the PC's free memory, the card's
 //! memory used and budgeted, the PC memory the card uses), pipelines being
-//! made, shader cache hits and misses so far, and `mark`: how many marks
+//! made, shader cache hits and misses so far, `mark`: how many marks
 //! were dropped so far (Ctrl+F3, [`mark`]), so that a bench run can say
-//! where it began.
+//! where it began, and last every time between the second's presents, in
+//! microseconds apart by spaces (`presents_us`): the frames themselves, of
+//! which a bench takes its 1% and 0.1% lows (tools/jaxe-gate, board.rs).
+//! That costs a number a frame, written with the second's row.
 //!
 //! Rows are written whole and flushed, so a run that ends in a crash keeps
 //! every second before it.
@@ -106,7 +109,7 @@ process_cpu_pct,thread1,thread1_pct,thread2,thread2_pct,thread3,thread3_pct,subm
 ram_private_mb,ram_commit_mb,pc_free_mb,vram_used_mb,vram_budget_mb,shared_used_mb,\
 pipelines_making,shader_cache_hits,shader_cache_misses,\
 card_busy_pct,card_idle_ms,card_idle_behind_jaxe_ms,card_idle_title_ms,submit_stood_ms,card_both_queues_ms,\
-graphics_waits_compute_ms,compute_waits_graphics_ms";
+graphics_waits_compute_ms,compute_waits_graphics_ms,presents_us";
 
 struct Log {
     out: std::io::BufWriter<std::fs::File>,
@@ -115,12 +118,24 @@ struct Log {
 
 static LOG: Mutex<Option<Log>> = Mutex::new(None);
 
+/// The `presents_us` cell: the times between presents (µs) in the order
+/// they came, apart by spaces.
+fn presents_us(times: &[u32]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(times.len() * 6);
+    for (i, us) in times.iter().enumerate() {
+        let _ = write!(out, "{}{us}", if i == 0 { "" } else { " " });
+    }
+    out
+}
+
 /// Writes the second's row (from the presenting thread, once a second).
 pub(crate) fn second(s: &Second) {
     if !on() {
         return;
     }
     let mut times = std::mem::take(&mut *PRESENTS.lock().unwrap_or_else(|e| e.into_inner()));
+    let each = presents_us(&times);
     times.sort_unstable();
     let at = |q: f64| times.get(((times.len().max(1) - 1) as f64 * q).round() as usize).map_or(0.0, |&t| f64::from(t) / 1000.0);
     let threads = crate::overlay::threads::figures(|| true);
@@ -154,7 +169,7 @@ pub(crate) fn second(s: &Second) {
     );
     let row = format!(
         "{unix_ms},{:.1},{},{:.1},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.0},{:.1},{:.1},\
-         {process:.1},{},{:.1},{},{:.1},{},{:.1},{submit:.1},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},{},{hits},{misses}{clock}\n",
+         {process:.1},{},{:.1},{},{:.1},{},{:.1},{submit:.1},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},{},{hits},{misses}{clock},{each}\n",
         log.started.elapsed().as_secs_f64(),
         MARKS.load(Ordering::Relaxed),
         s.fps,
@@ -240,4 +255,13 @@ fn pc_free() -> u64 {
     // SAFETY: a sized structure.
     let ok = unsafe { GlobalMemoryStatusEx(&mut m) } != 0;
     if ok { m.ullAvailPhys } else { 0 }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn presents_are_written_in_their_order_apart_by_spaces() {
+        assert_eq!(super::presents_us(&[16_667, 33_000, 5]), "16667 33000 5");
+        assert_eq!(super::presents_us(&[]), "");
+    }
 }

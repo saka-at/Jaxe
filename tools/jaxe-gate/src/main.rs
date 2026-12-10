@@ -2,17 +2,20 @@
 //! `tools/gate/gate.ps1` makes the runs; tools/gate/README.md.
 //!
 //! ```text
-//! jaxe-gate report <log> [--json <out>] [--min-play-s <n>] [--skip-s <n>] [--max-gap-s <n>]
-//!                        [--min-p5-fps <n>] [--allow-unrequested-exit] [--allow-memory-stop]
+//! jaxe-gate report <log> [--json <out>] [--perf <perf.csv>] [--min-play-s <n>] [--skip-s <n>] [--max-gap-s <n>]
+//!                        [--min-p5-fps <n>] [--min-draws <n>] [--allow-unrequested-exit] [--allow-memory-stop]
 //!                        [--allow-unconfirmed-world]
+//! jaxe-gate perf <perf.csv> [--json <out>] [--mark <n>] [--min-draws <n>]
 //! jaxe-gate compare <a1.json> <b1.json> [<a2.json> <b2.json> ...] [--json <out>]
 //!                        [--intended <build|NAME,...>] [--allow-fail] [--allow-other-adapters] [--force]
 //! ```
 //!
 //! `report` ends with 0 for PASS, 2 for FAIL, 3 for ERROR; `compare` with 0,
-//! or 2 when it refuses. 1: the command itself failed (a file that cannot be
+//! or 2 when it refuses; `perf` (the leaderboard figures of a performance
+//! log alone, a run by hand) with 0, or 2 when it has no frames to tell. 1: the command itself failed (a file that cannot be
 //! read, a bad argument).
 
+mod board;
 mod compare;
 mod json;
 mod perf;
@@ -22,10 +25,12 @@ use std::path::{Path, PathBuf};
 
 const USAGE: &str = "\
 jaxe-gate report <log> [--json <out>] [--perf <perf.csv>] [--min-play-s <n>] [--skip-s <n>] [--max-gap-s <n>] [--min-p5-fps <n>]
-                 [--allow-unrequested-exit] [--allow-memory-stop] [--allow-unconfirmed-world]
+                 [--min-draws <n>] [--allow-unrequested-exit] [--allow-memory-stop] [--allow-unconfirmed-world]
+jaxe-gate perf <perf.csv> [--json <out>] [--mark <n>] [--min-draws <n>]
 jaxe-gate compare <a1.json> <b1.json> [<a2.json> <b2.json> ...] [--json <out>] [--intended <build|NAME,...>]
                  [--allow-fail] [--allow-other-adapters] [--force]
-report: PASS 0, FAIL 2, ERROR 3. compare: 0, or 2 when the runs are not comparable. tools/gate/README.md";
+report: PASS 0, FAIL 2, ERROR 3. compare: 0, or 2 when the runs are not comparable. perf: 0, or 2 with no frames.
+tools/gate/README.md";
 
 /// The source tree's marker (jaxe-core policy.rs): nothing that holds game
 /// data, a run's log or its summary among it, is written below it.
@@ -111,7 +116,7 @@ fn run_report(args: &[String]) -> Result<i32, String> {
     let a = Args::read(
         args,
         &["allow-unrequested-exit", "allow-memory-stop", "allow-unconfirmed-world"],
-        &["json", "min-play-s", "skip-s", "max-gap-s", "min-p5-fps", "perf"],
+        &["json", "min-play-s", "skip-s", "max-gap-s", "min-p5-fps", "perf", "min-draws"],
     )?;
     let [log] = a.files.as_slice() else {
         return Err(format!("report takes one log ({} given)", a.files.len()));
@@ -125,6 +130,7 @@ fn run_report(args: &[String]) -> Result<i32, String> {
         min_p5_fps,
         skip_s: a.number("skip-s", 0.0)?.unwrap_or(0.0),
         max_gap_s: a.number("max-gap-s", 0.0)?.unwrap_or(report::MAX_FRAME_GAP_S),
+        min_draws: a.number("min-draws", 0.0)?.unwrap_or(report::SUSTAINED_DRAWS),
         require_gate_stop: !a.has("allow-unrequested-exit"),
         fail_on_memory_stop: !a.has("allow-memory-stop"),
         fail_on_unconfirmed_world: !a.has("allow-unconfirmed-world"),
@@ -146,6 +152,36 @@ fn run_report(args: &[String]) -> Result<i32, String> {
         println!("summary      {out}");
     }
     Ok(summary.verdict.exit_code())
+}
+
+/// The leaderboard figures of a performance log alone: the whole log, or
+/// the rows of one mark (Ctrl+F3: `--mark 1`, the rows between the first
+/// mark and the second), less the seconds under `--min-draws`.
+fn run_perf(args: &[String]) -> Result<i32, String> {
+    let a = Args::read(args, &[], &["json", "mark", "min-draws"])?;
+    let [csv] = a.files.as_slice() else {
+        return Err(format!("perf takes one performance log ({} given)", a.files.len()));
+    };
+    let bytes = std::fs::read(csv).map_err(|e| format!("reading {}: {e}", csv.display()))?;
+    let rows = perf::parse(&String::from_utf8_lossy(&bytes))?;
+    let min_draws = a.number("min-draws", 0.0)?.unwrap_or(report::SUSTAINED_DRAWS);
+    let mark = match a.number("mark", 0.0)? {
+        Some(m) if m.fract() == 0.0 && m <= f64::from(u32::MAX) => Some(m as u32),
+        Some(m) => return Err(format!("--mark {m}: a whole number")),
+        None => None,
+    };
+    let picked: Vec<&perf::Row> = rows.iter().filter(|r| mark.is_none_or(|m| r.mark == m)).collect();
+    let what = mark.map_or("the whole log".to_owned(), |m| format!("mark {m}"));
+    let Some(b) = board::board(&picked, min_draws) else {
+        println!("{}: no frames in {what} ({} rows in the log)", csv.display(), rows.len());
+        return Ok(2);
+    };
+    println!("{}: {what}, {}", csv.display(), b.text(min_draws));
+    if let Some(out) = a.option("json") {
+        let j = json::Json::obj().with("schema", "vicity-gate-board/1").with("log", csv.display().to_string()).with("measured", what.as_str()).with("min_draws", min_draws).with("figures", b.json());
+        write_json(Path::new(out), &j)?;
+    }
+    Ok(0)
 }
 
 fn run_compare(args: &[String]) -> Result<i32, String> {
@@ -176,6 +212,7 @@ fn main() {
     let result = match args.split_first() {
         Some((cmd, rest)) if cmd == "report" => run_report(rest),
         Some((cmd, rest)) if cmd == "compare" => run_compare(rest),
+        Some((cmd, rest)) if cmd == "perf" => run_perf(rest),
         Some((cmd, _)) if matches!(cmd.as_str(), "-h" | "--help" | "help") => {
             println!("{USAGE}");
             Ok(0)
