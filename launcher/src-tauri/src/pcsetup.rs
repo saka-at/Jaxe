@@ -15,6 +15,7 @@ use serde::Serialize;
 
 use crate::fetch::R;
 use crate::hardware::Hardware;
+use crate::i18n::{tr, trn};
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -29,14 +30,14 @@ pub enum Status {
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Link {
     pub id: &'static str,
-    pub label: &'static str,
+    pub label: String,
 }
 
 /// A fix the window can apply, with exactly what it changes.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Fix {
-    pub label: &'static str,
+    pub label: String,
     pub changes: Vec<String>,
     /// Windows asks for administrator rights.
     pub admin: bool,
@@ -49,7 +50,7 @@ pub struct Fix {
 #[serde(rename_all = "camelCase")]
 pub struct Check {
     pub id: &'static str,
-    pub title: &'static str,
+    pub title: String,
     pub status: Status,
     pub detail: String,
     pub advice: Option<String>,
@@ -58,15 +59,10 @@ pub struct Check {
 }
 
 impl Check {
-    fn new(
-        id: &'static str,
-        title: &'static str,
-        status: Status,
-        detail: impl Into<String>,
-    ) -> Self {
+    fn new(id: &'static str, title: &str, status: Status, detail: impl Into<String>) -> Self {
         Check {
             id,
-            title,
+            title: title.to_owned(),
             status,
             detail: detail.into(),
             advice: None,
@@ -78,7 +74,7 @@ impl Check {
         self.advice = Some(a.into());
         self
     }
-    fn link(mut self, id: &'static str, label: &'static str) -> Self {
+    fn link(mut self, id: &'static str, label: String) -> Self {
         self.links.push(Link { id, label });
         self
     }
@@ -145,19 +141,27 @@ pub struct Driver {
 }
 
 pub fn check_driver(hw: &Hardware, d: Option<&Driver>) -> Check {
-    let title = "Graphics driver";
+    let title = &tr!("pcsetup.driver.title");
     let Some(d) = d.filter(|d| !d.version.is_empty()) else {
         return Check::new(
             "driver",
             title,
             Status::Info,
-            format!("The driver of {} could not be read.", or_card(hw)),
+            tr!("pcsetup.driver.unread", card = or_card(hw)),
         );
     };
-    let date = if d.date.is_empty() {
-        String::new()
-    } else {
-        format!(", dated {}", d.date)
+    // "<card>: driver <version>." with the date where the driver has one.
+    let driver_line = |card: &str, version: &str| {
+        if d.date.is_empty() {
+            tr!("pcsetup.driver.version", card = card, version = version)
+        } else {
+            tr!(
+                "pcsetup.driver.version_dated",
+                card = card,
+                version = version,
+                date = d.date
+            )
+        }
     };
     match hw.vendor.as_str() {
         "NVIDIA" => {
@@ -166,19 +170,19 @@ pub fn check_driver(hw: &Hardware, d: Option<&Driver>) -> Check {
                     "driver",
                     title,
                     Status::Info,
-                    format!("{}: driver {}{date}.", hw.gpu, d.version),
+                    driver_line(&hw.gpu, &d.version),
                 );
             };
-            let detail = format!("{}: driver {ma}.{mi:02}{date}.", hw.gpu);
+            let detail = driver_line(&hw.gpu, &format!("{ma}.{mi:02}"));
             if (ma, mi) >= MIN_NVIDIA {
                 Check::new("driver", title, Status::Ok, detail)
             } else {
                 Check::new("driver", title, Status::Warn, detail)
-                    .advice(format!(
-                        "Older than {}.{:02}, the driver DLSS 4 came with. Install the newest Game Ready driver.",
-                        MIN_NVIDIA.0, MIN_NVIDIA.1
+                    .advice(tr!(
+                        "pcsetup.driver.nvidia_old",
+                        version = format!("{}.{:02}", MIN_NVIDIA.0, MIN_NVIDIA.1)
                     ))
-                    .link("nvidia-driver", "NVIDIA drivers")
+                    .link("nvidia-driver", tr!("pcsetup.link.nvidia_drivers"))
             }
         }
         "AMD" => {
@@ -188,48 +192,65 @@ pub fn check_driver(hw: &Hardware, d: Option<&Driver>) -> Check {
                 MIN_AMD
             };
             let Some(v) = amd_version(&d.radeon) else {
-                return Check::new(
-                    "driver",
-                    title,
-                    Status::Info,
-                    format!(
-                        "{}: driver {}{date} (AMD Software's version could not be read).",
-                        hw.gpu, d.version
-                    ),
-                )
-                .link("amd-driver", "AMD drivers");
+                let detail = if d.date.is_empty() {
+                    tr!(
+                        "pcsetup.driver.amd_unread",
+                        card = hw.gpu,
+                        version = d.version
+                    )
+                } else {
+                    tr!(
+                        "pcsetup.driver.amd_unread_dated",
+                        card = hw.gpu,
+                        version = d.version,
+                        date = d.date
+                    )
+                };
+                return Check::new("driver", title, Status::Info, detail)
+                    .link("amd-driver", tr!("pcsetup.link.amd_drivers"));
             };
-            let detail = format!("{}: AMD Software {}{date}.", hw.gpu, d.radeon.trim());
+            let detail = if d.date.is_empty() {
+                tr!(
+                    "pcsetup.driver.amd",
+                    card = hw.gpu,
+                    version = d.radeon.trim()
+                )
+            } else {
+                tr!(
+                    "pcsetup.driver.amd_dated",
+                    card = hw.gpu,
+                    version = d.radeon.trim(),
+                    date = d.date
+                )
+            };
             if v >= min {
                 Check::new("driver", title, Status::Ok, detail)
             } else {
-                let why = if hw.family == "RDNA4" {
-                    "the first driver for RX 9000 cards (FSR 4)"
+                let version = format!("{}.{}.{}", min[0], min[1], min[2]);
+                let advice = if hw.family == "RDNA4" {
+                    tr!("pcsetup.driver.amd_old_rx9000", version = version)
                 } else {
-                    "the first of 2024 (Anti-Lag 2 and the game's newer graphics paths need a 2024 driver or newer)"
+                    tr!("pcsetup.driver.amd_old", version = version)
                 };
                 Check::new("driver", title, Status::Warn, detail)
-                    .advice(format!(
-                        "Older than {}.{}.{}, {why}. Install the newest AMD Software: Adrenalin Edition.",
-                        min[0], min[1], min[2]
-                    ))
-                    .link("amd-driver", "AMD drivers")
+                    .advice(advice)
+                    .link("amd-driver", tr!("pcsetup.link.amd_drivers"))
             }
         }
         _ => Check::new(
             "driver",
             title,
             Status::Info,
-            format!("{}: driver {}{date}.", or_card(hw), d.version),
+            driver_line(&or_card(hw), &d.version),
         ),
     }
 }
 
-fn or_card(hw: &Hardware) -> &str {
+fn or_card(hw: &Hardware) -> String {
     if hw.gpu.is_empty() {
-        "the graphics card"
+        tr!("pcsetup.driver.the_card")
     } else {
-        &hw.gpu
+        hw.gpu.clone()
     }
 }
 
@@ -237,45 +258,26 @@ fn or_card(hw: &Hardware) -> &str {
 
 /// Hardware-accelerated GPU scheduling (`HwSchMode`: 2 on, 1 off, none: Windows' default for the card).
 pub fn check_hags(mode: Option<u32>, hw: &Hardware) -> Check {
-    let title = "Hardware-accelerated GPU scheduling";
+    let title = &tr!("pcsetup.hags.title");
     let c = match mode {
-        Some(2) => return Check::new("hags", title, Status::Ok, "On."),
-        Some(1) if hw.rtx => Check::new(
-            "hags",
-            title,
-            Status::Warn,
-            "Off. DLSS frame generation needs it.",
-        ),
-        Some(1) => Check::new(
-            "hags",
-            title,
-            Status::Info,
-            "Off. The game runs without it; DLSS frame generation (GeForce RTX) needs it.",
-        ),
-        _ => Check::new(
-            "hags",
-            title,
-            Status::Info,
-            "Not set: Windows' default for this card. Settings shows whether it is on.",
-        ),
+        Some(2) => return Check::new("hags", title, Status::Ok, tr!("pcsetup.on")),
+        Some(1) if hw.rtx => Check::new("hags", title, Status::Warn, tr!("pcsetup.hags.off_rtx")),
+        Some(1) => Check::new("hags", title, Status::Info, tr!("pcsetup.hags.off")),
+        _ => Check::new("hags", title, Status::Info, tr!("pcsetup.hags.unset")),
     };
-    c.advice("Turn it on under Settings › System › Display › Graphics › Advanced graphics settings, then restart Windows.")
-        .link("graphics", "Open graphics settings")
+    c.advice(tr!("pcsetup.hags.advice"))
+        .link("graphics", tr!("pcsetup.link.graphics"))
 }
 
 /// Windows Game Mode (`AutoGameModeEnabled` under the user's GameBar key; none means on, Windows' default).
 pub fn check_game_mode(auto: Option<u32>) -> Check {
-    let title = "Windows Game Mode";
+    let title = &tr!("pcsetup.gamemode.title");
     match auto {
-        Some(0) => Check::new(
-            "gamemode",
-            title,
-            Status::Warn,
-            "Off: while you play, Windows gives updates and background apps the same room as the game.",
-        )
-        .advice("Turn Game Mode on under Settings › Gaming › Game Mode.")
-        .link("gamemode", "Open Game Mode settings"),
-        _ => Check::new("gamemode", title, Status::Ok, "On.").link("gamemode", "Open Game Mode settings"),
+        Some(0) => Check::new("gamemode", title, Status::Warn, tr!("pcsetup.gamemode.off"))
+            .advice(tr!("pcsetup.gamemode.advice"))
+            .link("gamemode", tr!("pcsetup.link.gamemode")),
+        _ => Check::new("gamemode", title, Status::Ok, tr!("pcsetup.on"))
+            .link("gamemode", tr!("pcsetup.link.gamemode")),
     }
 }
 
@@ -325,26 +327,28 @@ const MIN_PAGEFILE_MB: u64 = 32_000;
 
 /// The pagefile against the PC's memory. `ram` and `limit` (the commit limit: memory plus pagefile now) in bytes.
 pub fn check_pagefile(p: Option<&Paging>, entries: &[String], ram: u64, limit: u64) -> Check {
-    let title = "Pagefile (virtual memory)";
+    let title = &tr!("pcsetup.pagefile.title");
     let now = if limit > ram {
         format!(
-            " Now {} of pagefile with {} of RAM: {} in all.",
-            gb(limit - ram),
-            gb(ram),
-            gb(limit)
+            " {}",
+            tr!(
+                "pcsetup.pagefile.now",
+                pagefile = gb(limit - ram),
+                ram = gb(ram),
+                total = gb(limit)
+            )
         )
     } else {
         String::new()
     };
-    let why = "The game reserves (commits) far more memory than it uses. When RAM and pagefile together run out, \
-               it ends with an out-of-memory crash even with RAM free.";
+    let why = tr!("pcsetup.pagefile.why");
     let c = match p {
         None => {
             return Check::new(
                 "pagefile",
                 title,
                 Status::Info,
-                "The pagefile's setting could not be read.",
+                tr!("pcsetup.pagefile.unread"),
             );
         }
         Some(Paging::Managed) => {
@@ -352,29 +356,40 @@ pub fn check_pagefile(p: Option<&Paging>, entries: &[String], ram: u64, limit: u
                 "pagefile",
                 title,
                 Status::Ok,
-                format!("System managed: Windows grows it as the game needs.{now}"),
+                format!("{}{now}", tr!("pcsetup.pagefile.managed")),
             )
-            .link("virtualmemory", "Open virtual memory settings");
+            .link("virtualmemory", tr!("pcsetup.link.virtualmemory"));
         }
         Some(Paging::Custom(mb)) if *mb >= MIN_PAGEFILE_MB => {
             return Check::new(
                 "pagefile",
                 title,
                 Status::Ok,
-                format!("Fixed, up to {} GB.{now}", mb / 1024),
+                format!("{}{now}", tr!("pcsetup.pagefile.fixed", size = mb / 1024)),
             )
-            .link("virtualmemory", "Open virtual memory settings");
+            .link("virtualmemory", tr!("pcsetup.link.virtualmemory"));
         }
         Some(Paging::Custom(mb)) => Check::new(
             "pagefile",
             title,
             Status::Warn,
-            format!("Fixed, up to {:.1} GB.{now} {why}", *mb as f64 / 1024.0),
+            format!(
+                "{}{now} {why}",
+                tr!(
+                    "pcsetup.pagefile.fixed",
+                    size = format!("{:.1}", *mb as f64 / 1024.0)
+                )
+            ),
         ),
-        Some(Paging::Off) => Check::new("pagefile", title, Status::Bad, format!("Off.{now} {why}")),
+        Some(Paging::Off) => Check::new(
+            "pagefile",
+            title,
+            Status::Bad,
+            format!("{}{now} {why}", tr!("pcsetup.off")),
+        ),
     };
     let set_now = if entries.is_empty() {
-        "no pagefile".to_owned()
+        tr!("pcsetup.pagefile.none")
     } else {
         entries
             .iter()
@@ -384,158 +399,143 @@ pub fn check_pagefile(p: Option<&Paging>, entries: &[String], ram: u64, limit: u
     };
     Check {
         fix: Some(Fix {
-            label: "Let Windows manage it",
+            label: tr!("pcsetup.pagefile.fix"),
             changes: vec![
-                "Turns on \"Automatically manage paging file size for all drives\" (System Properties › Advanced › \
-                 Performance › Virtual memory)."
-                    .to_owned(),
-                format!(
-                    "Replaces the setting now ({set_now}). It is written to logs\\pagefile-before-<time>.txt in the \
-                     install first."
-                ),
+                tr!("pcsetup.pagefile.change_auto"),
+                tr!("pcsetup.pagefile.change_replace", setting = set_now),
             ],
             admin: true,
             restart: true,
-            undo: "In the same Virtual memory window: turn the automatic option off and enter the sizes again."
-                .to_owned(),
+            undo: tr!("pcsetup.pagefile.undo"),
         }),
         ..c
     }
-    .advice("Let Windows manage the pagefile, or give it at least 32 GB (Initial and Maximum size), then restart Windows.")
-    .link("virtualmemory", "Open virtual memory settings")
+    .advice(tr!("pcsetup.pagefile.advice"))
+    .link("virtualmemory", tr!("pcsetup.link.virtualmemory"))
 }
 
 /// Free space on the shader cache's drive.
 pub fn check_disk(free: Option<u64>, cache: &Path) -> Check {
-    let title = "Free space for the shader cache";
+    let title = &tr!("pcsetup.disk.title");
     let Some(free) = free else {
         return Check::new(
             "disk",
             title,
             Status::Info,
-            format!("The free space at {} could not be read.", cache.display()),
+            tr!("pcsetup.disk.unread", path = cache.display()),
         );
     };
-    let detail = format!("{} free on the drive of {}.", gb(free), cache.display());
+    let detail = tr!("pcsetup.disk.free", size = gb(free), path = cache.display());
     let c = if free < 5 * GB {
         Check::new("disk", title, Status::Bad, detail)
     } else if free < 20 * GB {
         Check::new("disk", title, Status::Warn, detail)
     } else {
-        return Check::new("disk", title, Status::Ok, detail).link("open:cache", "Open the cache");
+        return Check::new("disk", title, Status::Ok, detail)
+            .link("open:cache", tr!("pcsetup.link.cache"));
     };
-    c.advice(
-        "Keep 20 GB or more free there: the compiled shaders grow with each driver and game update, and a \
-         system-managed pagefile needs room to grow. Tools › Shader cache folder can move the cache to another drive.",
-    )
-    .link("storage", "Open storage settings")
-    .link("open:cache", "Open the cache")
+    c.advice(tr!("pcsetup.disk.advice"))
+        .link("storage", tr!("pcsetup.link.storage"))
+        .link("open:cache", tr!("pcsetup.link.cache"))
 }
 
 /// Windows' timeout for a card that stops answering (TDR): `TdrLevel` (0 off, default 3), `TdrDelay` (seconds,
 /// default 2), `TdrDdiDelay` (default 5).
 pub fn check_tdr(level: Option<u32>, delay: Option<u32>, ddi: Option<u32>) -> Check {
-    let title = "GPU timeout (TDR)";
-    let shown = |v: Option<u32>, d: u32| v.map_or(format!("{d} s (default)"), |v| format!("{v} s"));
-    let values = format!(
-        "TdrDelay {}, TdrDdiDelay {}.",
-        shown(delay, 2),
-        shown(ddi, 5)
+    let title = &tr!("pcsetup.tdr.title");
+    let shown = |v: Option<u32>, d: u32| {
+        v.map_or(tr!("pcsetup.tdr.seconds_default", s = d), |v| {
+            tr!("pcsetup.tdr.seconds", s = v)
+        })
+    };
+    let values = tr!(
+        "pcsetup.tdr.values",
+        delay = shown(delay, 2),
+        ddi = shown(ddi, 5)
     );
-    let docs = "These are registry values that need administrator rights and a restart; the launcher only reads them. \
-                Microsoft's page explains each.";
+    let docs = tr!("pcsetup.tdr.docs");
     if level == Some(0) {
         return Check::new(
             "tdr",
             title,
             Status::Warn,
-            format!("Detection is off (TdrLevel 0): a card that hangs freezes the PC instead of being reset. {values}"),
+            tr!("pcsetup.tdr.off", values = values),
         )
-        .advice(format!("Remove TdrLevel to go back to Windows' default. {docs}"))
-        .link("tdr", "Microsoft: TDR registry keys");
+        .advice(tr!("pcsetup.tdr.advice_level", docs = docs))
+        .link("tdr", tr!("pcsetup.link.tdr"));
     }
     if delay.is_some_and(|d| d < 2) {
         return Check::new(
             "tdr",
             title,
             Status::Warn,
-            format!("{values} A delay below Windows' 2 seconds can end long GPU work as a hang (\"device removed\")."),
+            tr!("pcsetup.tdr.short", values = values),
         )
-        .advice(format!("Remove TdrDelay (or set it to 2 or more). {docs}"))
-        .link("tdr", "Microsoft: TDR registry keys");
+        .advice(tr!("pcsetup.tdr.advice_delay", docs = docs))
+        .link("tdr", tr!("pcsetup.link.tdr"));
     }
     let detail = if level.is_none() && delay.is_none() && ddi.is_none() {
-        "Windows' defaults (a card that does not answer for 2 seconds is reset).".to_owned()
+        tr!("pcsetup.tdr.defaults")
     } else {
         values
     };
-    Check::new("tdr", title, Status::Ok, detail).link("tdr", "Microsoft: TDR registry keys")
+    Check::new("tdr", title, Status::Ok, detail).link("tdr", tr!("pcsetup.link.tdr"))
 }
 
 /// Paths over 260 characters, for programs that do not opt in, need `LongPathsEnabled`. `longest` is the longest
 /// path found in the game and install folders.
 pub fn check_long_paths(enabled: Option<u32>, longest: Option<(usize, String)>) -> Check {
-    let title = "Long paths";
+    let title = &tr!("pcsetup.longpaths.title");
     if enabled == Some(1) {
-        return Check::new(
-            "longpaths",
-            title,
-            Status::Ok,
-            "Long paths are on (LongPathsEnabled).",
-        );
+        return Check::new("longpaths", title, Status::Ok, tr!("pcsetup.longpaths.on"));
     }
     match longest {
         Some((n, p)) if n >= 240 => Check::new(
             "longpaths",
             title,
             Status::Warn,
-            format!("A path in the game or install folders is {n} characters long ({p}); Windows' limit is 260 unless long paths are on."),
+            trn!("pcsetup.longpaths.long", n, path = p),
         )
-        .advice("Move the game or the install to a shorter folder (for example D:\\Games), or turn long paths on (administrator, see Microsoft's page).")
-        .link("longpaths", "Microsoft: long paths"),
+        .advice(tr!("pcsetup.longpaths.advice"))
+        .link("longpaths", tr!("pcsetup.link.longpaths")),
         Some((n, _)) => Check::new(
             "longpaths",
             title,
             Status::Ok,
-            format!("The longest path in the game and install folders is {n} characters (Windows' limit: 260)."),
+            trn!("pcsetup.longpaths.longest", n),
         ),
-        None => Check::new("longpaths", title, Status::Info, "The game folder is not picked yet."),
+        None => Check::new(
+            "longpaths",
+            title,
+            Status::Info,
+            tr!("pcsetup.longpaths.no_game"),
+        ),
     }
 }
 
 /// Microsoft Defender's Controlled folder access (1 on, 2 audit only) and the game's folders inside the folders it
 /// protects.
 pub fn check_cfa(state: Option<u32>, inside: &[(String, String)]) -> Check {
-    let title = "Controlled folder access";
+    let title = &tr!("pcsetup.cfa.title");
     match state {
         Some(1) if !inside.is_empty() => {
             let list = inside
                 .iter()
-                .map(|(what, f)| format!("{what} is in {f}"))
+                .map(|(what, f)| tr!("pcsetup.cfa.inside", what = what, folder = f))
                 .collect::<Vec<_>>()
                 .join("; ");
             Check::new(
                 "cfa",
                 title,
                 Status::Warn,
-                format!("On, and {list}: Windows can stop jaxe.exe from writing saves, settings and logs there."),
+                tr!("pcsetup.cfa.on_inside", list = list),
             )
-            .advice("Allow bin\\jaxe.exe through Controlled folder access (Ransomware protection › Allow an app), or move the install out of that folder.")
-            .link("defender", "Open ransomware protection")
+            .advice(tr!("pcsetup.cfa.advice"))
+            .link("defender", tr!("pcsetup.link.defender"))
         }
-        Some(1) => Check::new(
-            "cfa",
-            title,
-            Status::Ok,
-            "On; the game and install folders are outside the folders it protects.",
-        ),
-        Some(2) => Check::new(
-            "cfa",
-            title,
-            Status::Info,
-            "Audit only: it logs writes, it blocks none.",
-        ),
-        Some(_) | None => Check::new("cfa", title, Status::Ok, "Off."),
+        Some(1) => Check::new("cfa", title, Status::Ok, tr!("pcsetup.cfa.on_outside")),
+        Some(2) => Check::new("cfa", title, Status::Info, tr!("pcsetup.cfa.audit")),
+        Some(_) | None => Check::new("cfa", title, Status::Ok, tr!("pcsetup.off")),
     }
 }
 
@@ -678,6 +678,7 @@ mod win {
     }
 }
 
+// Registry keys: names. i18n-ignore-start
 const MEMORY_KEY: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management";
 const GRAPHICS_KEY: &str = r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers";
 const DISPLAY_CLASS: &str =
@@ -685,6 +686,7 @@ const DISPLAY_CLASS: &str =
 const CFA_KEY: &str =
     r"SOFTWARE\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access";
 const CFA_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access";
+// i18n-ignore-end
 
 /// The pagefile's entries as Windows keeps them.
 #[cfg(windows)]
@@ -788,25 +790,25 @@ pub fn run(inp: &Input) -> Vec<Check> {
     ));
     let cfa = win::dword(win::HKLM, CFA_POLICY, "EnableControlledFolderAccess")
         .or_else(|| win::dword(win::HKLM, CFA_KEY, "EnableControlledFolderAccess"));
-    let protected: Vec<(PathBuf, &str)> = [
-        (&FOLDERID_Documents, "Documents"),
-        (&FOLDERID_Desktop, "Desktop"),
-        (&FOLDERID_Pictures, "Pictures"),
-        (&FOLDERID_Videos, "Videos"),
-        (&FOLDERID_Music, "Music"),
-        (&FOLDERID_Favorites, "Favorites"),
+    let protected: Vec<(PathBuf, String)> = [
+        (&FOLDERID_Documents, tr!("pcsetup.folder.documents")),
+        (&FOLDERID_Desktop, tr!("pcsetup.folder.desktop")),
+        (&FOLDERID_Pictures, tr!("pcsetup.folder.pictures")),
+        (&FOLDERID_Videos, tr!("pcsetup.folder.videos")),
+        (&FOLDERID_Music, tr!("pcsetup.folder.music")),
+        (&FOLDERID_Favorites, tr!("pcsetup.folder.favorites")),
     ]
     .into_iter()
     .filter_map(|(id, name)| win::known(id).map(|p| (p, name)))
     .collect();
     let mut hits = Vec::new();
     for (what, p) in [
-        ("The install", Some(inp.root)),
-        ("the game folder", inp.game_dir.as_deref()),
+        (tr!("pcsetup.cfa.the_install"), Some(inp.root)),
+        (tr!("pcsetup.cfa.the_game_folder"), inp.game_dir.as_deref()),
     ] {
         let Some(p) = p else { continue };
         if let Some((_, name)) = protected.iter().find(|(d, _)| inside(p, d)) {
-            hits.push((what.to_owned(), (*name).to_owned()));
+            hits.push((what, name.clone()));
         }
     }
     out.push(check_cfa(cfa, &hits));
@@ -869,7 +871,7 @@ pub fn link_target(id: &str) -> Option<&'static str> {
 
 /// Opens link `id` (see [`link_target`]).
 pub fn open_link(id: &str) -> R<()> {
-    let t = link_target(id).ok_or_else(|| format!("unknown link {id}"))?;
+    let t = link_target(id).ok_or_else(|| tr!("pcsetup.unknown_link", id = id))?;
     // A program of Windows' own is a bare file name; an address (`https:`, `ms-settings:`) never runs as one.
     let r = if !t.contains(':') && t.ends_with(".exe") {
         std::process::Command::new(system_dir().join(t)).spawn()
@@ -898,6 +900,7 @@ fn system_dir() -> PathBuf {
 /// The pagefile fix's script, run elevated: Windows manages the pagefile (Win32_ComputerSystem's own switch). No
 /// value from outside goes in. Its modules come from Windows' own PowerShell folder only (not from the user's
 /// Documents, which PowerShell would search first).
+// A script, not text. i18n-ignore-start
 const PAGEFILE_SCRIPT: &str = r"$ErrorActionPreference = 'Stop'
 $env:PSModulePath = $PSHOME + '\Modules'
 Import-Module ($PSHOME + '\Modules\CimCmdlets')
@@ -905,6 +908,7 @@ $cs = Get-CimInstance -ClassName Win32_ComputerSystem
 Set-CimInstance -InputObject $cs -Property @{ AutomaticManagedPagefile = $true }
 exit 0
 ";
+// i18n-ignore-end
 
 /// Base64 of `text` in UTF-16LE, as PowerShell's `-EncodedCommand` takes it.
 pub fn encoded_command(text: &str) -> String {
@@ -940,7 +944,7 @@ fn run_elevated(script: &str) -> R<()> {
             .as_os_str(),
     );
     let params = HSTRING::from(format!(
-        "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {}",
+        "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {}", // i18n-ignore
         encoded_command(script)
     ));
     let mut info = SHELLEXECUTEINFOW {
@@ -956,27 +960,23 @@ fn run_elevated(script: &str) -> R<()> {
     unsafe {
         if let Err(e) = ShellExecuteExW(&mut info) {
             return Err(if e.code() == ERROR_CANCELLED.to_hresult() {
-                "Nothing was changed: the administrator prompt was declined.".into()
+                tr!("pcsetup.fix.declined")
             } else {
-                format!("Nothing was changed: {e}")
+                tr!("pcsetup.fix.not_changed", error = e)
             });
         }
         if info.hProcess.is_invalid() {
-            return Err("Nothing was changed: PowerShell did not start.".into());
+            return Err(tr!("pcsetup.fix.no_powershell"));
         }
         let waited = WaitForSingleObject(info.hProcess, 120_000);
         let mut code = 1u32;
         let _ = GetExitCodeProcess(info.hProcess, &mut code);
         let _ = CloseHandle(info.hProcess);
         if waited != WAIT_OBJECT_0 {
-            return Err(
-                "Windows took too long to answer; the change may still be made. Check again in a minute.".into(),
-            );
+            return Err(tr!("pcsetup.fix.too_long"));
         }
         if code != 0 {
-            return Err(format!(
-                "Windows did not make the change (PowerShell ended with {code})."
-            ));
+            return Err(tr!("pcsetup.fix.exit_code", code = code));
         }
     }
     Ok(())
@@ -986,15 +986,14 @@ fn run_elevated(script: &str) -> R<()> {
 #[cfg(windows)]
 pub fn fix(id: &str, root: &Path) -> R<String> {
     if id != "pagefile" {
-        return Err(format!("There is no fix for {id}."));
+        return Err(tr!("pcsetup.fix.none", id = id));
     }
-    let before =
-        paging_entries().ok_or("Nothing was changed: the pagefile's setting could not be read.")?;
+    let before = paging_entries().ok_or_else(|| tr!("pcsetup.fix.unread"))?;
     // Only where the page offers it: a pagefile that is off or smaller than the game needs.
     match parse_paging(&before) {
-        Paging::Managed => return Ok("Windows already manages the pagefile.".into()),
+        Paging::Managed => return Ok(tr!("pcsetup.fix.already")),
         Paging::Custom(mb) if mb >= MIN_PAGEFILE_MB => {
-            return Err("The pagefile is large enough; nothing was changed.".into());
+            return Err(tr!("pcsetup.fix.large_enough"));
         }
         _ => {}
     }
@@ -1007,28 +1006,31 @@ pub fn fix(id: &str, root: &Path) -> R<String> {
         .and_then(|()| {
             fs::write(
                 &saved,
+                // A log file: English.
                 format!(
-                    "The pagefile before ViCity's PC setup let Windows manage it.\r\nPagingFiles:\r\n{}\r\n",
-                    if before.is_empty() { "(none)".to_owned() } else { before.join("\r\n") }
+                    "The pagefile before ViCity's PC setup let Windows manage it.\r\nPagingFiles:\r\n{}\r\n", // i18n-ignore
+                    if before.is_empty() {
+                        "(none)".to_owned()
+                    } else {
+                        before.join("\r\n")
+                    }
                 ),
             )
         })
-        .map_err(|e| format!("Nothing was changed: the setting now could not be saved first ({e})."))?;
+        .map_err(|e| tr!("pcsetup.fix.not_saved", error = e))?;
     run_elevated(PAGEFILE_SCRIPT)?;
     match paging_entries().map(|e| parse_paging(&e)) {
-        Some(Paging::Managed) => Ok(format!(
-            "Windows manages the pagefile now. Restart Windows to apply it. The setting before is in logs\\{}.",
-            saved.file_name().unwrap_or_default().to_string_lossy()
+        Some(Paging::Managed) => Ok(tr!(
+            "pcsetup.fix.done",
+            file = saved.file_name().unwrap_or_default().to_string_lossy()
         )),
-        _ => {
-            Err("Windows did not take the change. Use the virtual memory settings instead.".into())
-        }
+        _ => Err(tr!("pcsetup.fix.not_taken")),
     }
 }
 
 #[cfg(not(windows))]
 pub fn fix(id: &str, _root: &Path) -> R<String> {
-    Err(format!("There is no fix for {id}."))
+    Err(tr!("pcsetup.fix.none", id = id))
 }
 
 #[cfg(test)]

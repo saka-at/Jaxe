@@ -15,6 +15,7 @@ use serde::Serialize;
 
 use crate::fetch::R;
 use crate::hardware::Hardware;
+use crate::i18n::tr;
 use crate::launch::{self, Settings, unstar};
 use crate::settings;
 
@@ -102,9 +103,7 @@ pub fn reset_game_settings(root: &Path, title_id: &str) -> R<bool> {
         return Ok(false);
     }
     let old = file.with_file_name("settings.ini.old");
-    fs::rename(&file, &old).map_err(|e| {
-        format!("The game's settings file could not be renamed ({e}). Nothing was changed.")
-    })?;
+    fs::rename(&file, &old).map_err(|e| tr!("tools.game_settings_not_renamed", error = e))?;
     Ok(true)
 }
 
@@ -131,12 +130,10 @@ pub fn export_settings(root: &Path, to: &Path, keys: &[String]) -> R<usize> {
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("ini"));
     if !ext {
-        return Err(
-            "Settings are exported to a .ini file (for example my-settings.jaxe.ini).".into(),
-        );
+        return Err(tr!("tools.export_ini_only"));
     }
     if own_file(root, to) {
-        return Err("That is one of the install's own files. Pick another name or folder.".into());
+        return Err(tr!("tools.export_own_file"));
     }
     let s = current(root);
     let mut text = String::from("\u{feff}");
@@ -159,7 +156,7 @@ pub fn read_settings_file(path: &Path, choices: &Choices) -> R<BTreeMap<String, 
         .map_err(|e| format!("{}: {e}", path.display()))?
         .len();
     if size > 1 << 20 {
-        return Err("That file is too large to be a settings file.".into());
+        return Err(tr!("tools.import_too_large"));
     }
     let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let text = String::from_utf8_lossy(&bytes);
@@ -180,7 +177,7 @@ pub fn read_settings_file(path: &Path, choices: &Choices) -> R<BTreeMap<String, 
         }
     }
     if got.is_empty() {
-        return Err("No jaxe settings found in that file.".into());
+        return Err(tr!("tools.import_none"));
     }
     Ok(got)
 }
@@ -190,7 +187,7 @@ pub fn read_settings_file(path: &Path, choices: &Choices) -> R<BTreeMap<String, 
 const SLOTS: [&str; 4] = ["Slot1", "Slot2", "Slot3", "Slot4"];
 /// Settings a slot does not keep: the classic launcher's look, language and help bar.
 const NOT_IN_SLOT: [&str; 3] = ["Theme", "Language", "AutoHideHelp"];
-const PROFILES: [&str; 4] = ["Auto", "Ultra", "High end", "Low end"];
+const PROFILES: [&str; 4] = ["Auto", "Ultra", "High end", "Low end"]; // i18n-ignore: values jaxe.ini keeps
 
 /// One filled slot.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -224,7 +221,7 @@ fn read_profiles(root: &Path) -> R<serde_json::Map<String, serde_json::Value>> {
     let bytes = match fs::read(&p) {
         Ok(b) => b,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(serde_json::Map::new()),
-        Err(e) => return Err(format!("profiles.json could not be read ({e}).")),
+        Err(e) => return Err(tr!("tools.profiles_unreadable", error = e)),
     };
     let text = String::from_utf8_lossy(&bytes);
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
@@ -234,10 +231,7 @@ fn read_profiles(root: &Path) -> R<serde_json::Map<String, serde_json::Value>> {
     }
     match serde_json::from_str::<serde_json::Value>(text) {
         Ok(serde_json::Value::Object(m)) => Ok(m),
-        _ => Err(format!(
-            "profiles.json is not a slots file ViCity can read, so it is left as it is ({}).",
-            p.display()
-        )),
+        _ => Err(tr!("tools.profiles_not_slots", path = p.display())),
     }
 }
 
@@ -279,7 +273,7 @@ fn slot_name(num: u8) -> R<&'static str> {
     SLOTS
         .get(usize::from(num).wrapping_sub(1))
         .copied()
-        .ok_or_else(|| format!("There is no slot {num}."))
+        .ok_or_else(|| tr!("tools.no_slot", num = num))
 }
 
 /// Save Slot (`Save-ProfileSlot`): the saved choices of every setting with a list (`keys`, but the look, the
@@ -329,7 +323,7 @@ pub fn slot_save(root: &Path, num: u8, keys: &[String]) -> R<()> {
         .and_then(|()| fs::rename(&tmp, &p))
         .map_err(|e| {
             let _ = fs::remove_file(&tmp);
-            format!("Could not save the slot: {e}")
+            tr!("tools.slot_not_saved", error = e)
         })
 }
 
@@ -339,9 +333,7 @@ pub fn slot_load(root: &Path, num: u8, choices: &Choices) -> R<Loaded> {
     let name = slot_name(num)?;
     let m = read_profiles(root)?;
     let Some(o) = slot_of(&m, name) else {
-        return Err(format!(
-            "Slot {num} is empty. Set things up the way you like, then click Save Slot {num} first."
-        ));
+        return Err(tr!("tools.slot_empty", num = num));
     };
     let mut values = BTreeMap::new();
     if let Some(set) = o.get("Settings").and_then(|v| v.as_object()) {
@@ -388,6 +380,8 @@ fn is_mb(v: &str) -> bool {
 pub fn launch_info(root: &Path, hw: &Hardware) -> String {
     let s = current(root);
     let plan = launch::plan(hw, &s, &crate::start::ctx(root, hw));
+    // For bug reports, read by the developers: English, as the logs.
+    // i18n-ignore-start
     let mut rows = vec![
         format!("ViCity launch info ({})", crate::start::sortable_now()),
         format!("GPU: {} ({})", hw.gpu, hw.family),
@@ -420,6 +414,7 @@ pub fn launch_info(root: &Path, hw: &Hardware) -> String {
     if !s.get("Extra").is_empty() {
         rows.push(format!("Advanced switches: {}", s.get("Extra")));
     }
+    // i18n-ignore-end
     rows.join("\r\n")
 }
 
@@ -495,26 +490,21 @@ fn count(dir: &Path) -> (u64, u64) {
 /// over a folder the cache is in, and not into the game folder.
 pub fn cache_plan(from: &Path, picked: &Path, game_dir: Option<&Path>) -> R<CachePlan> {
     if !picked.is_absolute() || !picked.is_dir() {
-        return Err("Pick a folder that exists.".into());
+        return Err(tr!("tools.cache.pick_existing"));
     }
     let to = picked.join("jaxe-cache");
     let same = norm(&to) == norm(from);
     if !same {
         if within(&to, from) {
-            return Err(
-                "That folder is inside the shader cache itself. Pick a folder outside it.".into(),
-            );
+            return Err(tr!("tools.cache.inside_cache"));
         }
         if within(from, &to) {
-            return Err(
-                "The shader cache is inside that folder's jaxe-cache already. Pick another folder."
-                    .into(),
-            );
+            return Err(tr!("tools.cache.already_inside"));
         }
         if let Some(g) = game_dir.filter(|g| !g.as_os_str().is_empty())
             && within(&to, g)
         {
-            return Err("That folder is in the game folder, which ViCity never writes to. Pick another one.".into());
+            return Err(tr!("tools.cache.in_game_folder"));
         }
     }
     let (bytes, files) = if from.is_dir() { count(from) } else { (0, 0) };
@@ -597,8 +587,7 @@ pub fn move_cache(from: &Path, to: &Path, progress: &dyn Fn(u64, u64)) -> R<()> 
         return Ok(());
     }
     let mut files = Vec::new();
-    files_under(from, &mut files)
-        .map_err(|e| format!("The shader cache could not be read ({e}). It stays where it was."))?;
+    files_under(from, &mut files).map_err(|e| tr!("tools.cache.unreadable", error = e))?;
     let total: u64 = files
         .iter()
         .map(|f| fs::metadata(f).map_or(0, |m| m.len()))
@@ -677,20 +666,22 @@ pub fn move_cache(from: &Path, to: &Path, progress: &dyn Fn(u64, u64)) -> R<()> 
                 }
                 if !all_back {
                     // Nothing more is deleted: what could not go back stays where it is now.
-                    return Err(format!(
-                        "Moving the cache failed ({}: {e}; disk full?), and some files could not be put back: they are in {}. The cache in use stays {}.",
-                        f.display(),
-                        to.display(),
-                        from.display()
+                    return Err(tr!(
+                        "tools.cache.move_failed_stuck",
+                        file = f.display(),
+                        error = e,
+                        to = to.display(),
+                        from = from.display()
                     ));
                 }
                 // A folder made here holds nothing else now: its empty folders go.
                 if !to_was_there {
                     remove_empty_dirs(to);
                 }
-                return Err(format!(
-                    "Moving the cache failed ({}: {e}; disk full?). It stays where it was.",
-                    f.display()
+                return Err(tr!(
+                    "tools.cache.move_failed",
+                    file = f.display(),
+                    error = e
                 ));
             }
         }
@@ -752,7 +743,7 @@ pub fn open_amd_software() -> R<()> {
         .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"))
         .join(r"AMD\CNext\CNext\RadeonSoftware.exe");
     if !exe.is_file() {
-        return Err("AMD Software (Adrenalin) was not found. Install it from amd.com to use AMD Fluid Motion Frames.".into());
+        return Err(tr!("tools.amd_software_missing"));
     }
     std::process::Command::new(exe)
         .spawn()
@@ -764,7 +755,7 @@ pub fn open_amd_software() -> R<()> {
 pub fn open_bindings(root: &Path) -> R<()> {
     let p = root.join("bin").join("bindings.ini");
     if !p.is_file() {
-        return Err("bindings.ini has not been made yet. It appears in the bin folder once you change a key in the game (F10 > Controls) or after the game's first start with this version.".into());
+        return Err(tr!("tools.bindings_missing"));
     }
     std::process::Command::new("notepad.exe")
         .arg(p)

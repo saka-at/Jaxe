@@ -5,6 +5,8 @@
 
 use serde::Serialize;
 
+use crate::i18n::{tr, trn};
+
 #[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Hardware {
@@ -88,28 +90,36 @@ pub fn is_rtx(name: &str) -> bool {
 pub fn auto(hw: &Hardware) -> Auto {
     let mut why = Vec::new();
     let low = hw.vram_gb < 12 || hw.ram_gb < 24;
-    let profile = if low { "Low end" } else { "High end" };
+    // The profile names are values jaxe.ini keeps: the same in every language.
+    let (low_end, high_end) = ("Low end", "High end"); // i18n-ignore
+    let profile = if low { low_end } else { high_end };
     if hw.vram_gb < 12 {
-        why.push(format!(
-            "{} GB graphics memory: Low end (High end needs 12 GB+)",
-            hw.vram_gb
+        why.push(tr!(
+            "hardware.auto.vram_low",
+            vram = hw.vram_gb,
+            low = low_end,
+            high = high_end
         ));
     }
     if hw.ram_gb < 24 {
-        why.push(format!(
-            "{} GB RAM: Low end (High end needs 24 GB+)",
-            hw.ram_gb
+        why.push(tr!(
+            "hardware.auto.ram_low",
+            ram = hw.ram_gb,
+            low = low_end,
+            high = high_end
         ));
     }
     if !low {
-        why.push(format!(
-            "{} GB graphics memory and {} GB RAM: High end",
-            hw.vram_gb, hw.ram_gb
+        why.push(tr!(
+            "hardware.auto.high",
+            vram = hw.vram_gb,
+            ram = hw.ram_gb,
+            high = high_end
         ));
     }
     let quality = if low { "Performance" } else { "Quality" };
     let upscaler = if hw.rtx {
-        why.push("GeForce RTX: DLSS upscaling (in place of FSR 3.1)".to_owned());
+        why.push(tr!("hardware.auto.dlss"));
         "DLSS"
     } else {
         "FSR"
@@ -196,51 +206,56 @@ pub fn recommend(hw: &Hardware) -> Recommendation {
     let known = hw.vram_gb > 0;
     // The preset: the card's memory, then capped by RAM and the processor.
     let (mut step, base) = match hw.vram_gb {
-        0 => (1, "graphics memory not read".to_owned()),
-        v @ 1..=7 => (0, format!("{v} GB graphics memory")),
-        v @ 8..=9 => (1, format!("{v} GB graphics memory")),
-        v @ 10..=15 => (2, format!("{v} GB graphics memory")),
-        v @ 16..=19 => (3, format!("{v} GB graphics memory")),
-        v => (4, format!("{v} GB graphics memory")),
+        0 => (1, tr!("hardware.rec.vram_unread")),
+        v @ 1..=7 => (0, tr!("hardware.rec.vram", vram = v)),
+        v @ 8..=9 => (1, tr!("hardware.rec.vram", vram = v)),
+        v @ 10..=15 => (2, tr!("hardware.rec.vram", vram = v)),
+        v @ 16..=19 => (3, tr!("hardware.rec.vram", vram = v)),
+        v => (4, tr!("hardware.rec.vram", vram = v)),
     };
     let mut why = base;
     let caps = [
         (
             hw.ram_gb > 0 && hw.ram_gb < 14,
             1,
-            format!("{} GB RAM", hw.ram_gb),
+            tr!("hardware.rec.ram", ram = hw.ram_gb),
         ),
         (
             hw.ram_gb > 0 && hw.ram_gb < 22,
             2,
-            format!("{} GB RAM", hw.ram_gb),
+            tr!("hardware.rec.ram", ram = hw.ram_gb),
         ),
         (
             hw.ram_gb > 0 && hw.ram_gb < 30,
             3,
-            format!("{} GB RAM", hw.ram_gb),
+            tr!("hardware.rec.ram", ram = hw.ram_gb),
         ),
         (
             hw.threads > 0 && hw.threads < 8,
             1,
-            format!("{} processor threads", hw.threads),
+            trn!("hardware.rec.threads", hw.threads),
         ),
         (
             hw.threads > 0 && hw.threads < 12,
             2,
-            format!("{} processor threads", hw.threads),
+            trn!("hardware.rec.threads", hw.threads),
         ),
     ];
     for (holds, cap, what) in caps {
         if holds && step > cap {
             step = cap;
-            why = format!("{why}, held at {} by {what}", STEPS[cap]);
+            why = tr!(
+                "hardware.rec.held",
+                why = why,
+                value = STEPS[cap],
+                what = what
+            );
         }
     }
     pick(
         "DetailPreset",
         STEPS[step],
-        format!("{}: {why}", STEPS[step]),
+        tr!("hardware.rec.value_why", value = STEPS[step], why = why),
     );
     // The console: Series X needs the memory on the card and in the PC.
     let series_x = hw.vram_gb >= 16 && hw.ram_gb >= 22;
@@ -248,45 +263,39 @@ pub fn recommend(hw: &Hardware) -> Recommendation {
         "Console",
         if series_x { "Series X" } else { "Series S" },
         if series_x {
-            format!(
-                "Series X: {} GB graphics memory and {} GB RAM hold the full console detail",
-                hw.vram_gb, hw.ram_gb
-            )
+            tr!("hardware.rec.series_x", vram = hw.vram_gb, ram = hw.ram_gb)
         } else if !known {
-            "Series S: graphics memory not read, the smaller memory pools are safe".to_owned()
+            tr!("hardware.rec.series_s_unread")
         } else if hw.vram_gb < 16 {
-            format!(
-                "Series S: {} GB graphics memory (Series X needs 16 GB+; 12 GB cards ran at 10-25 fps on it)",
-                hw.vram_gb
-            )
+            tr!("hardware.rec.series_s_vram", vram = hw.vram_gb)
         } else {
-            format!("Series S: {} GB RAM (Series X needs 24 GB+)", hw.ram_gb)
+            tr!("hardware.rec.series_s_ram", ram = hw.ram_gb)
         },
     );
     // The upscaler and how much it renders.
     let (up, up_why) = if hw.rtx {
-        ("DLSS", "GeForce RTX: DLSS")
+        ("DLSS", "GeForce RTX: DLSS".to_owned()) // i18n-ignore: names only
     } else if hw.vendor == "Intel" {
-        ("XeSS", "Intel graphics: XeSS")
+        ("XeSS", tr!("hardware.rec.up_intel"))
     } else if hw.family == "RDNA4" {
-        ("FSR", "RX 9000: FSR 4")
+        ("FSR", "RX 9000: FSR 4".to_owned()) // i18n-ignore: names only
     } else {
-        ("FSR", "FSR, which runs on every card")
+        ("FSR", tr!("hardware.rec.up_fsr"))
     };
-    pick("Upscaler", up, up_why.to_owned());
+    pick("Upscaler", up, up_why);
     let (q, q_why) = match hw.vram_gb {
-        1..=7 => ("Performance", "renders at half size to fit a small card"),
+        1..=7 => (
+            "Performance",
+            tr!("hardware.rec.q_performance", value = "Performance"),
+        ),
         // Unread: as the Low preset it gets.
         0 | 8..=9 => (
             "Balanced",
-            "renders at 0.58 of the size, the mode most reported on 8 GB cards",
+            tr!("hardware.rec.q_balanced", value = "Balanced"),
         ),
-        _ => (
-            "Quality",
-            "renders at 2/3 of the size: the mode barely moves the frame rate, the processor is the limit",
-        ),
+        _ => ("Quality", tr!("hardware.rec.q_quality", value = "Quality")),
     };
-    pick("UpscaleQuality", q, format!("{q}: {q_why}"));
+    pick("UpscaleQuality", q, q_why);
     // Frame generation, where the base rate carries it.
     let series = rtx_series(&hw.gpu);
     let radeon_fg = amd && matches!(hw.family.as_str(), "RDNA2" | "RDNA3" | "RDNA3.5" | "RDNA4");
@@ -294,46 +303,28 @@ pub fn recommend(hw: &Hardware) -> Recommendation {
     let (fg, fg_why) = if hw.threads > 0 && hw.threads < 8 {
         (
             "Off",
-            format!(
-                "Off: {} processor threads give too low a base rate to double",
-                hw.threads
-            ),
+            trn!("hardware.rec.fg_threads", hw.threads, value = "Off"),
         )
     } else if hw.vram_gb < 12 {
-        (
-            "Off",
-            "Off: on cards under 12 GB it lowered the base rate".to_owned(),
-        )
+        ("Off", tr!("hardware.rec.fg_small_card", value = "Off"))
     } else if radeon_fg || nvidia_fg {
-        (
-            "FSR 2x",
-            "FSR 2x: one generated picture to each frame, smoother motion on this card".to_owned(),
-        )
+        ("FSR 2x", tr!("hardware.rec.fg_on", value = "FSR 2x"))
     } else if hw.rtx {
-        (
-            "Off",
-            "Off: on RTX 20 and 30 the built-in 2x was poor at their base rate".to_owned(),
-        )
+        ("Off", tr!("hardware.rec.fg_rtx_old", value = "Off"))
     } else {
-        (
-            "Off",
-            "Off: no reports of frame generation on this card".to_owned(),
-        )
+        ("Off", tr!("hardware.rec.fg_no_reports", value = "Off"))
     };
     pick("FrameGen", fg, fg_why);
     pick(
         "StreamBudget",
         "Auto",
-        "Auto: below it streaming starves (stuck menus, a crash under about 2500 MB), above it the card evicts".to_owned(),
+        tr!("hardware.rec.stream_auto", value = "Auto"),
     );
     if amd {
-        notes.push("OptiScaler is not proposed on Radeon: crashes right after loading and black flicker beside the built-in frame generation".to_owned());
+        notes.push(tr!("hardware.note.optiscaler"));
     }
     if hw.family == "RDNA4" {
-        notes.push(
-            "Global illumination stays at high at most: ultra draws artifacts on RX 9000"
-                .to_owned(),
-        );
+        notes.push(tr!("hardware.note.gi_rx9000"));
     }
     Recommendation {
         signature: format!("1|{}|{}|{}|{}", hw.gpu, hw.vram_gb, hw.ram_gb, hw.threads),
