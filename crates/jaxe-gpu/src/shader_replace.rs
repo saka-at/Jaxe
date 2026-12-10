@@ -561,6 +561,16 @@ fn reads_positions(file: &File) -> bool {
     })
 }
 
+/// Whether a container binds the counters (`u<SLOT_RT_COUNTS> space1`): a replacement that reads
+/// positions does in builds with diagnostics only (its adds stand in `#ifdef JAXE_RT_COUNTS`, which
+/// the build defines there).
+#[cfg(feature = "diagnostics")]
+fn adds_counts(file: &File) -> bool {
+    file.bindings
+        .iter()
+        .any(|b| b.kind == 7 && b.space == ROOT_CBV_SPACE && (b.lower..=b.upper).contains(&u32::from(SLOT_RT_COUNTS)))
+}
+
 /// vkd3d-proton's hash of a shader (`vkd3d_shader_hash`, FNV-1 over the
 /// bytes): the name of its dumps (`VKD3D_SHADER_DUMP_PATH`).
 fn fnv1(bytes: &[u8]) -> u64 {
@@ -678,6 +688,18 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
         interface = %interface(host),
         "shader replaced"
     );
+    // The folder is shared by builds with and without diagnostics, and holds the outputs of the last
+    // build that compiled: one without them leaves the report's position counters at zero.
+    #[cfg(feature = "diagnostics")]
+    if reads_positions(file) && !adds_counts(file) {
+        tracing::warn!(
+            hash,
+            stage,
+            file = %file.path.display(),
+            "shader replacement reads positions but adds to no counters: compiled by a build without \
+             diagnostics (build this one again); the report's position counters stay at zero"
+        );
+    }
     Some(&file.path)
 }
 
