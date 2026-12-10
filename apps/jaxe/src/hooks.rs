@@ -2090,7 +2090,7 @@ static FENCE_COMPARE: AtomicUsize = AtomicUsize::new(0);
 
 /// With `JAXE_TITLE_FENCE_WAIT=1`: the title's own wait for a fence, which
 /// spins on the fence's memory, blocks instead until a signal of ours moves
-/// the value (`jaxe_gpu::fence::wait_on_value`, woken by `fence::set`) or a
+/// the value (`jaxe_hle::fence::wait_on_value`, woken by `fence::set`) or a
 /// millisecond passes. Off by default. Ported from larp (`apps/larp`
 /// `hooks.rs` `fence_wait`, `LARP_OPT_FENCE_WAIT`, GPL-3.0-or-later),
 /// re-implemented here. Call before the title runs.
@@ -2103,7 +2103,7 @@ pub fn fence_wait(blake3_hex: &str, base: usize) {
         return;
     };
     FENCE_COMPARE.store(base + hook.default_compare, Ordering::Relaxed);
-    jaxe_gpu::fence::wake_title_waits();
+    jaxe_hle::fence::wake_title_waits();
     let f = hook.wait;
     // SAFETY: this build's entry and signature are known, and the title has not started yet.
     match unsafe { jaxe_loader::detour(base + f.rva, f.entry, f.rip_relative, title_fence_wait as *const () as usize, &FENCE_WAIT) } {
@@ -2148,7 +2148,7 @@ extern "system" fn title_fence_wait(fence: *const std::ffi::c_void, expected: u6
     let mut seen = value.load(Ordering::Acquire);
     for spin in 0..=64 {
         // The value of a removed device, or the run's end: the title's own wait decides.
-        if seen == u64::MAX || jaxe_gpu::fence::waits_ended() {
+        if seen == u64::MAX || jaxe_hle::fence::waits_ended() {
             return original();
         }
         if fence_reached(seen, expected) {
@@ -2161,9 +2161,9 @@ extern "system" fn title_fence_wait(fence: *const std::ffi::c_void, expected: u6
     }
     loop {
         // SAFETY: as above.
-        unsafe { jaxe_gpu::fence::wait_on_value(value, seen, 1) };
+        unsafe { jaxe_hle::fence::wait_on_value(value, seen, 1) };
         seen = value.load(Ordering::Acquire);
-        if seen == u64::MAX || jaxe_gpu::fence::waits_ended() {
+        if seen == u64::MAX || jaxe_hle::fence::waits_ended() {
             return original();
         }
         if fence_reached(seen, expected) {
