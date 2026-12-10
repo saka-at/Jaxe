@@ -425,7 +425,10 @@ fn refresh_note(fg_pick: &str, rate: &str, switch: &str, hz: u32) -> Option<Stri
     let digits = rate.trim();
     let digits = digits.strip_prefix('+').unwrap_or(digits);
     let rate = if (1..=9).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()) {
-        digits.parse::<u64>().ok().filter(|r| (1..=1000).contains(r))
+        digits
+            .parse::<u64>()
+            .ok()
+            .filter(|r| (1..=1000).contains(r))
     } else {
         None
     };
@@ -434,11 +437,16 @@ fn refresh_note(fg_pick: &str, rate: &str, switch: &str, hz: u32) -> Option<Stri
         return None;
     }
     let shown_hz = (mhz + 500) / 1000;
-    Some(if ["0", "off", "false"].iter().any(|v| is(switch.trim(), v)) {
-        format!(", more than this {shown_hz} Hz display shows (JAXE_FG_REFRESH_CAP=0)")
-    } else {
-        format!(", game held to {} fps on this {shown_hz} Hz display", (mhz / n + 500) / 1000)
-    })
+    Some(
+        if ["0", "off", "false"].iter().any(|v| is(switch.trim(), v)) {
+            format!(", more than this {shown_hz} Hz display shows (JAXE_FG_REFRESH_CAP=0)")
+        } else {
+            format!(
+                ", game held to {} fps on this {shown_hz} Hz display",
+                (mhz / n + 500) / 1000
+            )
+        },
+    )
 }
 
 /// The value of `JAXE_CARD_BUDGET_MB=<digits>` anywhere in the switches.
@@ -755,7 +763,8 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
         e.set("JAXE_HDR", "1");
         // Menus and HUD at 200 nits, in the game's settings file (its F10 row stays free to change it live);
         // the Detail page's pick over it.
-        game.entry("hdr_paper_white".into()).or_insert_with(|| "200".into());
+        game.entry("hdr_paper_white".into())
+            .or_insert_with(|| "200".into());
     } else {
         // Off is said too: the game's F10 HDR row would otherwise keep an `on` from the settings file
         // while this switch shows Off (the row then says the launcher sets it).
@@ -839,7 +848,12 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     if !is(&fg_pick, "Off") {
         sum.push_str(&format!(" + {fg_pick} frame gen"));
     }
-    if let Some(note) = refresh_note(&fg_pick, e.val("JAXE_FRAME_RATE"), e.val("JAXE_FG_REFRESH_CAP"), ctx.monitor_hz) {
+    if let Some(note) = refresh_note(
+        &fg_pick,
+        e.val("JAXE_FRAME_RATE"),
+        e.val("JAXE_FG_REFRESH_CAP"),
+        ctx.monitor_hz,
+    ) {
         sum.push_str(&note);
     }
     if is(s.get("Compile"), "Smooth") {
@@ -914,9 +928,18 @@ mod tests {
     fn hdr_puts_its_paper_white_in_the_game_settings_and_the_detail_picks_go_there_too() {
         let hw = hw("AMD Radeon RX 9070 XT", "RDNA4", false, 16, 32, 16);
         let off = plan(&hw, &settings(&[]), &Ctx::default());
-        assert_eq!(off.env.get("JAXE_HDR"), Some("0"), "Off is final over the game's F10 row");
+        assert_eq!(
+            off.env.get("JAXE_HDR"),
+            Some("0"),
+            "Off is final over the game's F10 row"
+        );
         assert!(!off.game.contains_key("hdr_paper_white"));
-        for k in ["fov_third_on_foot", "film_grain", "lens_flares", "hdr_peak_nits"] {
+        for k in [
+            "fov_third_on_foot",
+            "film_grain",
+            "lens_flares",
+            "hdr_peak_nits",
+        ] {
             assert!(!off.game.contains_key(k), "{k}: Profile writes nothing");
         }
         let on = plan(&hw, &settings(&[("Hdr", "On")]), &Ctx::default());
@@ -937,7 +960,10 @@ mod tests {
             ]),
             &Ctx::default(),
         );
-        assert_eq!(picked.game["hdr_paper_white"], "default", "the title's own 150 over the launcher's 200");
+        assert_eq!(
+            picked.game["hdr_paper_white"], "default",
+            "the title's own 150 over the launcher's 200"
+        );
         assert_eq!(picked.game["hdr_peak_nits"], "1000");
         assert_eq!(picked.game["fov_third_on_foot"], "100");
         assert_eq!(picked.game["fov_first_vehicle"], "default");
@@ -1132,7 +1158,10 @@ mod tests {
     #[test]
     fn refresh_note_for_frame_generation() {
         // The user's pick: 60 fps cap + FSR 2x on a 60 Hz display.
-        assert_eq!(refresh_note("FSR 2x", "60", "", 60).as_deref(), Some(", game held to 30 fps on this 60 Hz display"));
+        assert_eq!(
+            refresh_note("FSR 2x", "60", "", 60).as_deref(),
+            Some(", game held to 30 fps on this 60 Hz display")
+        );
         assert_eq!(
             refresh_note("FSR 2x", "60", " OFF ", 60).as_deref(),
             Some(", more than this 60 Hz display shows (JAXE_FG_REFRESH_CAP=0)")
@@ -1143,22 +1172,50 @@ mod tests {
         assert_eq!(refresh_note("FSR 2x", "60", "", 0), None);
         assert_eq!(refresh_note("Off", "60", "", 60), None);
         // Uncapped (0, junk) is above any refresh; the multiplier of each pick.
-        assert_eq!(refresh_note("XeSS 3x (OptiScaler)", "0", "", 144).as_deref(), Some(", game held to 48 fps on this 144 Hz display"));
-        assert_eq!(refresh_note("ANR 4x (OptiScaler)", "99999", "", 165).as_deref(), Some(", game held to 41 fps on this 165 Hz display"));
+        assert_eq!(
+            refresh_note("XeSS 3x (OptiScaler)", "0", "", 144).as_deref(),
+            Some(", game held to 48 fps on this 144 Hz display")
+        );
+        assert_eq!(
+            refresh_note("ANR 4x (OptiScaler)", "99999", "", 165).as_deref(),
+            Some(", game held to 41 fps on this 165 Hz display")
+        );
         // As the engine reads the cap: +30 and 00060 are numbers; full-width digits are not (uncapped).
         assert_eq!(refresh_note("FSR 2x", "+30", "", 60), None);
-        assert_eq!(refresh_note("FSR 2x", "00060", "", 60).as_deref(), Some(", game held to 30 fps on this 60 Hz display"));
-        assert_eq!(refresh_note("FSR 2x", "\u{ff16}\u{ff10}", "", 60).as_deref(), Some(", game held to 30 fps on this 60 Hz display"));
+        assert_eq!(
+            refresh_note("FSR 2x", "00060", "", 60).as_deref(),
+            Some(", game held to 30 fps on this 60 Hz display")
+        );
+        assert_eq!(
+            refresh_note("FSR 2x", "\u{ff16}\u{ff10}", "", 60).as_deref(),
+            Some(", game held to 30 fps on this 60 Hz display")
+        );
         // 59.94 Hz (Windows says 59): 30 x 2 fits, as the engine does not hold it; 60 x 2 is held to 30.
         assert_eq!(refresh_note("XeSS 2x", "30", "", 59), None);
-        assert_eq!(refresh_note("FSR 2x", "60", "", 59).as_deref(), Some(", game held to 30 fps on this 60 Hz display"));
-        assert_eq!(refresh_note("XeSS 4x", "60", "", 120).as_deref(), Some(", game held to 30 fps on this 120 Hz display"));
+        assert_eq!(
+            refresh_note("FSR 2x", "60", "", 59).as_deref(),
+            Some(", game held to 30 fps on this 60 Hz display")
+        );
+        assert_eq!(
+            refresh_note("XeSS 4x", "60", "", 120).as_deref(),
+            Some(", game held to 30 fps on this 120 Hz display")
+        );
         let p = plan(
             &hw("AMD Radeon RX 9070 XT", "RDNA4", false, 16, 32, 16),
             &settings(&[("FrameRate", "60"), ("FrameGen", "FSR 2x")]),
-            &Ctx { monitor_width: 1920, monitor_height: 1080, monitor_hz: 60, ..Default::default() },
+            &Ctx {
+                monitor_width: 1920,
+                monitor_height: 1080,
+                monitor_hz: 60,
+                ..Default::default()
+            },
         );
-        assert!(p.summary.contains("60 fps + FSR 2x frame gen, game held to 30 fps on this 60 Hz display"), "{}", p.summary);
+        assert!(
+            p.summary
+                .contains("60 fps + FSR 2x frame gen, game held to 30 fps on this 60 Hz display"),
+            "{}",
+            p.summary
+        );
     }
 
     /// Get-Launch itself against this port: `VICITY_PARITY=<dir>` with
