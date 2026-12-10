@@ -218,6 +218,16 @@ pub(crate) fn switched_off() -> bool {
     std::env::var("JAXE_RT").is_ok_and(|v| v.trim().eq_ignore_ascii_case("off"))
 }
 
+/// Host ray tracing on (set up) or off (`JAXE_RT=off`, or it could not be set up); `None` while not known: before
+/// the title's first ray-tracing call sets it up, and where the builder is not hooked.
+pub(crate) fn state() -> Option<bool> {
+    match READY.get() {
+        Some(ready) => Some(ready.is_some()),
+        None if switched_off() => Some(false),
+        None => None,
+    }
+}
+
 /// [`Ready`] if it is made, without making it.
 fn made() -> Option<&'static Ready> {
     READY.get().and_then(Option::as_ref)

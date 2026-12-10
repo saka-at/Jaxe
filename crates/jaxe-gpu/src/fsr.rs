@@ -161,6 +161,15 @@ impl Drop for Runtime {
 /// The FSR side of a context the title made: the runtime's, if it made one.
 pub(crate) struct Context {
     runtime: Option<Arc<Runtime>>,
+    /// The version its runtime context runs, as the runtime names it (`None`: none made, or not said).
+    running: Option<String>,
+}
+
+impl Context {
+    /// The version this context runs (unlike [`version`], never the one the runtime would pick).
+    pub(crate) fn running(&self) -> Option<&str> {
+        self.running.as_deref()
+    }
 }
 
 /// Since the start: contexts made and destroyed, and refused.
@@ -227,7 +236,7 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
             "FSR: the title's upscaler context was not made: {why}; its dispatches record nothing and the output keeps \
              what it had"
         );
-        (Context { runtime: None }, if result == ffx::OK { ffx::ERROR } else { result })
+        (Context { runtime: None, running: None }, if result == ffx::OK { ffx::ERROR } else { result })
     };
     let Some(api) = ffx::api() else { return refused("no FidelityFX runtime", ffx::ERROR) };
     let Some(mut backend) = ffx::backend() else { return refused("no host device", ffx::ERROR) };
@@ -291,8 +300,8 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
         runs = running.as_deref().unwrap_or("?"),
         "FSR: the title's upscaler context made"
     );
-    *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = running;
-    (Context { runtime: Some(Arc::new(Runtime { context: Mutex::new(context) })) }, ffx::OK)
+    *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = running.clone();
+    (Context { runtime: Some(Arc::new(Runtime { context: Mutex::new(context) })), running }, ffx::OK)
 }
 
 /// `ffxQuery` on an FSR context: the jitter phase count, jitter offset and

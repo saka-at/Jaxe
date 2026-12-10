@@ -539,6 +539,9 @@ function Get-Launch($hw, $s) {
     # Shader build threads picked by hand (System tab): a crash while the shaders are built (amdxc64 in the log) on
     # some drivers goes away with fewer at once.
     switch ($s.CompileThreads) { 'Max' { $e.JAXE_PRELOAD_THREADS = 'max' } 'Fewer' { $e.JAXE_PRELOAD_THREADS = 'medium' } 'Few' { $e.JAXE_PRELOAD_THREADS = 'low' } }
+    # The game window's caption names the profile (and a Detail preset) after the console: the engine cannot know
+    # them (crates/jaxe-gpu/src/caption.rs). Before the Advanced switches, which may give their own.
+    $e.JAXE_CAPTION_NOTE = if ($null -ne $pg) { "$prof, $preset detail" } else { "$prof" }
     # Advanced switches: KEY=value pairs separated by ';' (values may contain spaces).
     foreach ($kv in ($s.Extra -split ';')) { if ($kv.Trim() -match '^(JAXE_\w+)=(.*)$') { $e[$Matches[1]] = $Matches[2].Trim() } }
     $e.Remove('JAXE_COOP')

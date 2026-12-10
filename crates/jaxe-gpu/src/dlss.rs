@@ -843,6 +843,53 @@ static SIZES: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
 pub(crate) fn sizes() -> [u32; 4] {
     SIZES.each_ref().map(|s| s.load(Relaxed))
 }
+
+/// The upscaler that answers the title (the window's caption, `crate::caption`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Answer {
+    /// The context's address.
+    ctx: usize,
+    /// [`DLSS`], [`FSR`] or [`XESS`].
+    pub upscaler: u32,
+    /// The version its runtime runs, where known: FSR's context's, XeSS's library's.
+    pub version: Option<String>,
+    /// Its last dispatch's render and output width.
+    pub widths: [u32; 2],
+}
+
+/// The context whose last dispatch answered (recorded the upscale); `None` before one has, after its dispatch failed,
+/// and once the title destroyed it.
+static ANSWER: Mutex<Option<Answer>> = Mutex::new(None);
+
+/// `ctx`'s dispatch from `render` to `output` (width and height) answered, by `upscaler`, or (`ok` false) failed.
+fn answered(ctx: &Context, upscaler: u32, ok: bool, render: [u32; 2], output: [u32; 2]) {
+    let at = std::ptr::from_ref(ctx) as usize;
+    let widths = [render[0], output[0]];
+    let mut answer = ANSWER.lock().unwrap_or_else(|e| e.into_inner());
+    if !ok {
+        if answer.as_ref().is_some_and(|a| a.ctx == at) {
+            *answer = None;
+        }
+        return;
+    }
+    if let Some(a) = answer.as_mut().filter(|a| a.ctx == at && a.upscaler == upscaler) {
+        a.widths = widths;
+        return;
+    }
+    let version = match upscaler {
+        FSR => ctx.fsr.as_ref().and_then(crate::fsr::Context::running).map(str::to_owned),
+        XESS => crate::xess::version(),
+        _ => None,
+    };
+    *answer = Some(Answer { ctx: at, upscaler, version, widths });
+}
+
+/// The upscaler that answers the title's live context: the one whose last dispatch recorded the upscale, until a
+/// dispatch of that context fails or the title destroys it (switching to its own upscaler at a frame reset, say).
+pub(crate) fn answering() -> Option<Answer> {
+    ANSWER.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// The jitter passed since the last report: x and y, least and most.
 static JITTER: Mutex<Option<[f32; 4]>> = Mutex::new(None);
 /// Diagnostics: the pre-exposure passed since the last report, least and
@@ -978,6 +1025,12 @@ pub extern "system" fn destroy_context(context: *mut *mut c_void, _alloc: *const
     let ctx = unsafe { context.read() };
     if ctx.is_null() {
         return FFX_PARAMETER;
+    }
+    {
+        let mut answer = ANSWER.lock().unwrap_or_else(|e| e.into_inner());
+        if answer.as_ref().is_some_and(|a| a.ctx == ctx as usize) {
+            *answer = None;
+        }
     }
     // SAFETY: made by `create_context`; the title destroys it once.
     drop(unsafe { Box::from_raw(ctx.cast::<Context>()) });
@@ -1315,10 +1368,14 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
         frame_ms,
     );
     if let Some(fsr) = &ctx.fsr {
-        return crate::fsr::dispatch(fsr, ctx.flags, desc, title_list);
+        let code = crate::fsr::dispatch(fsr, ctx.flags, desc, title_list);
+        answered(ctx, FSR, code == FFX_OK, render, upscale);
+        return code;
     }
     if let Some(xess) = &ctx.xess {
-        return crate::xess::dispatch(xess, desc, title_list);
+        let code = crate::xess::dispatch(xess, desc, title_list);
+        answered(ctx, XESS, code == FFX_OK, render, upscale);
+        return code;
     }
     let Some(ngx) = NGX.get() else { return FFX_ERROR };
     let mut code = FFX_ERROR;
@@ -1456,6 +1513,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             );
         }
     }
+    answered(ctx, DLSS, code == FFX_OK, render, upscale);
     code
 }
 

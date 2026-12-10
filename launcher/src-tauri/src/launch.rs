@@ -788,6 +788,13 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     } else if is(ct, "Few") {
         e.set("JAXE_PRELOAD_THREADS", "low");
     }
+    // The game window's caption names the profile (and a Detail preset) after the console: the engine cannot know
+    // them (crates/jaxe-gpu/src/caption.rs). Before the Advanced switches, which may give their own.
+    let mut note = prof.clone();
+    if preset.is_some() {
+        note.push_str(&format!(", {} detail", unstar(s.get("DetailPreset"))));
+    }
+    e.set("JAXE_CAPTION_NOTE", note);
     let extra = s.get("Extra");
     for kv in extra.split(';') {
         if let Some((k, v)) = switch(kv) {
@@ -1076,6 +1083,37 @@ mod tests {
         assert_eq!(p.game["lod_scale"], "1");
         assert_eq!(p.cmd, ["--console", "series-s"]);
         assert!(p.summary.contains(", Medium detail"), "{}", p.summary);
+    }
+
+    #[test]
+    fn caption_note_names_profile_and_preset() {
+        let amd = hw("AMD Radeon RX 9070 XT", "RDNA4", false, 16, 32, 16);
+        let note = |pairs: &[(&str, &str)]| {
+            plan(&amd, &settings(pairs), &Ctx::default())
+                .env
+                .val("JAXE_CAPTION_NOTE")
+                .to_owned()
+        };
+        assert_eq!(note(&[("Profile", "High end")]), "High end");
+        assert_eq!(note(&[("Profile", "Low end")]), "Low end");
+        assert_eq!(
+            note(&[("Profile", "Ultra"), ("DetailPreset", "\u{2605} Ultra")]),
+            "Ultra, Ultra detail"
+        );
+        assert_eq!(
+            note(&[("Profile", "Low end"), ("DetailPreset", "Medium")]),
+            "Low end, Medium detail"
+        );
+        // Not a preset: the profile alone.
+        assert_eq!(
+            note(&[("Profile", "High end"), ("DetailPreset", "Nope")]),
+            "High end"
+        );
+        // An Advanced switch gives its own.
+        assert_eq!(
+            note(&[("Profile", "High end"), ("Extra", "JAXE_CAPTION_NOTE=Mine")]),
+            "Mine"
+        );
     }
 
     #[test]
