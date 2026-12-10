@@ -45,6 +45,8 @@ jobs:
       - name: cargo clippy -p jaxe (informative)
         continue-on-error: true
         shell: pwsh
+        env:
+          CARGO_TERM_COLOR: never
         run: |
           cargo clippy -p jaxe --locked --message-format short 2>&1 | Tee-Object -Variable out | Out-Host
           $n = @($out | Select-String -Pattern ': warning: ').Count
