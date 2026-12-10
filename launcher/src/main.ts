@@ -2873,7 +2873,7 @@ async function crashCheck() {
       });
       if (a === "save") await saveLogs();
     }
-    // A driver stop ('device removed') on an AMD card with the crash fix on Auto and not on by itself (RX 6000).
+    // A driver stop ('device removed') on an AMD card with the crash fix on Auto, not an RX 6000 (On adds exact mesh counts there).
     if (c.deviceRemoved && (values.CrashFix ?? "Auto") === "Auto" && boot.hardware.vendor === "AMD" && boot.hardware.family !== "RDNA2") {
       const a = await modal({
         icon: ICON_CRASH,
