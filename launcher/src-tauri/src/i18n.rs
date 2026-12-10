@@ -74,17 +74,16 @@ fn index(name: &str) -> usize {
     LANGUAGES.iter().position(|(l, _)| *l == n).unwrap_or(0)
 }
 
-/// The language picked now (its file's code).
-pub fn code() -> &'static str {
-    LANGUAGES[CURRENT.load(Ordering::Relaxed)].1
-}
-
 fn look(lang: usize, key: &str) -> String {
     look_in(tables(), lang, key)
 }
 
 fn look_in(t: &[Table], lang: usize, key: &str) -> String {
-    if let Some(v) = t.get(lang).and_then(|t| t.get(key)).filter(|v| !v.is_empty()) {
+    if let Some(v) = t
+        .get(lang)
+        .and_then(|t| t.get(key))
+        .filter(|v| !v.is_empty())
+    {
         return v.clone();
     }
     // English has every key the code asks for (the tests below check it); the key itself is the last resort.
@@ -103,9 +102,11 @@ fn fill(text: String, args: &[(&str, &dyn Display)]) -> String {
     while let Some(open) = rest.find('{') {
         out.push_str(&rest[..open]);
         let after = &rest[open + 1..];
-        let value = after
-            .find('}')
-            .and_then(|close| args.iter().find(|(n, _)| *n == &after[..close]).map(|(_, v)| (close, v)));
+        let value = after.find('}').and_then(|close| {
+            args.iter()
+                .find(|(n, _)| *n == &after[..close])
+                .map(|(_, v)| (close, v))
+        });
         match value {
             Some((close, v)) => {
                 out.push_str(&v.to_string());
@@ -272,7 +273,9 @@ mod tests {
             for k in en.keys() {
                 match t.get(k) {
                     None => problems.push(format!("{code} ({name}): {k} is missing")),
-                    Some(v) if v.trim().is_empty() => problems.push(format!("{code}: {k} is empty")),
+                    Some(v) if v.trim().is_empty() => {
+                        problems.push(format!("{code}: {k} is empty"))
+                    }
                     _ => {}
                 }
             }
@@ -282,7 +285,12 @@ mod tests {
                 }
             }
         }
-        assert!(problems.is_empty(), "{} problems:\n{}", problems.len(), problems.join("\n"));
+        assert!(
+            problems.is_empty(),
+            "{} problems:\n{}",
+            problems.len(),
+            problems.join("\n")
+        );
     }
 
     #[test]
@@ -300,7 +308,11 @@ mod tests {
                 };
                 // English's own plural forms agree with each other: every form names the same placeholders.
                 if holes(&v) != holes(want) {
-                    problems.push(format!("{code}: {k}: {:?} against English {:?}", holes(&v), holes(want)));
+                    problems.push(format!(
+                        "{code}: {k}: {:?} against English {:?}",
+                        holes(&v),
+                        holes(want)
+                    ));
                 }
             }
         }
@@ -309,10 +321,17 @@ mod tests {
                 && let Some(o) = en.get(&format!("{base}.other"))
                 && holes(v) != holes(o)
             {
-                problems.push(format!("en: {k} and {base}.other name different placeholders"));
+                problems.push(format!(
+                    "en: {k} and {base}.other name different placeholders"
+                ));
             }
         }
-        assert!(problems.is_empty(), "{} problems:\n{}", problems.len(), problems.join("\n"));
+        assert!(
+            problems.is_empty(),
+            "{} problems:\n{}",
+            problems.len(),
+            problems.join("\n")
+        );
     }
 
     #[test]
@@ -339,8 +358,12 @@ mod tests {
     #[test]
     fn a_missing_key_falls_back_to_english() {
         // Made-up tables: German has one text, another empty, and lacks the third.
-        let en: Table = [("a", "Apple"), ("b", "Bee"), ("c", "Cat {name}")].map(|(k, v)| (k.to_owned(), v.to_owned())).into();
-        let de: Table = [("a", "Apfel"), ("b", "")].map(|(k, v)| (k.to_owned(), v.to_owned())).into();
+        let en: Table = [("a", "Apple"), ("b", "Bee"), ("c", "Cat {name}")]
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .into();
+        let de: Table = [("a", "Apfel"), ("b", "")]
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .into();
         let t = [en, de];
         assert_eq!(look_in(&t, 1, "a"), "Apfel");
         assert_eq!(look_in(&t, 1, "b"), "Bee");
@@ -348,9 +371,9 @@ mod tests {
         // With the real tables every English key gives a text in every language, never the key or nothing.
         let real = tables();
         for (k, v) in &real[0] {
-            for lang in 0..LANGUAGES.len() {
+            for (lang, (_, code)) in LANGUAGES.iter().enumerate() {
                 let got = look_in(real, lang, k);
-                assert!(!got.is_empty() && (got != *k || v == k), "{}: {k}", LANGUAGES[lang].1);
+                assert!(!got.is_empty() && (got != *k || v == k), "{code}: {k}");
             }
         }
     }
@@ -371,7 +394,10 @@ mod tests {
         assert_eq!(plural("fr", 0), "one");
         assert_eq!(plural("en", 0), "other");
         assert_eq!(plural("ja", 1), "other");
-        assert_eq!(fill("{a} and {b} {c}".into(), &[("a", &1), ("b", &"x")]), "1 and x {c}");
+        assert_eq!(
+            fill("{a} and {b} {c}".into(), &[("a", &1), ("b", &"x")]),
+            "1 and x {c}"
+        );
     }
 
     /// Every key the code names (`t("…")`, `tn("…")`, `th("…")` in the window, `tr!("…")` and `trn!("…")` here) is
@@ -383,7 +409,8 @@ mod tests {
         for (file, text) in sources() {
             for (key, plural) in used_keys(&text) {
                 let ok = if plural {
-                    en.contains_key(&format!("{key}.one")) && en.contains_key(&format!("{key}.other"))
+                    en.contains_key(&format!("{key}.one"))
+                        && en.contains_key(&format!("{key}.other"))
                 } else {
                     en.contains_key(&key)
                 };
@@ -516,7 +543,13 @@ mod tests {
 
     fn pieces(src: &str, ts: bool) -> Vec<(usize, String)> {
         let mut out = Vec::new();
-        let mut lx = Lexer { cs: src.chars().collect(), i: 0, line: 0, ts, out: &mut out };
+        let mut lx = Lexer {
+            cs: src.chars().collect(),
+            i: 0,
+            line: 0,
+            ts,
+            out: &mut out,
+        };
         lx.code(false);
         out
     }
@@ -536,13 +569,19 @@ mod tests {
         /// The last non-blank character before `i`, and the code before it (for key calls and regular expressions).
         fn before(&self, i: usize) -> String {
             let from = i.saturating_sub(40);
-            self.cs[from..i].iter().collect::<String>().trim_end().to_owned()
+            self.cs[from..i]
+                .iter()
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
         }
         fn key_call(&self, at: usize) -> bool {
             let b = self.before(at);
             ["t(", "th(", "tn(", "tr!(", "trn!("].iter().any(|p| {
                 b.ends_with(p)
-                    && !b[..b.len() - p.len()].ends_with(|x: char| x.is_ascii_alphanumeric() || x == '_' || x == '.' || x == '$')
+                    && !b[..b.len() - p.len()].ends_with(|x: char| {
+                        x.is_ascii_alphanumeric() || x == '_' || x == '.' || x == '$'
+                    })
             })
         }
         /// Code until the end, or (in a template's `${`) until its closing brace.
@@ -558,7 +597,9 @@ mod tests {
                     '/' if self.peek(1) == Some('*') => {
                         self.bump();
                         self.bump();
-                        while self.peek(0).is_some() && !(self.peek(0) == Some('*') && self.peek(1) == Some('/')) {
+                        while self.peek(0).is_some()
+                            && !(self.peek(0) == Some('*') && self.peek(1) == Some('/'))
+                        {
                             self.bump();
                         }
                         self.bump();
@@ -571,7 +612,11 @@ mod tests {
                     '`' if self.ts => self.template(),
                     'r' if !self.ts
                         && matches!(self.peek(1), Some('"') | Some('#'))
-                        && !self.i.checked_sub(1).and_then(|j| self.cs.get(j)).is_some_and(|x| x.is_alphanumeric() || *x == '_') =>
+                        && !self
+                            .i
+                            .checked_sub(1)
+                            .and_then(|j| self.cs.get(j))
+                            .is_some_and(|x| x.is_alphanumeric() || *x == '_') =>
                     {
                         self.raw_string()
                     }
@@ -598,7 +643,9 @@ mod tests {
                 return false;
             }
             let b = self.before(self.i);
-            b.is_empty() || b.ends_with(|c: char| "(,=:[!&|?{};+-*%<>~^".contains(c)) || b.ends_with("return")
+            b.is_empty()
+                || b.ends_with(|c: char| "(,=:[!&|?{};+-*%<>~^".contains(c))
+                || b.ends_with("return")
         }
         fn regex(&mut self) {
             self.bump();
@@ -673,10 +720,14 @@ mod tests {
                 self.bump();
             }
             self.bump();
-            let end: String = std::iter::once('"').chain(std::iter::repeat_n('#', hashes)).collect();
+            let end: String = std::iter::once('"')
+                .chain(std::iter::repeat_n('#', hashes))
+                .collect();
             let mut body = String::new();
             while self.peek(0).is_some() {
-                let rest: String = self.cs[self.i..(self.i + end.len()).min(self.cs.len())].iter().collect();
+                let rest: String = self.cs[self.i..(self.i + end.len()).min(self.cs.len())]
+                    .iter()
+                    .collect();
                 if rest == end {
                     for _ in 0..end.len() {
                         self.bump();
@@ -720,11 +771,19 @@ mod tests {
             self.emit(line, &body, true);
         }
         fn emit(&mut self, line: usize, body: &str, html: bool) {
-            let parts = if html { html_text(body) } else { vec![(0, body.to_owned())] };
+            let parts = if html {
+                html_text(body)
+            } else {
+                vec![(0, body.to_owned())]
+            };
             for (off, part) in parts {
                 let l = line + body[..off].matches('\n').count();
                 for (k, p) in part.split('\u{1}').enumerate() {
-                    let before = part.split('\u{1}').take(k).map(|x| x.matches('\n').count()).sum::<usize>();
+                    let before = part
+                        .split('\u{1}')
+                        .take(k)
+                        .map(|x| x.matches('\n').count())
+                        .sum::<usize>();
                     self.out.push((l + before, p.to_owned()));
                 }
             }
@@ -739,7 +798,9 @@ mod tests {
         let mut start = 0;
         let mut i = 0;
         while i < b.len() {
-            let tag = b[i] == b'<' && b.get(i + 1).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'/' || *c == b'!');
+            let tag = b[i] == b'<'
+                && b.get(i + 1)
+                    .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'/' || *c == b'!');
             if !tag {
                 i += 1;
                 continue;
@@ -750,7 +811,10 @@ mod tests {
             for attr in ["title=\"", "aria-label=\"", "placeholder=\"", "alt=\""] {
                 if let Some(a) = t.find(attr) {
                     let v = &t[a + attr.len()..];
-                    out.push((i + a + attr.len(), v[..v.find('"').unwrap_or(v.len())].to_owned()));
+                    out.push((
+                        i + a + attr.len(),
+                        v[..v.find('"').unwrap_or(v.len())].to_owned(),
+                    ));
                 }
             }
             i = end + 1;
@@ -762,7 +826,6 @@ mod tests {
         out
     }
 
-
     /// Two or more words of letters with a capital first (a sentence or a label), or four words in any case.
     fn looks_like_text(s: &str) -> bool {
         let s = s.trim();
@@ -772,11 +835,13 @@ mod tests {
             .collect();
         let wordy = |w: &&str| {
             let w = w.trim_matches(|c: char| ".,:;!?()'\"…".contains(c));
-            w.len() >= 2 && w.chars().all(|c| c.is_alphabetic() || c == '\'' || c == '-')
+            w.len() >= 2
+                && w.chars()
+                    .all(|c| c.is_alphabetic() || c == '\'' || c == '-')
         };
         let n = words.iter().filter(|w| wordy(w)).count();
-        let first_cap = s.chars().next().is_some_and(char::is_uppercase)
-            && words.first().is_some_and(wordy);
+        let first_cap =
+            s.chars().next().is_some_and(char::is_uppercase) && words.first().is_some_and(wordy);
         // Code (paths, selectors, format strings) is not text: few letters among other signs.
         let letters = s.chars().filter(|c| c.is_alphabetic() || *c == ' ').count();
         let mostly_words = letters * 10 >= s.chars().count() * 8;
