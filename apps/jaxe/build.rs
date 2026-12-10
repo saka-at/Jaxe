@@ -16,6 +16,15 @@
 //! (native D3D12 refuses a container without one outside developer mode);
 //! `-Qstrip_reflect` drops the reflection part, which no runtime reads.
 //!
+//! Defines ([`defines`]): a build with the `diagnostics` feature compiles with
+//! `-D JAXE_RT_COUNTS`, which keeps the ray-tracing replacements' counter
+//! atomics the report reads (without it they are compiled out; ported from a
+//! fork of this layer, GPL-3.0-or-later). Builds with and without the feature
+//! share the output folder, so the defines the outputs were compiled with are
+//! kept beside it (`<folder>.defines`); when they differ from this build's, the
+//! sources (or, for an include, all of them) whose text names a define that
+//! changed are compiled again, and nothing else.
+//!
 //! The script runs again when anything under `shaders/` changes, and when
 //! the output folder does: a compiled file taken out of it (to see a fault
 //! go with a replacement) is put back by the next build. A build that
@@ -38,6 +47,12 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/NOEXP");
     }
     replacements();
+}
+
+/// The defines a build can compile the replacements with, and whether this one does (by the
+/// package's features): a source that names one is compiled again when the choice changes.
+fn defines() -> [(&'static str, bool); 1] {
+    [("JAXE_RT_COUNTS", std::env::var_os("CARGO_FEATURE_DIAGNOSTICS").is_some())]
 }
 
 /// A replacement's stage names and dxc's target profiles.
@@ -93,10 +108,11 @@ fn dxc() -> PathBuf {
 
 /// One file compiled; written beside the output and renamed, so a reader
 /// never sees half a file, and on failure the old output stays.
-fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str) -> Result<(), String> {
+fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str, defines: &[&str]) -> Result<(), String> {
     let part = to.with_extension("dxil.part");
     let run = Command::new(dxc)
         .args(["-nologo", "-T", profile, "-E", "main", "-HV", "2021", "-O3", "-Qstrip_reflect"])
+        .args(defines.iter().flat_map(|d| ["-D", d]))
         .arg(from)
         .arg("-Fo")
         .arg(&part)
@@ -108,18 +124,53 @@ fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str) -> Result<(), Stri
     std::fs::rename(&part, to).map_err(|e| format!("{}: {e}", to.display()))
 }
 
+/// The defines whose choice differs between this build and the outputs in a folder, by the
+/// stamp `stamp` beside it (the defines they were compiled with, one a line): all of them
+/// when there is no stamp (outputs of a build before it, or none).
+fn changed_defines(stamp: &Path) -> Vec<&'static str> {
+    let was = std::fs::read_to_string(stamp).ok();
+    defines()
+        .into_iter()
+        .filter(|(name, on)| was.as_deref().is_none_or(|was| was.lines().any(|l| l.trim() == *name) != *on))
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// Whether the text of `path` names any of `defines`.
+fn names_any(path: &Path, defines: &[&str]) -> bool {
+    !defines.is_empty() && std::fs::read_to_string(path).is_ok_and(|text| defines.iter().any(|d| text.contains(d)))
+}
+
+/// Whether an include under `dir` names any of `defines`.
+fn include_names_any(dir: &Path, defines: &[&str]) -> bool {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().any(|entry| {
+        let path = entry.path();
+        if path.is_dir() {
+            include_names_any(&path, defines)
+        } else {
+            matches!(path.extension().and_then(|e| e.to_str()), Some("hlsli" | "h")) && names_any(&path, defines)
+        }
+    })
+}
+
 fn replacements() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-    replacements_in(&repo.join("shaders").join("replace"), &repo.join("target").join("shader-replace"));
+    let target = repo.join("target");
+    replacements_in(
+        &repo.join("shaders").join("replace"),
+        &target.join("shader-replace"),
+        &target.join("shader-replace.defines"),
+    );
     // Variants read in place of a replacement by a launch switch (the final pass with the title's vignette:
-    // JAXE_VIGNETTE=on).
+    // JAXE_VIGNETTE=on). Its stamp is not in the folder above, which the layer reads.
     replacements_in(
         &repo.join("shaders").join("replace").join("vignette"),
-        &repo.join("target").join("shader-replace").join("vignette"),
+        &target.join("shader-replace").join("vignette"),
+        &target.join("shader-replace-vignette.defines"),
     );
 }
 
-fn replacements_in(sources: &Path, out: &Path) {
+fn replacements_in(sources: &Path, out: &Path, stamp: &Path) {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     let shaders = repo.join("shaders");
     let (sources, out) = (sources.to_path_buf(), out.to_path_buf());
@@ -134,6 +185,9 @@ fn replacements_in(sources: &Path, out: &Path) {
     std::fs::create_dir_all(&out).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
     let mut include = None;
     newest_include(&shaders, &mut include);
+    let defines: Vec<&str> = defines().into_iter().filter(|(_, on)| *on).map(|(name, _)| name).collect();
+    let changed = changed_defines(stamp);
+    let every = !changed.is_empty() && include_names_any(&shaders, &changed);
     let mut compiler: Option<PathBuf> = None;
     let mut failed: Vec<String> = Vec::new();
     for path in &files {
@@ -160,12 +214,21 @@ fn replacements_in(sources: &Path, out: &Path) {
             continue;
         }
         let to = out.join(format!("{name}.dxil"));
-        if modified(&to).is_some_and(|made| Some(made) >= from && Some(made) >= include) {
+        if modified(&to).is_some_and(|made| Some(made) >= from && Some(made) >= include)
+            && !every
+            && !names_any(path, &changed)
+        {
             continue;
         }
-        if let Err(e) = compile(compiler.get_or_insert_with(dxc), path, &to, profile) {
+        if let Err(e) = compile(compiler.get_or_insert_with(dxc), path, &to, profile, &defines) {
             failed.push(e);
         }
     }
     assert!(failed.is_empty(), "replacement shaders:\n{}", failed.join("\n"));
+    // Written once every output is this build's; a stamp that cannot be written leaves the
+    // next build to compile those sources again.
+    if !changed.is_empty() {
+        let lines: String = defines.iter().map(|d| format!("{d}\n")).collect();
+        let _ = std::fs::write(stamp, lines);
+    }
 }
