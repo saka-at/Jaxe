@@ -60,6 +60,10 @@ $opts = [ordered]@{
     D_global_illumination_quality = 'Profile', 'low', 'high'
     D_motion_blur = 'Profile', 'off', 'on'
     D_exposure = 'Profile', '-0.25', '+0.5'
+    D_fov_third_on_foot = 'Profile', 'default', '100'
+    D_film_grain = 'Profile', 'off', 'on'
+    D_hdr_paper_white = 'Profile', 'default', '150', '250'
+    D_hdr_peak_nits = 'Profile', 'default', '1000'
 }
 $gpus = @(
     @{ Gpu = 'AMD Radeon RX 9070 XT'; Gen = 'RDNA4'; Rtx = $false }

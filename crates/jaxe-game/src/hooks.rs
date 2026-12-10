@@ -1227,6 +1227,10 @@ pub struct Hooks {
     pub weather: Option<Weather>,
     pub speech: Option<Speech>,
     pub first_person: Option<FirstPerson>,
+    /// The gameplay camera's field of view (`jaxe_hle::fov`).
+    pub field_of_view: Option<FieldOfView>,
+    /// The vignette, film grain and lens flares switches (`jaxe_hle::screenfx`).
+    pub screen_effects: Option<ScreenEffects>,
     /// Limit on camera turn rate between frames; removing it keeps motion vectors accurate during fast turns.
     pub camera_turn_limit: Option<Load>,
     /// Offsets in the image of `mov r8d, 10h` (`41 B8 10 00 00 00`), the
@@ -2055,6 +2059,26 @@ const HOOKS: &[Hooks] = &[Hooks {
         view_state: 0x507_3C20,
         view_mode_at: 0x98,
     }),
+    // Ported from larp (GPL-3.0-or-later), commit cd23ba3.
+    field_of_view: Some(FieldOfView {
+        // call 0x140874e80.
+        viewport_call: CallSite { rva: 0x4A2_4896, bytes: [0xE8, 0xE5, 0x05, 0xE5, 0xFB] },
+        viewport_from_frame: 0x87_4E80,
+        frame_fov_at: 0x50,
+        gameplay_director: 0x99F_ECE8,
+        cinematic_directors: [0x98C_1470, 0x98C_1478],
+        dominant_director: 0x98C_14E8,
+        render_state_at: 0x258,
+        paused_at: 0x25E,
+    }),
+    // Ported from larp (GPL-3.0-or-later), commits b55f492, be515ff and 0154d7f.
+    screen_effects: Some(ScreenEffects {
+        // call 0x14162ddb0.
+        build_call: CallSite { rva: 0x162_DDA4, bytes: [0xE8, 0x07, 0x00, 0x00, 0x00] },
+        builder: 0x162_DDB0,
+        values: 0xAB4_8D40,
+        vignette_tables: [0x765_9A80, 0x765_9B90],
+    }),
     // ja +326h -> nops (ported from SAS 1.4.2, GPL-3.0-or-later).
     camera_turn_limit: Some(Load {
         rva: 0x87_52D4,
@@ -2082,6 +2106,52 @@ pub struct FirstPerson {
     /// that holds the view mode, a u32 at `view_mode_at` in it.
     pub view_state: usize,
     pub view_mode_at: usize,
+}
+
+/// The gameplay camera's field of view (`jaxe_hle::fov`; ported from larp,
+/// GPL-3.0-or-later, commit cd23ba3). The title keeps the frame of the
+/// camera it renders (matrix, then the vertical field of view in degrees,
+/// near and far), copies it each tick and makes the main viewport from the
+/// copy at one call: widened there, the projection, culling, the
+/// upscaler's and frame generation's camera all follow, and the title's own
+/// frame is never written.
+#[derive(Debug, Clone, Copy)]
+pub struct FieldOfView {
+    /// The call that makes the main viewport from a camera frame (`rcx`
+    /// the viewport, `rdx` the title's local copy of the frame).
+    pub viewport_call: CallSite,
+    /// Offset in the image of the function it calls.
+    pub viewport_from_frame: usize,
+    /// The frame's vertical field of view, degrees (`f32`).
+    pub frame_fov_at: usize,
+    /// Offsets in the image of the camera directors' pointers: gameplay's,
+    /// the two cinematic ones, and the one rendered (`camInterface`).
+    pub gameplay_director: usize,
+    pub cinematic_directors: [usize; 2],
+    pub dominant_director: usize,
+    /// In a director: its render state (`u32`, below 3 rendering or
+    /// blending) and its paused flag (`u8`).
+    pub render_state_at: usize,
+    pub paused_at: usize,
+}
+
+/// The post-processing settings the title builds once a frame from the
+/// frame's time-of-day values and the vignettes asked for
+/// (`jaxe_hle::screenfx`; ported from larp, GPL-3.0-or-later, commits
+/// b55f492, be515ff and 0154d7f).
+#[derive(Debug, Clone, Copy)]
+pub struct ScreenEffects {
+    /// The one call that builds them.
+    pub build_call: CallSite,
+    /// Offset in the image of the builder.
+    pub builder: usize,
+    /// Offset in the image of the frame's values, one `f32` a variable by
+    /// its index (the title's table of variables, 24 bytes each: index,
+    /// name hash, default, has the name's hash at that index).
+    pub values: usize,
+    /// Offsets in the image of the two tables of vignettes asked for, each
+    /// four entries of 0x40 bytes from +0x10.
+    pub vignette_tables: [usize; 2],
 }
 
 /// The hooks of the build with this BLAKE3 hash, if we have any for it.
@@ -2185,5 +2255,17 @@ mod weather_tests {
         let disp = i32::from_le_bytes(w.get_prev_day_pattern.entry[5..9].try_into().unwrap()) as isize;
         let target = (w.get_prev_day_pattern.rva + 9).wrapping_add_signed(disp);
         assert_eq!(target, w.globals.weather_sets_ptr);
+    }
+
+    #[test]
+    fn the_picture_hooks_call_sites_are_calls_to_the_functions_named() {
+        let h = hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93").expect("the build's entry");
+        let fov = h.field_of_view.expect("field of view");
+        let fx = h.screen_effects.expect("screen effects");
+        for (site, target) in [(fov.viewport_call, fov.viewport_from_frame), (fx.build_call, fx.builder)] {
+            assert_eq!(site.bytes[0], 0xE8);
+            let rel = i32::from_le_bytes(site.bytes[1..5].try_into().unwrap()) as isize;
+            assert_eq!((site.rva + 5).wrapping_add_signed(rel), target, "call at {:#x}", site.rva);
+        }
     }
 }

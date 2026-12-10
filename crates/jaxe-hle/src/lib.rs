@@ -30,6 +30,7 @@ macro_rules! assert_layout {
 
 pub mod coopui;
 pub mod firstperson;
+pub mod fov;
 mod host;
 pub mod modules;
 pub mod iconswap;
@@ -38,6 +39,7 @@ pub mod mousehook;
 mod registry;
 pub mod rainrange;
 pub mod runtime;
+pub mod screenfx;
 pub mod settings;
 
 pub use host::HostPolicy;
