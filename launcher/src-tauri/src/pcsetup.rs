@@ -821,7 +821,7 @@ pub fn run(_inp: &Input) -> Vec<Check> {
 /// The ViCity community on Fluxer (the rail's Join Fluxer button, link `fluxer`).
 pub const FLUXER_INVITE: &str = "https://fluxer.gg/C2pOGQfG";
 /// The PayPal page that supports ViCity (the rail's Support button, link `support`). Empty: no Support button.
-pub const SUPPORT_PAYPAL: &str = "";
+pub const SUPPORT_PAYPAL: &str = "https://paypal.me/sakacom";
 
 /// A community address that may be opened: https, with nothing that a command line (explorer.exe's) could split,
 /// quote or expand (`%` only as an escape such as `%40`). Anything else opens nothing.
