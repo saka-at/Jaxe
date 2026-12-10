@@ -620,6 +620,8 @@ function morph(from: Node, to: Node) {
     if (from.nodeValue !== to.nodeValue) from.nodeValue = to.nodeValue;
     return;
   }
+  // A slider being dragged keeps its place and its label until it is let go.
+  if (fe.classList.contains("slider") && fe.contains(document.activeElement)) return;
   // The pointer's light on a card is set live, not by the template: kept.
   const style = (fe as HTMLElement).style;
   const live = style ? LIVE.map((p) => [p, style.getPropertyValue(p)]).filter(([, v]) => v) : [];
@@ -668,8 +670,8 @@ function render() {
     m.innerHTML = html;
     m.scrollTop = 0;
   } else patch(m, html);
-  // The tip's row may have been rebuilt.
-  if (tip && !tip.for.isConnected) hideTip(true);
+  // The tip's row may have been rebuilt, or its button be something else now (Play turned Preparing).
+  if (tip && (!tip.for.isConnected || !tip.for.hasAttribute("data-tip"))) hideTip(true);
   wire(m);
 }
 
@@ -711,6 +713,13 @@ function wire(m: HTMLElement) {
   m.querySelectorAll<HTMLButtonElement>("[data-open]").forEach((b) => (b.onclick = () => openFolder(b.dataset.open!)));
   m.querySelectorAll<HTMLButtonElement>("[data-act]").forEach((b) => (b.onclick = () => act(b.dataset.act!)));
   m.querySelectorAll<HTMLButtonElement>("[data-pick]").forEach((b) => (b.onclick = pickFolder));
+  // The info mark opens and closes its explanation on a click or a tap, too.
+  m.querySelectorAll<HTMLButtonElement>(".info").forEach((b) => (b.onclick = () => {
+    const t = b.closest<HTMLElement>("[data-tip]");
+    if (!t) return;
+    if (tip?.for === t) hideTip();
+    else showTip(t);
+  }));
   m.querySelectorAll<HTMLButtonElement>("[data-look]").forEach((b) => (b.onclick = (e) => setLook(b.dataset.look!, e.clientX, e.clientY)));
   const reset = m.querySelector<HTMLButtonElement>("#reset-page");
   if (reset) reset.onclick = () => {
@@ -871,7 +880,8 @@ async function start() {
   });
   document.addEventListener("focusout", () => hideTip());
   document.addEventListener("pointerdown", (e) => {
-    hideTip(true);
+    if (!(e.target as Element).closest?.(".info")) hideTip(true);
+    else clearTimeout(tipTimer);
     if (menu && !menu.el.contains(e.target as Node) && !menu.btn.contains(e.target as Node)) closeMenu();
   });
   window.addEventListener("resize", () => { closeMenu(); hideTip(true); movePill(); });

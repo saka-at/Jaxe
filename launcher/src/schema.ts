@@ -6,7 +6,7 @@ import helpJson from "./help.json";
 
 export const help: Record<string, string> = helpJson;
 // In jaxe.ps1 the theme also colours its own launcher; this one has its own looks (bottom left).
-help.Theme = help.Theme.replace("The colours of this launcher and of the game's F10 menu and F3 panel.", "The colours of the game's F10 menu and F3 panel (and of the classic launcher). This launcher's own look is picked at the bottom left.").replace(" The launcher changes colour at once, without restarting.", "");
+help.Theme = help.Theme.replace("The colours of this launcher and of the game's F10 menu and F3 panel.", "The colours of the game's F10 menu and F3 panel (and of the classic launcher). This launcher's own look is picked under Tools.").replace(" The launcher changes colour at once, without restarting.", "");
 
 /** The top quality choice is marked with a star in the list; never saved with it. */
 export const STAR = "★ ";

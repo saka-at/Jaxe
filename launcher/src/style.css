@@ -285,8 +285,8 @@ h2 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.005em; }
 .rows { display: flex; flex-direction: column; margin: -6px -10px; }
 .row { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 54px; padding: 8px 10px; border-radius: 12px; }
 .row + .row::before { content: ""; position: absolute; left: 10px; right: 10px; top: 0; height: 1px; background: var(--edge); }
-.rl { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; font-size: 14px; font-weight: 500; cursor: help; }
-.rl .lbl { white-space: nowrap; }
+.rl { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; font-size: 14px; font-weight: 500; cursor: help; }
+.rl .lbl { text-wrap: balance; }
 .info { flex-shrink: 0; width: 16px; height: 16px; color: var(--faint); transition: color 0.2s; }
 .info svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .rl:hover .info, .info:focus-visible { color: var(--acc); }
