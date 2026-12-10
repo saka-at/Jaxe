@@ -609,6 +609,11 @@ pub(crate) fn making() -> u64 {
     make::waiting()
 }
 
+/// Title threads' waits for pipelines not made yet since the last call (`make::take_waits`).
+pub(crate) fn take_waits() -> [u64; 4] {
+    make::take_waits()
+}
+
 /// Host pipelines, for the performance panel: made (compiled by the
 /// driver) and loaded from the library since the start; being made now (our
 /// translation and the driver's compile), and queued and not made yet.
@@ -676,6 +681,22 @@ pub(crate) fn is_skipped(this: This) -> bool {
         }
     }
     skipped
+}
+
+/// Why a draw or dispatch with `this` was not run, for the release drop line (`crate::dropwhy`).
+pub(crate) fn drop_why(this: This) -> crate::dropwhy::Why {
+    use crate::dropwhy::Why;
+    if this.is_null() {
+        return Why::Other;
+    }
+    if is_skipped(this) {
+        return Why::Named;
+    }
+    let p = pipeline(this);
+    if p.builder {
+        return Why::Other;
+    }
+    make::drop_why(&p.host)
 }
 
 /// Counts a draw or dispatch of `this` intentionally skipped or dropped
@@ -976,8 +997,8 @@ pub(crate) fn removal_note() -> String {
 }
 
 /// `dump` prints every thread's stack (`jaxe_loader::dump_stacks`); the
-/// stall observer calls it once a run, at its second report of a stall
-/// (`crate::stall`).
+/// stall observer calls it at a stall's first report and once more if the
+/// stall goes on, at most twice a run (`crate::stall`).
 pub fn stacks_at_stall(dump: fn()) {
     crate::stall::stacks_with(dump);
 }

@@ -2287,22 +2287,48 @@ pub fn screen_effects(blake3_hex: &str, base: usize) {
     }
 }
 
-/// Removes the title's per-frame camera turn clamp so motion vectors stay true in
-/// fast turns for upscalers and frame generation (`JAXE_TURN_LIMIT=1` restores
-/// it; ported from SAS 1.4.2, GPL-3.0-or-later).
+/// `JAXE_TURN_LIMIT=0` removes the title's per-frame camera turn clamp, so
+/// motion vectors stay true in fast turns for upscalers and frame generation
+/// (ported from SAS 1.4.2, GPL-3.0-or-later). Kept by default, as in Jaxe
+/// v2026.12.10.1 (ported from there): with it removed players saw the world
+/// smear while driving and turning (tail lights trailing), which builds that
+/// keep the title's own clamp do not show. The cost of keeping it: in a turn
+/// faster than the clamp the motion vectors stay short of the camera's real
+/// turn, so the upscaler and frame generation reproject such frames less
+/// exactly (a trail at edges in fast mouse flicks).
 pub fn camera_turn_limit(blake3_hex: &str, base: usize) {
     let Some(l) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.camera_turn_limit.as_ref()) else {
         tracing::warn!("hook: none for this build (camera turn limit): fast-turn motion vectors stay clamped");
         return;
     };
-    if std::env::var_os("JAXE_TURN_LIMIT").is_some_and(|v| v == "1") {
-        tracing::info!("hook: camera turn-rate clamp kept (JAXE_TURN_LIMIT=1)");
+    if !turn_clamp_removed(std::env::var_os("JAXE_TURN_LIMIT").as_deref()) {
+        tracing::info!("hook: camera turn-rate clamp kept (the title's own; JAXE_TURN_LIMIT=0 removes it)");
         return;
     }
     // SAFETY: exact build image mapped at `base`, before title code runs; `patch` checks `l.old`.
     match unsafe { jaxe_loader::patch(base + l.rva, l.old, l.new) } {
         Ok(()) => tracing::info!("hook: motion vectors follow the camera through fast turns (title+{:#x})", l.rva),
         Err(e) => tracing::warn!("hook: camera turn-rate clamp at title+{:#x} not patched: {e}", l.rva),
+    }
+}
+
+/// Whether `JAXE_TURN_LIMIT` (its value, if set) asks for the camera turn clamp to be removed: only `0` does.
+fn turn_clamp_removed(v: Option<&std::ffi::OsStr>) -> bool {
+    v.is_some_and(|v| v == "0")
+}
+
+#[cfg(test)]
+mod turn_limit_tests {
+    use super::turn_clamp_removed;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn the_titles_turn_clamp_is_kept_unless_switched_off() {
+        assert!(!turn_clamp_removed(None));
+        assert!(!turn_clamp_removed(Some(OsStr::new("1"))));
+        assert!(!turn_clamp_removed(Some(OsStr::new(""))));
+        assert!(!turn_clamp_removed(Some(OsStr::new("off"))));
+        assert!(turn_clamp_removed(Some(OsStr::new("0"))));
     }
 }
 

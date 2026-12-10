@@ -165,6 +165,27 @@ fn get_vise(d: &Dirs) -> bool {
     .is_ok()
 }
 
+/// VISE's own scripts that are not put in bin\scripts, and are taken out of it where an earlier version put them:
+/// its sample trainer (quick actions on F4 to F11 and Page Up/Down, keys the game and the engine use: F10
+/// teleported to the waypoint) and its reminder (a log line a second).
+const VISE_NOT: [&str; 2] = ["vise_trainer.luau", "reminder.luau"];
+
+/// VISE's scripts (not the examples, not `VISE_NOT`) and the bundled community mods (`root\vise-scripts`) into
+/// bin\scripts: the player's own edits stay.
+fn put_vise_scripts(vise: &Path, root: &Path, bin: &Path) {
+    let scripts = bin.join("scripts");
+    let _ = fetch::copy_tree(
+        &vise.join("scripts"),
+        &scripts,
+        Existing::Keep,
+        &["examples"],
+    );
+    for f in VISE_NOT {
+        let _ = fs::remove_file(scripts.join(f));
+    }
+    let _ = fetch::copy_tree(&root.join("vise-scripts"), &scripts, Existing::Keep, &[]);
+}
+
 /// `Set-Vise`: the mod menu's files in bin\ while it is on; off takes its
 /// proxy and core away (its settings and scripts stay). Whether it is on.
 pub fn set_vise(d: &Dirs, on: bool) -> bool {
@@ -185,19 +206,7 @@ pub fn set_vise(d: &Dirs, on: bool) -> bool {
         for p in ["vise-luau.asi", "vise-menu.asi", "vise-vfs.asi"] {
             let _ = fs::copy(vise.join("plugins").join(p), bin.join("plugins").join(p));
         }
-        // Its scripts (not the examples) and the bundled community mods: the player's own edits stay.
-        let _ = fetch::copy_tree(
-            &vise.join("scripts"),
-            &bin.join("scripts"),
-            Existing::Keep,
-            &["examples"],
-        );
-        let _ = fetch::copy_tree(
-            &d.root.join("vise-scripts"),
-            &bin.join("scripts"),
-            Existing::Keep,
-            &[],
-        );
+        put_vise_scripts(&vise, &d.root, bin);
         let ini = bin.join("vise.ini");
         if let Ok(raw) = fs::read_to_string(&ini) {
             // Read as .NET's ReadAllText reads it: without a byte-order mark.
@@ -262,72 +271,276 @@ const SIXM_REPO: &str = "traidy2222/sixm";
 const SIXM_NEED: [&str; 2] = ["sixm_host.dll", "sixm\\sixm.dll"];
 static SIXM_CHECKED: AtomicBool = AtomicBool::new(false);
 
+fn sixm_have(d: &Dirs) -> bool {
+    let dir = d.root.join("sixm");
+    SIXM_NEED.iter().all(|f| dir.join("mods").join(f).is_file())
+}
+
 /// `Get-Sixm`: sixm\mods ready, the newest release once a launcher run.
 pub fn get_sixm(d: &Dirs, fresh: bool) -> bool {
-    let dir = d.root.join("sixm");
-    let have = SIXM_NEED.iter().all(|f| dir.join("mods").join(f).is_file());
+    sixm_mend(&d.root.join("sixm"));
+    let have = sixm_have(d);
     if have && !fresh && SIXM_CHECKED.load(Ordering::SeqCst) {
         return true;
     }
     SIXM_CHECKED.store(true, Ordering::SeqCst);
-    let r = (|| -> R<bool> {
-        let all = fetch::json(
-            &format!("https://api.github.com/repos/{SIXM_REPO}/releases?per_page=40"),
-            20,
-        )?;
-        let rels: Vec<&serde_json::Value> = all
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter(|r| {
-                        !r["prerelease"].as_bool().unwrap_or(false)
-                            && !r["draft"].as_bool().unwrap_or(false)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let asset = |r: &serde_json::Value, f: &dyn Fn(&str) -> bool| -> Option<String> {
-            r["assets"].as_array()?.iter().find_map(|a| {
-                let n = a["name"].as_str()?;
-                f(n).then(|| a["browser_download_url"].as_str().map(str::to_owned))?
-            })
-        };
-        let standalone = |n: &str| n.starts_with("sixm-standalone-") && n.ends_with(".zip");
-        let client = rels
-            .iter()
-            .find(|r| asset(r, &|n| n == "sixm.dll").is_some());
-        let alone = rels.iter().find(|r| asset(r, &standalone).is_some());
-        let (Some(client), Some(alone)) = (client, alone) else {
-            return Err("no sixm release found".into());
-        };
-        let tag = client["tag_name"].as_str().unwrap_or_default();
-        if have && read_trim(&dir.join("version.txt")) == tag {
-            return Ok(true);
+    // Asked again after an error: a fetch that failed while putting the new tree in place may have left none.
+    fetch_sixm(d, have).unwrap_or_else(|_| sixm_have(d))
+}
+
+/// One file of a sixm release: its name, its address and the SHA-256 GitHub's API gives it (`digest`), if any.
+struct SixmAsset {
+    name: String,
+    url: String,
+    sha: Option<String>,
+}
+
+fn sixm_asset(r: &serde_json::Value, f: &dyn Fn(&str) -> bool) -> Option<SixmAsset> {
+    r["assets"].as_array()?.iter().find_map(|a| {
+        let name = a["name"].as_str()?;
+        if !f(name) {
+            return None;
         }
-        let t = TempDir::new("sixm")?;
+        Some(SixmAsset {
+            name: name.to_owned(),
+            url: a["browser_download_url"].as_str()?.to_owned(),
+            sha: a["digest"]
+                .as_str()
+                .and_then(|d| d.strip_prefix("sha256:"))
+                .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+                .map(str::to_owned),
+        })
+    })
+}
+
+/// A downloaded sixm file against the SHA-256s published with it: GitHub's own digest of the asset (when the API
+/// gives one) and the release's `SHA256SUMS.txt` (when it has one that names the file). sixm's author publishes no
+/// pinned hash for a release, so this catches a download changed or cut short on the way, not a release replaced
+/// at its source.
+fn check_sixm_file(file: &Path, name: &str, digest: Option<&str>, sums: Option<&str>) -> R<()> {
+    let have = fetch::sha256(file);
+    let wants = digest
+        .map(str::to_owned)
+        .into_iter()
+        .chain(sums.and_then(|t| crate::update::parse_sums(t, name)));
+    for want in wants {
+        if !have.eq_ignore_ascii_case(&want) {
+            return Err(format!(
+                "{name} is not the file the release lists (SHA-256 {have}, listed {want})"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Downloads one file of a sixm release and checks it (`check_sixm_file`).
+fn sixm_download(rel: &serde_json::Value, a: &SixmAsset, to: &Path, t: &TempDir) -> R<()> {
+    let sums = match sixm_asset(rel, &|n| n.eq_ignore_ascii_case("SHA256SUMS.txt")) {
+        Some(s) => {
+            let p = t.join(format!("sums-{}.txt", a.name));
+            fetch::download(&s.url, &p, 60)?;
+            check_sixm_file(&p, &s.name, s.sha.as_deref(), None)?;
+            Some(fs::read_to_string(&p).map_err(|e| e.to_string())?)
+        }
+        None => None,
+    };
+    fetch::download(&a.url, to, 300)?;
+    check_sixm_file(to, &a.name, a.sha.as_deref(), sums.as_deref()).inspect_err(|_| {
+        let _ = fs::remove_file(to);
+    })
+}
+
+/// The last sixm release with a "standalone" zip, that zip and its SHA-256. Its mods tree is what multiplayer has
+/// run on with this engine: the host DLL, and `larp_freemode.dll` for a world with no mission running. sixm's
+/// later releases have another host (a file of each release, from p11.90) and no `larp_freemode.dll`; that pair
+/// has not been seen working here, so it is only what an install that is not on the standalone tree gets when
+/// this one cannot be had.
+const SIXM_HOST_TAG: &str = "p11.34";
+const SIXM_HOST_ZIP: &str = "sixm-standalone-p11.zip";
+const SIXM_HOST_SHA: &str = "75c9a20d72ddf57edd34805b72463fe44e326fe577ec9b2982c3973d3d92950f";
+
+/// Whether the tree in sixm\mods is the standalone package's: only that one has `larp_freemode.dll`.
+fn sixm_standalone(d: &Dirs) -> bool {
+    let mods = d.root.join("sixm").join("mods");
+    mods.join("sixm").join("larp_freemode.dll").is_file()
+}
+
+/// The newest of sixm's releases (`rels`, newest first) that has `sixm.dll`, and that file.
+fn sixm_client<'a>(rels: &[&'a serde_json::Value]) -> R<(&'a serde_json::Value, SixmAsset)> {
+    rels.iter()
+        .find_map(|r| Some((*r, sixm_asset(r, &|n| n == "sixm.dll")?)))
+        .ok_or_else(|| "no sixm release found".into())
+}
+
+/// A folder renamed, tried for a second: a scanner that has a file of it open for a moment denies the rename.
+fn sixm_rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut r = fs::rename(from, to);
+    for _ in 0..4 {
+        if r.is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        r = fs::rename(from, to);
+    }
+    r
+}
+
+/// What a swap that was cut short left (`sixm_swap`): the old tree, moved aside with no new one in its place, is
+/// put back.
+fn sixm_mend(dir: &Path) {
+    let (to, old) = (dir.join("mods"), dir.join("mods.old"));
+    if !to.exists() && old.is_dir() {
+        let _ = fs::rename(&old, &to);
+    }
+}
+
+/// `from` (a whole new mods tree) in place of `dir\mods`: copied beside it first (`mods.new`), then the two
+/// swapped. On an error the tree that was there is still, or again, there.
+fn sixm_swap(from: &Path, dir: &Path) -> R<()> {
+    sixm_mend(dir);
+    let (to, fresh, old) = (dir.join("mods"), dir.join("mods.new"), dir.join("mods.old"));
+    let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    for p in [&fresh, &old] {
+        if p.exists() {
+            fs::remove_dir_all(p).map_err(|e| at(p, e))?;
+        }
+    }
+    fetch::copy_tree(from, &fresh, Existing::Replace, &[]).map_err(|e| at(&fresh, e))?;
+    if to.exists() {
+        sixm_rename(&to, &old).map_err(|e| at(&to, e))?;
+    }
+    if let Err(e) = sixm_rename(&fresh, &to) {
+        let _ = fs::rename(&old, &to);
+        return Err(at(&fresh, e));
+    }
+    let _ = fs::remove_dir_all(&old);
+    Ok(())
+}
+
+/// The newest sixm into sixm\mods (nothing done when `have` and it is what is there). Its error, else true.
+/// The tree is the one sixm's host reads: `sixm_host.dll`, which the engine's mods loader loads, and what it runs
+/// in the `sixm` folder beside it (`sixm.dll`, the client, always the newest release's). The host is the pinned
+/// standalone package's (`SIXM_HOST_TAG`): an install on its tree keeps what it has and gets only the new client,
+/// any other gets the package. When that cannot be had, an install with no sixm, or on a release's own host with
+/// an older client, takes the newest release's `sixm_host.dll`; it is moved to the standalone tree the next time
+/// the package can be had.
+fn fetch_sixm(d: &Dirs, have: bool) -> R<bool> {
+    let zip =
+        format!("https://github.com/{SIXM_REPO}/releases/download/{SIXM_HOST_TAG}/{SIXM_HOST_ZIP}");
+    fetch_sixm_with(d, have, &zip)
+}
+
+/// `fetch_sixm`, the standalone package asked for at `zip_url`.
+fn fetch_sixm_with(d: &Dirs, have: bool, zip_url: &str) -> R<bool> {
+    let dir = d.root.join("sixm");
+    let all = fetch::json(
+        &format!("https://api.github.com/repos/{SIXM_REPO}/releases?per_page=40"),
+        20,
+    )?;
+    let rels: Vec<&serde_json::Value> = all
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|r| {
+                    !r["prerelease"].as_bool().unwrap_or(false)
+                        && !r["draft"].as_bool().unwrap_or(false)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let (client, dll) = sixm_client(&rels)?;
+    let tag = client["tag_name"].as_str().unwrap_or_default();
+    let same = have && read_trim(&dir.join("version.txt")) == tag;
+    let standalone = sixm_standalone(d);
+    if same && standalone {
+        return Ok(true);
+    }
+    let t = TempDir::new("sixm")?;
+    let x = t.join("x").join("mods");
+    if have && standalone {
+        // Its host is the standalone one already: kept, so this needs nothing but the newest release.
+        fetch::copy_tree(&dir.join("mods"), &x, Existing::Replace, &[])
+            .map_err(|e| e.to_string())?;
+    } else {
         let zip = t.join("standalone.zip");
-        fetch::download(&asset(alone, &standalone).unwrap_or_default(), &zip, 300)?;
-        fetch::unzip(&zip, &t.join("x"))?;
-        let x = t.join("x").join("mods");
-        fs::create_dir_all(x.join("sixm")).map_err(|e| e.to_string())?;
-        fetch::download(
-            &asset(client, &|n| n == "sixm.dll").unwrap_or_default(),
-            &x.join("sixm").join("sixm.dll"),
-            300,
-        )?;
-        if let Some(f) = SIXM_NEED.iter().find(|f| !x.join(f).is_file()) {
-            return Err(format!("the download has no {f}"));
+        let pinned = fetch::download_checked(zip_url, &zip, SIXM_HOST_SHA, 300)
+            .and_then(|()| fetch::unzip(&zip, &t.join("x")));
+        if let Err(e) = pinned {
+            if same {
+                return Ok(true);
+            }
+            let Some(a) = sixm_asset(client, &|n| n == "sixm_host.dll") else {
+                return Err(format!("{e}; and sixm {tag} has no sixm_host.dll"));
+            };
+            let _ = fs::remove_dir_all(t.join("x"));
+            fs::create_dir_all(&x).map_err(|e| e.to_string())?;
+            sixm_download(client, &a, &x.join("sixm_host.dll"), &t)?;
         }
-        let to = dir.join("mods");
-        if to.exists() {
-            fs::remove_dir_all(&to).map_err(|e| e.to_string())?;
-        }
-        fetch::copy_tree(&x, &to, Existing::Replace, &[]).map_err(|e| e.to_string())?;
-        write_line(&dir.join("version.txt"), tag).map_err(|e| e.to_string())?;
-        fetch::unblock(&dir);
-        Ok(true)
-    })();
-    r.unwrap_or(have)
+    }
+    fs::create_dir_all(x.join("sixm")).map_err(|e| e.to_string())?;
+    sixm_download(client, &dll, &x.join("sixm").join("sixm.dll"), &t)?;
+    if let Some(f) = SIXM_NEED.iter().find(|f| !x.join(f).is_file()) {
+        return Err(format!("the download has no {f}"));
+    }
+    sixm_swap(&x, &dir)?;
+    write_line(&dir.join("version.txt"), tag).map_err(|e| e.to_string())?;
+    fetch::unblock(&dir);
+    Ok(true)
+}
+
+/// The sixm version in sixm\ (its `version.txt`), "" for none.
+pub fn sixm_version(d: &Dirs) -> String {
+    if sixm_have(d) {
+        read_trim(&d.root.join("sixm").join("version.txt"))
+    } else {
+        String::new()
+    }
+}
+
+/// `Update-Sixm` (Tools › Downloads, Update multiplayer): the newest sixm fetched now, its sixm.dll put over the
+/// one in mods\sixm (also a newer one sixm's in-game update wrote there), and its files put in mods\ again while
+/// multiplayer is `on`. The version now there. Unlike the classic launcher it says so when the download failed
+/// and an older sixm stays (the classic one then reports the old version as updated).
+pub fn update_sixm(d: &Dirs, on: bool) -> R<String> {
+    sixm_mend(&d.root.join("sixm"));
+    let have = sixm_have(d);
+    SIXM_CHECKED.store(true, Ordering::SeqCst);
+    if let Err(e) = fetch_sixm(d, have) {
+        return Err(if sixm_have(d) {
+            format!(
+                "Multiplayer (sixm) could not be updated ({e}). The version you have ({}) stays.",
+                sixm_version(d)
+            )
+        } else {
+            format!("sixm could not be downloaded ({e}). Try again later.")
+        });
+    }
+    refresh_live_sixm(d)?;
+    if on {
+        set_sixm(d, true);
+    }
+    Ok(sixm_version(d))
+}
+
+/// The fresh `sixm\mods\sixm\sixm.dll` over the one multiplayer uses in `mods\sixm\` (when that is there), as
+/// the classic Update Multiplayer does. A copy that fails is said (the old one stays).
+fn refresh_live_sixm(d: &Dirs) -> R<()> {
+    let live = d.root.join("mods").join("sixm").join("sixm.dll");
+    let fresh = d
+        .root
+        .join("sixm")
+        .join("mods")
+        .join("sixm")
+        .join("sixm.dll");
+    if !live.is_file() || !fresh.is_file() {
+        return Ok(());
+    }
+    fs::copy(&fresh, &live).map(drop).map_err(|e| {
+        format!(
+            "sixm was downloaded, but {} could not be replaced ({e}). Close what uses it and try again.",
+            live.display()
+        )
+    })
 }
 
 /// `Set-Sixm`: its mods tree in mods\ while it is on (a newer sixm.dll its own
@@ -620,10 +833,17 @@ const XESS_URL: &str = "https://github.com/intel/xess/releases/download/v3.0.2/X
 const XESS_SHA: &str = "88B8A373F30E33F3558A77A93E634F11B8132FC3047EA1A8EDEEAD32B8471990";
 const XESS_FILES: [&str; 3] = ["libxess.dll", "libxess_fg.dll", "libxell.dll"];
 
+/// Intel's XeSS DLLs are in bin\xess.
+pub fn has_xess(d: &Dirs) -> bool {
+    XESS_FILES
+        .iter()
+        .all(|f| d.bin.join("xess").join(f).is_file())
+}
+
 /// `Get-Xess`: Intel's XeSS DLLs in bin\xess, from Intel's own SDK release.
 pub fn get_xess(d: &Dirs) -> bool {
     let dir = d.bin.join("xess");
-    if XESS_FILES.iter().all(|f| dir.join(f).is_file()) {
+    if has_xess(d) {
         return true;
     }
     (|| -> R<()> {
@@ -686,13 +906,21 @@ const ANR_URL: &str =
     "https://github.com/apex-compute/ANR/releases/download/FG-V.B20/anr-fg-V.B20-addon.zip";
 const ANR_SHA: &str = "750885D982B0E58E815004DA698999F3B85F20C84A28C33CC15AE54E555F70AE";
 
-/// `Get-Anr`: Apex ANR frame generation for OptiScaler.
-pub fn get_anr(d: &Dirs) -> bool {
-    let dir = d
-        .bin
+fn anr_dir(d: &Dirs) -> PathBuf {
+    d.bin
         .join("OptiScaler")
         .join("custom")
-        .join("Apex Neural Rendering FG");
+        .join("Apex Neural Rendering FG")
+}
+
+/// Apex ANR frame generation is in bin\OptiScaler\custom.
+pub fn has_anr(d: &Dirs) -> bool {
+    anr_dir(d).join("dlssg").join("nvngx_dlssg.dll").is_file()
+}
+
+/// `Get-Anr`: Apex ANR frame generation for OptiScaler.
+pub fn get_anr(d: &Dirs) -> bool {
+    let dir = anr_dir(d);
     let have = |dir: &Path| dir.join("dlssg").join("nvngx_dlssg.dll").is_file();
     if have(&dir) {
         return true;
@@ -716,6 +944,182 @@ pub fn get_anr(d: &Dirs) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vise_sample_trainer_and_reminder_are_not_put_in_scripts() {
+        let t = TempDir::new("addons-vise-scripts").unwrap();
+        let (vise, bin) = (t.join("vise"), t.join("bin"));
+        for f in [
+            "vise_trainer.luau",
+            "reminder.luau",
+            "menu.luau",
+            "examples/x.luau",
+        ] {
+            let p = vise.join("scripts").join(f);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, "vise").unwrap();
+        }
+        fs::create_dir_all(t.join("vise-scripts")).unwrap();
+        fs::write(t.join("vise-scripts").join("mod.luau"), "bundled").unwrap();
+        // What an earlier version put there, and the player's own edit of another script.
+        let scripts = bin.join("scripts");
+        fs::create_dir_all(&scripts).unwrap();
+        fs::write(scripts.join("vise_trainer.luau"), "old").unwrap();
+        fs::write(scripts.join("menu.luau"), "mine").unwrap();
+        fs::write(scripts.join("own.luau"), "mine").unwrap();
+        put_vise_scripts(&vise, &t.0, &bin);
+        let mut have: Vec<_> = fs::read_dir(&scripts)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        have.sort();
+        assert_eq!(have, ["menu.luau", "mod.luau", "own.luau"]);
+        assert_eq!(
+            fs::read_to_string(scripts.join("menu.luau")).unwrap(),
+            "mine"
+        );
+    }
+
+    #[test]
+    fn update_puts_the_fresh_sixm_dll_in_mods() {
+        let t = TempDir::new("addons-sixmlive").unwrap();
+        let d = Dirs::new(&t.0);
+        let fresh = t.join("sixm").join("mods").join("sixm").join("sixm.dll");
+        fs::create_dir_all(fresh.parent().unwrap()).unwrap();
+        fs::write(&fresh, "new").unwrap();
+        // Multiplayer never on: nothing is made in mods\.
+        refresh_live_sixm(&d).unwrap();
+        assert!(!t.join("mods").exists());
+        // On before: its sixm.dll is replaced, nothing else there changes.
+        let live = t.join("mods").join("sixm").join("sixm.dll");
+        fs::create_dir_all(live.parent().unwrap()).unwrap();
+        fs::write(&live, "old").unwrap();
+        fs::write(live.with_file_name("sixm.ini"), "mine").unwrap();
+        refresh_live_sixm(&d).unwrap();
+        assert_eq!(fs::read_to_string(&live).unwrap(), "new");
+        assert_eq!(
+            fs::read_to_string(live.with_file_name("sixm.ini")).unwrap(),
+            "mine"
+        );
+    }
+
+    #[test]
+    fn sixm_client_is_the_newest_release_with_sixm_dll() {
+        let rel = |tag: &str, names: &[&str]| {
+            let assets: Vec<_> = names
+                .iter()
+                .map(|n| serde_json::json!({ "name": n, "browser_download_url": format!("https://github.com/x/{tag}/{n}") }))
+                .collect();
+            serde_json::json!({ "tag_name": tag, "assets": assets })
+        };
+        let notes = rel("p11.92", &["notes.txt"]);
+        let new = rel("p11.91", &["SHA256SUMS.txt", "sixm.dll", "sixm_host.dll"]);
+        let old = rel("p11.34", &["sixm-standalone-p11.zip", "sixm.dll"]);
+        let (client, dll) = sixm_client(&[&notes, &new, &old]).unwrap();
+        assert_eq!(client["tag_name"], "p11.91");
+        assert_eq!(dll.url, "https://github.com/x/p11.91/sixm.dll");
+        assert!(sixm_client(&[&notes]).is_err());
+        assert!(sixm_client(&[]).is_err());
+    }
+
+    #[test]
+    fn sixm_swap_replaces_the_whole_tree_or_leaves_the_old_one() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let t = TempDir::new("sixm-swap").unwrap();
+        let (from, dir) = (t.join("x"), t.join("sixm"));
+        fs::create_dir_all(from.join("sixm")).unwrap();
+        fs::write(from.join("sixm_host.dll"), "new host").unwrap();
+        fs::write(from.join("sixm").join("sixm.dll"), "new client").unwrap();
+        let read = |p: &str| fs::read_to_string(dir.join("mods").join(p)).unwrap_or_default();
+        let clean = || !dir.join("mods.new").exists() && !dir.join("mods.old").exists();
+
+        // No sixm folder yet.
+        sixm_swap(&from, &dir).unwrap();
+        assert_eq!(
+            (
+                read("sixm_host.dll").as_str(),
+                read("sixm/sixm.dll").as_str()
+            ),
+            ("new host", "new client")
+        );
+        assert!(clean());
+
+        // An old tree, and what an earlier try left: all of it goes.
+        fs::write(dir.join("mods").join("sixm_host.dll"), "old host").unwrap();
+        fs::write(dir.join("mods").join("stale.dll"), "stale").unwrap();
+        fs::create_dir_all(dir.join("mods.new")).unwrap();
+        fs::write(dir.join("mods.new").join("half.dll"), "half").unwrap();
+        fs::create_dir_all(dir.join("mods.old")).unwrap();
+        sixm_swap(&from, &dir).unwrap();
+        assert_eq!(read("sixm_host.dll"), "new host");
+        assert!(!dir.join("mods").join("stale.dll").exists());
+        assert!(!dir.join("mods").join("half.dll").exists());
+        assert!(clean());
+
+        // A swap cut short after the old tree was moved aside: that one is put back.
+        fs::rename(dir.join("mods"), dir.join("mods.old")).unwrap();
+        sixm_mend(&dir);
+        assert_eq!(read("sixm_host.dll"), "new host");
+        assert!(clean());
+        // And never over a tree that is there.
+        fs::create_dir_all(dir.join("mods.old")).unwrap();
+        fs::write(dir.join("mods.old").join("sixm_host.dll"), "older").unwrap();
+        sixm_mend(&dir);
+        assert_eq!(read("sixm_host.dll"), "new host");
+
+        // The old tree in use (a file of it held open, not shared): the swap fails and that tree stays whole.
+        fs::write(dir.join("mods").join("sixm_host.dll"), "old host").unwrap();
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(dir.join("mods").join("sixm_host.dll"))
+            .unwrap();
+        assert!(sixm_swap(&from, &dir).is_err());
+        drop(held);
+        assert_eq!(
+            (
+                read("sixm_host.dll").as_str(),
+                read("sixm/sixm.dll").as_str()
+            ),
+            ("old host", "new client")
+        );
+        // And the next one goes through.
+        sixm_swap(&from, &dir).unwrap();
+        assert_eq!(read("sixm_host.dll"), "new host");
+        assert!(clean());
+    }
+
+    #[test]
+    fn sixm_files_are_checked_against_the_release() {
+        let t = TempDir::new("sixm-check").unwrap();
+        let f = t.join("sixm.dll");
+        fs::write(&f, "abc").unwrap();
+        let sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let other = "0".repeat(64);
+        // Nothing published: taken as it is (as before).
+        assert!(check_sixm_file(&f, "sixm.dll", None, None).is_ok());
+        assert!(check_sixm_file(&f, "sixm.dll", Some(sha), None).is_ok());
+        assert!(check_sixm_file(&f, "sixm.dll", Some(&other), None).is_err());
+        let sums = format!("{sha}  sixm.dll\n{other}  sixm_host.dll\n");
+        assert!(check_sixm_file(&f, "sixm.dll", Some(sha), Some(&sums)).is_ok());
+        assert!(check_sixm_file(&f, "sixm_host.dll", None, Some(&sums)).is_err());
+        // A checksums file that does not name the file checks nothing more.
+        assert!(check_sixm_file(&f, "other.zip", Some(sha), Some(&sums)).is_ok());
+        // The API's digest of an asset.
+        let rel = serde_json::json!({ "assets": [
+            { "name": "sixm.dll", "browser_download_url": "https://github.com/x/sixm.dll", "digest": format!("sha256:{sha}") },
+            { "name": "sixm_host.dll", "browser_download_url": "https://github.com/x/h.dll", "digest": "md5:00" },
+        ] });
+        let a = sixm_asset(&rel, &|n| n == "sixm.dll").unwrap();
+        assert_eq!(a.sha.as_deref(), Some(sha));
+        assert!(
+            sixm_asset(&rel, &|n| n == "sixm_host.dll")
+                .unwrap()
+                .sha
+                .is_none()
+        );
+        assert!(sixm_asset(&rel, &|n| n == "none").is_none());
+    }
 
     #[test]
     fn opti_ini_sets_keys_in_their_section() {
@@ -790,5 +1194,81 @@ mod online {
             read_trim(&t.join("vise").join("version.txt")),
             read_trim(&t.join("sixm").join("version.txt"))
         );
+    }
+
+    /// sixm alone, for real (about 50 MB in all): `cargo test sixm_for_real -- --ignored --nocapture`. A fresh
+    /// install gets the standalone package's tree (checked against its known SHA-256) and the newest client
+    /// (checked against its release); on puts both where the engine and the host look for them. It takes sixm's
+    /// newest release to be the same from start to end: one published in those seconds fails it.
+    #[test]
+    #[ignore = "downloads sixm"]
+    fn sixm_for_real() {
+        let t = TempDir::new("dl-sixm").unwrap();
+        let d = Dirs::new(&t.0);
+        assert_eq!(
+            update_sixm(&d, true).as_deref().map(|v| !v.is_empty()),
+            Ok(true)
+        );
+        let size = |p: PathBuf| fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+        let host = size(t.join("mods").join("sixm_host.dll"));
+        let client = size(t.join("mods").join("sixm").join("sixm.dll"));
+        let freemode = size(t.join("mods").join("sixm").join("larp_freemode.dll"));
+        assert!(
+            host > 100_000 && client > 1_000_000 && freemode > 10_000,
+            "host {host} client {client} freemode {freemode}"
+        );
+        eprintln!(
+            "sixm {}: host {host} bytes, client {client} bytes",
+            sixm_version(&d)
+        );
+        // Up to date: nothing is fetched again (a file put in the tree is still there).
+        let mark = t.join("sixm").join("mods").join("mark.txt");
+        fs::write(&mark, "mine").unwrap();
+        assert!(fetch_sixm(&d, true).unwrap());
+        assert!(mark.is_file());
+        assert!(!t.join("sixm").join("mods.new").exists());
+        assert!(!t.join("sixm").join("mods.old").exists());
+        assert!(!set_sixm(&d, false));
+        assert!(!t.join("mods").join("sixm_host.dll").exists());
+
+        // The standalone package not to be had (an address with nothing behind it).
+        let gone =
+            format!("https://github.com/{SIXM_REPO}/releases/download/{SIXM_HOST_TAG}/none.zip");
+        // An install on its tree does not need it: with an older client it gets the newest one, and its host
+        // tree (and what else is in it) stays.
+        let dll = t.join("sixm").join("mods").join("sixm").join("sixm.dll");
+        fs::write(&dll, "old client").unwrap();
+        fs::write(t.join("sixm").join("version.txt"), "p0").unwrap();
+        assert!(fetch_sixm_with(&d, true, &gone).unwrap());
+        assert_eq!(size(dll), client);
+        assert!(mark.is_file() && sixm_standalone(&d));
+        assert_eq!(
+            size(t.join("sixm").join("mods").join("sixm_host.dll")),
+            host
+        );
+        assert_ne!(sixm_version(&d), "p0");
+        // No sixm yet: the newest release's own host, and no larp_freemode.dll.
+        let t2 = TempDir::new("dl-sixm2").unwrap();
+        let d2 = Dirs::new(&t2.0);
+        assert!(fetch_sixm_with(&d2, false, &gone).unwrap());
+        let mods2 = t2.join("sixm").join("mods");
+        assert!(sixm_have(&d2) && !sixm_standalone(&d2));
+        eprintln!(
+            "the release's own host: {} bytes",
+            size(mods2.join("sixm_host.dll"))
+        );
+        // Up to date it is left alone while the package is still not to be had; with an older client it takes
+        // the release's own host again; and it is moved to the standalone tree once that can be had.
+        fs::write(mods2.join("mark.txt"), "mine").unwrap();
+        assert!(fetch_sixm_with(&d2, true, &gone).unwrap());
+        assert!(mods2.join("mark.txt").is_file());
+        fs::write(t2.join("sixm").join("version.txt"), "p0").unwrap();
+        assert!(fetch_sixm_with(&d2, true, &gone).unwrap());
+        assert!(sixm_have(&d2) && !sixm_standalone(&d2) && !mods2.join("mark.txt").exists());
+        assert_ne!(sixm_version(&d2), "p0");
+        fs::write(mods2.join("mark.txt"), "mine").unwrap();
+        assert!(fetch_sixm(&d2, true).unwrap());
+        assert!(sixm_standalone(&d2) && !mods2.join("mark.txt").exists());
+        assert_eq!(size(mods2.join("sixm_host.dll")), host);
     }
 }

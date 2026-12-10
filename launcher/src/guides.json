@@ -1,0 +1,117 @@
+{
+  "controls": {
+    "note": "Default layout (v2026.12.09.2) for controller layout 1/3. Rebind live in-game via F10 -> Controls (F10 -> Controls -> Reset restores defaults) or edit bin\\bindings.ini (comma-separated keys).",
+    "cards": [
+      {
+        "title": "On foot",
+        "rows": [
+          ["W A S D / Mouse", "Move / Look"],
+          ["Left / Right Mouse", "Shoot / Aim"],
+          ["Shift", "Sprint"],
+          ["Space", "Jump / Climb"],
+          ["Ctrl", "Crouch / Stealth"],
+          ["R (or X)", "Reload / Melee"],
+          ["Q", "Cover"],
+          ["E", "Interact / Talk"],
+          ["F", "Enter vehicle"],
+          ["Tab (hold)", "Weapon wheel"],
+          ["C / Middle Mouse", "Look behind"],
+          ["Caps Lock / Mouse 4", "Focus / Special (LS + RS)"],
+          ["V", "Camera: Near -> Far -> First Person -> Near"]
+        ]
+      },
+      {
+        "title": "In a vehicle",
+        "rows": [
+          ["W / S / A D", "Gas / Brake-Reverse / Steer"],
+          ["Space", "Handbrake"],
+          ["F", "Leave vehicle"],
+          ["H", "Horn"],
+          ["Z", "Radio (Left Arrow or 3 too)"],
+          ["Left / Right Mouse", "Vehicle weapons (bumpers)"],
+          ["Shift / Ctrl", "Lean forward / back"],
+          ["Backspace", "B button (vehicle action)"],
+          ["Aircraft", "W A S D stick, Shift throttle, Ctrl brake"]
+        ]
+      },
+      {
+        "title": "Everywhere",
+        "rows": [
+          ["Esc / M", "Pause menu / Map"],
+          ["Up Arrow / 1", "Phone"],
+          ["Down Arrow / 2", "D-pad down"],
+          ["Right Arrow / E / 4", "D-pad right"],
+          ["Enter / Backspace", "Accept / Back"],
+          ["Alt (hold)", "Mouse moves the right stick (lockpicking, carjacking, fishing)"],
+          ["I J K L", "Right stick by keys"]
+        ]
+      },
+      {
+        "title": "jaxe keys",
+        "rows": [
+          ["F10", "In-game settings and key rebinding"],
+          ["F3", "Performance panel (Full -> FPS only -> Off)"],
+          ["Shift + 2", "Copy the current frame (panel included) to the clipboard"],
+          ["F7", "First-person toggle (also the mod menu when enabled)"],
+          ["F11", "Mouse capture toggle"],
+          ["F6", "Co-op menu (when enabled)"],
+          ["Alt + Enter", "Fullscreen / Window"]
+        ]
+      },
+      {
+        "title": "Launcher hotkeys",
+        "rows": [
+          ["F5 / Ctrl + Enter", "Play"],
+          ["1-8", "Switch pages"],
+          ["Esc", "Close a dialog or a list"]
+        ]
+      }
+    ]
+  },
+  "switchesNote": "Advanced switches are KEY=value pairs separated by ';' (a name as listed, or with VICITY_ or JAXE_ before it; outside the launcher a variable needs the prefix), applied last over everything else. Stock = what the launcher sets with every choice at its default; Active = what the next launch sets with your choices (a different value shows in the accent colour). Pick a row, edit the value, then Insert Switch.",
+  "switches": [
+    {"name": "JAXE_FRAME_RATE", "example": "60", "text": "Frame-rate cap. 0 = uncapped; 30 runs the game at its own 30 so frame generation can show 60. Higher caps cost GPU time."},
+    {"name": "JAXE_RESOLUTION", "example": "2560x1440", "text": "Size the picture and HUD render at (WxH). Unset = the game's own size (4K on Series X). Lower is faster."},
+    {"name": "JAXE_UPSCALER", "example": "fsr", "text": "Our upscaler: fsr, xess or off. Frame generation needs fsr or xess."},
+    {"name": "JAXE_UPSCALER_SCALE", "example": "0.6667", "text": "Render scale: 1.0 native, 0.77 Ultra Quality, 0.6667 Quality, 0.58 Balanced, 0.5 Performance, 0.3333 Ultra Performance. Lower = faster, softer."},
+    {"name": "JAXE_FSR_VERSION", "example": "3.1", "text": "Forces the FSR version (upscaler and frame generation). Unset = the newest the driver offers."},
+    {"name": "JAXE_FRAME_GENERATION", "example": "2x", "text": "Frame generation multiplier, used with JAXE_FRAME_GENERATOR. Smoother motion, not faster game speed; use from about 40 real fps."},
+    {"name": "JAXE_FRAME_GENERATOR", "example": "fsr", "text": "Which frame generator: fsr or dlss (Apex ANR FG goes through dlss), or mv (the engine's own, any card; experimental, 2x)."},
+    {"name": "JAXE_FSR_FG_VERSION", "example": "3.1", "text": "FSR frame-generation version; 3.1 is used on cards other than the RX 9000 series."},
+    {"name": "JAXE_XESS_FG", "example": "2", "text": "XeSS frame generation count (2, 3 or 4)."},
+    {"name": "JAXE_ANTILAG2", "example": "1", "text": "AMD Anti-Lag 2: less input lag. Works with FSR 2x frame generation or none; not with XeSS or OptiScaler frame generation."},
+    {"name": "JAXE_REFLEX", "example": "off", "text": "Reflex switch. The launcher sets it off for Apex ANR FG (through OptiScaler it held every frame about 200 ms)."},
+    {"name": "JAXE_EVEN_PACING", "example": "1", "text": "Begins frames evenly with frame generation, so a frame begun early to catch up does not show as judder."},
+    {"name": "JAXE_DISPLAY_MODE", "example": "borderless", "text": "Window mode: borderless, fullscreen or windowed."},
+    {"name": "JAXE_BORDERLESS", "example": "1", "text": "1 forces borderless over the game's own setting; 0 for Windowed. Alt+Enter still switches in game."},
+    {"name": "JAXE_BORDERLESS_SHORT", "example": "1", "text": "Window 1 px short (the No Signal fix for 240Hz+ DSC monitors). A little less smooth; the taskbar can show."},
+    {"name": "JAXE_NO_TEARING", "example": "1", "text": "No-tearing mode used with the No Signal fix: keeps Windows composing the screen."},
+    {"name": "JAXE_CONTROLS", "example": "mnk", "text": "Input: auto, mnk (mouse and keyboard) or pad (controller)."},
+    {"name": "JAXE_MNK", "example": "0", "text": "0 turns the native mouse and keyboard off (Controller only)."},
+    {"name": "JAXE_PROMPTS", "example": "keys", "text": "Button icons: keys, playstation or xbox."},
+    {"name": "JAXE_FIRST_PERSON", "example": "on", "text": "Turns the first-person view on (F7 toggles it in game)."},
+    {"name": "JAXE_HDR", "example": "1", "text": "HDR10 output. Needs Windows HDR on for the monitor, else the picture stays SDR."},
+    {"name": "JAXE_HDR_PAPER_WHITE", "example": "200", "text": "Brightness of SDR menus and HUD in nits while HDR is on."},
+    {"name": "JAXE_STREAM_AUTO", "example": "1", "text": "The game manages the streamed-memory pool by the card's memory, down to JAXE_STREAM_FLOOR_MB only while the card fills."},
+    {"name": "JAXE_STREAM_FLOOR_MB", "example": "3600", "text": "Floor of that automatic pool (3600 Series X, 2000 Series S). Too low leaves ground and trees missing."},
+    {"name": "JAXE_CARD_BUDGET_MB", "example": "7000", "text": "Testing: runs the game as if the card's memory budget were this many MB (an 8 GB card's is about 7000)."},
+    {"name": "JAXE_SHADER_OPT", "example": "200959", "text": "Faster shader translation options (native 16-bit, exact min/max and half rounding). A change may rebuild shaders once."},
+    {"name": "JAXE_FEED_DIRECT", "example": "1", "text": "Graphics heap fed straight from title memory: about +17 % fps on an RX 9070 XT."},
+    {"name": "JAXE_PIPELINE_SMOOTH", "example": "1", "text": "Smooth shader compiles in play (Compile: Smooth): pipelines met for the first time stall the frame less."},
+    {"name": "JAXE_PRELOAD_THREADS", "example": "medium", "text": "Shader build threads: low, medium or max. Fewer helps when a compile crashes (amdxc64) or CPU and RAM are tight."},
+    {"name": "JAXE_LOAD_RESET", "example": "0", "text": "0 turns off the automatic frame reset after loads (the launcher sets it on cards under 12 GB)."},
+    {"name": "JAXE_HEAP_FIRST_LANE", "example": "1", "text": "AMD crash fix, part 1: descriptor heap indices read as one value per wave. 0 forces it off."},
+    {"name": "JAXE_MESH_COUNTS", "example": "exact", "text": "AMD crash fix, part 2: mesh programs declare the counts they really write."},
+    {"name": "JAXE_OWNED_SLAB", "example": "0", "text": "Off by default (0): each GPU-owned copy gets memory of its own. 1 packs small ones into shared heaps, which froze the GPU (device removed) after the world loaded on RX 6700 XT, 7600, 7900 XT/XTX, 9060 XT, 9070 and 9070 XT cards. Leave it at 0."},
+    {"name": "JAXE_D3D12_DRED", "example": "1", "text": "Crash data: records GPU crash details. Costs frame rate (about 13 % measured elsewhere); use only to catch a crash."},
+    {"name": "JAXE_PERF_OVERLAY", "example": "1", "text": "F3 performance panel on at start."},
+    {"name": "JAXE_NO_MODS", "example": "1", "text": "1 loads no mods from the mods folder."},
+    {"name": "JAXE_OWNED_ADDONS", "example": "0", "text": "0 = Standard edition: no Ultimate upgrade or add-on pack content."},
+    {"name": "JAXE_COOP", "example": "standby", "text": "Two-player co-op (experimental) loaded and waiting; host or join with F6, LAN or VPN."},
+    {"name": "JAXE_VIGNETTE", "example": "on", "text": "Brings back the game's darkened screen edges (off by default)."},
+    {"name": "JAXE_DOF", "example": "on", "text": "Keeps the title's depth of field (off by default); a few programs translate again once."},
+    {"name": "JAXE_THEME", "example": "red", "text": "Dark look for the game's F3 / F10 overlays (set by the Red, Santos and Gold themes)."}
+  ],
+  "releaseNotes": "OFFICIAL RELEASE: jaxe v2026.12.09.2 (AMD)  (v2026.12.09.2)\nPublished: 2026-12-09\n\nDownload `jaxe-v2026.12.09.2.zip` and extract it over your install, or use Tools > Check Updates. Your settings, saves and logs are kept. **Shaders build once more** after this update: the launcher now asks before you play whether to compile them first (a few minutes on all CPU cores). Say Yes, or the first minutes in the world stutter while they build.\n\n**Crash fixes**\n- GPU freezes and \"device removed\" crashes after the world loaded (RX 6700 XT, 7600, 7900 XT/XTX, 9060 XT, 9070, 9070 XT): small GPU memory copies no longer share heaps by default. `JAXE_OWNED_SLAB=0` in Extra is not needed any more (`JAXE_OWNED_SLAB=1` turns it back on)\n- A crash after about 30 minutes (\"index out of bounds\" while building descriptor tables)\n- A draw whose vertex range wrapped past 4 billion is refused instead of reading a tiny range\n\n**Picture**\n- Native 4K and large ultrawide sizes: smeared textures and black tiles in the lower part of the screen fixed (large GPU dispatches now run in up to 8 parts). Render sizes up to about 4 million pixels (1440p, 3440x1440 with an upscaler) run as before, so their speed is unchanged\n- Blue sparks on windows, cars and near water, and black flickering patches: the fast multiply option is no longer on by default\n\n**Memory**\n- Streaming memory Auto now uses the full streaming pool on 10 GB+ cards (the managed pool made textures blurry and late and could halve the frame rate). Cards under 10 GB keep their fixed pool\n- Kept high-detail textures are capped by the card's size (128-512 MB), so video memory no longer creeps up over a long session\n\n**Controls**\n- The prompt for back, putting the phone down and holding for auto drive shows Backspace, not Ctrl (Ctrl does not press it in a vehicle)\n\n**Launcher and F3 panel**\n- On/Off switches all read Off, On in the same order\n- F3 panel redraws twice a second with its text shapes reused (less frame time while it shows), asks for the card's memory once per refresh, and shows your RAM: sticks, type, speed and measured latency\n\n**Performance** (RX 9070 XT, 1440p FSR Quality, Series X profile, same save, two runs each)\n- 57.0 fps median against 56.6 for 09.1, 7.8 GB video memory against 7.9 GB\n\n**Known**\n- The mod menu costs frame time in the open world. If you get stutter or a car will not drive, turn it off in System > Mod menu\n- Native 4K was not tested here (no 4K screen); please report how it looks\n\n------------------------------------------------------------\n\nOFFICIAL RELEASE: jaxe v2026.12.09.1 (AMD)  (v2026.12.09.1)\nPublished: 2026-12-08\n\nDownload `jaxe-v2026.12.09.1.zip` and extract it over your install, or use Tools > Check Updates. Your settings, saves and logs are kept. **Shaders build once more** on the first start (new shader options); after that, starts are as fast as before.\n\n**Performance** (RX 9070 XT, 1440p FSR Quality, Series X profile, same save, camera turning, three runs each)\n- About **+17% fps** over 08.5: 56.4 fps median against 48.3; 5% lows 48.9 against 41.5\n- Faster shader options on by default (native 16-bit math, plain multiply, exact min/max) and the graphics heap fed directly\n- Less video memory: about 8.1 GB on a 16 GB card. With an 8 GB card's budget, the same scene ran at 56 fps with 7.7 GB\n- 8 GB cards: small memory copies are grouped four to a heap (AMD drivers round each up to 256 KiB), small GPU copies go into shared heaps, and empty pool heaps are given back whenever the card goes over its budget\n- Ray queries skip procedural geometry (fewer GPU instructions)\n\n**Frame generation**\n- Frames begin evenly with frame generation on: a late frame is no longer followed by a rushed one to catch up, which frame generation showed as judder\n\n**Picture**\n- Fewer stair-stepped dark outlines around trees and foliage against the sky\n- Shadow tile classifiers read their tables with the right integer views\n\n**Crash fixes**\n- A shader whose size query the driver's optimizer merged wrongly (amdxc64 crash) is kept separate\n\n**Mods**\n- The old mod menu (Menyoo, which cost frame time) and the Sprint Everywhere script are removed from every install, also ones updated over older versions. A dxgi.dll you put in bin\\ yourself stays\n- The VISE mod menu stays on by default with three bundled scripts: Autosave, EarnedIt, Nap Mod\n\n**Known**\n- The mod menu costs frame time in the open world. If you get stutter or a car will not drive, turn it off in System > Mod menu\n- Mouse micro-stutter when aiming through a scope",
+  "launcherNotes": "THE VICITY LAUNCHER (VS. THE CLASSIC LAUNCHER)\n------------------------------------------------------------\n\n1. Play without PowerShell\n   - Play (F5) prepares and starts the game itself: the same steps, files and downloads as the classic launcher's Play, each step shown in the window. A game already running is asked about first.\n\n2. Your PC and Auto\n   - Home shows your card, video memory, RAM and processor, what Auto picks on them and why, and settings recommended for this PC to take or leave.\n   - Profile slots 1 to 4 on Home keep a whole setup in profiles.json, shared with the classic launcher.\n\n3. Settings\n   - Every setting of Graphics, Detail and System with its help text (point at a row). A dot marks a setting changed from its default; rows that do nothing on your card are hidden. Changes save by themselves.\n\n4. Saves\n   - Your story slots as the game's load menu shows them, how far into the story and when; backups to restore or delete; import and export; save presets; saves from another install. Every change keeps the saves you had as a backup first.\n\n5. Mods\n   - Every mod the game loads, turned on and off, added (its SHA-256 shown first) or moved to the recycle bin. VISE's Luau scripts have their own folder under Tools.\n\n6. Game files and PC setup\n   - A quick check of the game files before every Play and a full check on demand. PC setup checks the driver, GPU scheduling, Game Mode, the pagefile, free space, the GPU timeout, long paths and Controlled folder access, each with what to do.\n\n7. Updates\n   - The newest release and its notes; nothing is installed unless its SHA-256 matches the one published with it, and the previous version is kept until the game has started once.\n\n8. Tools\n   - Settings export and import, Reset all settings and Reset game settings, the shader cache folder, downloads (XeSS, Apex ANR FG, multiplayer), the Switches and Controls guides, Copy launch info and this changelog."
+}

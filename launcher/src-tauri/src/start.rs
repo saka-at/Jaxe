@@ -66,7 +66,7 @@ pub fn stamp() -> String {
 }
 
 /// `Get-Date -Format s`: `yyyy-MM-ddTHH:mm:ss` in local time.
-fn sortable_now() -> String {
+pub(crate) fn sortable_now() -> String {
     let s = stamp();
     if s.len() == 15 {
         format!(

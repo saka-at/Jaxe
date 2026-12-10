@@ -82,6 +82,7 @@ pub mod descriptor;
 pub mod device;
 mod display_awake;
 mod draw;
+mod dropwhy;
 mod perf_flags;
 pub mod dxgi;
 pub mod fence;
@@ -151,7 +152,7 @@ pub mod wcdemand;
 #[cfg(feature = "diagnostics")]
 mod writers;
 
-pub use host::{alt_enter, ask_borderless, borderless_status, on_every_report, on_failure, on_frame_thread, on_report};
+pub use host::{alt_enter, ask_borderless, borderless_status, on_every_report, on_failure, on_frame_thread, on_hang, on_report};
 pub use hostmem::title_wc_heap;
 pub use titleviews::title_memory_view;
 /// For the runtime's changes of mapping (`jaxe-hle` xmem): `f`, a call

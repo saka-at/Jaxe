@@ -35,6 +35,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::Shader;
+use crate::dropwhy::Why;
 use super::host::{GraphicsState, HostPipeline};
 
 /// What a host pipeline is made from, and the host pipeline once made.
@@ -60,6 +61,8 @@ pub(crate) struct Pending {
     /// one-time draw unknown to [`Pending::lasting`] can only be lost once
     /// per pipeline, not forever (#335).
     dropped_once: AtomicBool,
+    /// A dropped draw or dispatch with it, left out, was said ([`drop_why`]).
+    left_out_said: AtomicBool,
     /// When a budgeted wait first dropped a draw with it ([`may_drop`]'s window starts there).
     dropped_since: OnceLock<Instant>,
     /// The quad mask variant of this one's pipeline ([`Pending::quad_of`]),
@@ -87,6 +90,7 @@ impl Pending {
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             dropped_once: AtomicBool::new(false),
+            left_out_said: AtomicBool::new(false),
             dropped_since: OnceLock::new(),
             base: None,
         }
@@ -107,6 +111,7 @@ impl Pending {
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             dropped_once: AtomicBool::new(false),
+            left_out_said: AtomicBool::new(false),
             dropped_since: OnceLock::new(),
             base: Some(base.clone()),
         }
@@ -347,6 +352,39 @@ pub(crate) fn waiting() -> u64 {
     WAITING.load(Ordering::Relaxed)
 }
 
+/// Title threads' waits in [`ready`] for a pipeline not made yet, of a millisecond or more, since the last
+/// [`take_waits`]: how many, their microseconds in all (each thread's own, so threads that wait at once add up),
+/// the longest's, and how many of them were for compute pipelines. A release log had no line for such a wait
+/// (the episode lines are debug), so a long time between presents could not be told from a pipeline's first use
+/// (#12: a hitch at aiming). Under a lock, taken only for a wait of a millisecond or more and once in five seconds
+/// by the line: the four are of the same waits.
+static WAITS: Mutex<[u64; 4]> = Mutex::new([0; 4]);
+
+/// Counts a wait in [`ready`] when dropped: when it was asked, and whether the pipeline is a compute one.
+struct WaitCounted(Instant, bool);
+
+impl Drop for WaitCounted {
+    fn drop(&mut self) {
+        note_wait(self.0.elapsed().as_micros().min(u128::from(u64::MAX)) as u64, self.1);
+    }
+}
+
+/// Counts a wait of `us` in [`WAITS`] if it is a millisecond or more.
+fn note_wait(us: u64, compute: bool) {
+    if us >= 1000 {
+        let mut waits = WAITS.lock().unwrap_or_else(|e| e.into_inner());
+        waits[0] += 1;
+        waits[1] = waits[1].saturating_add(us);
+        waits[2] = waits[2].max(us);
+        waits[3] += u64::from(compute);
+    }
+}
+
+/// [`WAITS`] since the last call, cleared: waits, µs in all, the longest in µs, waits for compute pipelines.
+pub(crate) fn take_waits() -> [u64; 4] {
+    std::mem::take(&mut *WAITS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 /// The host pipeline if it is made (or is made within the frame's budget);
 /// queues it on first use.
 pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
@@ -359,6 +397,7 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
         super::created::note_quad(&base.key);
     }
     if p.made.get().is_none() {
+        let _counted = WaitCounted(Instant::now(), p.computes());
         start(p, REQUESTED);
         if !p.lasting()
             && may_drop(p)
@@ -1837,17 +1876,50 @@ fn amd_leave_out() -> &'static [String] {
     })
 }
 
-fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
+/// Which rule leaves a pipeline out ([`left_out`]), as the drop line counts it.
+fn left_out_by(shaders: &[Arc<Shader>]) -> Option<Why> {
     if !leave_out().is_empty() && shaders.iter().any(|s| leave_out().contains(&s.hash)) {
-        return Some("named in JAXE_LEAVE_OUT");
+        return Some(Why::Named);
     }
     if shaders.iter().any(|s| amd_leave_out().iter().any(|h| s.hash.eq_ignore_ascii_case(h))) {
-        return Some("AMD driver crash workaround (JAXE_AMD_LEAVE_OUT=off draws it)");
+        return Some(Why::AmdCrash);
     }
     if amd_glass_left_out(shaders) {
-        return Some("AMD amdxc64 breakable-glass prepass crash workaround (JAXE_AMD_GLASS_PREPASS=1 keeps it)");
+        return Some(Why::AmdGlass);
     }
     None
+}
+
+fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
+    Some(match left_out_by(shaders)? {
+        Why::Named => "named in JAXE_LEAVE_OUT",
+        Why::AmdCrash => "AMD driver crash workaround (JAXE_AMD_LEAVE_OUT=off draws it)",
+        _ => "AMD amdxc64 breakable-glass prepass crash workaround (JAXE_AMD_GLASS_PREPASS=1 keeps it)",
+    })
+}
+
+/// Why a draw or dispatch with `p` found no host pipeline it could use (`crate::dropwhy`, #11). The first draw of
+/// each left-out pipeline that is dropped is said once, with its key and shaders: which of the left-out pipelines
+/// the game draws, and when.
+pub(crate) fn drop_why(p: &Pending) -> Why {
+    match p.made.get() {
+        None => Why::BeingMade,
+        Some(Some(_)) => Why::Other,
+        Some(None) => match left_out_by(&p.shaders) {
+            Some(why) => {
+                if !p.left_out_said.load(Ordering::Relaxed) && !p.left_out_said.swap(true, Ordering::Relaxed) {
+                    tracing::info!(
+                        pipeline = %p.key,
+                        shaders = ?p.shaders,
+                        reason = left_out(&p.shaders).unwrap_or_default(),
+                        "pipeline: a draw or dispatch with a left-out pipeline dropped (said once per pipeline)"
+                    );
+                }
+                why
+            }
+            None => Why::NotMade,
+        },
+    }
 }
 
 #[cfg(test)]
@@ -1984,5 +2056,19 @@ mod tests {
         p5.queue_state.store(MAKING, Ordering::Relaxed);
         assert_eq!(popped(queue.pop(3)), Some(p6.key().to_owned()));
         assert_eq!(p6.queue_state.load(Ordering::Relaxed), MAKING);
+    }
+
+    #[test]
+    fn waits_of_a_millisecond_or_more_are_counted_and_taken_once() {
+        let _ = take_waits();
+        note_wait(999, true);
+        note_wait(3_000, false);
+        note_wait(7_000, true);
+        assert_eq!(take_waits(), [2, 10_000, 7_000, 1]);
+        assert_eq!(take_waits(), [0; 4]);
+        drop(WaitCounted(Instant::now() - Duration::from_millis(5), true));
+        let [waits, us, longest_us, compute] = take_waits();
+        assert_eq!((waits, compute), (1, 1));
+        assert!(us == longest_us && (5_000..1_000_000).contains(&us), "{us}");
     }
 }
