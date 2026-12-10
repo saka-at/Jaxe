@@ -1318,19 +1318,19 @@ async function crashCheck() {
       });
       if (a === "save") await saveLogs();
     }
-    // A driver stop ('device removed') on an AMD card with the crash fix on Auto and not on by itself (RX 6000).
+    // A driver stop ('device removed') on an AMD card with the crash fix on Auto, not an RX 6000 (On adds exact mesh counts there).
     if (c.deviceRemoved && (values.CrashFix ?? "Auto") === "Auto" && boot.hardware.vendor === "AMD" && boot.hardware.family !== "RDNA2") {
       const a = await modal({
         icon: ICON_CRASH,
-        title: "Turn on the AMD crash fix?",
-        body: `<p>The crash was the graphics driver stopping the game (device removed). The AMD crash fix often stops these.</p>
-          <p class="fine">It can make some shadows flicker, and the next start builds the shaders again once (a few minutes). Graphics › AMD crash fix: set it back to Auto to undo.</p>`,
-        buttons: [{ id: "no", label: "Not now" }, { id: "yes", label: "Turn it on", kind: "acc" }],
+        title: "Set the AMD crash fix to On?",
+        body: `<p>The crash was the graphics driver stopping the game (device removed). On may stop these: on this card it adds exact mesh counts to the workarounds Auto already uses.</p>
+          <p class="fine">It can make some shadows flicker (under Wine or Proton also glass and lamps rainbow-coloured), and the next start builds the shaders again once (a few minutes). Graphics › AMD crash fix: set it back to Auto to undo.</p>`,
+        buttons: [{ id: "no", label: "Not now" }, { id: "yes", label: "Set it to On", kind: "acc" }],
       });
       if (a === "yes") {
         set("CrashFix", "On (all AMD cards)");
         render();
-        toast("AMD crash fix on. The next start builds the shaders again once.");
+        toast("AMD crash fix set to On. The next start builds the shaders again once.");
       }
     }
   } finally {

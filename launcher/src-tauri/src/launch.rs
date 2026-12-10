@@ -184,6 +184,19 @@ fn starts(a: &str, prefix: &str) -> bool {
         && a[..prefix.len()].eq_ignore_ascii_case(prefix)
 }
 
+/// The game's AMD workarounds the AMD crash fix sets (each `0` or `1`; unset, the game picks by card).
+const AMD_FIXES: [&str; 3] = [
+    "JAXE_HEAP_FIRST_LANE",
+    "JAXE_NO_LIVE_QUADS",
+    "JAXE_COHERENT_VIEWS",
+];
+
+/// Whether the graphics card is AMD's, by its name (`-match 'AMD|Radeon'` in jaxe.ps1).
+fn is_amd(gpu: &str) -> bool {
+    let up = gpu.to_ascii_uppercase();
+    up.contains("AMD") || up.contains("RADEON")
+}
+
 /// `Remove-Star`: the Detail page's star before the top quality choice.
 pub fn unstar(v: &str) -> &str {
     v.strip_prefix('\u{2605}').map_or(v, str::trim_start)
@@ -558,12 +571,23 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     if is(s.get("AntiLag"), "On") && (is(&fg_pick, "Off") || is(&fg_pick, "FSR 2x")) {
         e.set("JAXE_ANTILAG2", "1");
     }
+    // AMD crash fix, on an AMD card only: the game's three AMD workarounds (AMD_FIXES), whose defaults it picks by
+    // card (the first on every AMD card, the other two on every AMD card outside Wine), and exact mesh counts. Auto:
+    // the game's defaults, and exact mesh counts on RX 6000. On: all of them. Off: the three off.
     let crash_fix = s.get("CrashFix");
-    if is(crash_fix, "On (all AMD cards)") || (is(crash_fix, "Auto") && hw.family == "RDNA2") {
-        e.set("JAXE_HEAP_FIRST_LANE", "1");
-        e.set("JAXE_MESH_COUNTS", "exact");
-    } else if is(crash_fix, "Off") {
-        e.set("JAXE_HEAP_FIRST_LANE", "0");
+    if is_amd(&hw.gpu) {
+        if is(crash_fix, "Off") {
+            for k in AMD_FIXES {
+                e.set(k, "0");
+            }
+        } else if is(crash_fix, "On (all AMD cards)") {
+            for k in AMD_FIXES {
+                e.set(k, "1");
+            }
+            e.set("JAXE_MESH_COUNTS", "exact");
+        } else if is(crash_fix, "Auto") && hw.family == "RDNA2" {
+            e.set("JAXE_MESH_COUNTS", "exact");
+        }
     }
     if is(s.get("CrashData"), "On") {
         e.set("JAXE_D3D12_DRED", "1");
@@ -721,6 +745,54 @@ mod tests {
             .map(|(k, v)| ((*k).into(), (*v).into()))
             .collect();
         Settings::from_entries(&e)
+    }
+
+    #[test]
+    fn amd_crash_fix_choices() {
+        let fixes = |gpu: &str, family: &str, pick: &str| {
+            let p = plan(
+                &hw(gpu, family, false, 16, 32, 16),
+                &settings(&[("CrashFix", pick)]),
+                &Ctx::default(),
+            );
+            [
+                "JAXE_HEAP_FIRST_LANE",
+                "JAXE_NO_LIVE_QUADS",
+                "JAXE_COHERENT_VIEWS",
+                "JAXE_MESH_COUNTS",
+            ]
+            .map(|k| p.env.get(k).map(str::to_owned))
+        };
+        let s = |v: &str| Some(v.to_owned());
+        let cards = [
+            ("AMD Radeon RX 6700 XT", "RDNA2"),
+            ("AMD Radeon RX 7800 XT", "RDNA3"),
+            ("AMD Radeon RX 9070 XT", "RDNA4"),
+            ("AMD Radeon RX 5700 XT", "Other"),
+            ("NVIDIA GeForce RTX 5050", "Other"),
+        ];
+        for (gpu, family) in cards {
+            let amd = gpu.starts_with("AMD");
+            // Auto: the game picks the three; exact mesh counts on RX 6000 as before.
+            let mesh = (family == "RDNA2").then(|| "exact".to_owned());
+            assert_eq!(
+                fixes(gpu, family, "Auto"),
+                [None, None, None, mesh],
+                "{gpu}"
+            );
+            let on = if amd {
+                [s("1"), s("1"), s("1"), s("exact")]
+            } else {
+                [None, None, None, None]
+            };
+            assert_eq!(fixes(gpu, family, "On (all AMD cards)"), on, "{gpu}");
+            let off = if amd {
+                [s("0"), s("0"), s("0"), None]
+            } else {
+                [None, None, None, None]
+            };
+            assert_eq!(fixes(gpu, family, "Off"), off, "{gpu}");
+        }
     }
 
     #[test]
