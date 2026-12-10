@@ -423,6 +423,16 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
             return Err(Why::NoHeap);
         };
         crate::hostmem::heap(crate::hostmem::Pool::AliasPool, &heap);
+        // The pool's members are the title's render targets and depth
+        // buffers: with a host copy each they are committed at their
+        // flags' priority (`crate::residency::for_texture_flags`); placed
+        // here they have their heap's, so it is theirs unless turned off
+        // (`JAXE_RESIDENCY_ALIAS_POOL=0`). On a host with a heap for each
+        // kind, the pool's other textures and buffers get it as well. Ported from a fork of this layer
+        // (GPL-3.0-or-later, its issue #4650).
+        if crate::residency::alias_pool() {
+            crate::residency::set_heap(&host.device, &heap, crate::residency::Priority::Critical);
+        }
         crate::host::name(&heap, || format!("the alias pool {:#x}+{:#x}, heap {n}", range.0, range.1 - range.0));
         held += desc.SizeInBytes;
         heaps.push(heap);
