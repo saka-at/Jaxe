@@ -8,11 +8,13 @@ mod fetch;
 mod game;
 mod hardware;
 mod launch;
+mod pcsetup;
 mod reports;
 mod saves;
 mod settings;
 mod shaders;
 mod start;
+mod update;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -39,6 +41,10 @@ struct App {
     stop: AtomicBool,
     /// One change of the saves at a time.
     saves_io: Mutex<()>,
+    /// An update is being downloaded or put in place (`update_install`).
+    updating: AtomicBool,
+    /// The release the window was shown (`update_check`): the one an install takes.
+    release: Mutex<Option<update::Release>>,
 }
 
 /// Clears `preparing` (or `compiling`) however Play (or the compile) ends.
@@ -102,6 +108,10 @@ fn boot(app: State<'_, App>) -> Boot {
         if !entries.is_empty() && !up.is_empty() {
             let _ = settings::save(&ini, &up);
         }
+    }
+    // The window of a launcher an update started has come up: the update stays (see `update`).
+    if let Ok(root) = app.install() {
+        update::mark_started(root);
     }
     boot_of(&app)
 }
@@ -186,6 +196,10 @@ async fn play(
     {
         return Err("The game is already starting.".into());
     }
+    if app.updating.load(Ordering::SeqCst) {
+        app.preparing.store(false, Ordering::SeqCst);
+        return Err("An update is being installed. Play once it is done.".into());
+    }
     // Shaders being compiled: jaxe.exe already runs (and Restart would end the compile).
     if app.compiling.load(Ordering::SeqCst) {
         app.preparing.store(false, Ordering::SeqCst);
@@ -226,6 +240,8 @@ async fn play(
         if let Ok(mut g) = app.game.lock() {
             *g = Some(child);
         }
+        // The game started with this version: an update's previous version is not kept any longer.
+        update::game_started(&root);
         Ok(started)
     })
     .await
@@ -260,7 +276,9 @@ async fn compile_shaders(handle: AppHandle, fresh: bool) -> Reply<shaders::Compi
     {
         return Err("Shaders are already compiling.".into());
     }
-    let busy = if app.preparing.load(Ordering::SeqCst) {
+    let busy = if app.updating.load(Ordering::SeqCst) {
+        Some("An update is being installed. Compile once it is done.")
+    } else if app.preparing.load(Ordering::SeqCst) {
         Some("The game is starting. Compile after it, with the game closed.")
     } else if game::running() {
         Some("Close the game first, then compile the shaders.")
@@ -527,6 +545,231 @@ fn open_classic(app: State<'_, App>) -> Reply<()> {
     game::classic(app.install()?).map_err(err)
 }
 
+// ---- updates (see `update`) ----
+
+/// The newest release and its notes, against the install's version. Nothing is downloaded.
+#[tauri::command]
+async fn update_check(handle: AppHandle) -> Reply<update::Info> {
+    let root = handle.state::<App>().install()?.to_path_buf();
+    let h = handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let r = update::check()?;
+        let info = update::info(&game::version(&root), &r);
+        if let Ok(mut slot) = h.state::<App>().release.lock() {
+            *slot = Some(r);
+        }
+        Ok(info)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// The previous version an update keeps, if any.
+#[tauri::command]
+fn update_kept(app: State<'_, App>) -> Option<update::Kept> {
+    update::kept_version(app.install().ok()?)
+}
+
+/// Opens the release's page (or the releases page) in the browser.
+#[tauri::command]
+fn update_page(app: State<'_, App>) -> Reply<()> {
+    let page = app
+        .release
+        .lock()
+        .ok()
+        .and_then(|r| r.as_ref().map(|r| r.page.clone()))
+        .filter(|p| p.starts_with(&format!("https://github.com/{}/", update::REPO)))
+        .unwrap_or_else(|| format!("https://github.com/{}/releases", update::REPO));
+    std::process::Command::new("explorer.exe")
+        .arg(page)
+        .spawn()
+        .map(drop)
+        .map_err(err)
+}
+
+/// Not while the game runs or starts, shaders compile or another update runs: takes `updating`.
+fn update_free(app: &App) -> Reply<()> {
+    // Taken first, then the others looked at: Play and Compile take theirs first and then look at this one, so
+    // one of two clicks at once always sees the other.
+    if app
+        .updating
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("An update is already being installed.".into());
+    }
+    let busy = if app.preparing.load(Ordering::SeqCst) || app.compiling.load(Ordering::SeqCst) {
+        Some(
+            "Wait until the game has started or the shaders are compiled, then close the game and update.",
+        )
+    } else if game::running() {
+        Some("Close the game first, then update.")
+    } else {
+        None
+    };
+    if let Some(why) = busy {
+        app.updating.store(false, Ordering::SeqCst);
+        return Err(why.into());
+    }
+    Ok(())
+}
+
+/// The launcher to start after an update or going back: the install's own, else this one.
+fn launcher_after(root: &Path, own: Option<PathBuf>) -> Option<PathBuf> {
+    let installed = root.join(update::LAUNCHER);
+    if installed.is_file() {
+        Some(installed)
+    } else {
+        own.filter(|p| p.is_file())
+    }
+}
+
+/// Downloads the release the window showed, checks its SHA-256, puts it in place (`update-progress` says how
+/// far), starts the new launcher and closes this one once the new one's window has come up. When it does not
+/// come up within a minute and a half, the previous version is put back and this window stays.
+#[tauri::command]
+async fn update_install(handle: AppHandle) -> Reply<String> {
+    let app = handle.state::<App>();
+    let root = app.install()?.to_path_buf();
+    let release = app
+        .release
+        .lock()
+        .map_err(err)?
+        .clone()
+        .ok_or("Check for updates first.")?;
+    let current = game::version(&root);
+    if !update::newer(&current, &release.version) {
+        return Err(format!("You have the newest version ({current})."));
+    }
+    update_free(&app)?;
+    let own = std::env::current_exe().ok();
+    let h = handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = h.state::<App>();
+        let _updating = Preparing(&app.updating);
+        let step = |s: update::Step| {
+            let _ = h.emit("update-progress", s);
+        };
+        // Held until the new launcher is up (or the previous version is back): no other launcher touches the
+        // update meanwhile.
+        let lock = update::Lock::take(&root).ok_or("Another update is running.")?;
+        let j = update::install(&root, &current, &release, &step, &lock)?;
+        step(update::Step {
+            say: "Starting the new version".into(),
+            done: 1,
+            total: 1,
+        });
+        let back = |why: String| -> String {
+            match update::rollback(&root) {
+                Ok(()) => format!("{why} The previous version ({current}) is back."),
+                Err(e) => format!("{why} Going back failed too: {e}"),
+            }
+        };
+        let own = if update::replaced_launcher(&j) {
+            None
+        } else {
+            own
+        };
+        let Some(exe) = launcher_after(&root, own) else {
+            return Err(back("The new launcher could not be found.".into()));
+        };
+        let mut child = match std::process::Command::new(&exe).current_dir(&root).spawn() {
+            Ok(c) => c,
+            Err(e) => return Err(back(format!("The new launcher did not start ({e})."))),
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+        loop {
+            if update::read_journal(&root).is_some_and(|j| j.state == "started") {
+                drop(lock);
+                h.exit(0);
+                return Ok(format!("Updated to {}.", release.version));
+            }
+            let ended = child.try_wait().ok().flatten().is_some();
+            if ended || std::time::Instant::now() > deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(back(format!(
+                    "The new version ({}) did not start.",
+                    release.version
+                )));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Puts the previous version an update kept back, then starts its launcher and closes this one.
+#[tauri::command]
+async fn update_go_back(handle: AppHandle) -> Reply<()> {
+    let app = handle.state::<App>();
+    let root = app.install()?.to_path_buf();
+    update_free(&app)?;
+    let own = std::env::current_exe().ok();
+    let h = handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = h.state::<App>();
+        let _updating = Preparing(&app.updating);
+        let _lock = update::Lock::take(&root).ok_or("An update is running in another window.")?;
+        match update::read_journal(&root).map(|j| j.state) {
+            Some(s) if s == "started" || s == "rolling-back" => {}
+            Some(_) => {
+                return Err(
+                    "The update is still being put in place. Try again in a moment.".into(),
+                );
+            }
+            None => return Err("There is no previous version to go back to.".into()),
+        }
+        update::rollback(&root)?;
+        if let Some(exe) = launcher_after(&root, own) {
+            let _ = std::process::Command::new(exe).current_dir(&root).spawn();
+        }
+        h.exit(0);
+        Ok(())
+    })
+    .await
+    .map_err(err)?
+}
+
+// ---- PC setup (see `pcsetup`) ----
+
+#[tauri::command]
+async fn setup_checks(handle: AppHandle) -> Vec<pcsetup::Check> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = handle.state::<App>();
+        let root = app.root.clone().unwrap_or_default();
+        let (s, _) = saved(&root);
+        let game_dir = if s.get("GameDir").trim().is_empty() {
+            game::guess_game_dir(&root)
+        } else {
+            Some(PathBuf::from(s.get("GameDir").trim()))
+        };
+        pcsetup::run(&pcsetup::Input {
+            hw: &app.hardware,
+            root: &root,
+            game_dir,
+            cache_dir: game::cache_dir(s.get("CacheDir")),
+        })
+    })
+    .await
+    .unwrap_or_default()
+}
+
+#[tauri::command]
+fn setup_open(id: String) -> Reply<()> {
+    pcsetup::open_link(&id)
+}
+
+/// Applies a check's fix (the window has shown what it changes and asked).
+#[tauri::command]
+async fn setup_fix(handle: AppHandle, id: String) -> Reply<String> {
+    let root = handle.state::<App>().install()?.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || pcsetup::fix(&id, &root))
+        .await
+        .map_err(err)?
+}
+
 fn main() {
     let app = App {
         root: game::find_root(),
@@ -538,6 +781,8 @@ fn main() {
         compile: Mutex::new(None),
         stop: AtomicBool::new(false),
         saves_io: Mutex::new(()),
+        updating: AtomicBool::new(false),
+        release: Mutex::new(None),
     };
     // `vicity.exe --info`: what the launcher sees (install, settings, PC, Auto), as JSON, for bug reports.
     if std::env::args().any(|a| a == "--info") {
@@ -562,6 +807,10 @@ fn main() {
         );
         return;
     }
+    // An update cut short is undone; what one left behind goes.
+    if let Ok(root) = app.install() {
+        update::tidy(root);
+    }
     // `vicity.exe --play`: starts the game with the saved settings and no window (for a shortcut), as the classic
     // launcher's -NoGui. Its warnings go to the error output.
     if std::env::args().any(|a| a == "--play") {
@@ -582,6 +831,7 @@ fn main() {
         };
         match start::start(&inp, &|m| eprintln!("{m}")) {
             Ok((started, _)) => {
+                update::game_started(&root);
                 for w in &started.warnings {
                     eprintln!("warning: {w}");
                 }
@@ -616,7 +866,15 @@ fn main() {
             import_saves,
             export_saves,
             open_folder,
-            open_classic
+            open_classic,
+            update_check,
+            update_kept,
+            update_page,
+            update_install,
+            update_go_back,
+            setup_checks,
+            setup_open,
+            setup_fix
         ])
         .build(tauri::generate_context!())
         .expect("the launcher window could not start")

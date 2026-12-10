@@ -20,9 +20,20 @@ interface Step { say: string; done: number; total: number; secs: number }
 interface Compiled { total: number; left: number; secs: number; stopped: boolean; log: string }
 /** A crash of the game the launcher has not asked about yet. */
 interface Crash { deviceRemoved: boolean }
+/** The newest release against this install (`update_check`). */
+interface UpdateInfo { current: string; latest: string; newer: boolean; name: string; notes: string; page: string; published: string; size: number; checksum: boolean }
+/** How far an update's install is (`update-progress`). */
+interface UpdateStep { say: string; done: number; total: number }
+/** The previous version an update keeps until the game has started once with the new one. */
+interface Kept { from: string; to: string; state: string }
+interface SetupLink { id: string; label: string }
+interface SetupFix { label: string; changes: string[]; admin: boolean; restart: boolean; undo: string }
+/** One check of the PC setup page. */
+interface SetupCheck { id: string; title: string; status: "ok" | "warn" | "bad" | "info"; detail: string; advice: string | null; links: SetupLink[]; fix: SetupFix | null }
 
 // Outside Tauri (a plain browser on the dev server) the page runs on made-up data, to work on the look.
-// ?demo=running, ?demo=preparing, ?demo=compiling, ?demo=crash and ?demo=nofolder show those states.
+// ?demo=running, ?demo=preparing, ?demo=compiling, ?demo=crash and ?demo=nofolder show those states; ?demo=update a
+// newer release and ?demo=kept an update's previous version kept.
 const demo = !isTauri();
 const demoState = demo ? (new URLSearchParams(location.search).get("demo") ?? "") : "";
 const demoBoot: Boot = {
@@ -69,6 +80,23 @@ function demoSaves() {
     ],
   };
 }
+const demoUpdate: UpdateInfo = {
+  current: "2026.12.09.3", latest: demoState === "update" ? "2026.12.11.1" : "2026.12.09.3", newer: demoState === "update",
+  name: "ViCity 2026.12.11.1", published: "2026-12-11", size: 182_400_000, checksum: true, page: "https://github.com/saka-at/vicity/releases",
+  notes: "Crash fixes\n- A crash after about 30 minutes while building descriptor tables\n- Blue sparks near water\nPicture\n- Smeared textures at native 4K",
+};
+const demoChecks: SetupCheck[] = [
+  { id: "driver", title: "Graphics driver", status: "ok", detail: "NVIDIA GeForce RTX 5050: driver 581.57, dated 10-21-2025.", advice: null, links: [], fix: null },
+  { id: "hags", title: "Hardware-accelerated GPU scheduling", status: "warn", detail: "Off. DLSS frame generation needs it.", advice: "Turn it on under Settings › System › Display › Graphics › Advanced graphics settings, then restart Windows.", links: [{ id: "graphics", label: "Open graphics settings" }], fix: null },
+  { id: "gamemode", title: "Windows Game Mode", status: "ok", detail: "On.", advice: null, links: [{ id: "gamemode", label: "Open Game Mode settings" }], fix: null },
+  { id: "pagefile", title: "Pagefile (virtual memory)", status: "warn", detail: "Fixed, up to 4.0 GB. Now 4.0 GB of pagefile with 16 GB of RAM: 20 GB in all. The game reserves (commits) far more memory than it uses. When RAM and pagefile together run out, it ends with an out-of-memory crash even with RAM free.", advice: "Let Windows manage the pagefile, or give it at least 32 GB (Initial and Maximum size), then restart Windows.", links: [{ id: "virtualmemory", label: "Open virtual memory settings" }],
+    fix: { label: "Let Windows manage it", admin: true, restart: true, undo: "In the same Virtual memory window: turn the automatic option off and enter the sizes again.", changes: ["Turns on \"Automatically manage paging file size for all drives\" (System Properties › Advanced › Performance › Virtual memory).", "Replaces the setting now (C:\\pagefile.sys 1024 4096). It is written to logs\\pagefile-before-<time>.txt in the install first."] } },
+  { id: "disk", title: "Free space for the shader cache", status: "ok", detail: "212 GB free on the drive of C:\\Users\\you\\AppData\\Local\\jaxe\\cache.", advice: null, links: [{ id: "open:cache", label: "Open the cache" }], fix: null },
+  { id: "tdr", title: "GPU timeout (TDR)", status: "ok", detail: "Windows' defaults (a card that does not answer for 2 seconds is reset).", advice: null, links: [{ id: "tdr", label: "Microsoft: TDR registry keys" }], fix: null },
+  { id: "longpaths", title: "Long paths", status: "ok", detail: "The longest path in the game and install folders is 168 characters (Windows' limit: 260).", advice: null, links: [], fix: null },
+  { id: "cfa", title: "Controlled folder access", status: "ok", detail: "Off.", advice: null, links: [], fix: null },
+];
+
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!demo) return invoke<T>(cmd, args);
   const fake: Record<string, unknown> = {
@@ -80,6 +108,9 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
     check_game_dir: { exe: "game.exe", titleId: "1A2B3C4D" },
     list_saves: demoSaves(), backup_saves: "20261210-101500", restore_backup: null, delete_backup: null, import_saves: 3,
     export_saves: "C:\\Users\\you\\Desktop\\ViCity-saves-20261210-101500.zip",
+    update_check: demoUpdate, update_kept: demoState === "kept" ? { from: "2026.12.09.2", to: "2026.12.09.3", state: "started" } : null,
+    update_page: null, update_install: null, update_go_back: null,
+    setup_checks: demoChecks, setup_open: null, setup_fix: "Windows manages the pagefile now. Restart Windows to apply it.",
   };
   return fake[cmd] as T;
 }
@@ -112,6 +143,17 @@ let compileGen = 0;
 let toastTimer = 0;
 const pending: Record<string, string> = {};
 let saveTimer = 0;
+/** The newest release, once checked. */
+let upd: UpdateInfo | null = null;
+let updErr = "";
+let updChecking = false;
+/** An update being installed: how far. */
+let updStep: UpdateStep | null = null;
+/** The previous version an update keeps. */
+let kept: Kept | null = null;
+/** The PC setup page's checks, once run. */
+let checks: SetupCheck[] | null = null;
+let checksBusy = false;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const ctx = (): Ctx => ({ vendor: boot.hardware.vendor, rtx: boot.hardware.rtx });
@@ -684,20 +726,65 @@ const TOOLS: { title: string; text: string; act: string; icon: string }[] = [
   { title: "Saves", text: "Your saves, their backups, import and export.", act: "go:saves", icon: '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>' },
   { title: "Shader cache", text: "Compiled shaders, shared by every install.", act: "open:cache", icon: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>' },
   { title: "Install folder", text: "Where ViCity, jaxe.ps1 and bin live.", act: "open:install", icon: ICON_FOLDER.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
-  { title: "Classic launcher", text: "Updates and the other tools of the classic launcher.", act: "classic", icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>' },
+  { title: "Classic launcher", text: "The tools of the classic launcher not moved here yet.", act: "classic", icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>' },
 ];
 const ARROW = '<svg viewBox="0 0 24 24"><path d="M7 17L17 7M8 7h9v9"/></svg>';
 
+const ICON_DOWN = '<svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M5 20h14"/></svg>';
+
+const mb = (bytes: number) => `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+
+function updatesCard(i: number): string {
+  const have = boot.version || "unknown";
+  const busy = !!updStep;
+  const line = updStep
+    ? `<span class="dot busy"></span>${esc(updStep.say)}${updStep.total && updStep.done && updStep.done < updStep.total ? ` · ${mb(updStep.done)} of ${mb(updStep.total)}` : ""}…`
+    : updChecking
+      ? `<span class="spinner"></span>Looking for a newer version…`
+      : updErr
+        ? `<span class="dot warn calm"></span>${esc(updErr)}`
+        : upd?.newer
+          ? `<span class="dot"></span>ViCity ${esc(upd.latest)} is out. You have ${esc(have)}.`
+          : upd
+            ? `<span class="dot calm"></span>You have the newest version (${esc(have)}).`
+            : `Installed: ${esc(have)}.`;
+  const pct = updStep && updStep.total ? Math.min(100, (updStep.done / updStep.total) * 100) : 0;
+  const news = upd?.newer
+    ? `<div class="bg-h"><b>${esc(upd.name || upd.latest)}</b><span>${esc([upd.published, mb(upd.size)].filter(Boolean).join(" · "))}</span></div>
+      <div class="notes">${upd.notes.trim() ? para(upd.notes) : "<p>This release has no notes.</p>"}</div>
+      ${upd.checksum ? "" : `<p class="desc warnline">This release publishes no checksum (SHA256SUMS.txt), so it is not installed from here: download it from its page.</p>`}
+      <div class="btns">
+        <button class="btn acc" data-upd="install" ${busy || !upd.checksum || running || starting() || !!compiling ? "disabled" : ""}>${ICON_DOWN}Install ${esc(upd.latest)}</button>
+        <button class="btn" data-upd="page">${ICON_OPEN}Release page</button>
+      </div>
+      ${busy ? `<div class="track upd-track"><i style="--p:${pct.toFixed(1)}%"></i></div>` : ""}`
+    : "";
+  const retry = kept?.state === "rolling-back";
+  const back = kept && (kept.state === "started" || retry)
+    ? `<div class="kept"><p class="desc">${retry
+        ? `Going back to ${esc(kept.from || "the previous version")} did not finish: close every program that uses the install's files and try again.`
+        : `The previous version${kept.from ? ` (${esc(kept.from)})` : ""} is kept until the game is started with ${esc(kept.to || "the new one")}.`}</p>
+      <button class="btn sm" data-upd="back" ${busy || running || starting() || !!compiling ? "disabled" : ""}>${ICON_BACK}${retry ? "Try again" : "Go back to it"}</button></div>`
+    : "";
+  return `<section class="card upd reveal" style="--i:${i}">
+    <div class="ch"><div><h2>Updates</h2><p class="desc">New versions from the project's releases on GitHub. The launcher looks once when it starts; nothing is downloaded until you press Install, and only a download whose SHA-256 matches the one published with the release is installed.</p></div>
+      <button class="btn sm" data-upd="check" ${updChecking || busy ? "disabled" : ""}>${ICON_RESTART}Check now</button></div>
+    <div class="snote first">${line}</div>
+    ${news}${back}
+  </section>`;
+}
+
 function toolsPage(): string {
-  return `<section class="head reveal" style="--i:0"><h1>${words("Tools")}</h1><p>Feedback and logs, this launcher's look, its folders, and the classic launcher.</p></section>
-  <section class="card reveal" style="--i:1">
+  return `<section class="head reveal" style="--i:0"><h1>${words("Tools")}</h1><p>Updates, feedback and logs, this launcher's look, its folders, and the classic launcher.</p></section>
+  ${updatesCard(1)}
+  <section class="card reveal" style="--i:2">
     <div class="ch"><div><h2>Look</h2><p class="desc">This launcher's colours. The game's menus have their own theme under System.</p></div></div>
     <div class="looks">${LOOKS.map((l) => `<button class="look ${l.id === look ? "on" : ""}" data-look="${l.id}" style="--s1:${l.a1};--s2:${l.a2}"><i></i>${l.name}</button>`).join("")}</div>
   </section>
   <section class="tools">${TOOLS.map(
-    (t, i) => `<button class="tool reveal" style="--i:${i + 2}" data-act="${t.act}"><span class="ico"><svg viewBox="0 0 24 24">${t.icon}</svg></span><b>${esc(t.title)}${ARROW}</b><small>${esc(t.text)}</small></button>`,
+    (t, i) => `<button class="tool reveal" style="--i:${i + 3}" data-act="${t.act}"><span class="ico"><svg viewBox="0 0 24 24">${t.icon}</svg></span><b>${esc(t.title)}${ARROW}</b><small>${esc(t.text)}</small></button>`,
   ).join("")}</section>
-  <section class="card about reveal" style="--i:${TOOLS.length + 2}">${logo("about")}<div style="min-width:0">
+  <section class="card about reveal" style="--i:${TOOLS.length + 3}">${logo("about")}<div style="min-width:0">
     <div class="name">ViCity</div>
     <div class="kv">
       <b>Launcher</b><span>${esc(boot.launcherVersion)}</span>
@@ -705,6 +792,129 @@ function toolsPage(): string {
       <b>Install</b><span title="${esc(boot.root)}">${esc(boot.root)}</span>
     </div>
   </div></section>`;
+}
+
+// ---- PC setup ---------------------------------------------------------------------
+
+const SETUP_WORD: Record<SetupCheck["status"], string> = { ok: "Fine", warn: "Look at this", bad: "Fix this", info: "For your information" };
+
+function checkRow(c: SetupCheck): string {
+  const dot = c.status === "ok" ? "calm" : c.status === "info" ? "info calm" : c.status === "warn" ? "warn calm" : "bad";
+  const links = c.links.map((l) => `<button class="btn sm" data-setup-link="${esc(l.id)}">${ICON_OPEN}${esc(l.label)}</button>`).join("");
+  const fix = c.fix ? `<button class="btn sm acc" data-setup-fix="${esc(c.id)}" ${checksBusy ? "disabled" : ""}>${c.fix.admin ? ICON_SHIELD : ICON_BOLT}${esc(c.fix.label)}</button>` : "";
+  return `<div class="chk" data-k="${esc(c.id)}">
+    <span class="dot ${dot}" title="${esc(SETUP_WORD[c.status])}"></span>
+    <div class="ct"><b>${esc(c.title)}</b><p>${esc(c.detail)}</p>${c.advice ? `<p class="adv">${esc(c.advice)}</p>` : ""}
+      ${links || fix ? `<div class="cbtns">${fix}${links}</div>` : ""}</div>
+  </div>`;
+}
+
+function setupPage(): string {
+  const head = `<section class="head reveal" style="--i:0"><h1>${words("PC setup")}</h1><p>What the game needs from Windows and your graphics card, checked on this PC. Nothing is changed unless you press a fix and confirm it.</p></section>`;
+  if (!checks)
+    return `${head}<section class="card reveal" style="--i:1"><div class="snote first"><span class="spinner"></span>Checking this PC…</div></section>`;
+  const n = (st: string) => checks!.filter((c) => c.status === st).length;
+  const todo = n("warn") + n("bad");
+  return `${head}<section class="card reveal" style="--i:1">
+    <div class="ch"><div><h2>${todo ? `${todo} thing${todo > 1 ? "s" : ""} to look at` : "All set"}</h2>
+      <p class="desc">${checks.length} checks: ${n("ok")} fine${todo ? `, ${todo} to look at` : ""}${n("info") ? `, ${n("info")} for your information` : ""}. Fixes that need administrator rights say exactly what they change first, and Windows asks before anything changes.</p></div>
+      <button class="btn sm" data-setup-run ${checksBusy ? "disabled" : ""}>${ICON_RESTART}Check again</button></div>
+    <div class="chks">${checks.map(checkRow).join("")}</div>
+  </section>`;
+}
+
+async function loadChecks() {
+  if (checksBusy) return;
+  checksBusy = true;
+  if (page === "setup") render();
+  try { checks = await call<SetupCheck[]>("setup_checks"); } catch (e) { toast(String(e), true); } finally { checksBusy = false; if (page === "setup") render(); }
+}
+
+async function setupLink(id: string) {
+  if (id.startsWith("open:")) return openFolder(id.slice(5));
+  try { await call("setup_open", { id }); } catch (e) { toast(String(e), true); }
+}
+
+/** A check's fix: what it changes, shown and confirmed first (Windows' administrator prompt comes after). */
+async function setupFix(id: string) {
+  const c = checks?.find((x) => x.id === id);
+  if (!c?.fix || modalOpen) return;
+  const f = c.fix;
+  const a = await modal({
+    icon: f.admin ? ICON_SHIELD : ICON_BOLT,
+    title: `${f.label}?`,
+    body: `<p>${esc(c.title)}: this changes</p><ul class="changes">${f.changes.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
+      ${f.admin ? `<p class="fine">Windows asks for administrator rights next, in its own prompt. Nothing changes if you say no there.</p>` : ""}
+      ${f.restart ? `<p class="fine">It takes effect after Windows restarts.</p>` : ""}
+      <p class="fine">To undo: ${esc(f.undo)}</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: "Cancel" }, { id: "go", label: f.admin ? "Continue as administrator" : "Change it", kind: "acc" }],
+    onAction: async (b, box) => {
+      if (b !== "go") return;
+      try { toast(await call<string>("setup_fix", { id })); } catch (e) { modalError(box, String(e)); return false; }
+    },
+  });
+  if (a === "go") loadChecks();
+}
+
+// ---- updates ------------------------------------------------------------------------
+
+/** Looks for a newer release (`quiet`: at start, where an offline PC says nothing). */
+async function checkUpdates(quiet = false) {
+  if (updChecking || updStep) return;
+  updChecking = true;
+  updErr = "";
+  if (page === "tools") render();
+  try {
+    upd = await call<UpdateInfo>("update_check");
+    if (quiet && upd.newer) toast(`ViCity ${upd.latest} is out: Tools › Updates.`);
+  } catch (e) {
+    if (!quiet) updErr = `Could not check: ${String(e)}`;
+  } finally {
+    updChecking = false;
+    render();
+  }
+}
+
+async function installUpdate() {
+  if (!upd?.newer || updStep || modalOpen) return;
+  if (!upd.checksum) { toast("This release publishes no checksum, so it is not installed from here. Its page has the download.", true); return; }
+  if (running || starting() || compiling) { toast("Close the game first, then update.", true); return; }
+  const a = await modal({
+    icon: ICON_DOWN,
+    title: `Install ViCity ${upd.latest}?`,
+    body: `<p>Downloads ${esc(mb(upd.size))} from the project's releases on GitHub, checks its SHA-256 against the one published with the release, and only then puts it in place. The launcher then starts again.</p>
+      <p class="fine">Kept: your settings (jaxe.ini), saves, mods, shader cache and logs. The files it replaces are kept, too, until the game has started once with the new version; until then Tools › Updates can go back. If the new launcher does not start, the previous version comes back by itself.</p>`,
+    buttons: [{ id: "cancel", label: "Not now" }, { id: "go", label: "Download and install", kind: "acc" }],
+  });
+  if (a !== "go" || updStep || running || starting() || compiling) return;
+  await flush();
+  updStep = { say: "Preparing", done: 0, total: upd.size };
+  render();
+  try {
+    // On success this launcher closes once the new one is up.
+    await call<string>("update_install");
+  } catch (e) {
+    toast(String(e), true);
+  } finally {
+    updStep = null;
+    kept = await call<Kept | null>("update_kept").catch(() => null);
+    render();
+  }
+}
+
+async function goBack() {
+  if (!kept || updStep || modalOpen) return;
+  const a = await modal({
+    icon: ICON_BACK,
+    title: `Go back to ${kept.from || "the previous version"}?`,
+    body: `<p>The files the update replaced come back, the files it added go, and the launcher starts again. Your settings, saves, mods and shader cache stay as they are.</p>`,
+    buttons: [{ id: "cancel", label: "Cancel" }, { id: "go", label: "Go back", kind: "acc" }],
+  });
+  if (a !== "go") return;
+  await flush();
+  updStep = { say: "Putting the previous version back", done: 0, total: 0 };
+  render();
+  try { await call("update_go_back"); } catch (e) { toast(String(e), true); } finally { updStep = null; render(); }
 }
 
 // ---- saves ------------------------------------------------------------------------
@@ -964,6 +1174,7 @@ const NAV = [
   { id: "detail", name: "Detail", icon: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>' },
   { id: "saves", name: "Saves", icon: '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>' },
   { id: "system", name: "System", icon: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/>' },
+  { id: "setup", name: "PC setup", icon: '<path d="M3 12h4l3-8 4 16 3-8h4"/>' },
   { id: "tools", name: "Tools", icon: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/>' },
 ];
 
@@ -994,6 +1205,7 @@ function shell() {
   $("#w-close").onclick = async () => {
     // Closing ends a compile that runs (else jaxe.exe would go on with no window): asked first.
     if (compiling && !(await ask(STOP_ASK, { title: "ViCity", kind: "warning" }).catch(() => false))) return;
+    if (updStep && !(await ask(UPDATE_ASK, { title: "ViCity", kind: "warning" }).catch(() => false))) return;
     await flush();
     if (!demo) getCurrentWindow().close();
   };
@@ -1048,7 +1260,11 @@ let shownPage = "";
 let entered = 0;
 
 function render() {
-  document.querySelectorAll<HTMLButtonElement>(".nav").forEach((b) => b.classList.toggle("on", b.dataset.page === page));
+  document.querySelectorAll<HTMLButtonElement>(".nav").forEach((b) => {
+    b.classList.toggle("on", b.dataset.page === page);
+    // A newer release: a dot on Tools until it is installed.
+    b.classList.toggle("news", b.dataset.page === "tools" && !!upd?.newer);
+  });
   movePill();
   patch($("#launch"), launch());
   const p = $<HTMLButtonElement>("#play");
@@ -1061,7 +1277,7 @@ function render() {
     hideTip(true);
     entered = performance.now();
   }
-  const body = page === "play" ? playPage() : page === "tools" ? toolsPage() : page === "saves" ? savesPage() : settingsPage(page);
+  const body = page === "play" ? playPage() : page === "tools" ? toolsPage() : page === "saves" ? savesPage() : page === "setup" ? setupPage() : settingsPage(page);
   // The page-enter animation runs once; a render while it runs keeps the class so it is not cut short.
   const html = `<div class="page ${performance.now() - entered < 1600 ? "enter" : ""}">${body}</div>`;
   if (fresh) {
@@ -1090,6 +1306,7 @@ function go(id: string) {
   page = id;
   render();
   if (id === "saves") loadSaves();
+  if (id === "setup" && !checks) loadChecks();
 }
 
 function wire(m: HTMLElement) {
@@ -1129,6 +1346,16 @@ function wire(m: HTMLElement) {
     if (tip?.for === t) hideTip();
     else showTip(t);
   }));
+  m.querySelectorAll<HTMLButtonElement>("[data-upd]").forEach((b) => (b.onclick = () => {
+    const a = b.dataset.upd;
+    if (a === "check") checkUpdates();
+    else if (a === "install") installUpdate();
+    else if (a === "back") goBack();
+    else if (a === "page") call("update_page").catch((e) => toast(String(e), true));
+  }));
+  m.querySelectorAll<HTMLButtonElement>("[data-setup-link]").forEach((b) => (b.onclick = () => setupLink(b.dataset.setupLink!)));
+  m.querySelectorAll<HTMLButtonElement>("[data-setup-fix]").forEach((b) => (b.onclick = () => setupFix(b.dataset.setupFix!)));
+  m.querySelectorAll<HTMLButtonElement>("[data-setup-run]").forEach((b) => (b.onclick = () => loadChecks()));
   m.querySelectorAll<HTMLButtonElement>("[data-look]").forEach((b) => (b.onclick = (e) => setLook(b.dataset.look!, e.clientX, e.clientY)));
   const reset = m.querySelector<HTMLButtonElement>("#reset-page");
   if (reset) reset.onclick = () => {
@@ -1430,6 +1657,7 @@ const END_ASK = "The game is already running (it may still be starting, or be st
 
 async function doPlay() {
   if (starting() || !ready() || compiling) return;
+  if (updStep) { toast("An update is being installed. Play once it is done.", true); return; }
   // The game would write the saves while they are copied.
   if (savesWork) { toast("The saves are being copied. Start the game once that is done.", true); return; }
   // Taken at once: a second press (a double-click, F5) while the question below is open does nothing.
@@ -1490,6 +1718,7 @@ async function doPlay() {
 
 const REBUILD_ASK = "Rebuild every shader from scratch?\n\nThe compiled shaders are set aside (the newest set-aside copy stays beside the cache) and all of them are built again now: 10 to 30 minutes on every CPU core.\n\nFor a broken picture or a crash while loading. After an update, Compile is enough.";
 const STOP_ASK = "Shaders are still compiling.\n\nStop the compile and close? What is done is kept.";
+const UPDATE_ASK = "An update is being installed.\n\nClose anyway? A download is dropped. If files were already being put in place, the next start finishes or undoes it.";
 
 function refreshCache() {
   call<CacheInfo>("cache_info", { dir: values.CacheDir ?? "" }).then((c) => { cache = c; render(); }).catch(() => {});
@@ -1591,7 +1820,13 @@ async function start() {
   // Whether the game runs (also one started elsewhere, or ended): every two seconds.
   setInterval(poll, 2000);
   if (page === "saves") loadSaves();
+  if (page === "setup") loadChecks();
   if (!demo) {
+    await listen<UpdateStep>("update-progress", (e) => {
+      if (!updStep) return;
+      updStep = e.payload;
+      render();
+    });
     await listen<string>("play-progress", (e) => {
       progress = e.payload;
       render();
@@ -1627,6 +1862,9 @@ async function start() {
   window.addEventListener("beforeunload", () => void flush());
   // A crash since the last start: asked about once the page has come in.
   setTimeout(crashCheck, 900);
+  // An update's previous version kept, and whether a newer release is out (once per start; nothing is downloaded).
+  call<Kept | null>("update_kept").then((k) => { kept = k; render(); }).catch(() => {});
+  if (boot.rootOk) setTimeout(() => checkUpdates(true), 2500);
   // Headless Edge (screenshots of the dev preview) focuses a button at load and scrolls to it.
   if (demo) setTimeout(() => ($("#main").scrollTop = 0), 600);
   // ?open=feedback (or tester): a Tools dialog opened, to work on its look.
