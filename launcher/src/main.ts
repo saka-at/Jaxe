@@ -950,7 +950,6 @@ const ICON_NEWS = '<path d="M5 4h11a2 2 0 0 1 2 2v13a1 1 0 0 0 2 0V9"/><path d="
 const ICON_FILE_OUT = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 18v-6M9.5 14.5L12 12l2.5 2.5"/>';
 const ICON_FILE_IN = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 12v6M9.5 15.5L12 18l2.5-2.5"/>';
 const svg = (paths: string) => `<svg viewBox="0 0 24 24">${paths}</svg>`;
-const fmt = (text: string, ...args: (string | number)[]) => text.replace(/\{(\d+)\}/g, (_, i) => String(args[+i] ?? ""));
 
 /** The settings a settings file and a slot carry (every one with a list of choices). */
 const choiceKeys = () => Object.keys(choiceLists());
