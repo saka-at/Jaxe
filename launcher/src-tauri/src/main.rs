@@ -15,6 +15,7 @@ mod saves;
 mod settings;
 mod shaders;
 mod start;
+mod tools;
 mod update;
 mod verify;
 
@@ -57,6 +58,10 @@ struct App {
     verifying: AtomicBool,
     /// Stop was pressed for the full check (or Play started).
     verify_stop: AtomicBool,
+    /// The shader cache is being moved (`cache_move`).
+    moving_cache: AtomicBool,
+    /// XeSS, Apex ANR or multiplayer is being downloaded from Tools (`get_download`).
+    fetching: AtomicBool,
 }
 
 /// Clears `preparing` (or `compiling`) however Play (or the compile) ends.
@@ -215,6 +220,16 @@ async fn play(
         app.preparing.store(false, Ordering::SeqCst);
         return Err("An update is being installed. Play once it is done.".into());
     }
+    // The shader cache being moved, or Tools downloading what Play would put in place: checked after `preparing`
+    // is set, which those set first and then look at, so one of two clicks at once always sees the other.
+    if app.moving_cache.load(Ordering::SeqCst) {
+        app.preparing.store(false, Ordering::SeqCst);
+        return Err("The shader cache is being moved. Play once that is done.".into());
+    }
+    if app.fetching.load(Ordering::SeqCst) {
+        app.preparing.store(false, Ordering::SeqCst);
+        return Err("A download from Tools is running. Play once it is done.".into());
+    }
     // Shaders being compiled: jaxe.exe already runs (and Restart would end the compile).
     if app.compiling.load(Ordering::SeqCst) {
         app.preparing.store(false, Ordering::SeqCst);
@@ -309,6 +324,10 @@ async fn compile_shaders(handle: AppHandle, fresh: bool) -> Reply<shaders::Compi
     }
     let busy = if app.updating.load(Ordering::SeqCst) {
         Some("An update is being installed. Compile once it is done.")
+    } else if app.moving_cache.load(Ordering::SeqCst) {
+        Some("The shader cache is being moved. Compile once that is done.")
+    } else if app.fetching.load(Ordering::SeqCst) {
+        Some("A download from Tools is running. Compile once it is done.")
     } else if app.preparing.load(Ordering::SeqCst) {
         Some("The game is starting. Compile after it, with the game closed.")
     } else if game::running() {
@@ -554,6 +573,8 @@ fn open_folder(app: State<'_, App>, which: String, extra: Option<String>) -> Rep
         "install" => root.to_path_buf(),
         "logs" => root.join("logs"),
         "mods" => root.join("mods"),
+        // VISE's Luau mods (Open VISE Scripts Folder).
+        "scripts" => root.join("bin").join("scripts"),
         "data" => root.join("data"),
         // The title's saves with their backups beside them.
         "saves" => {
@@ -628,6 +649,8 @@ fn update_free(app: &App) -> Reply<()> {
         Some(
             "Wait until the game has started or the shaders are compiled, then close the game and update.",
         )
+    } else if app.fetching.load(Ordering::SeqCst) {
+        Some("A download from Tools is running. Update once it is done.")
     } else if game::running() {
         Some("Close the game first, then update.")
     } else {
@@ -985,6 +1008,281 @@ async fn verify_ack(handle: AppHandle, signature: String) -> Reply<()> {
     .map_err(err)?
 }
 
+// ---- the classic launcher's tools (see `tools`, and `saves` for presets and another install) ----
+
+/// The save presets the install ships (`saves\presets`).
+#[tauri::command]
+async fn list_presets(handle: AppHandle) -> Reply<Vec<saves::Preset>> {
+    with_saves(handle, SaveUse::Look, |r, _| Ok(saves::presets(r))).await
+}
+
+/// Load Save Preset: the preset `file` in place of the saves (kept as a backup first); the number of save folders.
+#[tauri::command]
+async fn load_preset(handle: AppHandle, file: String) -> Reply<usize> {
+    with_saves(handle, SaveUse::Saves, move |r, t| {
+        saves::load_preset(r, t, &file).map(|(n, _)| n)
+    })
+    .await
+}
+
+/// What another install (its folder, or its jaxe.exe) holds for this game.
+#[tauri::command]
+async fn other_install(handle: AppHandle, path: String) -> Reply<saves::Other> {
+    with_saves(handle, SaveUse::Look, move |r, t| {
+        saves::other_install(r, t, Path::new(&path))
+    })
+    .await
+}
+
+/// Import Save from another install: its saves in place of these (kept as a backup first). `from` is the folder
+/// the window showed.
+#[tauri::command]
+async fn import_other(handle: AppHandle, path: String, from: String) -> Reply<String> {
+    with_saves(handle, SaveUse::Saves, move |r, t| {
+        saves::import_other(r, t, Path::new(&path), &from)
+    })
+    .await
+}
+
+/// Reset Game Settings: the game's settings file (its F10 menu's choices) set aside as settings.ini.old. Not while
+/// the game runs or starts (it writes that file). Whether there was one.
+#[tauri::command]
+async fn reset_game_settings(handle: AppHandle) -> Reply<bool> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = handle.state::<App>();
+        let (root, tid) = save_place(&app)?;
+        // The saves' lock, as a save action: Play sets `preparing` first and then looks at this lock (it writes
+        // this file), so one of two clicks at once waits.
+        let _lock = app.saves_io.lock().map_err(err)?;
+        if app.preparing.load(Ordering::SeqCst) {
+            return Err("The game is starting. Reset its settings with the game closed.".into());
+        }
+        if game::running() {
+            return Err("Close the game first.".into());
+        }
+        tools::reset_game_settings(&root, &tid)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Reset All Settings: every launcher setting back to its default (the game and cache folders, the classic
+/// launcher's theme and language and the one-time marks stay).
+#[tauri::command]
+fn reset_all_settings(app: State<'_, App>) -> Reply<()> {
+    let ini = app.ini()?;
+    let _lock = app.io.lock().map_err(err)?;
+    tools::reset_all(&ini).map_err(err)
+}
+
+/// Export Settings to `path` (the settings with a list of choices, `keys`); the number written.
+#[tauri::command]
+fn export_settings(app: State<'_, App>, path: String, keys: Vec<String>) -> Reply<usize> {
+    let root = app.install()?;
+    let _lock = app.io.lock().map_err(err)?;
+    tools::export_settings(root, Path::new(&path), &keys)
+}
+
+/// Import Settings, the reading: the file's settings that are one of their choices. Nothing is saved here (the
+/// window shows them and saves what the player takes).
+#[tauri::command]
+fn read_settings_file(path: String, choices: tools::Choices) -> Reply<BTreeMap<String, String>> {
+    tools::read_settings_file(Path::new(&path), &choices)
+}
+
+/// The four profile slots (`profiles.json`).
+#[tauri::command]
+fn slots_list(app: State<'_, App>) -> Reply<Vec<Option<tools::SlotInfo>>> {
+    tools::slots(app.install()?)
+}
+
+#[tauri::command]
+fn slot_save(app: State<'_, App>, num: u8, keys: Vec<String>) -> Reply<()> {
+    let root = app.install()?;
+    let _lock = app.io.lock().map_err(err)?;
+    tools::slot_save(root, num, &keys)
+}
+
+/// What loading a slot sets (the window saves it).
+#[tauri::command]
+fn slot_load(app: State<'_, App>, num: u8, choices: tools::Choices) -> Reply<tools::Loaded> {
+    tools::slot_load(app.install()?, num, &choices)
+}
+
+/// Copy Launch Info: the text for the clipboard.
+#[tauri::command]
+fn launch_info(app: State<'_, App>) -> Reply<String> {
+    Ok(tools::launch_info(app.install()?, &app.hardware))
+}
+
+/// The Switches guide's values: every switch with the settings at their defaults and with the saved ones.
+#[tauri::command]
+fn switch_values(app: State<'_, App>) -> Reply<tools::SwitchValues> {
+    Ok(tools::switch_values(app.install()?, &app.hardware))
+}
+
+/// The shader cache in use now.
+fn cache_now(root: &Path) -> PathBuf {
+    let (s, _) = saved(root);
+    game::cache_dir(s.get("CacheDir"))
+}
+
+/// What moving the shader cache into `picked` would do.
+#[tauri::command]
+async fn cache_move_plan(handle: AppHandle, picked: String) -> Reply<tools::CachePlan> {
+    let root = handle.state::<App>().install()?.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        tools::cache_plan(
+            &cache_now(&root),
+            Path::new(&picked),
+            game_dir_of(&root).as_deref(),
+        )
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Shader Cache Folder: moves the cache into `jaxe-cache` in `picked` (`cache-move-progress` says how far) and
+/// saves it as the cache folder; its new path. Not while the game runs or starts, or shaders compile.
+#[tauri::command]
+async fn cache_move(handle: AppHandle, picked: String) -> Reply<String> {
+    let app = handle.state::<App>();
+    let root = app.install()?.to_path_buf();
+    if app
+        .moving_cache
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("The shader cache is already being moved.".into());
+    }
+    let busy = if app.preparing.load(Ordering::SeqCst) {
+        Some("The game is starting. Move the cache with the game closed.")
+    } else if app.compiling.load(Ordering::SeqCst) {
+        Some("Shaders are compiling. Move the cache once that is done.")
+    } else if game::running() {
+        Some("Close the game first.")
+    } else {
+        None
+    };
+    if let Some(why) = busy {
+        app.moving_cache.store(false, Ordering::SeqCst);
+        return Err(why.into());
+    }
+    let h = handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = h.state::<App>();
+        let _moving = Preparing(&app.moving_cache);
+        let from = cache_now(&root);
+        let plan = tools::cache_plan(&from, Path::new(&picked), game_dir_of(&root).as_deref())?;
+        if plan.same {
+            return Ok(plan.to);
+        }
+        let to = PathBuf::from(&plan.to);
+        let step = |done: u64, total: u64| {
+            let _ = h.emit("cache-move-progress", (done, total));
+        };
+        tools::move_cache(&from, &to, &step)?;
+        let _lock = app.io.lock().map_err(err)?;
+        settings::save(
+            &root.join("jaxe.ini"),
+            &BTreeMap::from([("CacheDir".to_owned(), plan.to.clone())]),
+        )
+        .map_err(|e| {
+            format!(
+                "The cache was moved to {}, but the setting could not be saved ({e}). Pick that folder again under Tools.",
+                plan.to
+            )
+        })?;
+        Ok(plan.to)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// What the Downloads card shows: XeSS and Apex ANR there or not, the sixm version.
+#[tauri::command]
+async fn downloads_state(handle: AppHandle) -> Reply<tools::Downloads> {
+    let root = handle.state::<App>().install()?.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || tools::downloads(&root))
+        .await
+        .map_err(err)
+}
+
+/// Get XeSS, Get ANR FG, Update Multiplayer: the download now (`what`: "xess", "anr" or "sixm"). Not while the
+/// game runs or starts, or an update is installed. What to show.
+#[tauri::command]
+async fn get_download(handle: AppHandle, what: String) -> Reply<String> {
+    let app = handle.state::<App>();
+    let root = app.install()?.to_path_buf();
+    if !["xess", "anr", "sixm"].contains(&what.as_str()) {
+        return Err(format!("unknown download {what}"));
+    }
+    if app
+        .fetching
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("Another download is running.".into());
+    }
+    let busy = if app.preparing.load(Ordering::SeqCst) {
+        Some("The game is starting. Download with the game closed.")
+    } else if app.compiling.load(Ordering::SeqCst) {
+        Some("Shaders are compiling. Download once that is done.")
+    } else if app.updating.load(Ordering::SeqCst) {
+        Some("An update is being installed. Download once it is done.")
+    } else if game::running() {
+        Some(if what == "sixm" {
+            "Close the game first, then update multiplayer."
+        } else {
+            "Close the game first: it holds these files while it runs."
+        })
+    } else {
+        None
+    };
+    if let Some(why) = busy {
+        app.fetching.store(false, Ordering::SeqCst);
+        return Err(why.into());
+    }
+    let h = handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = h.state::<App>();
+        let _fetching = Preparing(&app.fetching);
+        let d = addons::Dirs::new(&root);
+        match what.as_str() {
+            "xess" => if addons::get_xess(&d) {
+                Ok("Intel XeSS is set up in bin\\xess. Pick XeSS under Graphics › Upscaler or Frame generation.".to_owned())
+            } else {
+                Err("XeSS could not be downloaded (offline?). Try again later.".to_owned())
+            },
+            "anr" => if addons::get_anr(&d) {
+                Ok("Apex ANR FG (V.B20) is set up in bin\\OptiScaler\\custom. Pick ANR 2x/3x/4x (OptiScaler) under Graphics › Frame generation.".to_owned())
+            } else {
+                Err("Apex ANR FG could not be downloaded (offline?). Try again later.".to_owned())
+            },
+            _ => {
+                // It writes into mods\: one change of the mods folders at a time.
+                let _lock = app.mods_io.lock().map_err(err)?;
+                let on = saved(&root).0.get("Multiplayer").eq_ignore_ascii_case("On");
+                addons::update_sixm(&d, on).map(|v| format!("Multiplayer (sixm) updated to {v}."))
+            }
+        }
+    })
+    .await
+    .map_err(err)?
+}
+
+/// AMD Fluid Motion Frames: opens AMD Software, which alone turns it on.
+#[tauri::command]
+fn open_amd_software() -> Reply<()> {
+    tools::open_amd_software()
+}
+
+/// The Controls guide's Open bindings.ini.
+#[tauri::command]
+fn open_bindings(app: State<'_, App>) -> Reply<()> {
+    tools::open_bindings(app.install()?)
+}
+
 // ---- PC setup (see `pcsetup`) ----
 
 #[tauri::command]
@@ -1042,6 +1340,8 @@ fn main() {
         verify_io: Mutex::new(()),
         verifying: AtomicBool::new(false),
         verify_stop: AtomicBool::new(false),
+        moving_cache: AtomicBool::new(false),
+        fetching: AtomicBool::new(false),
     };
     // `vicity.exe --info`: what the launcher sees (install, settings, PC, Auto), as JSON, for bug reports.
     if std::env::args().any(|a| a == "--info") {
@@ -1155,7 +1455,26 @@ fn main() {
             verify_quick,
             verify_full,
             verify_stop,
-            verify_ack
+            verify_ack,
+            list_presets,
+            load_preset,
+            other_install,
+            import_other,
+            reset_game_settings,
+            reset_all_settings,
+            export_settings,
+            read_settings_file,
+            slots_list,
+            slot_save,
+            slot_load,
+            launch_info,
+            switch_values,
+            cache_move_plan,
+            cache_move,
+            downloads_state,
+            get_download,
+            open_amd_software,
+            open_bindings
         ])
         .build(tauri::generate_context!())
         .expect("the launcher window could not start")

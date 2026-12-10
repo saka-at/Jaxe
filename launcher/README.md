@@ -14,7 +14,9 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   menu (VISE) and multiplayer (sixm), DLSS / XeSS / Apex ANR / the ultrawide mod fetched when a pick needs them
   (pinned and hash-checked; a failed download falls back as the classic launcher does and says so), OptiScaler, the
   shader cache, a bundled save, a save backup and the logs (`logs\run-*.log`, `logs\settings-*.txt`). The window
-  shows each step; a game already running asks to end it first.
+  shows each step; a game already running asks to end it first. **Profile slots** 1-4 under the profile cards keep a
+  whole setup in `profiles.json` (the classic launcher's Load / Save Slot, same file); loading or saving over a slot
+  asks first.
 - **Graphics, Detail, System:** every setting of the classic launcher's tabs of the same name, with its help text
   (point at a row). Rows that do nothing on this card are hidden (Anti-Lag 2, FSR version and the AMD crash fix on
   NVIDIA). A dot marks a setting changed from its default. Changes save by themselves. **Advanced switches**
@@ -22,6 +24,12 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   `VICITY_` or `JAXE_` before it, in any letter case; each reaches the engine as `JAXE_<NAME>`, the later of two
   spellings wins (`launch.rs` `switch`, `jaxe.ps1` Get-SwitchName). Outside the launcher a variable needs a prefix:
   the engine copies `VICITY_<NAME>` to `JAXE_<NAME>` when that is not set, and reads no names without one.
+  System's foot opens the **Switches guide** (every switch by its short name, with its stock value and the value the
+  next Play passes, from `launch.rs`; Insert replaces an earlier entry of the same switch in any spelling) and the
+  **Controls guide** (the classic launcher's controls and hotkeys, `src/guides.json`).
+- **Saves:** besides backups, restore, import and export, **Load preset** puts one of the saves shipped in
+  `saves\presets` in place, and Import › **Another install** takes the saves (and the game's storage) of another
+  ViCity or jaxe install on this PC; both keep the saves there now as a backup first and refuse while the game runs.
 - **Mods:** every `.dll` and `.asi` mod the engine loads at its start (the top of `mods\`, `bin\mods\` and
   `%LOCALAPPDATA%\jaxe\mods\`, as `apps/jaxe/src/mods.rs` reads them), with its size, date, version and product name
   (from its version resource) and SHA-256, and the `Mods` setting as the master switch. A mod is turned off by moving
@@ -44,8 +52,16 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   pagefile to "system managed" (it lists what it changes, and Windows asks for administrator rights).
 - **Tools:** updates (the newest release of `saka-at/vicity` and its notes; on Install the package is downloaded,
   checked against the SHA-256 in the release's `SHA256SUMS.txt`, and put in place with the replaced files kept in
-  `.vicity-update\previous` until the game has started once; `jaxe.ini`, saves, mods, caches and logs stay), logs,
-  mods, saves, shader cache and install folders.
+  `.vicity-update\previous` until the game has started once; `jaxe.ini`, saves, mods, caches and logs stay);
+  **Settings**: Export / Import a `*.jaxe.ini` file (the classic launcher's format), Reset all settings (game folder,
+  cache folder and theme stay) and Reset game settings (`data\<title>\settings.ini` renamed to `settings.ini.old`),
+  each asking first; **Shader cache folder**: moves the cache (`CacheDir`) to `jaxe-cache` in a picked folder,
+  with the game and compiles closed, renaming on one drive and copying then deleting across drives, put back as it
+  was if a file fails; **Downloads**: Get XeSS, Get ANR FG and Update multiplayer (sixm is checked against the
+  SHA-256 GitHub publishes for the asset and against the release's `SHA256SUMS.txt` when it has one); Copy launch
+  info, the Switches and Controls guides, the Changelog (the release notes, newest release on top), the VISE scripts
+  folder, AMD Fluid Motion Frames (AMD cards: opens AMD Software), logs, mods, saves, shader cache and install
+  folders. The code is in `src-tauri/src/tools.rs`.
 - **Above Play** (every page): **Join Fluxer** opens the ViCity community (https://fluxer.gg/C2pOGQfG) and
   **Support ViCity** the PayPal page, in the browser; then the build's version with **Check updates** (it runs
   Tools > Updates' check and shows it there). The window passes only a link's id; the address is fixed in
@@ -56,7 +72,7 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   settings), as JSON; nothing is written or started.
 - `vicity.exe --play`: starts the game with the saved settings and no window (for a shortcut), as `jaxe.ps1 -NoGui`.
 
-Keys: F5 or Ctrl+Enter plays, 1-8 switch pages.
+Keys: F5 or Ctrl+Enter plays, 1-8 switch pages, Esc closes a dialog or a list.
 
 ## Build
 
@@ -79,7 +95,9 @@ Put `vicity.exe` in the install folder, beside `jaxe.ps1` and `bin\`. It finds t
 
 - `cargo test` (in `src-tauri`): unit tests of the settings file, the launch plan, the game settings file, saves,
   OptiScaler's and VISE's ini files, the mods page (listing, turning off and on, adding, removing), the game files' check, the updater (versions, checksums, downloads cut short or changed, the package's
-  entries, putting it in place and going back) and the PC setup checks.
+  entries, putting it in place and going back), the PC setup checks, and the Tools ports on temporary folders (both
+  resets, settings export and import, profile slots, moving the shader cache and putting it back when a file fails,
+  save presets, another install's saves, sixm's checksums).
 - `cargo test this_pc -- --ignored --nocapture`: this PC's setup checks as JSON (reads only).
 - `cargo test mods::tests::recycle_bin -- --ignored`: one small temporary file to the real recycle bin.
 - `cargo test --release verify::tests::game_folder -- --ignored --nocapture` (with `VICITY_ROOT` naming the
