@@ -185,15 +185,18 @@ uint rt_triangle(uint copy, uint geometry, uint primitive)
         return RT_NONE;
     return copy + 4u * (geometries + 2u) + 36u * (first.x + primitive);
 }
-// Adds the active lanes where `lanes` holds to counter `i`, once a wave.
+// Adds the active lanes where `lanes` holds to counter `i`, once a wave: in builds with diagnostics
+// only (the build defines JAXE_RT_COUNTS there), the report's sole reader; elsewhere nothing.
 void rt_count(uint i, bool lanes)
 {
+#ifdef JAXE_RT_COUNTS
     uint n = WaveActiveCountBits(lanes);
     if (WaveIsFirstLane() && n != 0u)
     {
         uint was;
         rt_counts.InterlockedAdd(RT_COUNTS_AT + 4u * i, n, was);
     }
+#endif
 }
 cbuffer _63_65 : register(b0, space0)
 {

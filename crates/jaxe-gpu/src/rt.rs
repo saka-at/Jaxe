@@ -309,7 +309,8 @@ const COUNT_DWORDS: u32 = jaxe_shader::emit::sites::SAMPLES_AT + jaxe_shader::em
 /// block b (0 to 3) at 3b lanes at the block's position test, lanes with positions, normals of
 /// length 0; at 12 lanes at the facing test, lanes passing it. The replacement writes them at
 /// byte 4 x this (34000), which its sources state (`RT_COUNTS_AT`); the dwords between
-/// [`COUNT_DWORDS`] and it are unused.
+/// [`COUNT_DWORDS`] and it are unused. Only replacements compiled with `JAXE_RT_COUNTS` write them,
+/// which the build defines in builds with diagnostics, the builds whose report reads them.
 pub(crate) const POSITION_COUNTS_AT: u32 = 34000 / 4;
 const POSITION_COUNTS: u32 = 16;
 const _: () = assert!(COUNT_DWORDS <= POSITION_COUNTS_AT);
@@ -2663,8 +2664,35 @@ fn describe(g: u64, stand_in: u64) -> Result<Described, Refusal> {
     Ok(Described { desc, index_format, vertex_format, transform, indices, vertices, ib, vb, stride, swap })
 }
 
+/// `JAXE_RT_FAST_TRACE` (on unless `0` or `off`): the host builds structures for fast traces,
+/// whatever the title's flags prefer ([`fast_trace`]). Read once, so that a structure's prebuild,
+/// build and updates all see the same flags.
+fn fast_trace_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    crate::perf_flags::env_bool(&ON, "JAXE_RT_FAST_TRACE", "ray tracing structures built for fast traces")
+}
+
+/// The build flags the host uses for the title's `flags` (D3D12's bits) of a structure, `on`
+/// with [`fast_trace_on`]: `PREFER_FAST_TRACE` in place of `PREFER_FAST_BUILD` for every top level
+/// and for a bottom level built without `ALLOW_UPDATE` (built once and traced every frame; one
+/// that is refitted keeps the title's preference). A function of the level and the flags alone:
+/// D3D12 needs an update to have its build's flags but `PERFORM_UPDATE`, and `ALLOW_UPDATE` is in
+/// both, so the update of a structure gets the flags of its build here too. Ported from a fork of
+/// this layer (GPL-3.0-or-later).
+fn fast_trace(on: bool, top: bool, flags: u32) -> u32 {
+    let allow_update = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE.0 as u32;
+    if on && (top || flags & allow_update == 0) {
+        let fast_build = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD.0 as u32;
+        let fast_trace = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE.0 as u32;
+        (flags & !fast_build) | fast_trace
+    } else {
+        flags
+    }
+}
+
 /// D3D12 inputs of a structure: `count` instances at `instances` for a top level, `geometries`
-/// for a bottom level. The prebuild and the build make theirs here.
+/// for a bottom level. The prebuild and the build make theirs here, so both use the flags of
+/// [`fast_trace`].
 fn host_inputs(
     top: bool,
     flags: u32,
@@ -2678,7 +2706,7 @@ fn host_inputs(
         } else {
             D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL
         },
-        Flags: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS(flags as i32),
+        Flags: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS(fast_trace(fast_trace_on(), top, flags) as i32),
         NumDescs: if top { count } else { geometries.len() as u32 },
         DescsLayout: D3D12_ELEMENTS_LAYOUT_ARRAY,
         Anonymous: if top {
@@ -2984,6 +3012,72 @@ fn next_indexed<'a, T>(items: &'a [(usize, T)], cursor: &mut usize, index: usize
     }
     *cursor += 1;
     Some(item)
+}
+
+#[cfg(test)]
+mod fast_trace_tests {
+    use super::fast_trace;
+
+    const ALLOW_UPDATE: u32 = 0x1;
+    const ALLOW_COMPACTION: u32 = 0x2;
+    const FAST_TRACE: u32 = 0x4;
+    const FAST_BUILD: u32 = 0x8;
+    const MINIMIZE_MEMORY: u32 = 0x10;
+    const PERFORM_UPDATE: u32 = 0x20;
+
+    #[test]
+    fn off_passes_the_titles_flags() {
+        for top in [false, true] {
+            for flags in 0..0x40 {
+                assert_eq!(fast_trace(false, top, flags), flags);
+            }
+        }
+    }
+
+    #[test]
+    fn top_levels_always_prefer_fast_trace() {
+        assert_eq!(fast_trace(true, true, 0), FAST_TRACE);
+        assert_eq!(fast_trace(true, true, FAST_BUILD | ALLOW_UPDATE), FAST_TRACE | ALLOW_UPDATE);
+        assert_eq!(
+            fast_trace(true, true, FAST_BUILD | ALLOW_UPDATE | PERFORM_UPDATE),
+            FAST_TRACE | ALLOW_UPDATE | PERFORM_UPDATE
+        );
+    }
+
+    #[test]
+    fn bottom_levels_prefer_fast_trace_unless_updatable() {
+        assert_eq!(fast_trace(true, false, FAST_BUILD | ALLOW_COMPACTION), FAST_TRACE | ALLOW_COMPACTION);
+        assert_eq!(fast_trace(true, false, MINIMIZE_MEMORY), FAST_TRACE | MINIMIZE_MEMORY);
+        assert_eq!(fast_trace(true, false, FAST_BUILD | ALLOW_UPDATE), FAST_BUILD | ALLOW_UPDATE);
+        assert_eq!(fast_trace(true, false, ALLOW_UPDATE | PERFORM_UPDATE), ALLOW_UPDATE | PERFORM_UPDATE);
+    }
+
+    /// An update's flags are its build's with `PERFORM_UPDATE`: the host's must be too.
+    #[test]
+    fn an_update_gets_its_builds_flags() {
+        for top in [false, true] {
+            for build in (0..0x20).filter(|f| f & ALLOW_UPDATE != 0) {
+                let update = fast_trace(true, top, build | PERFORM_UPDATE);
+                assert_eq!(update, fast_trace(true, top, build) | PERFORM_UPDATE);
+            }
+        }
+    }
+
+    /// The bits the layer reads from the title's flags (updatable, compactable, an update) are
+    /// kept, and the two preferences D3D12 refuses together are not both set unless the title's are.
+    #[test]
+    fn keeps_the_layers_bits_and_one_preference() {
+        let kept = ALLOW_UPDATE | ALLOW_COMPACTION | MINIMIZE_MEMORY | PERFORM_UPDATE;
+        for top in [false, true] {
+            for flags in 0..0x40 {
+                let host = fast_trace(true, top, flags);
+                assert_eq!(host & kept, flags & kept);
+                if flags & (FAST_TRACE | FAST_BUILD) != FAST_TRACE | FAST_BUILD {
+                    assert_ne!(host & (FAST_TRACE | FAST_BUILD), FAST_TRACE | FAST_BUILD);
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
