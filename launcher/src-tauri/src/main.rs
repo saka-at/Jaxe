@@ -190,6 +190,15 @@ async fn play(
             "Shaders are compiling. Wait until they are done, or stop the compile on Home.".into(),
         );
     }
+    // A save action copying the saves (Back up, Export, Restore...): the game would write them meanwhile. Checked
+    // after `preparing` is set, which a save action checks after it takes the lock: one of the two waits.
+    if matches!(
+        app.saves_io.try_lock(),
+        Err(std::sync::TryLockError::WouldBlock)
+    ) {
+        app.preparing.store(false, Ordering::SeqCst);
+        return Err("The saves are being copied. Start the game once that is done.".into());
+    }
     let h = handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let app = h.state::<App>();
@@ -407,20 +416,33 @@ fn saves_free(app: &App) -> Reply<()> {
     Ok(())
 }
 
+/// How a save action may run.
+#[derive(Clone, Copy, PartialEq)]
+enum SaveUse {
+    /// Reads only what is there (the list): any time.
+    Look,
+    /// Changes the backups, not the saves (delete one): one at a time.
+    Backups,
+    /// Copies the saves or puts others in place: one at a time, and only with the game closed (it writes
+    /// them while it runs; a copy made meanwhile can hold a half-written save).
+    Saves,
+}
+
 /// Runs a save action off the window's thread.
 async fn with_saves<T: Send + 'static>(
     handle: AppHandle,
-    change: bool,
+    to: SaveUse,
     f: impl FnOnce(&Path, &str) -> Reply<T> + Send + 'static,
 ) -> Reply<T> {
     tauri::async_runtime::spawn_blocking(move || {
         let app = handle.state::<App>();
-        if change {
+        // One at a time (two windows, a double click, a delete during a restore). Taken before the check of
+        // the game: Play sets `preparing` first and then looks at this lock, so one of the two waits.
+        let _lock = (to != SaveUse::Look).then(|| app.saves_io.lock());
+        if to == SaveUse::Saves {
             saves_free(&app)?;
         }
         let (root, tid) = save_place(&app)?;
-        // One save change at a time (two windows, a double click).
-        let _lock = change.then(|| app.saves_io.lock());
         f(&root, &tid)
     })
     .await
@@ -430,28 +452,34 @@ async fn with_saves<T: Send + 'static>(
 /// The story slots and every backup.
 #[tauri::command]
 async fn list_saves(handle: AppHandle) -> Reply<saves::Saves> {
-    with_saves(handle, false, |r, t| Ok(saves::list(r, t))).await
+    with_saves(handle, SaveUse::Look, |r, t| Ok(saves::list(r, t))).await
 }
 
 #[tauri::command]
 async fn backup_saves(handle: AppHandle) -> Reply<String> {
-    with_saves(handle, true, saves::make_backup).await
+    with_saves(handle, SaveUse::Saves, saves::make_backup).await
 }
 
 #[tauri::command]
 async fn restore_backup(handle: AppHandle, kind: String, id: String) -> Reply<Option<String>> {
-    with_saves(handle, true, move |r, t| saves::restore(r, t, &kind, &id)).await
+    with_saves(handle, SaveUse::Saves, move |r, t| {
+        saves::restore(r, t, &kind, &id)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn delete_backup(handle: AppHandle, id: String) -> Reply<()> {
-    with_saves(handle, false, move |r, t| saves::delete_backup(r, t, &id)).await
+    with_saves(handle, SaveUse::Backups, move |r, t| {
+        saves::delete_backup(r, t, &id)
+    })
+    .await
 }
 
 /// Imports a save zip or folder; the number of save folders taken.
 #[tauri::command]
 async fn import_saves(handle: AppHandle, path: String) -> Reply<usize> {
-    with_saves(handle, true, move |r, t| {
+    with_saves(handle, SaveUse::Saves, move |r, t| {
         saves::import(r, t, Path::new(&path)).map(|(n, _)| n)
     })
     .await
@@ -460,7 +488,7 @@ async fn import_saves(handle: AppHandle, path: String) -> Reply<usize> {
 /// Every save in a zip on the desktop; its path.
 #[tauri::command]
 async fn export_saves(handle: AppHandle) -> Reply<String> {
-    with_saves(handle, false, |r, t| {
+    with_saves(handle, SaveUse::Saves, |r, t| {
         saves::export(r, t).map(|p| p.display().to_string())
     })
     .await

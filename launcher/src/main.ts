@@ -749,7 +749,7 @@ function savesPage(): string {
   const note = savesWork
     ? `<span class="dot busy"></span>${esc(savesWork)}…`
     : lock
-      ? `<span class="dot warn calm"></span>The game is running: backups, restore and import wait until it is closed.`
+      ? `<span class="dot warn calm"></span>The game is running: backups, restore, import and export wait until it is closed.`
       : "";
   const overview = `<section class="card over reveal" style="--i:1">
     <div class="ov">
@@ -772,7 +772,7 @@ function savesPage(): string {
     <div class="btns">
       <button class="btn acc" data-saves="backup" ${lock || busy || !top ? "disabled" : ""}>${ICON_SHIELD}Back up now</button>
       <button class="btn" data-saves="import" ${lock || busy ? "disabled" : ""}>${ICON_IN}Import</button>
-      <button class="btn" data-saves="export" ${busy || !top ? "disabled" : ""}>${ICON_OUT}Export</button>
+      <button class="btn" data-saves="export" ${lock || busy || !top ? "disabled" : ""}>${ICON_OUT}Export</button>
       <button class="btn" data-open="saves">${ICON_OPEN}Open folder</button>
       <span class="snote">${note}</span>
     </div>
@@ -814,6 +814,7 @@ async function savesAct(a: string) {
     await savesDo("Backing up", () => call<string>("backup_saves"))
       .then(() => toast("Backup made. It stays until you delete it."), (e) => toast(String(e), true));
   } else if (a === "export") {
+    if (savesLocked()) return;
     await savesDo("Exporting", () => call<string>("export_saves"))
       .then((p) => toast(`Saved to your desktop: ${p.split(/[\\/]/).pop()}. Import it on the other PC.`), (e) => toast(String(e), true));
   } else if (a === "import") {
@@ -1367,6 +1368,8 @@ const END_ASK = "The game is already running (it may still be starting, or be st
 
 async function doPlay() {
   if (starting() || !ready() || compiling) return;
+  // The game would write the saves while they are copied.
+  if (savesWork) { toast("The saves are being copied. Start the game once that is done.", true); return; }
   // Taken at once: a second press (a double-click, F5) while the question below is open does nothing.
   launching = true;
   // The game runs (or is stuck with no window): Play ends it and starts again, once confirmed.
