@@ -97,6 +97,8 @@
 //!   It binds nothing.
 
 mod alike;
+#[cfg(test)]
+mod amd_fixes_tests;
 mod bitcode;
 pub(crate) mod by_hash;
 pub use by_hash::{code_key, rules_for};
@@ -121,8 +123,8 @@ use crate::{ShaderError, io, ir, resource, structure};
 
 pub use sampler::StaticSampler;
 pub use lower::{
-    bvh_fences_enabled, heap_first_lane, heap_nonuniform_programs, host_uses_wave32, set_host_amd,
-    set_host_max_wave, set_host_rdna2,
+    bvh_fences_enabled, coherent_views, heap_first_lane, heap_nonuniform_programs, host_uses_wave32,
+    no_live_quads, set_host_amd, set_host_max_wave, set_host_rdna2, set_host_wine,
 };
 pub use rect::rect_list_gs;
 pub use shader::{
@@ -602,11 +604,11 @@ pub fn differs_by_diagnostics(container: &[u8]) -> bool {
 /// [`translate`] of the program built. A pixel program whose killed lanes go on with their
 /// quad ([`structure::live_quad_sources`]) and does not translate so is translated with every
 /// lane going on past the kill ([`lower::with_kills_going_on`]), and only if that does not
-/// translate either with them leaving at the kill ([`structure::without_live_quads`]).
+/// translate either with them leaving at the kill ([`structure::without_live_quads`]). With
+/// [`lower::no_live_quads`] every pixel program is translated in that last form at once.
 fn translate_built(c: &Container, native: &NativeProgram, p: &ir::Program) -> Result<HostShader, ShaderError> {
     FELL_BACK.with(|f| f.set(None));
-    if native.stage != HwStage::Ps {
-        // Whole-quad mode is a pixel program's: no other stage has a kill that goes on.
+    if leaves_at_kills(native.stage) {
         return structure::without_live_quads(|| translate_structured(c, native, p));
     }
     match translate_structured(c, native, p) {
@@ -617,6 +619,14 @@ fn translate_built(c: &Container, native: &NativeProgram, p: &ir::Program) -> Re
         }
         r => r,
     }
+}
+
+/// Whether [`translate_built`] translates a program of `stage` with its killed lanes leaving at
+/// the kill at once, not trying first the form where they go on with their quad: a program that
+/// is no pixel program (whole-quad mode is a pixel program's: no other stage has a kill that
+/// goes on), and every program with [`lower::no_live_quads`].
+fn leaves_at_kills(stage: HwStage) -> bool {
+    stage != HwStage::Ps || lower::no_live_quads()
 }
 
 thread_local! {
