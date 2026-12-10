@@ -1203,6 +1203,7 @@ fn bcpack_tables() -> Result<&'static Tables, HRESULT> {
 
 /// The tables jaxe ships with.
 fn load_bcpack_tables() -> Result<Tables, String> {
+    tracing::info!("dstorage: BCPack lanes: {} (JAXE_BCPACK_AVX2=0 for scalar)", bcpack::lanes_in_use());
     Tables::builtin().map_err(|e| format!("the built-in BCPack tables: {e}"))
 }
 

@@ -11,8 +11,14 @@
 //! endpoints and indices against them. The models, the index rank tables,
 //! the BC7 control codes and the dictionaries are constants of the format,
 //! kept in `bcpack-tables.bin` beside this file ([`Tables::builtin`]).
+//!
+//! Where the CPU has AVX2 the lanes run in `bcpack/avx2.rs` (same output;
+//! `JAXE_BCPACK_AVX2=0` keeps the scalar lanes).
 
 use std::fmt;
+
+#[cfg(target_arch = "x86_64")]
+mod avx2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Error(pub &'static str);
@@ -40,7 +46,7 @@ const BUILTIN: &[u8] = include_bytes!("bcpack-tables.bin");
 /// What decides this decoder's output: its source and its tables. The
 /// storage module's store of decoded results is valid only for the decoder
 /// that filled it, and is emptied when either changes.
-pub const IDENTITY: [&[u8]; 2] = [include_bytes!("bcpack.rs"), BUILTIN];
+pub const IDENTITY: [&[u8]; 3] = [include_bytes!("bcpack.rs"), include_bytes!("bcpack/avx2.rs"), BUILTIN];
 
 /// Bytes of the table file (see [`Tables::parse`]).
 pub const TABLES_SIZE: usize = MODELS * BUCKETS * 2
@@ -108,6 +114,9 @@ pub struct Tables {
     bc5: Vec<Plain>,
     bc6: Vec<(Bc6Ep, Bc6Ix)>,
     bc7: Vec<(Bc7Ep, Bc7Ix)>,
+    /// The decode tables of the AVX2 lanes.
+    #[cfg(target_arch = "x86_64")]
+    models: Box<[avx2::Model; MODELS]>,
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -258,6 +267,8 @@ impl Tables {
             })
             .collect();
         Ok(Tables {
+            #[cfg(target_arch = "x86_64")]
+            models: avx2::models(&freq, &start),
             freq,
             start,
             bucket,
@@ -285,10 +296,32 @@ pub fn old_bc7_reading() -> bool {
     std::env::var_os("JAXE_BCPACK_OLD_BC7").is_some_and(|v| v == "1")
 }
 
+/// `JAXE_BCPACK_AVX2=0` keeps [`decode`] on the scalar lanes; by default
+/// they run on AVX2 where the CPU has it. For the log: `AVX2` or `scalar`.
+pub fn lanes_in_use() -> &'static str {
+    if avx2_on() { "AVX2" } else { "scalar" }
+}
+
+#[cfg(target_arch = "x86_64")]
+fn avx2_on() -> bool {
+    avx2::on()
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn avx2_on() -> bool {
+    false
+}
+
 /// Unpacks `src` (BC number `bc`, 1 and 3-7) into `dst`, whose length gives
 /// the block count. The stream carries no size: bytes after the last one the
 /// lanes need are ignored, a stream that runs out is an error.
 pub fn decode(bc: u8, src: &[u8], dst: &mut [u8], tables: &Tables) -> Result<(), Error> {
+    decode_on(bc, src, dst, tables, avx2_on())
+}
+
+/// [`decode`] on the AVX2 lanes or the scalar ones; `avx2` only where the
+/// CPU has it.
+fn decode_on(bc: u8, src: &[u8], dst: &mut [u8], tables: &Tables, avx2: bool) -> Result<(), Error> {
     let block = match bc {
         1 | 4 => 8,
         3 | 5 | 6 | 7 => 16,
@@ -308,8 +341,16 @@ pub fn decode(bc: u8, src: &[u8], dst: &mut [u8], tables: &Tables) -> Result<(),
     };
     let stride = widths.len() * per;
     let mut records = vec![0u8; blocks * stride];
-    let mut next = src.iter().copied();
-    lanes(tables, widths, per, blocks, |_| next.next(), &mut records)?;
+    #[cfg(target_arch = "x86_64")]
+    if avx2 {
+        assert!(std::is_x86_feature_detected!("avx2"), "the AVX2 lanes on a CPU without AVX2");
+        // SAFETY: the CPU has AVX2 (checked just above).
+        unsafe { avx2::lanes(tables, widths, per, blocks, src, &mut records)? };
+    }
+    if !(cfg!(target_arch = "x86_64") && avx2) {
+        let mut next = src.iter().copied();
+        lanes(tables, widths, per, blocks, |_| next.next(), &mut records)?;
+    }
     let records = records.chunks_exact(stride);
     let out = dst.chunks_exact_mut(block);
     let t = tables;
@@ -1216,5 +1257,304 @@ mod tests {
             }
             assert_eq!(ix.ix.as_flattened()[1..], was.ix.as_flattened()[..31], "entry {k}");
         }
+    }
+
+    /// The six layouts: BC number, lane widths, symbols per block and lane.
+    const LAYOUTS: [(u8, &[u8], usize); 6] = [
+        (1, &[7, 7, 4, 5, 4, 4, 5, 4, 7, 7, 7, 7], 1),
+        (3, &[3, 3, 7, 5, 5, 5, 5, 4, 5, 4, 7, 7], 2),
+        (4, &[7, 7, 7, 7, 5, 5, 5, 5, 5, 5, 5, 5], 1),
+        (5, &[3, 3, 7, 7, 5, 5, 5, 5, 5, 5, 5, 5], 2),
+        (6, &[3, 3, 7, 7, 7, 4, 4, 4, 5, 5, 5, 7, 7, 7, 7, 4], 2),
+        (7, &[3, 3, 7, 7, 7, 7, 7, 6, 6, 4, 5, 7, 7, 7, 7, 4], 2),
+    ];
+
+    /// xorshift64.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+    }
+
+    /// Synthetic tables: every model uniform over its buckets, identity
+    /// ranks, BC7 control code 0 for mode 6 and the rest unused, empty
+    /// dictionaries.
+    fn synthetic() -> Vec<u8> {
+        let mut t = Vec::new();
+        for m in 0..MODELS {
+            let g = m / 16;
+            for b in 0..BUCKETS {
+                let f: u16 = if b < g + 2 { 1 << (15 - g) } else { 0 };
+                t.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+        t.extend(0..=255u8);
+        t.extend(0..64u8);
+        t.extend(0..=255u8);
+        t.extend(0..64u8);
+        t.extend(0..64u8);
+        t.extend_from_slice(&0x46u16.to_le_bytes());
+        t.resize(TABLES_SIZE, 0);
+        t
+    }
+
+    /// Symbol `s`'s frequency and first slot in `model`.
+    fn coding(t: &Tables, model: usize, s: u8) -> (u32, u32) {
+        let (freq, start) = (&t.freq[model], &t.start[model]);
+        if s == 0 {
+            return (freq[0] - 1, 1);
+        }
+        let k = (8 - s.leading_zeros()) as usize;
+        (freq[k], start[k] + (u32::from(s) - (1 << (k - 1))) * freq[k])
+    }
+
+    /// A random symbol of `model`, as often as the model codes it.
+    fn sample(t: &Tables, model: usize, rng: &mut Rng) -> u8 {
+        loop {
+            let slot = rng.below(1 << 16) as u32;
+            let b = t.start[model][1..BUCKETS].iter().filter(|&&s| s <= slot).count();
+            if slot == 0 || (b > 0 && slot - t.start[model][b] >= t.freq[model][b] << (b - 1)) {
+                continue;
+            }
+            let s = if b == 0 { 0 } else { (1u32 << (b - 1)) + (slot - t.start[model][b]) / t.freq[model][b] };
+            return s as u8;
+        }
+    }
+
+    /// rANS-codes `symbols` in `model` backwards from 2^24: decoding from a
+    /// lane state of 0 gives them and leaves the state at 2^24.
+    fn payload(t: &Tables, model: usize, symbols: &[u8]) -> Vec<u8> {
+        let mut x = LOW;
+        let mut bytes = Vec::new();
+        for &s in symbols.iter().rev() {
+            let (f, c) = coding(t, model, s);
+            while x >= f << 16 {
+                bytes.push(x as u8);
+                x >>= 8;
+            }
+            x = ((x / f) << 16) + x % f + c;
+        }
+        bytes.extend_from_slice(&x.to_le_bytes());
+        bytes.reverse();
+        bytes
+    }
+
+    /// A valid stream and its records: per lane, fragments of random models
+    /// (alphabets shrunk by the header's top bits, all 16 shapes), short and
+    /// long, all but the last with a reset. With `ctrl`, BC7's control lane
+    /// only codes pairs that name a control code. The lanes' bytes are
+    /// interleaved by running the scalar lanes on them.
+    fn random_stream(t: &Tables, widths: &[u8], per: usize, blocks: usize, ctrl: bool, rng: &mut Rng) -> (Vec<u8>, Vec<u8>) {
+        let stride = widths.len() * per;
+        let mut records = vec![0u8; blocks * stride];
+        let mut queues = Vec::new();
+        for (j, &w) in widths.iter().enumerate() {
+            let count = blocks * per;
+            let (mut syms, mut bytes) = (Vec::with_capacity(count), Vec::new());
+            while syms.len() < count {
+                let most = if rng.below(4) == 0 { 2000 } else { 120 };
+                let n = (per * (1 + rng.below(most) as usize)).min(count - syms.len());
+                let shrink = rng.below(u64::from(w.min(3)) + 1) as u8;
+                let shape = rng.below(16) as u8;
+                let model = usize::from((w - shrink) * 16 + shape);
+                let mut frag = Vec::with_capacity(n);
+                while frag.len() < n {
+                    let pair = [sample(t, model, rng), if per == 2 { sample(t, model, rng) } else { 0 }];
+                    if ctrl && j == 15 && t.ctrl7[usize::from(pair[1] & 15) << 5 | usize::from(pair[0] & 31)] == 0 {
+                        continue;
+                    }
+                    frag.extend_from_slice(&pair[..per]);
+                }
+                let last = syms.len() + n == count;
+                let body = payload(t, model, &frag);
+                let mut head = shrink << 6 | shape | if last { 0 } else { 0x10 };
+                if body.len() > 256 {
+                    head |= 0x20;
+                    let k = body.len() - 257;
+                    bytes.extend_from_slice(&[head, k as u8, (k >> 8) as u8]);
+                } else {
+                    bytes.extend_from_slice(&[head, (body.len() - 1) as u8]);
+                }
+                bytes.extend(body);
+                syms.extend(frag);
+            }
+            // A filler fragment of two payload bytes: it brings the finished
+            // lane to 2^24 with a byte latched, which parks it for good.
+            bytes.extend([0, 1, 0, 0]);
+            for (i, &sym) in syms.iter().enumerate() {
+                records[(i / per) * stride + j * per + i % per] = sym;
+            }
+            queues.push(std::collections::VecDeque::from(bytes));
+        }
+        let mut src = Vec::new();
+        let mut check = vec![0; records.len()];
+        let fetch = |j: usize| {
+            let b = queues[j].pop_front().expect("a parked lane asked for input");
+            src.push(b);
+            Some(b)
+        };
+        lanes(t, widths, per, blocks, fetch, &mut check).unwrap();
+        assert!(check == records, "the scalar lanes decode what was coded");
+        (src, records)
+    }
+
+    /// Inputs for one layout: a valid stream, then the same with flipped
+    /// bits, cut at every one of its last 33 lengths and at random ones,
+    /// noise of its length, noise shorter than a round, and nothing.
+    fn inputs(src: &[u8], rng: &mut Rng) -> Vec<Vec<u8>> {
+        let mut inputs = vec![src.to_vec()];
+        for _ in 0..6 {
+            let mut bad = src.to_vec();
+            for _ in 0..=rng.below(3) {
+                let k = rng.below(bad.len() as u64) as usize;
+                bad[k] ^= 1 << rng.below(8);
+            }
+            inputs.push(bad);
+        }
+        for cut in 1..=33.min(src.len()) {
+            inputs.push(src[..src.len() - cut].to_vec());
+        }
+        for _ in 0..3 {
+            inputs.push(src[..rng.below(src.len() as u64) as usize].to_vec());
+        }
+        inputs.push((0..src.len()).map(|_| rng.next() as u8).collect());
+        inputs.push((0..rng.below(8)).map(|_| rng.next() as u8).collect());
+        inputs.push(Vec::new());
+        inputs
+    }
+
+    /// The AVX2 lanes give the scalar lanes' result and every record byte,
+    /// on every layout, in the synthetic and the shipped tables, for block
+    /// counts on and off the vector widths (the last records take the
+    /// scalar stores), on valid, damaged, cut and random input.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn avx2_lanes_are_the_scalar_lanes() {
+        if !std::is_x86_feature_detected!("avx2") {
+            eprintln!("no AVX2 on this CPU: nothing to compare");
+            return;
+        }
+        let mut rng = Rng(0x0dd5_eed5_a5a5_1234);
+        let (mut runs, mut errors) = (0, 0);
+        for (shipped, t) in [(false, Tables::parse(&synthetic()).unwrap()), (true, Tables::builtin().unwrap())] {
+            for (bc, widths, per) in LAYOUTS {
+                for blocks in [1, 2, 3, 5, 15, 16, 17, 31, 255, 256, 257, 1000, 3001] {
+                    let (src, records) = random_stream(&t, widths, per, blocks, shipped && bc == 7, &mut rng);
+                    for (n, input) in inputs(&src, &mut rng).iter().enumerate() {
+                        let (mut want, mut got) = (vec![0x5au8; records.len()], vec![0x5au8; records.len()]);
+                        let mut next = input.iter().copied();
+                        let w = lanes(&t, widths, per, blocks, |_| next.next(), &mut want);
+                        // SAFETY: the CPU has AVX2 (checked above).
+                        let g = unsafe { avx2::lanes(&t, widths, per, blocks, input, &mut got) };
+                        assert_eq!(g, w, "BC{bc}, {blocks} blocks, input {n}");
+                        assert!(got == want, "BC{bc}, {blocks} blocks, input {n}");
+                        if n == 0 {
+                            assert!(got == records, "BC{bc}, {blocks} blocks: the coded records");
+                        }
+                        errors += usize::from(w.is_err());
+                        runs += 1;
+                    }
+                }
+            }
+        }
+        // Both outcomes came up.
+        assert!(errors > 0 && errors < runs, "{errors} errors in {runs} runs");
+    }
+
+    /// Whole decodes, AVX2 lanes against scalar ones, give the same result
+    /// and the same blocks for every BC format, valid and damaged streams
+    /// and block counts on and off the vector widths.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn avx2_decode_is_the_scalar_decode() {
+        if !std::is_x86_feature_detected!("avx2") {
+            eprintln!("no AVX2 on this CPU: nothing to compare");
+            return;
+        }
+        let t = Tables::builtin().unwrap();
+        let mut rng = Rng(0x5eed_0fb1_c5c5);
+        let mut decoded = [0; 8];
+        for (bc, widths, per) in LAYOUTS {
+            let block = if matches!(bc, 1 | 4) { 8 } else { 16 };
+            for blocks in [1, 2, 7, 16, 33, 255, 257, 600] {
+                let (src, _) = random_stream(&t, widths, per, blocks, bc == 7, &mut rng);
+                for (n, input) in inputs(&src, &mut rng).iter().enumerate() {
+                    let (mut want, mut got) = (vec![0xc3u8; blocks * block], vec![0xc3u8; blocks * block]);
+                    let w = decode_on(bc, input, &mut want, &t, false);
+                    let g = decode_on(bc, input, &mut got, &t, true);
+                    assert_eq!(g, w, "BC{bc}, {blocks} blocks, input {n}");
+                    assert!(got == want, "BC{bc}, {blocks} blocks, input {n}");
+                    decoded[usize::from(bc)] += usize::from(w.is_ok());
+                }
+            }
+        }
+        // Every format decoded some streams whole.
+        for (bc, _, _) in LAYOUTS {
+            assert!(decoded[usize::from(bc)] > 0, "BC{bc}: no stream decoded");
+        }
+    }
+
+    /// Scalar against AVX2, the lanes alone and whole decodes, on synthetic
+    /// streams in the shipped tables (no title data):
+    /// `cargo test --release -p jaxe-formats bcpack_avx2_speed -- --ignored --nocapture`.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    #[ignore = "benchmark"]
+    fn bcpack_avx2_speed() {
+        assert!(std::is_x86_feature_detected!("avx2"));
+        let t = Tables::builtin().unwrap();
+        let mut rng = Rng(0x1234_5678_9abc_def1);
+        let blocks = 1 << 14;
+        let best = |f: &mut dyn FnMut()| {
+            (0..30)
+                .map(|_| {
+                    let started = std::time::Instant::now();
+                    f();
+                    started.elapsed().as_secs_f64()
+                })
+                .fold(f64::MAX, f64::min)
+        };
+        let (mut all_scalar, mut all_avx2) = (0.0, 0.0);
+        for (bc, widths, per) in LAYOUTS {
+            let block = if matches!(bc, 1 | 4) { 8 } else { 16 };
+            let (src, _) = random_stream(&t, widths, per, blocks, bc == 7, &mut rng);
+            let mut records = vec![0u8; blocks * widths.len() * per];
+            let scalar = best(&mut || {
+                let mut next = std::hint::black_box(&src).iter().copied();
+                lanes(&t, widths, per, blocks, |_| next.next(), &mut records).unwrap();
+            });
+            // SAFETY: the CPU has AVX2 (asserted above).
+            let fast = best(&mut || unsafe { avx2::lanes(&t, widths, per, blocks, std::hint::black_box(&src), &mut records) }.unwrap());
+            let mut out = vec![0u8; blocks * block];
+            // The block stage gives some streams' BC6H modes or BC7 codes an error; it runs as far as the first.
+            let whole_scalar = best(&mut || {
+                let _ = decode_on(bc, std::hint::black_box(&src), &mut out, &t, false);
+            });
+            let whole_avx2 = best(&mut || {
+                let _ = decode_on(bc, std::hint::black_box(&src), &mut out, &t, true);
+            });
+            all_scalar += scalar;
+            all_avx2 += fast;
+            let mb = |s: f64| src.len() as f64 / s / 1e6;
+            println!(
+                "BC{bc}: {blocks} blocks, {} KB in; lanes scalar {:.0} MB/s, AVX2 {:.0} MB/s ({:.2}x); decode scalar {:.0} MB/s, AVX2 {:.0} MB/s ({:.2}x)",
+                src.len() / 1000,
+                mb(scalar),
+                mb(fast),
+                scalar / fast,
+                mb(whole_scalar),
+                mb(whole_avx2),
+                whole_scalar / whole_avx2,
+            );
+        }
+        println!("lanes, all layouts: {:.2}x", all_scalar / all_avx2);
     }
 }
