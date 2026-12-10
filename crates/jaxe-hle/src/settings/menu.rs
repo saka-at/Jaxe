@@ -1065,7 +1065,7 @@ fn show(s: &State) {
                 let running = if o.wanted != o.running && !matches!(when, When::Now | When::Reset) {
                     jaxe_core::i18n::format("menu.status.this_run", &[&o.display_text(o.running)])
                 } else {
-                    super::ours_status(o.def.target)
+                    super::ours_status(o.def.target, o.written())
                 };
                 (file::when_localized(when), tone, running)
             }

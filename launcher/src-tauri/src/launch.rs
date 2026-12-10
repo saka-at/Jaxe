@@ -76,6 +76,14 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("D_exposure", "Profile"),
     ("DetailPreset", "Profile"),
     ("RecommendSeen", ""),
+    ("D_fov_third_on_foot", "Profile"),
+    ("D_fov_third_vehicle", "Profile"),
+    ("D_fov_first_on_foot", "Profile"),
+    ("D_fov_first_vehicle", "Profile"),
+    ("D_film_grain", "Profile"),
+    ("D_lens_flares", "Profile"),
+    ("D_hdr_paper_white", "Profile"),
+    ("D_hdr_peak_nits", "Profile"),
 ];
 
 /// The settings as `jaxe.ps1` Load-Settings holds them: every default, with
@@ -735,7 +743,13 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     }
     if is(s.get("Hdr"), "On") {
         e.set("JAXE_HDR", "1");
-        e.set("JAXE_HDR_PAPER_WHITE", "200");
+        // Menus and HUD at 200 nits, in the game's settings file (its F10 row stays free to change it live);
+        // the Detail page's pick over it.
+        game.entry("hdr_paper_white".into()).or_insert_with(|| "200".into());
+    } else {
+        // Off is said too: the game's F10 HDR row would otherwise keep an `on` from the settings file
+        // while this switch shows Off (the row then says the launcher sets it).
+        e.set("JAXE_HDR", "0");
     }
     if low && hw.threads < 12 {
         e.set("JAXE_PRELOAD_THREADS", "medium");
@@ -874,6 +888,41 @@ mod tests {
         assert_eq!(p.cmd, ["--console", "series-x"]);
         assert_eq!(p.game["motion_blur"], "off");
         assert_eq!(p.game["lod_scale"], "default");
+    }
+
+    #[test]
+    fn hdr_puts_its_paper_white_in_the_game_settings_and_the_detail_picks_go_there_too() {
+        let hw = hw("AMD Radeon RX 9070 XT", "RDNA4", false, 16, 32, 16);
+        let off = plan(&hw, &settings(&[]), &Ctx::default());
+        assert_eq!(off.env.get("JAXE_HDR"), Some("0"), "Off is final over the game's F10 row");
+        assert!(!off.game.contains_key("hdr_paper_white"));
+        for k in ["fov_third_on_foot", "film_grain", "lens_flares", "hdr_peak_nits"] {
+            assert!(!off.game.contains_key(k), "{k}: Profile writes nothing");
+        }
+        let on = plan(&hw, &settings(&[("Hdr", "On")]), &Ctx::default());
+        assert_eq!(on.env.get("JAXE_HDR"), Some("1"));
+        // Not a variable any more: it would fix the game's F10 row.
+        assert_eq!(on.env.get("JAXE_HDR_PAPER_WHITE"), None);
+        assert_eq!(on.game["hdr_paper_white"], "200");
+        let picked = plan(
+            &hw,
+            &settings(&[
+                ("Hdr", "On"),
+                ("D_hdr_paper_white", "default"),
+                ("D_hdr_peak_nits", "1000"),
+                ("D_fov_third_on_foot", "100"),
+                ("D_fov_first_vehicle", "default"),
+                ("D_film_grain", "off"),
+                ("D_lens_flares", "on"),
+            ]),
+            &Ctx::default(),
+        );
+        assert_eq!(picked.game["hdr_paper_white"], "default", "the title's own 150 over the launcher's 200");
+        assert_eq!(picked.game["hdr_peak_nits"], "1000");
+        assert_eq!(picked.game["fov_third_on_foot"], "100");
+        assert_eq!(picked.game["fov_first_vehicle"], "default");
+        assert_eq!(picked.game["film_grain"], "off");
+        assert_eq!(picked.game["lens_flares"], "on");
     }
 
     #[test]

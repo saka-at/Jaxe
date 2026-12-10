@@ -50,6 +50,8 @@ export const DEFAULTS: Record<string, string> = {
   D_hair_gpu_memory_budget: "Profile", D_rt_directional_shadows: "Profile", D_rt_dynamic_shadows: "Profile",
   D_motion_blur: "Profile", D_upscaler_sharpening: "Profile", D_exposure: "Profile",
   DetailPreset: "Profile", RecommendSeen: "",
+  D_film_grain: "Profile", D_lens_flares: "Profile", D_fov_third_on_foot: "Profile", D_fov_third_vehicle: "Profile",
+  D_fov_first_on_foot: "Profile", D_fov_first_vehicle: "Profile", D_hdr_paper_white: "Profile", D_hdr_peak_nits: "Profile",
 };
 
 export const PROFILES = [
@@ -119,9 +121,23 @@ export const PAGES: Page[] = [
         { key: "D_hair_gpu_memory_budget", label: "Hair", choices: q5, best: "ultra" },
         { key: "D_motion_blur", label: "Motion blur", choices: ["Profile", "off", "on"] },
         { key: "Vignette", label: "Vignette", choices: ["Off", "On"] },
+        // Film grain and lens flares: ported from larp (GPL-3.0-or-later), commit be515ff.
+        { key: "D_film_grain", label: "Film grain", choices: ["Profile", "off", "on"] },
+        { key: "D_lens_flares", label: "Lens flares", choices: ["Profile", "off", "on"] },
         { key: "DepthOfField", label: "Depth of field", choices: ["Off", "On"] },
         { key: "D_upscaler_sharpening", label: "Sharpening", slider: true, choices: ["Profile", "off", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1.0"] },
         { key: "D_exposure", label: "Exposure (brightness)", slider: true, choices: ["Profile", "-1.0", "-0.75", "-0.5", "-0.25", "0.0", "+0.25", "+0.5", "+0.75", "+1.0"] },
+      ] },
+      // Field of view: ported from larp (GPL-3.0-or-later), commit cd23ba3.
+      { title: "Field of view", rows: [
+        { key: "D_fov_third_on_foot", label: "Third person, on foot", slider: true, choices: ["Profile", "default", "80", "85", "90", "95", "100", "105", "110", "115", "120"] },
+        { key: "D_fov_third_vehicle", label: "Third person, vehicle", slider: true, choices: ["Profile", "default", "80", "85", "90", "95", "100", "105", "110", "115", "120"] },
+        { key: "D_fov_first_on_foot", label: "First person, on foot", slider: true, choices: ["Profile", "default", "80", "85", "90", "95", "100", "105", "110", "115", "120"] },
+        { key: "D_fov_first_vehicle", label: "First person, vehicle", slider: true, choices: ["Profile", "default", "80", "85", "90", "95", "100", "105", "110", "115", "120"] },
+      ] },
+      { title: "HDR", rows: [
+        { key: "D_hdr_paper_white", label: "HDR paper white (nits)", slider: true, choices: ["Profile", "default", "80", "100", "120", "150", "200", "250", "300", "350", "400", "500"] },
+        { key: "D_hdr_peak_nits", label: "HDR peak brightness (nits)", choices: ["Profile", "default", "400", "600", "800", "1000", "1500", "2000", "4000"] },
       ] },
     ],
   },

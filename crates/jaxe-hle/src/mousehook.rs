@@ -2212,6 +2212,27 @@ pub(crate) fn vehicle_seat_with_menu(in_menu: bool) -> VehicleSeat {
     seat
 }
 
+/// For `crate::fov`, whatever the mouse hooks: `None` out of play (no local player, a front end, a pause menu, the
+/// map, the F10 menu, or another build); else whether the local player sits in a vehicle.
+pub fn in_play_in_vehicle() -> Option<bool> {
+    if crate::settings::menu_open() || is_map_active() {
+        return None;
+    }
+    let base = READ_BASE.load(Ordering::Acquire);
+    if base == 0 {
+        return None;
+    }
+    // SAFETY: `READ_BASE` is non-zero only after matching the title's executable 1.0.2.1's prologue; every global
+    // read lies inside its mapped `.data` section, and the player is pointer-checked before it is read through.
+    unsafe {
+        let local_player = ((base + LOCAL_PLAYER) as *const u64).read_unaligned();
+        if local_player == 0 || title_pause_active(base, true) {
+            return None;
+        }
+        Some(vehicle_seat_for_player(base, local_player) != VehicleSeat::None)
+    }
+}
+
 unsafe fn cinematic_camera_active_in(base: usize) -> bool {
     // SAFETY: caller guarantees `base` points to the validated v1.0.2.1 image
     // (or a synthetic test arena covering both `.data` pointer slots).
