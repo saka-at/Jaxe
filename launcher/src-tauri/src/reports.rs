@@ -787,6 +787,48 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
+    /// The layer's once-a-minute lines (the session watch's line and warning, the memory line with its
+    /// commit fields) are no crash, are left whole by the scrub (no name or address in them, no number
+    /// taken for one), and do not hide the crash line after them.
+    #[test]
+    fn session_watch_and_memory_lines_are_no_crash() {
+        let lines = [
+            "2026-12-10T10:01:00.0Z  INFO jaxe_gpu::sessionwatch: session watch: minute 12: in the world 58.2 fps, \
+             9.4 ms a frame waiting for the GPU (best minute so far 61.0 fps, 8.8 ms); MB, with the change since the \
+             last line: card in use 7310 (+212), card budget 7650, on the card in no pool of the layer's 905 (+4), \
+             streamed textures 2950 (+180), alias pool, shared 1210, process commit 14820 (+260), system commit 21950 (+300)",
+            "2026-12-10T10:02:00.0Z  WARN jaxe_gpu::sessionwatch: session watch: frames wait for the GPU 48.0 ms in \
+             the world this minute, 5 times the best minute's (8.8 ms): 14.1 fps against 61.0. If it stays, also in a \
+             menu, the system has likely moved memory of the layer's off the card (the card's memory in use at its \
+             budget); starting the game again undoes it. changed since minute 12, the last near the best, MB: \
+             streamed textures +310 (now 3260)",
+            "2026-12-10T10:02:00.1Z  INFO jaxe_gpu::shadow: memory: process 9105 MB private and resident; host \
+             copies of title memory 6340 alive 1144 MB; objects waiting for one to finish 3; process commit 14820 MB; \
+             system commit 21950 of 32511 MB",
+        ];
+        let s = scrub();
+        for l in lines {
+            assert!(!has_crash(l), "{l}");
+            assert_eq!(s.all(l), l);
+        }
+        let root = std::env::temp_dir().join(format!("vicity-watch-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("logs")).unwrap();
+        let err = root.join("logs").join("run-1.log.err");
+        fs::write(&err, lines.join("\n")).unwrap();
+        assert!(headline(&root, None, &s).summary.is_empty());
+        fs::write(
+            &err,
+            format!("{}\nDXGI device removed (0x887A0006)\n", lines.join("\n")),
+        )
+        .unwrap();
+        assert_eq!(
+            headline(&root, None, &s).summary,
+            "DXGI device removed (0x887A0006)"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     /// Against a relay at `JAXE_REPORT_URL` (a local stand-in): `cargo test sends -- --ignored`.
     #[test]
     #[ignore]
