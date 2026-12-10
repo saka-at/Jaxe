@@ -214,6 +214,12 @@ pub fn run(
     jaxe_hle::runtime::use_console_timers();
     // Every thread's stack when the title stops for good (the stall observer).
     jaxe_hle::modules::d3d12x::stacks_at_stall(jaxe_loader::dump_stacks);
+    // Minidumps of a crash and of a stall (thread stacks and modules, no heap) in logs\dumps, kept on this PC
+    // (JAXE_DUMPS=0 turns them off).
+    if let Ok(exe) = std::env::current_exe() {
+        jaxe_loader::write_dumps_to(dumps_folder(&exe, &temp), exe);
+        jaxe_hle::modules::d3d12x::dump_at_stall(jaxe_loader::hang_dump);
+    }
     #[cfg(feature = "diagnostics")]
     diagnostics();
     // Before any hook: it aims the title's instructions at moved arrays, and a detour's copy of some would not follow.
@@ -597,3 +603,12 @@ fn timers(base: usize, size: usize) {
     });
 }
 
+/// Where minidumps go: `logs\dumps` beside the folder of `exe` (the
+/// launchers' layout, `bin\jaxe.exe` and `logs`), else `dumps` beside the
+/// title's `temp` folder. Never a folder a log bundle reads.
+fn dumps_folder(exe: &Path, temp: &Path) -> std::path::PathBuf {
+    match exe.parent().and_then(Path::parent).map(|root| root.join("logs")) {
+        Some(logs) if logs.is_dir() => logs.join("dumps"),
+        _ => temp.with_file_name("dumps"),
+    }
+}

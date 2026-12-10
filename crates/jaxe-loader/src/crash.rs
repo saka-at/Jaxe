@@ -58,7 +58,7 @@ pub fn log_crash(text: &str) {
     append_to_log(&text);
 }
 
-fn append_to_log(text: &str) {
+pub(crate) fn append_to_log(text: &str) {
     use std::io::Write;
     let Some(file) = LOG.get() else { return };
     let now = std::time::SystemTime::now()
@@ -387,6 +387,9 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
 pub unsafe fn report_unhandled(info: *const EXCEPTION_POINTERS) {
     // SAFETY: forwarded from the caller.
     unsafe { report("unhandled exception", info, true) };
+    // SAFETY: as above; the dump is written by another process
+    // (`crate::minidump`), which reads `info` while this thread waits.
+    unsafe { crate::minidump::crash_dump(info) };
 }
 
 /// The bytes at `at` as hex, as many as the longest x86 instruction (15),

@@ -141,6 +141,18 @@ enum Command {
     /// Bundle the latest logs and settings into a `.zip` with the Windows
     /// username stripped out for safe bug reports.
     ZipLogs,
+    /// Write a minidump of a running jaxe (its threads' stacks and modules)
+    /// to `out`: started by jaxe itself on a crash or a stall, so the dump is
+    /// written from outside the process it suspends.
+    #[command(hide = true)]
+    WriteDump {
+        pid: u32,
+        /// The thread of the exception (0: none).
+        thread: u32,
+        /// Where the exception's pointers lie in that process, hex (0: none).
+        exception: String,
+        out: PathBuf,
+    },
     /// Compile every shader pipeline earlier runs met, without the game (the launcher's Compile Shaders), on every
     /// core; they are kept on disk for the game's next start.
     Precompile,
@@ -243,6 +255,9 @@ fn main() -> Result<()> {
         }
         Command::Config => show_config(),
         Command::ZipLogs => ziplogs::run(),
+        Command::WriteDump { pid, thread, exception, out } => {
+            jaxe_loader::minidump::write_from_args(pid, thread, &exception, &out).map_err(anyhow::Error::msg)
+        }
         Command::Precompile => {
             let cfg = jaxe_core::Config::load()?;
             jaxe_hle::modules::d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?);
