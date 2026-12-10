@@ -1,0 +1,7 @@
+# The smallest scenario: the save in place, where it loads, the camera turning for a minute.
+# It needs nothing but the game: no preset, no mod menu.
+name spin
+warmup 10
+
+segment spin 60
+0 stick r 0.6 0

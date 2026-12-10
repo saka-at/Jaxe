@@ -40,7 +40,15 @@ $Version = if (Test-Path "$Root\version.txt") { $v = (Get-Content "$Root\version
 # button are not shown and nothing is ever sent.
 $ReportUrl = 'https://jaxe-report-relay.jaxe-reports.workers.dev/v1/report'
 if ($env:JAXE_REPORT_URL) { $ReportUrl = $env:JAXE_REPORT_URL }
-function Show-Msg($text, $buttons = 'OK', $icon = 'Information') { [Windows.Forms.MessageBox]::Show($text, 'jaxe', $buttons, $icon) }
+# A gate run (tools\gate\gate.ps1; nobody is at the PC) gets no message box: the text goes to the file beside its
+# settings file, and a question is answered No.
+function Show-Msg($text, $buttons = 'OK', $icon = 'Information') {
+    if ($NoGui -and $env:VICITY_GATE_SETTINGS) {
+        try { Add-Content -LiteralPath "$($env:VICITY_GATE_SETTINGS).messages" -Value ([string]$text) -Encoding UTF8 } catch { }
+        if ($buttons -eq 'OK') { return 'OK' } else { return 'No' }
+    }
+    [Windows.Forms.MessageBox]::Show($text, 'jaxe', $buttons, $icon)
+}
 # The Detail page marks the top quality choice with a star (U+2605); the game and the saved values never see it.
 function Remove-Star($v) { ([string]$v) -replace ('^' + [char]0x2605 + '\s*'), '' }
 
@@ -156,7 +164,7 @@ function Load-Settings {
     }
     $s
 }
-function Save-Settings($s) { if ($s.Contains('Language')) { $s['Language'] = ([string]$s['Language'] -replace '\s*\([^)]+\)$', '') }; $s.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" } | Set-Content $Ini -Encoding UTF8 }
+function Save-Settings($s) { if ($GateRun) { return }; if ($s.Contains('Language')) { $s['Language'] = ([string]$s['Language'] -replace '\s*\([^)]+\)$', '') }; $s.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" } | Set-Content $Ini -Encoding UTF8 }
 
 # The game's own graphics settings each profile writes into data\<title id>\settings.ini (`default`: the title's
 # own value). High end: the title's own Series X settings, ray tracing included: the picture of the reference run.
@@ -1036,7 +1044,7 @@ function Start-Game($s, $hw) {
     # Rolling save backup: a copy of data\<title id>\saves before every start; the 3 newest copies are kept.
     try {
         $saveDir = Join-Path $Root "data\$TitleId\saves"
-        if ($TitleId -and (Test-Path -LiteralPath $saveDir -PathType Container) -and @(Get-ChildItem -LiteralPath $saveDir -Force -ErrorAction SilentlyContinue).Count) {
+        if (-not $GateRun -and $TitleId -and (Test-Path -LiteralPath $saveDir -PathType Container) -and @(Get-ChildItem -LiteralPath $saveDir -Force -ErrorAction SilentlyContinue).Count) {
             $bkRoot = Join-Path $Root "data\$TitleId\auto-backups"
             New-Item -ItemType Directory -Force $bkRoot | Out-Null
             Copy-Item -LiteralPath $saveDir -Destination (Join-Path $bkRoot "save-$(Get-Date -Format 'yyyyMMdd-HHmmss')") -Recurse -Force -ErrorAction Stop
@@ -1348,6 +1356,15 @@ function Start-Compile {
 try {
 $hw = Get-Hardware
 $s = Load-Settings
+# A gate run (tools\gate\gate.ps1): with -NoGui, the file VICITY_GATE_SETTINGS names holds settings for this start
+# alone (Key=Value lines, jaxe.ini's names). They are never saved (Save-Settings), and the rolling save backup is
+# left as it is (Start-Game): the gate puts its own save in place for the run and the player's back after it.
+$GateRun = $false
+if ($NoGui -and $env:VICITY_GATE_SETTINGS -and (Test-Path -LiteralPath $env:VICITY_GATE_SETTINGS -PathType Leaf)) {
+    $GateRun = $true
+    Get-Content -LiteralPath $env:VICITY_GATE_SETTINGS | Where-Object { $_ -match '^(\w+)=(.*)$' } | ForEach-Object { if ($s.Contains($Matches[1])) { $s[$Matches[1]] = $Matches[2] } }
+    [void](Set-Title $s.GameDir)
+}
 # Files from a downloaded zip carry Windows' 'from the internet' mark: starting jaxe.exe then asks first, and a
 # cancelled prompt broke Compile Shaders ('operation was canceled by the user'). Our own files only.
 foreach ($d in $Bin, (Join-Path $Root 'optiscaler')) {

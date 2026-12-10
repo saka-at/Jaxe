@@ -1,0 +1,23 @@
+# Two places in the city at fixed light and weather, the camera turning in each.
+# The save is a preset of the install's (saves\presets). The teleport, time and weather are made by a
+# script of the mod menu (VISE), which the run turns on; a step it does not confirm fails the run.
+name city
+save progress-70
+warmup 10
+
+# Vice City, central coast, at noon in clear weather.
+segment coast-noon 60
+teleport -1102.213 789.837 5.5 0
+time 12 0
+weather CLEAR
+settle 10
+0 stick r 0.6 0
+
+# Eastern metro, at night in rain: lights and wet roads.
+segment metro-night-rain 60
+teleport -488 1252 6.5 90
+time 23 0
+weather RAIN
+settle 10
+0 stick r 0.6 0
+30 stick r -0.6 0
