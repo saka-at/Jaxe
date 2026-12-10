@@ -414,6 +414,12 @@ foreach ($k in $More.Keys) { if ([string]$k -notmatch '^JAXE_\w+$' -or [string]$
 # A script of an earlier run's (the launcher's Tune) would press beside the gate's.
 $extra.Remove('JAXE_INPUT_SCRIPT')
 $extra['JAXE_INPUT_LIVE'] = $liveFile
+# What a person does on the pad during the run, written down by the layer: a run nobody should have touched
+# shows whether somebody did, and a route driven once can be played again (README: Recording a route).
+$recorded = Join-Path $runDir 'input-recorded.txt'
+$extra['JAXE_INPUT_RECORD'] = $recorded
+# The layer's performance log, a row a second (logs\perf-<time>.csv): the report's numbers by the second.
+if (-not $extra.Contains('JAXE_PERF_LOG')) { $extra['JAXE_PERF_LOG'] = '1' }
 $frames = Join-Path $runDir 'frames'
 # (One of the install's own would write elsewhere, and with -NoPictures none is wanted.)
 $extra.Remove('JAXE_CAPTURE')
@@ -662,6 +668,8 @@ function Send-Pad([string]$step) {
 $code = 1
 $t0 = Get-Date
 $clock = [Diagnostics.Stopwatch]::StartNew()
+$clockUtc = [DateTime]::UtcNow
+$ran = New-Object Collections.Generic.List[object]   # the segments that ran: name, start and end on the run's clock
 function Get-Now { [Math]::Round($clock.Elapsed.TotalSeconds, 1) }
 try {
     Add-Line "run label=$Label seconds=$nominal scenario=$($sc.Name)"
@@ -836,6 +844,7 @@ try {
             }
             if ($now - $segStart -ge $seg.Seconds) {
                 Add-Line "segment $($seg.Name) ends"
+                $ran.Add([pscustomobject]@{ Name = $seg.Name; From = $segStart; To = $now })
                 # The pad back at rest: what a segment holds does not reach into the next.
                 foreach ($b in @($held.Keys)) { Send-Pad "up $b" }; $held = @{}
                 foreach ($rest in 'stick l 0 0', 'stick r 0 0', 'trigger l 0', 'trigger r 0') { Send-Pad $rest }
@@ -876,6 +885,30 @@ try {
         [IO.File]::WriteAllText((Join-Path $runDir 'crashes.txt'), $gained)
         foreach ($l in @($gained -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 200)) { Add-Line "crash log: $l" }
     }
+    # The performance log the layer wrote for this run, if it is a layer that writes one.
+    $perf = @(Get-ChildItem -LiteralPath (Join-Path $Install 'logs') -Filter 'perf-*.csv' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $t0.AddSeconds(-2) } | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+    if ($perf) { Copy-Item -LiteralPath $perf (Join-Path $runDir 'perf.csv') -Force }
+    # What a person did on the pad: counted, and the steps inside segments written as a scenario's pad steps
+    # (seconds from the segment's start), to play the same again.
+    if ((Test-Path -LiteralPath $recorded) -and $proc) {
+        try {
+            $born = $proc.StartTime.ToUniversalTime(); $all = 0; $inside = 0; $by = [ordered]@{}
+            foreach ($l in [IO.File]::ReadAllLines($recorded)) {
+                if ($l -notmatch '^([0-9.]+)s (.+)$') { continue }
+                $all++
+                $at = ($born.AddSeconds([double]::Parse($Matches[1], $Inv)) - $clockUtc).TotalSeconds
+                $step = $Matches[2]
+                $in = $ran | Where-Object { $at -ge $_.From -and $at -le $_.To } | Select-Object -First 1
+                if ($in) { $inside++; if (-not $by.Contains($in.Name)) { $by[$in.Name] = @() }; $by[$in.Name] += ('{0} {1}' -f ($at - $in.From).ToString('0.00', $Inv), $step) }
+            }
+            if ($all) {
+                $text = @('# What a person did on the pad inside each segment of this run, as a scenario''s pad steps.')
+                foreach ($name in $by.Keys) { $text += "# segment $name"; $text += $by[$name] }
+                [IO.File]::WriteAllLines((Join-Path $runDir 'input-recorded-segments.txt'), [string[]]$text)
+                Add-Line "person input: $all steps by a person on the pad, $inside of them inside segments (input-recorded.txt; those inside segments as scenario steps in input-recorded-segments.txt)"
+            }
+        } catch { Add-Line "note: the recording of the pad could not be read: $($_.Exception.Message)" }
+    }
     # The run's log: the layer's own, then the gate's lines.
     $log = Join-Path $runDir 'jaxe.log'
     Copy-Item -LiteralPath $errLog $log -Force
@@ -887,6 +920,7 @@ try {
     if (Test-Path -LiteralPath $stdout) { Copy-Item -LiteralPath $stdout (Join-Path $runDir 'stdout.txt') -Force }
 
     $a = @('report', $log, '--json', (Join-Path $runDir 'summary.json'), '--min-play-s', ([Math]::Max(1, $nominal - 2)).ToString($Inv), '--skip-s', $SkipSeconds.ToString($Inv))
+    if (Test-Path -LiteralPath (Join-Path $runDir 'perf.csv')) { $a += @('--perf', (Join-Path $runDir 'perf.csv')) }
     if ($MinP5Fps -gt 0) { $a += @('--min-p5-fps', $MinP5Fps.ToString($Inv)) }
     if ($AllowUnconfirmedWorld) { $a += '--allow-unconfirmed-world' }
     $text = & $Reporter @a

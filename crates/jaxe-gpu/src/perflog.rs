@@ -1,9 +1,9 @@
 //! The performance log: one CSV row a second, `logs\perf-<local time>.csv`
 //! under the working folder (the launcher's install folder), for benches
 //! and for finding what holds a frame up. Off unless `JAXE_PERF_LOG` is `1`
-//! or `on` (the bench's settings turn it on): a play build keeps no work of
-//! it, neither the lock at each present nor the second's thread and memory
-//! readings.
+//! or `on` (the bench's and the gate's settings turn it on): without it
+//! there is neither the lock at each present nor the second's thread and
+//! memory readings, only the read of a flag.
 //!
 //! A row: the second's frames (rate, average and percentiles of the times
 //! between presents), the host's share of a frame (preparing submissions,
@@ -24,12 +24,10 @@ use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-/// Whether the log is on: only in a build with the `bench` feature, and there
-/// only with `JAXE_PERF_LOG=1`. Without the feature every call here is gone.
+/// Whether the log is on: with `JAXE_PERF_LOG=1`, in any build (the gate,
+/// tools\gate, measures the builds people play). Off, a call here is one
+/// read of a flag.
 pub(crate) fn on() -> bool {
-    if !cfg!(feature = "bench") {
-        return false;
-    }
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         std::env::var_os("JAXE_PERF_LOG")

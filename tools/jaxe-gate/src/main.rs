@@ -15,12 +15,13 @@
 
 mod compare;
 mod json;
+mod perf;
 mod report;
 
 use std::path::{Path, PathBuf};
 
 const USAGE: &str = "\
-jaxe-gate report <log> [--json <out>] [--min-play-s <n>] [--skip-s <n>] [--max-gap-s <n>] [--min-p5-fps <n>]
+jaxe-gate report <log> [--json <out>] [--perf <perf.csv>] [--min-play-s <n>] [--skip-s <n>] [--max-gap-s <n>] [--min-p5-fps <n>]
                  [--allow-unrequested-exit] [--allow-memory-stop] [--allow-unconfirmed-world]
 jaxe-gate compare <a1.json> <b1.json> [<a2.json> <b2.json> ...] [--json <out>] [--intended <build|NAME,...>]
                  [--allow-fail] [--allow-other-adapters] [--force]
@@ -110,7 +111,7 @@ fn run_report(args: &[String]) -> Result<i32, String> {
     let a = Args::read(
         args,
         &["allow-unrequested-exit", "allow-memory-stop", "allow-unconfirmed-world"],
-        &["json", "min-play-s", "skip-s", "max-gap-s", "min-p5-fps"],
+        &["json", "min-play-s", "skip-s", "max-gap-s", "min-p5-fps", "perf"],
     )?;
     let [log] = a.files.as_slice() else {
         return Err(format!("report takes one log ({} given)", a.files.len()));
@@ -130,7 +131,12 @@ fn run_report(args: &[String]) -> Result<i32, String> {
     };
     let bytes = std::fs::read(log).map_err(|e| format!("reading {}: {e}", log.display()))?;
     let text = String::from_utf8_lossy(&bytes);
-    let summary = report::summarise(&log.display().to_string(), &text, &thresholds);
+    let mut summary = report::summarise(&log.display().to_string(), &text, &thresholds);
+    // The layer's performance log of the run, a row a second: numbers by the second beside the log's.
+    if let Some(csv) = a.option("perf") {
+        let bytes = std::fs::read(csv).map_err(|e| format!("reading {csv}: {e}"))?;
+        summary.perf = perf::parse(&String::from_utf8_lossy(&bytes)).map_err(|e| format!("{csv}: {e}"))?;
+    }
     print!("{}", summary.text());
     if let Some(out) = a.option("json") {
         write_json(Path::new(out), &summary.to_json())?;
