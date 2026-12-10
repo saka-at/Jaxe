@@ -6,7 +6,7 @@ import { ask, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-
 import { logo } from "./logo";
 import guides from "./guides.json";
 import { DEFAULTS, PAGES, PROFILES, QUICK, STAR, choiceLists, findSetting, helpOf, labelOf, unstar, type Ctx, type Setting } from "./schema";
-import { setLanguage, t, th, tn } from "./i18n";
+import { languageCode, setLanguage, t, th, tn } from "./i18n";
 
 // ---- backend ----------------------------------------------------------------
 
@@ -972,11 +972,11 @@ function slotsRow(): string {
   const list = pslots ?? [null, null, null, null];
   const cell = (n: number) => {
     const s = list[n - 1];
-    const line = s ? fmt("{0} · {1}", s.profile || "Auto", slotAgo(s.saved)) : "Empty";
-    return `<div class="pslot ${s ? "on" : ""}"><span class="pl"><b>${esc(fmt("Slot {0}", n))}</b><small title="${esc(s?.saved ?? "")}">${esc(line)}</small></span>
-      <span class="pb"><button class="btn sm" data-pslot="load:${n}" ${s && !settingsWork ? "" : "disabled"}>Load</button><button class="btn sm" data-pslot="save:${n}" ${settingsWork || pslotsErr ? "disabled" : ""}>Save</button></span></div>`;
+    const line = s ? `${s.profile || "Auto"} · ${slotAgo(s.saved)}` : t("ui.slots.empty");
+    return `<div class="pslot ${s ? "on" : ""}"><span class="pl"><b>${esc(t("ui.slots.slot", { n }))}</b><small title="${esc(s?.saved ?? "")}">${esc(line)}</small></span>
+      <span class="pb"><button class="btn sm" data-pslot="load:${n}" ${s && !settingsWork ? "" : "disabled"}>${esc(t("ui.slots.load"))}</button><button class="btn sm" data-pslot="save:${n}" ${settingsWork || pslotsErr ? "disabled" : ""}>${esc(t("ui.slots.save"))}</button></span></div>`;
   };
-  return `<div class="pslots-h"><b>Profile slots</b><span>${esc(pslotsErr || "Keep a whole setup and bring it back in one click; the classic launcher shares them.")}</span></div>
+  return `<div class="pslots-h"><b>${esc(t("ui.slots.title"))}</b><span>${esc(pslotsErr || t("ui.slots.hint"))}</span></div>
     <div class="pslots">${[1, 2, 3, 4].map(cell).join("")}</div>`;
 }
 
@@ -993,15 +993,15 @@ async function slotAct(what: string) {
     if (s) {
       const r = await modal({
         icon: svg(ICON_SLIDERS),
-        title: fmt("Save over Slot {0}?", num),
-        body: `<p>${esc(fmt("Slot {0} keeps a setup with the {1} profile, saved {2}. Your current choices take its place.", num, s.profile || "Auto", slotAgo(s.saved)))}</p>`,
-        buttons: [{ id: "cancel", label: "Cancel" }, { id: "save", label: "Save over it", kind: "acc" }],
+        title: t("ui.slots.save_over_title", { n: num }),
+        body: `<p>${esc(t("ui.slots.save_over_body", { n: num, profile: s.profile || "Auto", when: slotAgo(s.saved) }))}</p>`,
+        buttons: [{ id: "cancel", label: t("ui.slots.cancel") }, { id: "save", label: t("ui.slots.save_over"), kind: "acc" }],
       });
       if (r !== "save") return;
     }
     try {
       await call("slot_save", { num, keys: choiceKeys() });
-      toast(fmt("Saved the current choices to Slot {0}.", num));
+      toast(t("ui.slots.saved", { n: num }));
     } catch (e) { toast(String(e), true); }
     await loadSlots();
     return;
@@ -1009,10 +1009,10 @@ async function slotAct(what: string) {
   if (!s) return;
   const r = await modal({
     icon: svg(ICON_SLIDERS),
-    title: fmt("Load Slot {0}?", num),
-    body: `<p>${esc(fmt("Its choices (the {0} profile, saved {1}) replace your current ones on Home, Graphics, Detail and System, and its Advanced switches replace yours.", s.profile || "Auto", slotAgo(s.saved)))}</p>
-      <p class="fine">To keep your setup now, save it to an empty slot first.</p><div class="err" role="alert"></div>`,
-    buttons: [{ id: "cancel", label: "Cancel" }, { id: "load", label: "Load", kind: "acc" }],
+    title: t("ui.slots.load_title", { n: num }),
+    body: `<p>${esc(t("ui.slots.load_body", { profile: s.profile || "Auto", when: slotAgo(s.saved) }))}</p>
+      <p class="fine">${esc(t("ui.slots.load_fine"))}</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: t("ui.slots.cancel") }, { id: "load", label: t("ui.slots.load"), kind: "acc" }],
     onAction: async (id, box) => {
       if (id !== "load") return;
       try {
@@ -1024,7 +1024,7 @@ async function slotAct(what: string) {
       } catch (e) { modalError(box, String(e)); return false; }
     },
   });
-  if (r === "load") { render(); toast(fmt("Loaded Slot {0}.", num)); }
+  if (r === "load") { render(); toast(t("ui.slots.loaded", { n: num })); }
 }
 
 // -- settings: export, import, resets --
@@ -1033,42 +1033,42 @@ async function slotAct(what: string) {
 
 async function exportSettings() {
   if (settingsWork || modalOpen) return;
-  const path = demo ? "C:\\Users\\you\\Documents\\my-settings.jaxe.ini" : await saveDialog({ title: "Export settings", defaultPath: "my-settings.jaxe.ini", filters: [{ name: "jaxe settings (*.jaxe.ini)", extensions: ["ini"] }] });
+  const path = demo ? "C:\\Users\\you\\Documents\\my-settings.jaxe.ini" : await saveDialog({ title: t("ui.settings.export_title"), defaultPath: "my-settings.jaxe.ini", filters: [{ name: t("ui.settings.export_filter"), extensions: ["ini"] }] });
   if (typeof path !== "string") return;
   settingsWork = true;
   render();
   try {
     await flush();
     await call<number>("export_settings", { path, keys: choiceKeys() });
-    toast(fmt("Settings saved to {0}.", path));
+    toast(t("ui.settings.saved", { path }));
   } catch (e) { toast(String(e), true); } finally { settingsWork = false; render(); }
 }
 
 async function importSettings() {
   if (settingsWork || modalOpen) return;
-  const path = demo ? "C:\\Users\\you\\Documents\\my-settings.jaxe.ini" : await openDialog({ title: "Import settings", filters: [{ name: "jaxe settings (*.jaxe.ini, *.ini)", extensions: ["ini"] }] });
+  const path = demo ? "C:\\Users\\you\\Documents\\my-settings.jaxe.ini" : await openDialog({ title: t("ui.settings.import_title"), filters: [{ name: t("ui.settings.import_filter"), extensions: ["ini"] }] });
   if (typeof path !== "string") return;
   let got: Record<string, string>;
   try { got = await call<Record<string, string>>("read_settings_file", { path, choices: choiceLists() }); } catch (e) { toast(String(e), true); return; }
   await flush();
   const all = Object.entries(got);
   const diff = all.filter(([k, v]) => unstar(values[k] ?? DEFAULTS[k] ?? "").toLowerCase() !== unstar(v).toLowerCase());
-  if (!diff.length) { toast(fmt("{0} settings loaded. They are the ones you have already.", all.length)); return; }
+  if (!diff.length) { toast(tn("ui.settings.loaded_same", all.length)); return; }
   const shown = diff.slice(0, 12).map(([k, v]) => `<li><b>${esc(labelOf(k))}</b>: ${esc(unstar(values[k] ?? DEFAULTS[k] ?? "") || "–")} → ${esc(v)}</li>`).join("");
-  const more = diff.length > 12 ? `<li>${esc(fmt("and {0} more", diff.length - 12))}</li>` : "";
+  const more = diff.length > 12 ? `<li>${esc(tn("ui.settings.and_more", diff.length - 12))}</li>` : "";
   const r = await modal({
     icon: svg(ICON_FILE_IN),
-    title: "Load these settings?",
-    body: `<p>${esc(fmt("{0} of the {1} settings in {2} differ from yours:", diff.length, all.length, path.split(/[\\/]/).pop() ?? path))}</p>
+    title: t("ui.settings.load_title"),
+    body: `<p>${esc(tn("ui.settings.differ", diff.length, { total: all.length, file: path.split(/[\\/]/).pop() ?? path }))}</p>
       <ul class="changes">${shown}${more}</ul>
-      <p class="fine">Your game folder, shader cache folder and Advanced switches stay as they are.</p>`,
-    buttons: [{ id: "cancel", label: "Cancel" }, { id: "load", label: "Load them", kind: "acc" }],
+      <p class="fine">${esc(t("ui.settings.load_fine"))}</p>`,
+    buttons: [{ id: "cancel", label: t("ui.settings.cancel") }, { id: "load", label: t("ui.settings.load_them"), kind: "acc" }],
   });
   if (r !== "load") return;
   for (const [k, v] of all) set(k, v);
   await flush();
   render();
-  toast(fmt("{0} settings loaded.", all.length));
+  toast(tn("ui.settings.loaded", all.length));
 }
 
 /** The settings file again, after the backend changed it. */
@@ -1082,10 +1082,10 @@ async function resetAllSettings() {
   if (settingsWork || modalOpen) return;
   const r = await modal({
     icon: svg(ICON_RESTART.replace(/^<svg[^>]*>|<\/svg>$/g, "")),
-    title: "Reset all settings?",
-    body: `<p>Put every launcher setting back to its default? (Game folder, cache folder and theme stay.)</p>
-      <p class="fine">That is every choice on Home, Graphics, Detail and System, the Advanced switches, Crash reports and the tester key. In the game, F10 › Controls › Reset puts the game's own settings back too.</p><div class="err" role="alert"></div>`,
-    buttons: [{ id: "cancel", label: "Cancel" }, { id: "reset", label: "Reset all", kind: "acc" }],
+    title: t("ui.settings.reset_all_title"),
+    body: `<p>${esc(t("ui.settings.reset_all_body"))}</p>
+      <p class="fine">${esc(t("ui.settings.reset_all_fine"))}</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: t("ui.settings.cancel") }, { id: "reset", label: t("ui.settings.reset_all"), kind: "acc" }],
     onAction: async (id, box) => {
       if (id !== "reset") return;
       clearTimeout(saveTimer);
@@ -1095,25 +1095,25 @@ async function resetAllSettings() {
   });
   if (r !== "reset") return;
   render();
-  toast("All launcher settings are back to their defaults.");
+  toast(t("ui.settings.reset_all_done"));
 }
 
 async function resetGameSettings() {
   if (settingsWork || modalOpen) return;
-  if (!ready()) { toast("Pick the game folder first.", true); return; }
-  if (running || starting()) { toast("Close the game first.", true); return; }
+  if (!ready()) { toast(t("ui.settings.pick_folder"), true); return; }
+  if (running || starting()) { toast(t("ui.settings.close_game"), true); return; }
   const id = boot.title?.titleId ?? "";
   const r = await modal({
     icon: svg(ICON_RESTART.replace(/^<svg[^>]*>|<\/svg>$/g, "")),
-    title: "Reset the game's settings?",
-    body: `<p>${esc(fmt("Put the in-game (F10) settings back to defaults: the game's settings file, data\\{0}\\settings.ini, is renamed to settings.ini.old (replacing an older settings.ini.old).", id))}</p>
-      <p class="fine">The launcher's choices stay; its profile applies at the next Play.</p><div class="err" role="alert"></div>`,
-    buttons: [{ id: "cancel", label: "Cancel" }, { id: "reset", label: "Reset game settings", kind: "acc" }],
+    title: t("ui.settings.reset_game_title"),
+    body: `<p>${esc(t("ui.settings.reset_game_body", { id }))}</p>
+      <p class="fine">${esc(t("ui.settings.reset_game_fine"))}</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: t("ui.settings.cancel") }, { id: "reset", label: t("ui.settings.reset_game"), kind: "acc" }],
     onAction: async (a, box) => {
       if (a !== "reset") return;
       try {
         const had = await call<boolean>("reset_game_settings");
-        toast(had ? "In-game settings reset (the old file is settings.ini.old). The launcher's profile applies at the next Play." : "The game has no settings file yet: it starts with its defaults already.");
+        toast(had ? t("ui.settings.reset_game_done") : t("ui.settings.reset_game_none"));
       } catch (e) { modalError(box, String(e)); return false; }
     },
   });
@@ -1123,12 +1123,12 @@ async function resetGameSettings() {
 function settingsCard(i: number): string {
   const lock = settingsWork;
   return `<section class="card reveal" style="--i:${i}">
-    <div class="ch"><div><h2>Settings</h2><p class="desc">Keep all launcher settings in a file, take them to another PC or share them (the game folder, the shader cache folder and Advanced switches stay out), or start again from the defaults. Profile slots are on Home.</p></div></div>
+    <div class="ch"><div><h2>${esc(t("ui.settings.title"))}</h2><p class="desc">${esc(t("ui.settings.desc"))}</p></div></div>
     <div class="btns wrap">
-      <button class="btn" data-set="export" ${lock ? "disabled" : ""}>${svg(ICON_FILE_OUT)}Export…</button>
-      <button class="btn" data-set="import" ${lock ? "disabled" : ""}>${svg(ICON_FILE_IN)}Import…</button>
-      <button class="btn" data-set="resetall" ${lock ? "disabled" : ""}>${ICON_RESTART}Reset all settings…</button>
-      <button class="btn" data-set="resetgame" ${lock || !ready() || running || starting() ? "disabled" : ""} title="The game's own (F10) settings">${ICON_RESTART}Reset game settings…</button>
+      <button class="btn" data-set="export" ${lock ? "disabled" : ""}>${svg(ICON_FILE_OUT)}${esc(t("ui.settings.export_btn"))}</button>
+      <button class="btn" data-set="import" ${lock ? "disabled" : ""}>${svg(ICON_FILE_IN)}${esc(t("ui.settings.import_btn"))}</button>
+      <button class="btn" data-set="resetall" ${lock ? "disabled" : ""}>${ICON_RESTART}${esc(t("ui.settings.reset_all_btn"))}</button>
+      <button class="btn" data-set="resetgame" ${lock || !ready() || running || starting() ? "disabled" : ""} title="${esc(t("ui.settings.reset_game_tip"))}">${ICON_RESTART}${esc(t("ui.settings.reset_game_btn"))}</button>
     </div>
   </section>`;
 }
@@ -1140,16 +1140,16 @@ function cacheCard(i: number): string {
   const pct = cacheMove && cacheMove.total ? Math.min(100, (cacheMove.done / cacheMove.total) * 100) : 0;
   const lock = busy || running || starting() || !!compiling;
   const line = busy
-    ? `<span class="dot busy"></span>${esc(cacheMove!.total ? fmt("Moving the shader cache · {0} of {1}", gb(cacheMove!.done), gb(cacheMove!.total)) : "Moving the shader cache")}…`
+    ? `<span class="dot busy"></span>${esc(cacheMove!.total ? t("ui.cachemove.moving_of", { done: gb(cacheMove!.done), total: gb(cacheMove!.total) }) : t("ui.cachemove.moving"))}…`
     : running || starting() || compiling
-      ? `<span class="dot warn calm"></span>The game or a compile uses the cache: it moves once that is done.`
+      ? `<span class="dot warn calm"></span>${esc(t("ui.cachemove.waiting"))}`
       : "";
   return `<section class="card reveal" style="--i:${i}">
-    <div class="ch"><div><h2>Shader cache folder</h2><p class="desc">Where the compiled shaders are kept (several GB). Default: %LOCALAPPDATA%\\jaxe\\cache on C:. Pick a folder on another drive to move the cache there; it is moved, nothing is compiled again.</p></div></div>
+    <div class="ch"><div><h2>${esc(t("ui.cachemove.title"))}</h2><p class="desc">${esc(t("ui.cachemove.desc"))}</p></div></div>
     <div class="cpath" title="${esc(cache?.path ?? "")}"><b>${cache ? esc(gb(cache.bytes)) : "…"}</b><span>‎${esc(cache?.path ?? "")}‎</span></div>
     <div class="btns wrap">
-      <button class="btn" data-cachedir="move" ${lock ? "disabled" : ""}>${ICON_FOLDER}Move…</button>
-      <button class="btn" data-open="cache">${ICON_OPEN}Open</button>
+      <button class="btn" data-cachedir="move" ${lock ? "disabled" : ""}>${ICON_FOLDER}${esc(t("ui.cachemove.move_btn"))}</button>
+      <button class="btn" data-open="cache">${ICON_OPEN}${esc(t("ui.cachemove.open"))}</button>
       <span class="snote">${line}</span>
     </div>
     ${busy ? `<div class="track upd-track"><i style="--p:${pct.toFixed(1)}%"></i></div>` : ""}
@@ -1158,18 +1158,18 @@ function cacheCard(i: number): string {
 
 async function moveCache() {
   if (cacheMove || modalOpen || running || starting() || compiling) return;
-  const picked = demo ? "D:\\Games" : await openDialog({ directory: true, title: "Folder for the shader cache" });
+  const picked = demo ? "D:\\Games" : await openDialog({ directory: true, title: t("ui.cachemove.pick_title") });
   if (typeof picked !== "string") return;
   let plan: CachePlan;
   try { plan = await call<CachePlan>("cache_move_plan", { picked }); } catch (e) { toast(String(e), true); return; }
-  if (plan.same) { toast(fmt("The shader cache is in {0} already.", plan.to)); return; }
+  if (plan.same) { toast(t("ui.cachemove.same", { path: plan.to })); return; }
   const r = await modal({
     icon: ICON_FOLDER,
-    title: "Move the shader cache?",
-    body: `<p>${esc(fmt("{0} in {1} files move from {2} to {3}.", gb(plan.bytes), num(plan.files), plan.from, plan.to))}</p>
-      ${plan.existing ? `<p class="warnbox">${esc(fmt("That folder already holds {0} files: the ones with the same name as the cache's are replaced by the cache's.", num(plan.existing)))}</p>` : ""}
-      <p class="fine">Both launchers then use the new folder. Nothing is compiled again. On another drive the files are copied first and the old ones deleted only once all are in.</p>`,
-    buttons: [{ id: "cancel", label: "Cancel" }, { id: "move", label: "Move", kind: "acc" }],
+    title: t("ui.cachemove.ask_title"),
+    body: `<p>${esc(tn("ui.cachemove.ask_body", plan.files, { n: num(plan.files), size: gb(plan.bytes), from: plan.from, to: plan.to }))}</p>
+      ${plan.existing ? `<p class="warnbox">${esc(tn("ui.cachemove.existing", plan.existing, { n: num(plan.existing) }))}</p>` : ""}
+      <p class="fine">${esc(t("ui.cachemove.ask_fine"))}</p>`,
+    buttons: [{ id: "cancel", label: t("ui.cachemove.cancel") }, { id: "move", label: t("ui.cachemove.move"), kind: "acc" }],
   });
   if (r !== "move") return;
   cacheMove = { done: 0, total: plan.bytes };
@@ -1178,7 +1178,7 @@ async function moveCache() {
     await flush();
     const to = await call<string>("cache_move", { picked });
     values.CacheDir = demo ? plan.to : to;
-    toast(fmt("The shader cache is now in {0}.", values.CacheDir));
+    toast(t("ui.cachemove.moved", { path: values.CacheDir }));
   } catch (e) {
     toast(String(e), true);
   } finally {
@@ -1196,27 +1196,28 @@ async function loadDownloads() {
   if (page === "tools") render();
 }
 
-const DOWNLOADS: { id: string; title: string; text: string; get: string }[] = [
-  { id: "xess", title: "Intel XeSS", text: "Download and set up Intel XeSS (upscaler and frame generation) from Intel's own release, about 60 MB. Also happens by itself the first time XeSS is picked.", get: "Get XeSS" },
-  { id: "anr", title: "Apex ANR FG", text: "Download and set up Apex Neural Rendering FG (V.B20) from its GitHub release into bin\\OptiScaler\\custom. Also happens by itself the first time ANR is picked.", get: "Get ANR FG" },
-  { id: "sixm", title: "Multiplayer (sixm)", text: "Get the newest sixm (online multiplayer, System › Multiplayer). It also updates by itself at every launch.", get: "Update multiplayer" },
+/** The downloads' texts are read when the card is drawn (the language can change while the window is open). */
+const DOWNLOADS: { id: string; title: () => string; text: () => string; get: () => string }[] = [
+  { id: "xess", title: () => "Intel XeSS", text: () => t("ui.downloads.xess_text"), get: () => t("ui.downloads.xess_get") }, // i18n-ignore (a name)
+  { id: "anr", title: () => "Apex ANR FG", text: () => t("ui.downloads.anr_text"), get: () => t("ui.downloads.anr_get") }, // i18n-ignore (a name)
+  { id: "sixm", title: () => t("ui.downloads.sixm_title"), text: () => t("ui.downloads.sixm_text"), get: () => t("ui.downloads.sixm_get") },
 ];
 
 function downloadsCard(i: number): string {
   const lock = !!fetchingWhat || running || starting();
   const state = (id: string) => {
     if (!downloads) return "…";
-    if (id === "xess") return downloads.xess ? "In place" : "Not downloaded yet";
-    if (id === "anr") return downloads.anr ? "In place" : "Not downloaded yet";
-    return downloads.sixm ? fmt("Version {0}", downloads.sixm) : "Not downloaded yet";
+    if (id === "xess") return downloads.xess ? t("ui.downloads.in_place") : t("ui.downloads.not_yet");
+    if (id === "anr") return downloads.anr ? t("ui.downloads.in_place") : t("ui.downloads.not_yet");
+    return downloads.sixm ? t("ui.downloads.version", { version: downloads.sixm }) : t("ui.downloads.not_yet");
   };
   const has = (id: string) => !!downloads && (id === "xess" ? downloads.xess : id === "anr" ? downloads.anr : false);
   const rows = DOWNLOADS.map((d) => `<div class="dl">
-      <div class="si"><b>${esc(d.title)} <em class="${has(d.id) || (d.id === "sixm" && downloads?.sixm) ? "ok" : ""}">${esc(state(d.id))}</em></b><small>${esc(d.text)}</small></div>
-      <button class="btn sm" data-dl="${d.id}" ${lock ? "disabled" : ""}>${fetchingWhat === d.id ? '<span class="spinner"></span>' : ICON_DOWN}${esc(d.get)}</button>
+      <div class="si"><b>${esc(d.title())} <em class="${has(d.id) || (d.id === "sixm" && downloads?.sixm) ? "ok" : ""}">${esc(state(d.id))}</em></b><small>${esc(d.text())}</small></div>
+      <button class="btn sm" data-dl="${d.id}" ${lock ? "disabled" : ""}>${fetchingWhat === d.id ? '<span class="spinner"></span>' : ICON_DOWN}${esc(d.get())}</button>
     </div>`).join("");
   return `<section class="card reveal" style="--i:${i}">
-    <div class="ch"><div><h2>Downloads</h2><p class="desc">What Play fetches when a pick needs it, fetched now. ${running || starting() ? "Close the game first: it holds these files while it runs." : ""}</p></div></div>
+    <div class="ch"><div><h2>${esc(t("ui.downloads.title"))}</h2><p class="desc">${esc(t("ui.downloads.desc"))} ${running || starting() ? esc(t("ui.downloads.close_first")) : ""}</p></div></div>
     <div class="dls">${rows}</div>
   </section>`;
 }
@@ -1226,10 +1227,10 @@ async function getDownload(id: string) {
   if (id === "sixm") {
     const r = await modal({
       icon: ICON_DOWN,
-      title: "Update multiplayer?",
-      body: `<p>The newest sixm is downloaded into the install's sixm folder, replacing the one there. When multiplayer has been on, mods\\sixm\\sixm.dll is replaced by the new one too (also a newer one the game's own update put there).</p>
-        <p class="fine">Its settings and other files in mods\\sixm stay. A failed download changes nothing.</p>`,
-      buttons: [{ id: "cancel", label: "Cancel" }, { id: "go", label: "Update", kind: "acc" }],
+      title: t("ui.downloads.sixm_ask_title"),
+      body: `<p>${esc(t("ui.downloads.sixm_ask_body"))}</p>
+        <p class="fine">${esc(t("ui.downloads.sixm_ask_fine"))}</p>`,
+      buttons: [{ id: "cancel", label: t("ui.downloads.cancel") }, { id: "go", label: t("ui.downloads.update"), kind: "acc" }],
     });
     if (r !== "go") return;
   }
@@ -1251,22 +1252,22 @@ async function getDownload(id: string) {
 async function copyLaunchInfo() {
   try {
     await flush();
-    const text = demo ? "ViCity launch info (2026-12-10T10:15:00)\r\nGPU: AMD Radeon RX 9070 XT (RDNA4)" : await call<string>("launch_info");
+    const text = demo ? "ViCity launch info (2026-12-10T10:15:00)\r\nGPU: AMD Radeon RX 9070 XT (RDNA4)" : await call<string>("launch_info"); // i18n-ignore (the dev preview's made-up info)
     try {
       await navigator.clipboard.writeText(text);
     } catch {
       // The web view without clipboard rights: the old way, through a selection.
-      const t = document.createElement("textarea");
-      t.value = text;
-      document.body.append(t);
-      t.select();
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.append(ta);
+      ta.select();
       const ok = document.execCommand("copy");
-      t.remove();
-      if (!ok) throw new Error("the clipboard could not be written");
+      ta.remove();
+      if (!ok) throw new Error(t("ui.launchinfo.no_clipboard"));
     }
-    toast("Launch info copied to clipboard!");
+    toast(t("ui.launchinfo.copied"));
   } catch (e) {
-    toast(fmt("Could not copy launch info: {0}", String(e)), true);
+    toast(t("ui.launchinfo.failed", { error: String(e) }), true);
   }
 }
 
@@ -1280,15 +1281,15 @@ async function loadPreset() {
   if (savesWork || modalOpen || savesLocked()) return;
   let list: Preset[];
   try { list = await call<Preset[]>("list_presets"); } catch (e) { toast(String(e), true); return; }
-  if (!list.length) { toast("This install has no save presets (saves\\presets).", true); return; }
+  if (!list.length) { toast(t("ui.presets.none"), true); return; }
   let pick = "";
   const r = await modal({
     icon: ICON_IN,
-    title: "Load a save preset",
-    body: `<p>Start from one of the saves shipped with jaxe (saves\\presets): two early-story saves, a 70% save or a 100% save. Your save now is backed up first.</p>
+    title: t("ui.presets.title"),
+    body: `<p>${esc(t("ui.presets.body"))}</p>
       <div class="presets" role="radiogroup">${list.map((p) => `<button class="preset" role="radio" aria-checked="false" data-preset="${esc(p.file)}"><b>${esc(p.name)}</b><small>${esc(size(p.size))}</small></button>`).join("")}</div>
-      <p class="fine">It replaces the saves you have now. Those are kept under Your backups first, so this can be undone.</p><div class="err" role="alert"></div>`,
-    buttons: [{ id: "cancel", label: "Cancel" }, { id: "load", label: "Load", kind: "acc" }],
+      <p class="fine">${esc(t("ui.presets.fine"))}</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: t("ui.presets.cancel") }, { id: "load", label: t("ui.presets.load"), kind: "acc" }],
     onOpen: (box) => {
       const go = box.querySelector<HTMLButtonElement>('[data-m="load"]')!;
       go.disabled = true;
@@ -1296,45 +1297,45 @@ async function loadPreset() {
         pick = b.dataset.preset!;
         box.querySelectorAll<HTMLButtonElement>("[data-preset]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", String(x === b)); });
         go.disabled = false;
-        go.textContent = fmt("Load {0}", list.find((p) => p.file === pick)?.name ?? "");
+        go.textContent = t("ui.presets.load_name", { name: list.find((p) => p.file === pick)?.name ?? "" });
       }));
     },
     onAction: async (id, box) => {
       if (id !== "load" || !pick) return;
-      if (savesLocked()) { modalError(box, "The game is running. Close it, then load the preset."); return false; }
+      if (savesLocked()) { modalError(box, t("ui.presets.running")); return false; }
       try {
-        await savesDo("Loading the preset", () => call<number>("load_preset", { file: pick }));
+        await savesDo(t("ui.presets.loading"), () => call<number>("load_preset", { file: pick }));
       } catch (e) { modalError(box, String(e)); return false; }
     },
   });
-  if (r === "load") toast(fmt("The save '{0}' is in place. The saves you had are under Your backups.", list.find((p) => p.file === pick)?.name ?? pick));
+  if (r === "load") toast(t("ui.presets.loaded", { name: list.find((p) => p.file === pick)?.name ?? pick }));
 }
 
 async function importOtherInstall() {
   if (savesWork || modalOpen || savesLocked()) return;
-  const path = demo ? "D:\\Games\\jaxe-old" : await openDialog({ directory: true, title: "Pick the other install's folder (the one with jaxe.ps1 and its data folder)" });
+  const path = demo ? "D:\\Games\\jaxe-old" : await openDialog({ directory: true, title: t("ui.other.pick_title") });
   if (typeof path !== "string") return;
   let o: OtherSaves;
   try { o = await call<OtherSaves>("other_install", { path }); } catch (e) { toast(String(e), true); return; }
   const top = newest(o.slots);
   const what = o.slots.length
-    ? fmt(o.slots.length === 1 ? "{0} save, the newest {1} ({2})" : "{0} saves, the newest {1} ({2})", o.slots.length, mission(top!), pctText(top!.percent))
-    : "no story save (another kind of save)";
+    ? tn("ui.other.what", o.slots.length, { mission: mission(top!), pct: pctText(top!.percent) })
+    : t("ui.other.what_none");
   const r = await modal({
     icon: ICON_IN,
-    title: "Import the saves of that install?",
-    body: `<p>${esc(fmt(o.storage ? "From {0}: {1}, and the game's storage." : "From {0}: {1}.", o.from, what))}</p>
-      <p class="fine">${o.storage ? "They replace the saves you have now and the game's storage." : "They replace the saves you have now."} Those are kept under Your backups first, so this can be undone. The other install is only read.</p><div class="err" role="alert"></div>`,
-    buttons: [{ id: "cancel", label: "Cancel" }, { id: "import", label: "Import", kind: "acc" }],
+    title: t("ui.other.title"),
+    body: `<p>${esc(o.storage ? t("ui.other.from_storage", { from: o.from, what }) : t("ui.other.from", { from: o.from, what }))}</p>
+      <p class="fine">${esc(o.storage ? t("ui.other.fine_storage") : t("ui.other.fine"))}</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: t("ui.other.cancel") }, { id: "import", label: t("ui.other.import"), kind: "acc" }],
     onAction: async (id, box) => {
       if (id !== "import") return;
-      if (savesLocked()) { modalError(box, "The game is running. Close it, then import."); return false; }
+      if (savesLocked()) { modalError(box, t("ui.saves.running_import")); return false; }
       try {
-        await savesDo("Importing", () => call<string>("import_other", { path, from: o.from }));
+        await savesDo(t("ui.saves.importing"), () => call<string>("import_other", { path, from: o.from }));
       } catch (e) { modalError(box, String(e)); return false; }
     },
   });
-  if (r === "import") toast(fmt("Imported the save from {0}. The saves you had are under Your backups.", o.from));
+  if (r === "import") toast(t("ui.other.imported", { from: o.from }));
 }
 
 // -- the Switches guide --
@@ -1345,7 +1346,8 @@ const SWITCHES: SwitchRow[] = guides.switches;
 const switchText = (r: SwitchRow) => t(`switch.${r.name}`);
 /** A switch the launcher never sets shows its stock default instead of "(not set)". */
 const SW_FALLBACK: Record<string, string> = { JAXE_OWNED_SLAB: "0" };
-const NOT_SET = "(not set)";
+/** Read when shown and when compared (the language can change while the window is open). */
+const NOT_SET = () => t("ui.switches.not_set");
 
 /** The engine's name of a switch typed as NAME, VICITY_NAME or JAXE_NAME (`Get-SwitchName`, `launch.rs` switch_name). */
 function switchName(name: string): string | null {
@@ -1373,31 +1375,31 @@ async function switchesGuide() {
   const hw = hwSwitches();
   const shortOf = (n: string) => n.slice(5);
   const textOf = (r: SwitchRow) => switchText(r).replace(/\bJAXE_(?=[A-Z0-9])/g, "");
-  const valOf = (env: Record<string, string>, n: string) => env[n] ?? SW_FALLBACK[n] ?? NOT_SET;
+  const valOf = (env: Record<string, string>, n: string) => env[n] ?? SW_FALLBACK[n] ?? NOT_SET();
   let sel = -1;
   const rowHtml = (r: SwitchRow, i: number) => {
     const st = valOf(vals.stock, r.name);
     const ac = valOf(vals.active, r.name);
     return `<button class="swr ${hw.has(r.name) ? "hw" : ""} ${i === sel ? "on" : ""}" data-sw="${i}" role="option" aria-selected="${i === sel}">
-      <b>${esc(shortOf(r.name))}</b><span class="v" title="Stock default">${esc(st)}</span><span class="v ${ac !== st ? "diff" : ""}" title="Current active value">${esc(ac)}</span><small>${esc(textOf(r))}</small></button>`;
+      <b>${esc(shortOf(r.name))}</b><span class="v" title="${esc(t("ui.switches.stock"))}">${esc(st)}</span><span class="v ${ac !== st ? "diff" : ""}" title="${esc(t("ui.switches.active"))}">${esc(ac)}</span><small>${esc(textOf(r))}</small></button>`;
   };
   const g = boot.hardware;
-  const vram = g.vramGb ? fmt("{0} GB VRAM", g.vramGb) : "VRAM unknown";
-  const gen = g.family || "unknown generation";
+  const vram = g.vramGb ? t("ui.switches.vram", { gb: g.vramGb }) : t("ui.switches.vram_unknown");
+  const gen = g.family || t("ui.switches.gen_unknown");
   const hwNote = hw.size
-    ? fmt("Switches in the accent colour apply to your hardware: {0} ({1}, {2}).", g.gpu, gen, vram)
-    : fmt("No GPU-specific switches apply to your hardware: {0} ({1}, {2}).", g.gpu, gen, vram);
+    ? t("ui.switches.hw_some", { gpu: g.gpu, gen, vram })
+    : t("ui.switches.hw_none", { gpu: g.gpu, gen, vram });
   await modal({
     wide: true,
     icon: svg(ICON_SLIDERS),
-    title: "Switches",
+    title: t("ui.switches.title"),
     body: `<p class="fine">${esc(t("switches.note"))}</p>
-      <div class="sw-head" aria-hidden="true"><span>Switch name</span><span>Stock default</span><span>Current active value</span></div>
-      <div class="sw-list" role="listbox" aria-label="Switches">${SWITCHES.map(rowHtml).join("")}</div>
-      <div class="sw-ins"><label for="sw-val">Value</label><input class="text" id="sw-val" spellcheck="false" autocomplete="off"><button class="btn" data-sw-ins>Insert switch</button></div>
-      <p class="fine sw-status" role="status">Double-click a row, or press Insert switch, to add it to Advanced switches.</p>
+      <div class="sw-head" aria-hidden="true"><span>${esc(t("ui.switches.name"))}</span><span>${esc(t("ui.switches.stock"))}</span><span>${esc(t("ui.switches.active"))}</span></div>
+      <div class="sw-list" role="listbox" aria-label="${esc(t("ui.switches.title"))}">${SWITCHES.map(rowHtml).join("")}</div>
+      <div class="sw-ins"><label for="sw-val">${esc(t("ui.switches.value"))}</label><input class="text" id="sw-val" spellcheck="false" autocomplete="off"><button class="btn" data-sw-ins>${esc(t("ui.switches.insert"))}</button></div>
+      <p class="fine sw-status" role="status">${esc(t("ui.switches.how"))}</p>
       <p class="fine">${esc(hwNote)}</p>`,
-    buttons: [{ id: "close", label: "Close", kind: "acc" }],
+    buttons: [{ id: "close", label: t("ui.switches.close"), kind: "acc" }],
     onOpen: (box) => {
       const list = box.querySelector<HTMLElement>(".sw-list")!;
       const val = box.querySelector<HTMLInputElement>("#sw-val")!;
@@ -1407,14 +1409,14 @@ async function switchesGuide() {
         sel = i;
         const r = SWITCHES[i];
         const now = valOf(vals.active, r.name);
-        val.value = now !== NOT_SET ? now : r.example;
+        val.value = now !== NOT_SET() ? now : r.example;
         list.querySelectorAll<HTMLElement>(".swr").forEach((b) => { const on = +b.dataset.sw! === i; b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); });
       };
       const insert = async () => {
-        if (sel < 0) { status.textContent = "Pick a switch in the list first."; return; }
+        if (sel < 0) { status.textContent = t("ui.switches.pick_first"); return; }
         const r = SWITCHES[sel];
         const v = val.value.trim();
-        if (v.includes(";")) { status.textContent = "A value cannot contain a semicolon."; return; }
+        if (v.includes(";")) { status.textContent = t("ui.switches.no_semicolon"); return; }
         // An earlier entry of the same switch, in any of its spellings, is replaced; the others stay.
         const keep = (values.Extra ?? "").split(";").map((x) => x.trim()).filter((x) => {
           if (!x) return false;
@@ -1426,7 +1428,7 @@ async function switchesGuide() {
         await read();
         paint();
         choose(sel);
-        status.textContent = fmt("Added {0}={1} to Advanced switches.", shortOf(r.name), v);
+        status.textContent = t("ui.switches.added", { name: shortOf(r.name), value: v });
         if (page === "system") render();
       };
       list.addEventListener("click", (e) => { const b = (e.target as Element).closest<HTMLElement>("[data-sw]"); if (b) choose(+b.dataset.sw!); });
@@ -1450,10 +1452,10 @@ async function controlsGuide() {
   await modal({
     wide: true,
     icon: svg(ICON_PAD),
-    title: "Controls: keyboard, mouse and hotkeys",
+    title: t("ui.controls.title"),
     body: `<p class="fine">${esc(t("controls.note"))}</p>
       <div class="gcols"><div class="gcol">${card(foot)}${card(veh)}</div><div class="gcol">${card(every)}${card(keys)}${card(hot)}</div></div><div class="err" role="alert"></div>`,
-    buttons: [{ id: "bindings", label: "Open bindings.ini", kind: "lead" }, { id: "close", label: "Close", kind: "acc" }],
+    buttons: [{ id: "bindings", label: t("ui.controls.open_bindings"), kind: "lead" }, { id: "close", label: t("ui.controls.close"), kind: "acc" }],
     // The focus goes to Close, at the foot: the guide still opens at its top.
     onOpen: (box) => requestAnimationFrame(() => (box.scrollTop = 0)),
     onAction: async (id, box) => {
@@ -1475,8 +1477,8 @@ const STACKED_VERSIONS = ["2026.12.09.1", "2026.12.09.2"];
  * newer than they are, else the stacked notes. */
 function releaseText(): string {
   if (!upd || STACKED_VERSIONS.includes(upd.latest)) return stacked();
-  const head = fmt("OFFICIAL RELEASE: {0}  (v{1})", upd.name || upd.latest, upd.latest) + (upd.published ? `\n${fmt("Published: {0}", upd.published)}` : "");
-  const body = upd.notes.trim() || "This release has no notes.";
+  const head = t("ui.changelog.release_head", { name: upd.name || upd.latest, version: upd.latest }) + (upd.published ? `\n${t("ui.changelog.published", { date: upd.published })}` : "");
+  const body = upd.notes.trim() || t("ui.changelog.no_notes");
   return `${head}\n\n${body}\n\n------------------------------------------------------------\n\n${stacked()}`;
 }
 
@@ -1488,16 +1490,16 @@ async function changelog() {
     const thumb = box.querySelector<HTMLElement>(".seg");
     if (thumb) thumb.style.setProperty("--i", view === "release" ? "0" : "1");
     const text = box.querySelector<HTMLElement>(".logtext")!;
-    text.textContent = view === "launcher" ? t("notes.launcher") : updChecking && !upd ? "Loading the official release notes..." : releaseText();
+    text.textContent = view === "launcher" ? t("notes.launcher") : updChecking && !upd ? t("ui.changelog.loading") : releaseText();
     text.scrollTop = 0;
   };
   await modal({
     wide: true,
     icon: svg(ICON_NEWS),
-    title: "Changelog",
-    body: `<div class="logbar"><div class="seg" style="--i:0;--n:2"><span class="thumb"></span><button data-log="release" class="on">Official release</button><button data-log="launcher">This launcher</button></div></div>
+    title: t("ui.changelog.title"),
+    body: `<div class="logbar"><div class="seg" style="--i:0;--n:2"><span class="thumb"></span><button data-log="release" class="on">${esc(t("ui.changelog.release"))}</button><button data-log="launcher">${esc(t("ui.changelog.launcher"))}</button></div></div>
       <div class="logtext" tabindex="0"></div>`,
-    buttons: [{ id: "close", label: "Close", kind: "acc" }],
+    buttons: [{ id: "close", label: t("ui.changelog.close"), kind: "acc" }],
     onOpen: (box) => {
       box.querySelectorAll<HTMLButtonElement>("[data-log]").forEach((b) => (b.onclick = () => { view = b.dataset.log as typeof view; paint(box); }));
       paint(box);
@@ -1509,29 +1511,41 @@ async function changelog() {
 
 // ---- PC setup ---------------------------------------------------------------------
 
-const SETUP_WORD: Record<SetupCheck["status"], string> = { ok: "Fine", warn: "Look at this", bad: "Fix this", info: "For your information" };
+/** A check's status in a word (read when drawn: the language can change while the window is open). */
+const SETUP_WORD: Record<SetupCheck["status"], () => string> = {
+  ok: () => t("ui.setup.word_ok"),
+  warn: () => t("ui.setup.word_warn"),
+  bad: () => t("ui.setup.word_bad"),
+  info: () => t("ui.setup.word_info"),
+};
 
 function checkRow(c: SetupCheck): string {
   const dot = c.status === "ok" ? "calm" : c.status === "info" ? "info calm" : c.status === "warn" ? "warn calm" : "bad";
   const links = c.links.map((l) => `<button class="btn sm" data-setup-link="${esc(l.id)}">${ICON_OPEN}${esc(l.label)}</button>`).join("");
   const fix = c.fix ? `<button class="btn sm acc" data-setup-fix="${esc(c.id)}" ${checksBusy ? "disabled" : ""}>${c.fix.admin ? ICON_SHIELD : ICON_BOLT}${esc(c.fix.label)}</button>` : "";
   return `<div class="chk" data-k="${esc(c.id)}">
-    <span class="dot ${dot}" title="${esc(SETUP_WORD[c.status])}"></span>
+    <span class="dot ${dot}" title="${esc(SETUP_WORD[c.status]())}"></span>
     <div class="ct"><b>${esc(c.title)}</b><p>${esc(c.detail)}</p>${c.advice ? `<p class="adv">${esc(c.advice)}</p>` : ""}
       ${links || fix ? `<div class="cbtns">${fix}${links}</div>` : ""}</div>
   </div>`;
 }
 
 function setupPage(): string {
-  const head = `<section class="head reveal" style="--i:0"><h1>${words("PC setup")}</h1><p>What the game needs from Windows and your graphics card, checked on this PC. Nothing is changed unless you press a fix and confirm it.</p></section>`;
+  const head = `<section class="head reveal" style="--i:0"><h1>${words(t("ui.setup.title"))}</h1><p>${esc(t("ui.setup.sub"))}</p></section>`;
   if (!checks)
-    return `${head}<section class="card reveal" style="--i:1"><div class="snote first"><span class="spinner"></span>Checking this PC…</div></section>`;
+    return `${head}<section class="card reveal" style="--i:1"><div class="snote first"><span class="spinner"></span>${esc(t("ui.setup.checking"))}</div></section>`;
   const n = (st: string) => checks!.filter((c) => c.status === st).length;
   const todo = n("warn") + n("bad");
+  const info = n("info");
+  const counts = { ok: n("ok"), todo, info };
+  // Whole sentences for each mix: what is to look at and what is for information only show when there are any.
+  const summary = todo
+    ? info ? tn("ui.setup.summary_todo_info", checks.length, counts) : tn("ui.setup.summary_todo", checks.length, counts)
+    : info ? tn("ui.setup.summary_info", checks.length, counts) : tn("ui.setup.summary", checks.length, counts);
   return `${head}<section class="card reveal" style="--i:1">
-    <div class="ch"><div><h2>${todo ? `${todo} thing${todo > 1 ? "s" : ""} to look at` : "All set"}</h2>
-      <p class="desc">${checks.length} checks: ${n("ok")} fine${todo ? `, ${todo} to look at` : ""}${n("info") ? `, ${n("info")} for your information` : ""}. Fixes that need administrator rights say exactly what they change first, and Windows asks before anything changes.</p></div>
-      <button class="btn sm" data-setup-run ${checksBusy ? "disabled" : ""}>${ICON_RESTART}Check again</button></div>
+    <div class="ch"><div><h2>${esc(todo ? tn("ui.setup.todo", todo) : t("ui.setup.all_set"))}</h2>
+      <p class="desc">${esc(summary)} ${esc(t("ui.setup.summary_admin"))}</p></div>
+      <button class="btn sm" data-setup-run ${checksBusy ? "disabled" : ""}>${ICON_RESTART}${esc(t("ui.setup.check_again"))}</button></div>
     <div class="chks">${checks.map(checkRow).join("")}</div>
   </section>`;
 }
@@ -1555,12 +1569,12 @@ async function setupFix(id: string) {
   const f = c.fix;
   const a = await modal({
     icon: f.admin ? ICON_SHIELD : ICON_BOLT,
-    title: `${f.label}?`,
-    body: `<p>${esc(c.title)}: this changes</p><ul class="changes">${f.changes.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
-      ${f.admin ? `<p class="fine">Windows asks for administrator rights next, in its own prompt. Nothing changes if you say no there.</p>` : ""}
-      ${f.restart ? `<p class="fine">It takes effect after Windows restarts.</p>` : ""}
-      <p class="fine">To undo: ${esc(f.undo)}</p><div class="err" role="alert"></div>`,
-    buttons: [{ id: "cancel", label: "Cancel" }, { id: "go", label: f.admin ? "Continue as administrator" : "Change it", kind: "acc" }],
+    title: t("ui.setup.fix_title", { label: f.label }),
+    body: `<p>${esc(t("ui.setup.fix_changes", { title: c.title }))}</p><ul class="changes">${f.changes.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
+      ${f.admin ? `<p class="fine">${esc(t("ui.setup.fix_admin"))}</p>` : ""}
+      ${f.restart ? `<p class="fine">${esc(t("ui.setup.fix_restart"))}</p>` : ""}
+      <p class="fine">${esc(t("ui.setup.fix_undo", { undo: f.undo }))}</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: t("ui.setup.cancel") }, { id: "go", label: f.admin ? t("ui.setup.fix_go_admin") : t("ui.setup.fix_go"), kind: "acc" }],
     onAction: async (b, box) => {
       if (b !== "go") return;
       try { toast(await call<string>("setup_fix", { id })); } catch (e) { modalError(box, String(e)); return false; }
@@ -1582,9 +1596,9 @@ async function checkUpdates(quiet = false) {
   render();
   try {
     upd = await call<UpdateInfo>("update_check");
-    if (updQuiet && upd.newer) toast(`ViCity ${upd.latest} is out: Tools › Updates.`);
+    if (updQuiet && upd.newer) toast(t("ui.upd.out", { version: upd.latest }));
   } catch (e) {
-    if (!updQuiet) updErr = `Could not check: ${String(e)}`;
+    if (!updQuiet) updErr = t("ui.upd.check_failed", { error: String(e) });
   } finally {
     updChecking = false;
     render();
@@ -1593,18 +1607,18 @@ async function checkUpdates(quiet = false) {
 
 async function installUpdate() {
   if (!upd?.newer || updStep || modalOpen) return;
-  if (!upd.checksum) { toast("This release publishes no checksum, so it is not installed from here. Its page has the download.", true); return; }
-  if (running || starting() || compiling) { toast("Close the game first, then update.", true); return; }
+  if (!upd.checksum) { toast(t("ui.upd.no_checksum"), true); return; }
+  if (running || starting() || compiling) { toast(t("ui.upd.close_game"), true); return; }
   const a = await modal({
     icon: ICON_DOWN,
-    title: `Install ViCity ${upd.latest}?`,
-    body: `<p>Downloads ${esc(mb(upd.size))} from the project's releases on GitHub, checks its SHA-256 against the one published with the release, and only then puts it in place. The launcher then starts again.</p>
-      <p class="fine">Kept: your settings (jaxe.ini), saves, mods, shader cache and logs. The files it replaces are kept, too, until the game has started once with the new version; until then Tools › Updates can go back. If the new launcher does not start, the previous version comes back by itself.</p>`,
-    buttons: [{ id: "cancel", label: "Not now" }, { id: "go", label: "Download and install", kind: "acc" }],
+    title: t("ui.upd.install_title", { version: upd.latest }),
+    body: `<p>${esc(t("ui.upd.install_body", { size: mb(upd.size) }))}</p>
+      <p class="fine">${esc(t("ui.upd.install_fine"))}</p>`,
+    buttons: [{ id: "cancel", label: t("ui.upd.not_now") }, { id: "go", label: t("ui.upd.install"), kind: "acc" }],
   });
   if (a !== "go" || updStep || running || starting() || compiling) return;
   await flush();
-  updStep = { say: "Preparing", done: 0, total: upd.size };
+  updStep = { say: t("ui.upd.preparing"), done: 0, total: upd.size };
   render();
   try {
     // On success this launcher closes once the new one is up.
@@ -1622,13 +1636,13 @@ async function goBack() {
   if (!kept || updStep || modalOpen) return;
   const a = await modal({
     icon: ICON_BACK,
-    title: `Go back to ${kept.from || "the previous version"}?`,
-    body: `<p>The files the update replaced come back, the files it added go, and the launcher starts again. Your settings, saves, mods and shader cache stay as they are.</p>`,
-    buttons: [{ id: "cancel", label: "Cancel" }, { id: "go", label: "Go back", kind: "acc" }],
+    title: kept.from ? t("ui.upd.back_title", { version: kept.from }) : t("ui.upd.back_title_previous"),
+    body: `<p>${esc(t("ui.upd.back_body"))}</p>`,
+    buttons: [{ id: "cancel", label: t("ui.upd.cancel") }, { id: "go", label: t("ui.upd.back"), kind: "acc" }],
   });
   if (a !== "go") return;
   await flush();
-  updStep = { say: "Putting the previous version back", done: 0, total: 0 };
+  updStep = { say: t("ui.upd.putting_back"), done: 0, total: 0 };
   render();
   try { await call("update_go_back"); } catch (e) { toast(String(e), true); } finally { updStep = null; render(); }
 }
@@ -1653,27 +1667,30 @@ const ICON_TRASH = '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 
 const ICON_BACK = '<svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>';
 
 /** The mission, without the "(Autosave) " the game puts before an autosave's (in the game's language). */
-const mission = (s: Slot) => (s.autosave ? s.title.replace(/^\s*\([^)]*\)\s*/, "") : s.title).trim() || "Untitled";
+const mission = (s: Slot) => (s.autosave ? s.title.replace(/^\s*\([^)]*\)\s*/, "") : s.title).trim() || t("ui.saves.untitled");
 const pctText = (p: number) => `${(Math.round(p * 100) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })} %`;
-const slotName = (s: Slot) => (s.autosave ? "Autosave" : `Slot ${s.index + 1}`);
+const slotName = (s: Slot) => (s.autosave ? t("ui.saves.autosave") : t("ui.saves.slot", { n: s.index + 1 }));
 const newest = (list: Slot[]) => list.reduce<Slot | null>((a, s) => (!a || s.saved > a.saved ? s : a), null);
+
+/** The locale for month and day names: the picked language's (English keeps its "8 Dec 2026"). */
+const dateLocale = () => (languageCode() === "en" ? "en-GB" : languageCode());
 
 /** `when` (a Date) as "just now", "12 min ago", "today, 11:43", "yesterday, 11:43" or "8 Dec 2026, 11:43". */
 function ago(when: Date): string {
   const secs = (Date.now() - when.getTime()) / 1000;
-  if (secs < 60 && secs > -60) return "just now";
-  if (secs > 0 && secs < 3600) return `${Math.floor(secs / 60)} min ago`;
+  if (secs < 60 && secs > -60) return t("ui.time.just_now");
+  if (secs > 0 && secs < 3600) return tn("ui.time.min_ago", Math.floor(secs / 60));
   const time = when.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const days = Math.round((day(new Date()) - day(when)) / 86400000);
-  if (days === 0) return `today, ${time}`;
-  if (days === 1) return `yesterday, ${time}`;
-  return `${when.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}, ${time}`;
+  if (days === 0) return t("ui.time.today", { time });
+  if (days === 1) return t("ui.time.yesterday", { time });
+  return t("ui.time.date", { date: when.toLocaleDateString(dateLocale(), { day: "numeric", month: "short", year: "numeric" }), time });
 }
 const savedAt = (s: Slot) => new Date(s.saved * 1000);
 /** A backup's `yyyyMMdd-HHmmss` (local time) as a date. */
 const stampAt = (st: string) => new Date(+st.slice(0, 4), +st.slice(4, 6) - 1, +st.slice(6, 8), +st.slice(9, 11), +st.slice(11, 13), +st.slice(13, 15));
-const fullDate = (d: Date) => d.toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" });
+const fullDate = (d: Date) => d.toLocaleString(dateLocale(), { dateStyle: "full", timeStyle: "short" });
 
 /** Saves change only with the game closed: it writes them while it runs, and Play backs them up as it starts. */
 const savesLocked = () => running || starting();
@@ -1695,7 +1712,7 @@ async function loadSaves() {
 function slotRow(s: Slot, i: number): string {
   const at = savedAt(s);
   return `<div class="slot reveal" style="--i:${i}">
-    <span class="tag ${s.autosave ? "auto" : ""}">${slotName(s)}</span>
+    <span class="tag ${s.autosave ? "auto" : ""}">${esc(slotName(s))}</span>
     <div class="si"><b title="${esc(s.title)}">${esc(mission(s))}</b><small title="${esc(fullDate(at))}">${esc(ago(at))} · ${esc(s.slot)}</small></div>
     <div class="meter"><span class="track"><i style="--p:${Math.min(100, Math.max(0, s.percent)).toFixed(2)}%"></i></span><span class="pv">${pctText(s.percent)}</span></div>
   </div>`;
@@ -1705,28 +1722,28 @@ function backupRow(b: Backup): string {
   const at = stampAt(b.stamp);
   const top = newest(b.slots);
   const furthest = b.slots.reduce((m, s) => Math.max(m, s.percent), 0);
-  const what = b.kind === "play" ? "Before Play" : b.note || "Your backup";
+  const what = b.kind === "play" ? t("ui.saves.before_play") : b.note || t("ui.saves.your_backup");
   const line = b.slots.length
-    ? `${b.slots.length} save${b.slots.length === 1 ? "" : "s"} · newest: ${mission(top!)} · furthest ${pctText(furthest)}`
-    : "No story saves in it (another kind of save)";
+    ? tn("ui.saves.backup_line", b.slots.length, { mission: mission(top!), furthest: pctText(furthest) })
+    : t("ui.saves.backup_empty");
   const lock = savesLocked() || !!savesWork;
   return `<div class="bk">
     <span class="bi ${b.kind}">${b.kind === "play" ? ICON_PLAY : ICON_SHIELD}</span>
     <div class="si"><b>${esc(what)} <em title="${esc(fullDate(at))}">${esc(ago(at))}</em></b><small title="${esc(line)}">${esc(line)}</small></div>
     <div class="bb">
-      <button class="btn sm" data-restore="${b.kind}:${esc(b.id)}" ${lock ? "disabled" : ""}>${ICON_BACK}Restore</button>
-      ${b.kind === "own" ? `<button class="btn sm icon" data-delete="${esc(b.id)}" title="Delete this backup" aria-label="Delete this backup" ${savesWork ? "disabled" : ""}>${ICON_TRASH}</button>` : ""}
+      <button class="btn sm" data-restore="${b.kind}:${esc(b.id)}" ${lock ? "disabled" : ""}>${ICON_BACK}${esc(t("ui.saves.restore"))}</button>
+      ${b.kind === "own" ? `<button class="btn sm icon" data-delete="${esc(b.id)}" title="${esc(t("ui.saves.delete_tip"))}" aria-label="${esc(t("ui.saves.delete_tip"))}" ${savesWork ? "disabled" : ""}>${ICON_TRASH}</button>` : ""}
     </div>
   </div>`;
 }
 
 function savesPage(): string {
-  const head = `<section class="head reveal" style="--i:0"><h1>${words("Saves")}</h1><p>Your story saves as the game's load menu shows them, with their backups. Restore one, or bring saves in from another PC.</p></section>`;
+  const head = `<section class="head reveal" style="--i:0"><h1>${words(t("ui.saves.title"))}</h1><p>${esc(t("ui.saves.sub"))}</p></section>`;
   if (!ready())
-    return `${head}<section class="card reveal" style="--i:1"><div class="ch"><div><h2>No game folder yet</h2><p class="desc">The saves are kept per game: pick its folder first.</p></div></div>
-      <div class="btns"><button class="btn acc" data-pick>${ICON_FOLDER}Pick folder</button></div></section>`;
+    return `${head}<section class="card reveal" style="--i:1"><div class="ch"><div><h2>${esc(t("ui.saves.no_folder"))}</h2><p class="desc">${esc(t("ui.saves.no_folder_desc"))}</p></div></div>
+      <div class="btns"><button class="btn acc" data-pick>${ICON_FOLDER}${esc(t("ui.saves.pick_folder"))}</button></div></section>`;
   if (!saves)
-    return `${head}<section class="card reveal" style="--i:1"><div class="ch"><div><h2>${savesErr ? "The saves could not be read" : "Reading the saves…"}</h2>
+    return `${head}<section class="card reveal" style="--i:1"><div class="ch"><div><h2>${esc(savesErr ? t("ui.saves.read_failed") : t("ui.saves.reading"))}</h2>
       <p class="desc">${esc(savesErr)}</p></div></div></section>`;
   const lock = savesLocked();
   const busy = !!savesWork;
@@ -1736,7 +1753,7 @@ function savesPage(): string {
   const note = savesWork
     ? `<span class="dot busy"></span>${esc(savesWork)}…`
     : lock
-      ? `<span class="dot warn calm"></span>The game is running: backups, restore, import and export wait until it is closed.`
+      ? `<span class="dot warn calm"></span>${esc(t("ui.saves.running_note"))}`
       : "";
   const overview = `<section class="card over reveal" style="--i:1">
     <div class="ov">
@@ -1744,46 +1761,46 @@ function savesPage(): string {
         <circle class="bg" cx="26" cy="26" r="22"/><circle class="fg" cx="26" cy="26" r="22" style="stroke-dashoffset:${(138.2 * (1 - pct / 100)).toFixed(1)}"/></svg>
       <span class="rp">${top ? `${Math.floor(pct)}<small>%</small>` : "–"}</span>
       <div class="om">
-        <span class="eyebrow">${top ? "Latest save" : "No saves yet"}</span>
-        <div class="mname">${top ? esc(mission(top)) : "Start the story"}</div>
+        <span class="eyebrow">${esc(top ? t("ui.saves.latest") : t("ui.saves.none_yet"))}</span>
+        <div class="mname">${top ? esc(mission(top)) : esc(t("ui.saves.start_story"))}</div>
         <p class="desc">${top
-          ? `${esc(slotName(top))} · ${esc(ago(savedAt(top)))} · ${pctText(top.percent)} of the story`
-          : "The game saves here once you play. Or bring saves in from another PC with Import."}</p>
+          ? esc(t("ui.saves.latest_line", { slot: slotName(top), when: ago(savedAt(top)), pct: pctText(top.percent) }))
+          : esc(t("ui.saves.none_desc"))}</p>
       </div>
       <div class="stats">
-        <div><b>${saves.slots.length}</b><span>Saves</span></div>
-        <div><b>${top ? pctText(furthest) : "–"}</b><span>Furthest</span></div>
-        <div><b>${saves.backups.length}</b><span>Backups</span></div>
+        <div><b>${saves.slots.length}</b><span>${esc(t("ui.saves.stat_saves"))}</span></div>
+        <div><b>${top ? pctText(furthest) : "–"}</b><span>${esc(t("ui.saves.stat_furthest"))}</span></div>
+        <div><b>${saves.backups.length}</b><span>${esc(t("ui.saves.stat_backups"))}</span></div>
       </div>
     </div>
     <div class="btns">
-      <button class="btn acc" data-saves="backup" ${lock || busy || !top ? "disabled" : ""}>${ICON_SHIELD}Back up now</button>
-      <button class="btn" data-saves="import" ${lock || busy ? "disabled" : ""}>${ICON_IN}Import</button>
-      <button class="btn" data-saves="preset" ${lock || busy ? "disabled" : ""}>${ICON_RESTART}Load preset</button>
-      <button class="btn" data-saves="export" ${lock || busy || !top ? "disabled" : ""}>${ICON_OUT}Export</button>
-      <button class="btn" data-open="saves">${ICON_OPEN}Open folder</button>
+      <button class="btn acc" data-saves="backup" ${lock || busy || !top ? "disabled" : ""}>${ICON_SHIELD}${esc(t("ui.saves.back_up_now"))}</button>
+      <button class="btn" data-saves="import" ${lock || busy ? "disabled" : ""}>${ICON_IN}${esc(t("ui.saves.import"))}</button>
+      <button class="btn" data-saves="preset" ${lock || busy ? "disabled" : ""}>${ICON_RESTART}${esc(t("ui.saves.load_preset"))}</button>
+      <button class="btn" data-saves="export" ${lock || busy || !top ? "disabled" : ""}>${ICON_OUT}${esc(t("ui.saves.export"))}</button>
+      <button class="btn" data-open="saves">${ICON_OPEN}${esc(t("ui.saves.open_folder"))}</button>
       <span class="snote">${note}</span>
     </div>
   </section>`;
   const slots = saves.slots.length
-    ? `<section class="card reveal" style="--i:2"><div class="ch"><div><h2>Slots</h2><p class="desc">Read from the saves themselves: what the load menu shows, how far into the story, and when.</p></div></div>
+    ? `<section class="card reveal" style="--i:2"><div class="ch"><div><h2>${esc(t("ui.saves.slots"))}</h2><p class="desc">${esc(t("ui.saves.slots_desc"))}</p></div></div>
       <div class="slots">${saves.slots.map((s, i) => slotRow(s, i)).join("")}</div></section>`
     : "";
   const own = saves.backups.filter((b) => b.kind === "own");
   const play = saves.backups.filter((b) => b.kind === "play");
   const group = (title: string, text: string, list: Backup[]) =>
     list.length ? `<div class="bg-h"><b>${esc(title)}</b><span>${esc(text)}</span></div><div class="bks">${list.map(backupRow).join("")}</div>` : "";
-  const backups = `<section class="card reveal" style="--i:3"><div class="ch"><div><h2>Backups</h2><p class="desc">Restoring one keeps the saves you have now as a backup first, so it can be undone.</p></div></div>
+  const backups = `<section class="card reveal" style="--i:3"><div class="ch"><div><h2>${esc(t("ui.saves.backups"))}</h2><p class="desc">${esc(t("ui.saves.backups_desc"))}</p></div></div>
     ${saves.backups.length
-      ? group("Your backups", "Kept until you delete them. Restore and Import make one, too.", own) + group("Before Play", "Made each time Play starts the game; the newest 3 are kept.", play)
-      : `<p class="desc">None yet. Play makes one each time it starts the game, and Back up now makes one that stays.</p>`}
+      ? group(t("ui.saves.your_backups"), t("ui.saves.your_backups_desc"), own) + group(t("ui.saves.before_play"), t("ui.saves.before_play_desc"), play)
+      : `<p class="desc">${esc(t("ui.saves.backups_none"))}</p>`}
   </section>`;
   return `${head}${overview}${slots}${backups}`;
 }
 
 /** Runs a save action: its buttons wait meanwhile, the page is read again after. */
 async function savesDo<T>(say: string, f: () => Promise<T>): Promise<T> {
-  if (savesWork) throw new Error("Another save action is still running.");
+  if (savesWork) throw new Error(t("ui.saves.busy"));
   savesWork = say;
   render();
   try {
@@ -1799,12 +1816,12 @@ async function savesAct(a: string) {
   if (savesWork || modalOpen) return;
   if (a === "backup") {
     if (savesLocked()) return;
-    await savesDo("Backing up", () => call<string>("backup_saves"))
-      .then(() => toast("Backup made. It stays until you delete it."), (e) => toast(String(e), true));
+    await savesDo(t("ui.saves.backing_up"), () => call<string>("backup_saves"))
+      .then(() => toast(t("ui.saves.backed_up")), (e) => toast(String(e), true));
   } else if (a === "export") {
     if (savesLocked()) return;
-    await savesDo("Exporting", () => call<string>("export_saves"))
-      .then((p) => toast(`Saved to your desktop: ${p.split(/[\\/]/).pop()}. Import it on the other PC.`), (e) => toast(String(e), true));
+    await savesDo(t("ui.saves.exporting"), () => call<string>("export_saves"))
+      .then((p) => toast(t("ui.saves.exported", { file: p.split(/[\\/]/).pop() ?? "" })), (e) => toast(String(e), true));
   } else if (a === "import") {
     if (savesLocked()) return;
     await importSaves();
@@ -1817,22 +1834,22 @@ async function savesAct(a: string) {
 async function importSaves() {
   const r = await modal({
     icon: ICON_IN,
-    title: "Import saves",
-    body: `<p>Saves from another PC, an Export from here, or a save someone shared: a .zip, or a folder with the save folders (<b>SARC…~</b> or <b>Player~…</b>) in it.</p>
-      <p class="fine">They replace the saves you have now. Those are kept under Your backups first, so this can be undone.</p>
-      <p class="fine">From another ViCity or jaxe install on this PC: pick that install's folder with Another install.</p><div class="err" role="alert"></div>`,
-    buttons: [{ id: "folder", label: "A folder…", kind: "lead" }, { id: "other", label: "Another install…" }, { id: "cancel", label: "Cancel" }, { id: "zip", label: "A zip…", kind: "acc" }],
+    title: t("ui.saves.import_title"),
+    body: `<p>${th("ui.saves.import_body", { sarc: "<b>SARC…~</b>", player: "<b>Player~…</b>" })}</p>
+      <p class="fine">${esc(t("ui.saves.replace_fine"))}</p>
+      <p class="fine">${esc(t("ui.saves.import_other_fine"))}</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "folder", label: t("ui.saves.import_folder"), kind: "lead" }, { id: "other", label: t("ui.saves.import_other") }, { id: "cancel", label: t("ui.saves.cancel") }, { id: "zip", label: t("ui.saves.import_zip"), kind: "acc" }],
     onAction: async (id, box) => {
       if (id === "cancel" || id === "other") return;
       const path = demo
         ? "C:\\Users\\you\\Downloads\\saves.zip"
-        : await openDialog(id === "zip" ? { title: "Pick the save zip", filters: [{ name: "Save zip", extensions: ["zip"] }] } : { directory: true, title: "Pick the folder with the saves" });
+        : await openDialog(id === "zip" ? { title: t("ui.saves.pick_zip"), filters: [{ name: t("ui.saves.zip_filter"), extensions: ["zip"] }] } : { directory: true, title: t("ui.saves.pick_dir") });
       if (typeof path !== "string") return false;
-      if (savesLocked()) { modalError(box, "The game is running. Close it, then import."); return false; }
+      if (savesLocked()) { modalError(box, t("ui.saves.running_import")); return false; }
       modalError(box, "");
       try {
-        const n = await savesDo("Importing", () => call<number>("import_saves", { path }));
-        toast(`${n} save folder${n === 1 ? "" : "s"} imported. The saves you had are under Your backups.`);
+        const n = await savesDo(t("ui.saves.importing"), () => call<number>("import_saves", { path }));
+        toast(tn("ui.saves.imported", n));
       } catch (e) {
         modalError(box, String(e));
         return false;
@@ -1849,16 +1866,18 @@ async function restoreBackup(kind: string, id: string) {
   const at = ago(stampAt(b.stamp));
   await modal({
     icon: ICON_BACK,
-    title: "Restore this backup?",
-    body: `<p>The saves from <b>${esc(at)}</b>${top ? ` (newest: <b>${esc(mission(top))}</b>, ${pctText(top.percent)})` : ""} take the place of the saves you have now.</p>
-      <p class="fine">The saves you have now are kept under Your backups first, so this can be undone.</p><div class="err" role="alert"></div>`,
-    buttons: [{ id: "cancel", label: "Cancel" }, { id: "restore", label: "Restore", kind: "acc" }],
+    title: t("ui.saves.restore_title"),
+    body: `<p>${top
+      ? th("ui.saves.restore_body_newest", { when: `<b>${esc(at)}</b>`, mission: `<b>${esc(mission(top))}</b>`, pct: esc(pctText(top.percent)) })
+      : th("ui.saves.restore_body", { when: `<b>${esc(at)}</b>` })}</p>
+      <p class="fine">${esc(t("ui.saves.restore_fine"))}</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: t("ui.saves.cancel") }, { id: "restore", label: t("ui.saves.restore"), kind: "acc" }],
     onAction: async (a, box) => {
       if (a !== "restore") return;
-      if (savesLocked()) { modalError(box, "The game is running. Close it, then restore."); return false; }
+      if (savesLocked()) { modalError(box, t("ui.saves.running_restore")); return false; }
       try {
-        await savesDo("Restoring", () => call<string | null>("restore_backup", { kind, id }));
-        toast(`The backup from ${at} is back in place.`);
+        await savesDo(t("ui.saves.restoring"), () => call<string | null>("restore_backup", { kind, id }));
+        toast(t("ui.saves.restored", { when: at }));
       } catch (e) {
         modalError(box, String(e));
         return false;
@@ -1872,14 +1891,16 @@ async function deleteBackup(id: string) {
   if (!b || savesWork) return;
   await modal({
     icon: ICON_TRASH,
-    title: "Delete this backup?",
-    body: `<p>The backup from <b>${esc(ago(stampAt(b.stamp)))}</b>${b.note ? ` (${esc(b.note)})` : ""} is gone for good. The saves you play with stay as they are.</p><div class="err" role="alert"></div>`,
-    buttons: [{ id: "cancel", label: "Cancel" }, { id: "delete", label: "Delete", kind: "acc" }],
+    title: t("ui.saves.delete_title"),
+    body: `<p>${b.note
+      ? th("ui.saves.delete_body_note", { when: `<b>${esc(ago(stampAt(b.stamp)))}</b>`, note: esc(b.note) })
+      : th("ui.saves.delete_body", { when: `<b>${esc(ago(stampAt(b.stamp)))}</b>` })}</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: t("ui.saves.cancel") }, { id: "delete", label: t("ui.saves.delete"), kind: "acc" }],
     onAction: async (a, box) => {
       if (a !== "delete") return;
       try {
-        await savesDo("Deleting", () => call("delete_backup", { id }));
-        toast("Backup deleted.");
+        await savesDo(t("ui.saves.deleting"), () => call("delete_backup", { id }));
+        toast(t("ui.saves.deleted"));
       } catch (e) {
         modalError(box, String(e));
         return false;
