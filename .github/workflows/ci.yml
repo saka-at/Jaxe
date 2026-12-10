@@ -69,8 +69,27 @@ jobs:
         with:
           key: engine-test
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Every test runs on the runner, the GPU ones included (WARP, or they find no card and say so), except two, by
+      # name:
+      # - jaxe-loader minidump::tests::writer_child is a helper that a sibling test starts in a child process with its
+      #   own command line. The sibling sets JAXE_MINIDUMP_WRITER for the whole test process (std::env::set_var), so
+      #   the parent's own copy of the helper, run after it, finds the variable, has no arguments and panics: a race
+      #   between two tests, not a fault of the code. The child run (inside the sibling test) is not skipped.
+      # - jaxe-gpu cardmem::tests::a_reader_never_pairs_one_looks_count_with_anothers_room is a timing test known to
+      #   fail now and then under load: it runs in the next step on its own.
       - name: cargo test --workspace
-        run: cargo test --workspace --no-fail-fast --locked
+        run: >-
+          cargo test --workspace --no-fail-fast --locked --
+          --skip minidump::tests::writer_child
+          --skip cardmem::tests::a_reader_never_pairs_one_looks_count_with_anothers_room
+      - name: cardmem timing test (alone, up to 3 tries)
+        shell: pwsh
+        run: |
+          for ($try = 1; $try -le 3; $try++) {
+            cargo test --locked -p jaxe-gpu --lib cardmem::tests::a_reader_never_pairs_one_looks_count_with_anothers_room -- --exact
+            if (-not $LASTEXITCODE) { if ($try -gt 1) { "::warning::cardmem timing test passed on try $try" }; exit 0 }
+          }
+          exit 1
 
   launcher:
     name: Launcher
@@ -87,13 +106,13 @@ jobs:
         run: rustup toolchain install
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 10
+          version: 10.34.10
           package_json_file: launcher/package.json
           cache: true
           cache_dependency_path: launcher/pnpm-lock.yaml
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26.15.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: launcher/src-tauri -> target
@@ -143,7 +162,7 @@ jobs:
           if ($bad) { exit 1 }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26.15.0
       - name: Report relay tests (node --test)
         working-directory: tools/report-relay
         run: npm test

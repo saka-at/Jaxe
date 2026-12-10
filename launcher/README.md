@@ -113,9 +113,11 @@ git push origin v2026.12.10.1
 The Release workflow (`.github/workflows/release.yml`) builds the engine and the launcher, makes the package with
 `tools\package\package.ps1`, checks it with the updater's test above, and publishes the release with
 `jaxe-v<version>.zip`, `SHA256SUMS.txt`, GitHub's generated notes and how to install. Every launcher's Check updates
-offers it from then on. A tag on a commit that is not on `main` publishes nothing. To look at a release before it is
-public, run the workflow by hand (Actions, Release, Run workflow) with the version: it makes a draft, published on
-its page. A pull request labelled `build` gets its package as a workflow artifact, for testers.
+offers it from then on. Releases, drafts included, come only from commits on `main` (a tag elsewhere publishes
+nothing), and never twice for one version. To look at a release before it is public, run the workflow by hand
+(Actions, Release, Run workflow) with the version: it makes a draft, published on its page. For a test package without
+a release, run it with `dry_run`, from any branch, or label a pull request `build`: the package is a workflow
+artifact.
 
 ## Next steps
 

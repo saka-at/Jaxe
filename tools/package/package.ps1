@@ -212,7 +212,8 @@ function Get-Pinned([string]$url, [string]$sha) {
     $part = "$dest.part"
     for ($try = 1; ; $try++) {
         try {
-            Write-Host "  downloading $url"
+            # To the error stream: -FetchDxc's output is the path alone.
+            [Console]::Error.WriteLine("  downloading $url")
             Invoke-WebRequest -Uri $url -OutFile $part -UseBasicParsing -MaximumRedirection 5 -TimeoutSec 600 -Headers @{ 'User-Agent' = 'vicity-package' }
             break
         } catch {
@@ -261,7 +262,7 @@ if ($FetchDxc) {
 
 # ---------- the package ----------
 
-if ($Version -notmatch '^\d{1,9}(\.\d{1,9}){1,3}$') { throw "-Version must be two to four numbers, e.g. 2026.12.10.1 (got '$Version')." }
+if ($Version -notmatch '^[0-9]{1,9}(\.[0-9]{1,9}){1,3}$') { throw "-Version must be two to four numbers, e.g. 2026.12.10.1 (got '$Version')." }
 $Engine = Resolve-Default $Engine "target\release\$EngineExe"
 $ShaderReplace = Resolve-Default $ShaderReplace 'target\shader-replace'
 $Launcher = Resolve-Default $Launcher "launcher\src-tauri\target\release\$LauncherBuild"
