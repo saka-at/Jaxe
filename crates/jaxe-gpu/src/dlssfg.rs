@@ -1608,8 +1608,13 @@ pub(crate) fn present(
     let wanted = Made {
         generator,
         picture,
-        // MV's context runs on the motion vectors' grid.
-        render: if generator == Generator::Mv { inputs.vectors_size } else { inputs.render },
+        // MV's context runs on the motion vectors' grid, as large as their
+        // texture: the part in use may change from frame to frame.
+        render: if generator == Generator::Mv {
+            [inputs.copies.made_for[1].0 as u32, inputs.copies.made_for[1].1]
+        } else {
+            inputs.render
+        },
         flags: match generator {
             Generator::Dlss | Generator::Mv => 0,
             Generator::Fsr => crate::fsrfg::flags(
@@ -1635,6 +1640,8 @@ pub(crate) fn present(
     let mut made = None;
     // Why the generation failed, if it did.
     let mut failure: Option<String> = None;
+    // Textures a generator let go of that lists before this one may name.
+    let mut let_go: Vec<ID3D12Resource> = Vec::new();
     // The scene could not be put into the chain's space: the kept picture
     // must not be shown.
     let mut convert_failed = false;
@@ -1800,7 +1807,10 @@ pub(crate) fn present(
                             depth_inverted: inputs.depth_inverted,
                             reset,
                         };
-                        failure = context.generate(list, &frame).err();
+                        match context.generate(list, &frame) {
+                            Ok(old) => let_go = old,
+                            Err(why) => failure = Some(why),
+                        }
                     }
                 }
                 let to_show: Vec<_> = pictures
@@ -1821,7 +1831,7 @@ pub(crate) fn present(
         }
     });
     // What the list names, until it has run.
-    p.retire(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone(), hudless.clone())));
+    p.retire(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone(), hudless.clone(), let_go)));
     match made {
         Some(Some(new)) => {
             if let Some(old) = p.feature.replace(new) {

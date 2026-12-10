@@ -529,13 +529,15 @@ impl Context {
 
     /// Records on `list` the generation of `f.outputs.len()` frames between
     /// the frame before and `f`'s picture, at even steps, and keeps `f`'s
-    /// as the frame before for the next; Err: what failed (nothing was
-    /// recorded).
+    /// as the frame before for the next. Ok: textures of ours it let go of
+    /// (the frame before's copies, made again for inputs of another size or
+    /// format), which lists recorded before may still name: the caller keeps
+    /// them until those have run. Err: what failed (nothing was recorded).
     pub(crate) fn generate(
         &self,
         list: &ID3D12GraphicsCommandList,
         f: &Frame,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<ID3D12Resource>, String> {
         let host = crate::host::host().ok_or("no host device")?;
         let device = &host.device;
         let shared = shared(device)?;
@@ -551,7 +553,7 @@ impl Context {
         }
         let count = f.outputs.len().min(TABLES as usize / 4);
         if count == 0 {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let (depth_desc, vectors_desc) = (desc_of(f.depth), desc_of(f.vectors));
         let (Some(depth_format), Some(vectors_format)) = (
@@ -604,19 +606,6 @@ impl Context {
                 (a.Width, a.Height, a.Format) == (theirs.Width, theirs.Height, theirs.Format)
             })
         };
-        if !fits(&history.depth, &depth_desc) || !fits(&history.vectors, &vectors_desc) {
-            history.depth = Some(make_resource(
-                &like(depth_desc),
-                HISTORY_REST,
-                "the depth before",
-            )?);
-            history.vectors = Some(make_resource(
-                &like(vectors_desc),
-                HISTORY_REST,
-                "the motion vectors before",
-            )?);
-            history.valid = false;
-        }
         if bare.is_some() && history.bare.is_none() {
             history.bare = Some(make_resource(
                 &texture_desc(self.size, self.format, D3D12_RESOURCE_FLAG_NONE),
@@ -624,6 +613,20 @@ impl Context {
                 "the picture before without the interface",
             )?);
             history.bare_valid = false;
+        }
+        // The copies replaced: the list of the last generation may still
+        // read and write them.
+        let mut replaced = Vec::new();
+        if !fits(&history.depth, &depth_desc) || !fits(&history.vectors, &vectors_desc) {
+            let depth = make_resource(&like(depth_desc), HISTORY_REST, "the depth before")?;
+            let vectors = make_resource(
+                &like(vectors_desc),
+                HISTORY_REST,
+                "the motion vectors before",
+            )?;
+            replaced.extend(history.depth.replace(depth));
+            replaced.extend(history.vectors.replace(vectors));
+            history.valid = false;
         }
         let (Some(depth_a), Some(vectors_a)) = (history.depth.clone(), history.vectors.clone())
         else {
@@ -798,7 +801,8 @@ impl Context {
                 let mut c = base;
                 c.t = t;
                 if !show_b {
-                    dispatch(CLEAR, table, &c, vectors_size);
+                    // (all of level 0: the pyramid reads all of it)
+                    dispatch(CLEAR, table, &c, level_size[0]);
                     dispatch(KEYS, table, &c, vectors_size);
                     dispatch(SCATTER, table, &c, vectors_size);
                     for l in 0..LEVELS {
@@ -845,7 +849,7 @@ impl Context {
         history.vectors_scale = f.vectors_scale;
         history.valid = true;
         history.bare_valid = bare.is_some();
-        Ok(())
+        Ok(replaced)
     }
 }
 

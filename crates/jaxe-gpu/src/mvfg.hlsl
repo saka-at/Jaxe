@@ -4,7 +4,8 @@
 // are. One source, compiled once per pass with PASS defined.
 //
 // Changed in the port: the depth may be of another size than the motion vectors (dsz, dszA: the title's vectors at
-// the output size, its depth at the render size); and the title's interface is put back over the frame at the end of
+// the output size, its depth at the render size); the part of the vectors in use may be smaller than the textures
+// (the clear covers all of level 0); and the title's interface is put back over the frame at the end of
 // the resolve (F_INTERFACE: frameB is then B's picture without its interface, shownB the one with it), not by a pass
 // of its own that read the generated frame back.
 //
@@ -143,12 +144,16 @@ float2 mA(int2 q) { return mv_of(mvA, clamp(q, int2(0, 0), int2(rszA) - 1), vsca
     dil[o] = float4(bm, max(bd, 0.0), 1.0);
 }
 #elif PASS == 0 // ---------------- clear: keys and level 0 ----------------
+// (all of level 0, which the pyramid's first step reads whole, also where it is larger than the part in use)
 [numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID)
 {
+    uint w, h;
+    lvl[0].GetDimensions(w, h);
     const int2 o = int2(id.xy);
-    if (o.x >= int(rsz.x) || o.y >= int(rsz.y))
+    if (o.x >= int(w) || o.y >= int(h))
         return;
-    keys[uint(o.y) * rsz.x + uint(o.x)] = 0u;
+    if (o.x < int(rsz.x) && o.y < int(rsz.y))
+        keys[uint(o.y) * rsz.x + uint(o.x)] = 0u;
     lvl[0][o] = float4(0.0, 0.0, 0.0, 0.0);
 }
 #elif PASS == 2 || PASS == 3 // ---------------- scatter: B's texels to their place at time t ----------------
