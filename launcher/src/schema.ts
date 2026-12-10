@@ -61,8 +61,8 @@ export const DEFAULTS: Record<string, string> = {
 /** The profile cards: the value saved, and the card's name and line (profile.<id>.name / .line). */
 export const PROFILES = [
   { key: "Auto", id: "auto" },
-  { key: "Low end", id: "low" },
-  { key: "High end", id: "high" },
+  { key: "Low end", id: "low" }, // i18n-ignore: values jaxe.ini stores
+  { key: "High end", id: "high" }, // i18n-ignore: values jaxe.ini stores
   { key: "Ultra", id: "ultra" },
 ];
 
@@ -79,26 +79,26 @@ export const PAGES: Page[] = [
     id: "graphics",
     groups: [
       { id: "picture", rows: [
-        { key: "Console", choices: ["Profile", "Ultra PC", "Series X", "Series S"], best: "Ultra PC" },
+        { key: "Console", choices: ["Profile", "Ultra PC", "Series X", "Series S"], best: "Ultra PC" }, // i18n-ignore: values jaxe.ini stores
         // Experimental, not yet seen on screen: offered in its own list, not as a profile's pick.
-        { key: "RayTracing", choices: ["Profile", "Off (experimental)"] },
+        { key: "RayTracing", choices: ["Profile", "Off (experimental)"] }, // i18n-ignore: values jaxe.ini stores
         { key: "Resolution", choices: ["Profile", "Monitor", "Game", "4K", "1440p", "1080p", "936p", "720p"] },
-        { key: "Ultrawide", choices: ["Off", "Auto (this monitor)", "2560x1080 (21:9)", "3440x1440 (21:9)", "3840x1600 (21:9)", "5120x2160 (21:9)", "3840x1080 (32:9)", "5120x1440 (32:9)"] },
+        { key: "Ultrawide", choices: ["Off", "Auto (this monitor)", "2560x1080 (21:9)", "3440x1440 (21:9)", "3840x1600 (21:9)", "5120x2160 (21:9)", "3840x1080 (32:9)", "5120x1440 (32:9)"] }, // i18n-ignore: values jaxe.ini stores
         { key: "Hdr", choices: ["Off", "On"] },
       ] },
       { id: "upscaling", rows: [
         { key: "Upscaler", choices: ["Profile", "Game", "DLSS", "FSR", "XeSS", "Off"] },
-        { key: "UpscaleQuality", choices: ["Profile", "Native", "Ultra Quality", "Quality", "Balanced", "Performance", "Ultra Performance"] },
+        { key: "UpscaleQuality", choices: ["Profile", "Native", "Ultra Quality", "Quality", "Balanced", "Performance", "Ultra Performance"] }, // i18n-ignore: values jaxe.ini stores
         { key: "FsrVersion", choices: ["Auto", "4.1 (FSR 4)", "4.0 (FSR 4)", "3.1 (FSR 3)"], when: amd },
       ] },
       { id: "frame-rate", rows: [
         { key: "FrameRate", choices: ["Profile", "30", "40", "45", "50", "60", "75", "90", "120", "Uncapped", "30 game, 60 shown"] },
-        { key: "FrameGen", choices: ["Off", "FSR 2x", "MV 2x (experimental)", "XeSS 2x", "XeSS 3x", "XeSS 4x", "XeSS 3x (OptiScaler)", "XeSS 4x (OptiScaler)", "ANR 2x (OptiScaler)", "ANR 3x (OptiScaler)", "ANR 4x (OptiScaler)"] },
+        { key: "FrameGen", choices: ["Off", "FSR 2x", "MV 2x (experimental)", "XeSS 2x", "XeSS 3x", "XeSS 4x", "XeSS 3x (OptiScaler)", "XeSS 4x (OptiScaler)", "ANR 2x (OptiScaler)", "ANR 3x (OptiScaler)", "ANR 4x (OptiScaler)"] }, // i18n-ignore: values jaxe.ini stores
         { key: "AntiLag", choices: ["Off", "On"], when: amd },
       ] },
       { id: "memory-and-stability", rows: [
         { key: "StreamBudget", choices: ["Auto", ...Array.from({ length: 45 }, (_, i) => `${(i + 16) * 100} MB`), "Game's own (6236 MB)"] },
-        { key: "CrashFix", choices: ["Auto", "On (all AMD cards)", "Off"], when: amd },
+        { key: "CrashFix", choices: ["Auto", "On (all AMD cards)", "Off"], when: amd }, // i18n-ignore: values jaxe.ini stores
       ] },
     ],
   },
@@ -152,8 +152,8 @@ export const PAGES: Page[] = [
     id: "system",
     groups: [
       { id: "window-and-controls", rows: [
-        { key: "Window", choices: ["Borderless", "Fullscreen", "Windowed", "Borderless (No Signal fix)"] },
-        { key: "Controls", choices: ["Auto", "Mouse and keyboard", "Controller only"] },
+        { key: "Window", choices: ["Borderless", "Fullscreen", "Windowed", "Borderless (No Signal fix)"] }, // i18n-ignore: values jaxe.ini stores
+        { key: "Controls", choices: ["Auto", "Mouse and keyboard", "Controller only"] }, // i18n-ignore: values jaxe.ini stores
         { key: "Prompts", choices: ["Auto", "Keyboard", "PlayStation", "Xbox"] },
         { key: "FirstPerson", choices: ["Off", "On"] },
         { key: "Intro", choices: ["Skip", "Play"] },

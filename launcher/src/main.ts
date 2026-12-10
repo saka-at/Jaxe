@@ -721,7 +721,7 @@ function launch(): string {
     [tone, line] = ["", t("ui.play.running")];
     btn = `<button class="play quiet restart icon-line" id="play" title="${esc(t("ui.play.restart.title"))}"><span class="halo"></span><span class="fill"></span><span class="in">${ICON_RESTART}<span>${esc(t("ui.play.btn.restart"))}</span></span></button>`;
   } else {
-    [tone, line] = ["calm", `${profileNow()} · ${upscaleLine()}`];
+    [tone, line] = ["calm", `${profileName(profileNow())} · ${upscaleLine()}`];
     btn = `<button class="play" id="play" data-tip="@play"><span class="halo"></span><span class="fill"></span><span class="in">${ICON_PLAY}<span>${esc(t("ui.play.btn.play"))}</span></span></button>`;
   }
   return `<div class="launch">${side()}<div class="cap" title="${esc(line)}"><span class="dot ${tone}"></span><span>${esc(line)}</span></div>${btn}</div>`;
@@ -739,7 +739,7 @@ function hero(): string {
         ? [t("ui.home.preparing.head"), t("ui.home.preparing.lede")]
         : running
           ? [t("ui.home.running.head"), t("ui.home.running.lede")]
-          : [t("ui.home.ready.head"), [t("ui.home.ready.profile", { profile: profileNow() }), upscaleLine(), values.FrameGen !== "Off" ? t("ui.home.ready.framegen", { mode: values.FrameGen }) : ""].filter(Boolean).join(" · ")];
+          : [t("ui.home.ready.head"), [t("ui.home.ready.profile", { profile: profileName(profileNow()) }), upscaleLine(), values.FrameGen !== "Off" ? t("ui.home.ready.framegen", { mode: values.FrameGen }) : ""].filter(Boolean).join(" · ")];
   return `
   <section class="hero reveal" style="--i:0">
     <div class="stars"></div><div class="sun-glow"></div><div class="floor"></div><div class="sun"></div>${SKYLINE}
@@ -777,7 +777,7 @@ function playPage(): string {
     : `<button class="btn" data-compile="0" ${canCompile ? "" : "disabled"}>${ICON_BOLT}${esc(t("ui.cache.compile"))}</button><button class="btn" data-compile="1" ${canCompile ? "" : "disabled"}>${ICON_RESTART}${esc(t("ui.cache.rebuild"))}</button>`;
   const dir = values.GameDir;
   const folder = dir ? (dir.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? dir) : "";
-  const auto = `<b>${esc(boot.auto.profile)}</b>`;
+  const auto = `<b>${esc(profileName(boot.auto.profile))}</b>`;
   const profileDesc = hw.gpu ? th("ui.play.profile.desc_gpu", { profile: auto, gpu: esc(hw.gpu) }) : th("ui.play.profile.desc", { profile: auto });
   return `${hero()}
   <section class="card reveal" style="--i:1">
