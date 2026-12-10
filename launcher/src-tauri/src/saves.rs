@@ -261,11 +261,13 @@ fn backup_dir(root: &Path, title_id: &str, kind: &str, id: &str) -> R<PathBuf> {
 }
 
 /// A backup of the saves as they are now (and of the game's storage, with
-/// `storage`), kept until deleted. Its id; None when there are no saves.
+/// `storage`), kept until deleted. Its id; None when there is nothing to keep.
 fn backup_now(root: &Path, title_id: &str, note: &str, storage: bool) -> R<Option<String>> {
     let dir = title_dir(root, title_id);
     let saves = dir.join("saves");
-    if !fs::read_dir(&saves).is_ok_and(|mut rd| rd.next().is_some()) {
+    let full = |p: &Path| fs::read_dir(p).is_ok_and(|mut rd| rd.next().is_some());
+    // The storage alone is kept, too (saves deleted to start afresh): an import replaces it.
+    if !full(&saves) && !(storage && full(&dir.join("storage"))) {
         return Ok(None);
     }
     let mut id = crate::start::stamp();
@@ -286,6 +288,7 @@ fn backup_now(root: &Path, title_id: &str, note: &str, storage: bool) -> R<Optio
         if note.is_empty() {
             Ok(())
         } else {
+            fs::create_dir_all(&to)?;
             fs::write(to.join(NOTE), note)
         }
     });
@@ -715,6 +718,31 @@ mod tests {
 
         delete_backup(&root, tid, &id).unwrap();
         assert!(!list(&root, tid).backups.iter().any(|b| b.id == id));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn storage_alone_is_kept_before_an_import() {
+        let root = std::env::temp_dir().join(format!("vicity-storage-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let tid = "7952987A";
+        let title = root.join("data").join(tid);
+        fs::create_dir_all(title.join("saves")).unwrap();
+        fs::create_dir_all(title.join("storage")).unwrap();
+        fs::write(title.join("storage").join("mine"), b"1").unwrap();
+        let other = root.join("other");
+        put(
+            &other.join("saves"),
+            "SARC0001",
+            1,
+            &header("SARC0001", 1, "In", 9.0, 9),
+        );
+        fs::create_dir_all(other.join("storage")).unwrap();
+        fs::write(other.join("storage").join("theirs"), b"1").unwrap();
+        let (_, kept) = import(&root, tid, &other).unwrap();
+        let kept = title.join("backups").join(kept.unwrap());
+        assert!(kept.join("storage").join("mine").is_file());
+        assert!(title.join("storage").join("theirs").is_file());
         fs::remove_dir_all(&root).unwrap();
     }
 
