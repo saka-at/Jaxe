@@ -36,7 +36,7 @@ pub const SCHEMA: &str = "vicity-gate-summary/1";
 /// Settings that name a run's own output files: they differ from run to run
 /// and say nothing about what was measured. (The input played is compared by
 /// the hash gate.ps1 records of it, not by its path.)
-pub const PER_RUN_SETTINGS: &[&str] = &["JAXE_INPUT_LIVE", "JAXE_INPUT_SCRIPT"];
+pub const PER_RUN_SETTINGS: &[&str] = &["JAXE_INPUT_LIVE", "JAXE_INPUT_SCRIPT", "JAXE_CAPTURE"];
 /// The frame cap's setting: the launcher's `JAXE_FRAME_RATE`, frames a
 /// second, 0 for none.
 pub const FRAME_CAP_SETTING: &str = "JAXE_FRAME_RATE";
@@ -228,6 +228,9 @@ pub struct Summary {
     pub commit_left_min: Option<f64>,
     pub warns: BTreeMap<String, u64>,
     pub errors: BTreeMap<String, u64>,
+    /// The WARN and ERROR lines themselves, alike ones as one (numbers
+    /// aside): level, module, the first one's time and text, how many.
+    pub messages: Vec<Message>,
     pub events: Events,
     pub exit_code: Option<u32>,
     pub end_how: Option<String>,
@@ -504,6 +507,7 @@ pub fn summarise(log_name: &str, text: &str, thresholds: &Thresholds) -> Summary
         commit_left_min: None,
         warns: BTreeMap::new(),
         errors: BTreeMap::new(),
+        messages: Vec::new(),
         events: Events::default(),
         exit_code: None,
         end_how: None,
@@ -543,6 +547,10 @@ pub fn summarise(log_name: &str, text: &str, thresholds: &Thresholds) -> Summary
         match p.level {
             "WARN" => *s.warns.entry(p.target.to_owned()).or_default() += 1,
             "ERROR" => *s.errors.entry(p.target.to_owned()).or_default() += 1,
+            _ => {}
+        }
+        match p.level {
+            "WARN" | "ERROR" => note_message(&mut s.messages, p.level, p.target, p.t, p.msg),
             _ => {}
         }
         if own {
@@ -646,6 +654,36 @@ fn host_line(msg: &str, s: &mut Summary) {
     } else if let Some(rest) = msg.strip_prefix("host device: no D3D12 device") {
         let why = rest.split_once("error=").map_or(rest.trim_start_matches([';', ' ']), |(_, e)| e);
         s.no_device.get_or_insert_with(|| why.trim().to_owned());
+    }
+}
+
+/// A WARN or ERROR line kept for the report: with the ones like it (the
+/// same words before the first `name=value` field, numbers aside) as one,
+/// the first one's text.
+#[derive(Clone, Debug)]
+pub struct Message {
+    pub level: &'static str,
+    pub target: String,
+    pub first: f64,
+    pub text: String,
+    pub count: u64,
+    key: String,
+}
+
+/// How many different messages a report keeps (a log that warns in a
+/// thousand ways is told by the counts by module).
+const MESSAGES: usize = 64;
+
+fn note_message(all: &mut Vec<Message>, level: &str, target: &str, t: f64, msg: &str) {
+    let level = if level == "ERROR" { "ERROR" } else { "WARN" };
+    // Alike: the same words before the line's first `name=value` field, numbers aside.
+    let words = msg.find('=').and_then(|eq| msg[..eq].rfind(' ')).map_or(msg, |sp| &msg[..sp]);
+    let key: String = words.chars().filter(|c| !c.is_ascii_digit()).take(200).collect();
+    if let Some(m) = all.iter_mut().find(|m| m.level == level && m.target == target && m.key == key) {
+        m.count += 1;
+    } else if all.len() < MESSAGES {
+        let text: String = msg.chars().take(220).collect();
+        all.push(Message { level, target: target.to_owned(), first: t, text, count: 1, key });
     }
 }
 
@@ -1176,6 +1214,22 @@ impl Summary {
             .with("warns_by_module", map(&self.warns))
             .with("errors_by_module", map(&self.errors))
             .with(
+                "messages",
+                Json::Arr(
+                    self.messages
+                        .iter()
+                        .map(|m| {
+                            Json::obj()
+                                .with("level", m.level)
+                                .with("module", m.target.as_str())
+                                .with("first", format_time(m.first))
+                                .with("count", m.count)
+                                .with("text", m.text.as_str())
+                        })
+                        .collect(),
+                ),
+            )
+            .with(
                 "events",
                 Json::obj()
                     .with("device_loss", e.device_loss)
@@ -1356,6 +1410,15 @@ impl Summary {
         if !self.errors.is_empty() {
             let _ = writeln!(o, "ERROR        {}", list(&self.errors));
         }
+        // What they say: every ERROR, then the WARNs, the most frequent first.
+        let mut shown: Vec<&Message> = self.messages.iter().collect();
+        shown.sort_by(|a, b| (a.level != "ERROR", std::cmp::Reverse(a.count)).cmp(&(b.level != "ERROR", std::cmp::Reverse(b.count))));
+        for m in shown.iter().take(12) {
+            let _ = writeln!(o, "  {:<5} x{:<4} {} {}: {}", m.level, m.count, format_time(m.first), m.target, m.text);
+        }
+        if shown.len() > 12 {
+            let _ = writeln!(o, "  ... and {} more kinds (summary.json: messages)", shown.len() - 12);
+        }
         let code = self.exit_code.map_or("not recorded".into(), |c| format!("{c:#010X} ({})", exit_meaning(c)).replacen("0X", "0x", 1));
         let _ = writeln!(
             o,
@@ -1528,6 +1591,19 @@ mod tests {
         let s = summarise("x.log", &timeout, &Thresholds::default());
         assert_eq!(s.verdict, Verdict::Fail);
         assert!(s.reasons.iter().any(|r| r.contains("boot timeout ended the run")), "{:?}", s.reasons);
+    }
+
+    #[test]
+    fn warnings_alike_are_told_once_with_their_count() {
+        let mut log = gate_run(60.0, 420.0, 40.0);
+        log += &line(70.0, "WARN", "jaxe_gpu::list", "indirect execution: dropped (said once per signature) stride=12 address=Some(\"0xd49401c20\")");
+        log += &line(71.0, "WARN", "jaxe_gpu::list", "indirect execution: dropped (said once per signature) stride=20 address=Some(\"0xa54e828\")");
+        log += &line(72.0, "ERROR", "jaxe_gpu::regions", "title memory read inside a buffer the GPU owns at=0xd6816e680");
+        let s = summarise("x.log", &log, &Thresholds::default());
+        let m: Vec<_> = s.messages.iter().map(|m| (m.level, m.count)).collect();
+        assert_eq!(m, [("WARN", 2), ("ERROR", 1)]);
+        assert!(s.messages[0].text.contains("stride=12"));
+        assert!(s.text().contains("ERROR x1"));
     }
 
     #[test]

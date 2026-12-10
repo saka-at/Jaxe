@@ -13,7 +13,8 @@ weather CLEAR
 settle 10
 0 stick r 0.6 0
 
-# Eastern metro, at night in rain: lights and wet roads.
+# Eastern metro, at night in rain. (These coordinates are inside a building under construction: the run's
+# picture shows the night, not the rain. A place in the open is still to be found.)
 segment metro-night-rain 60
 teleport -488 1252 6.5 90
 time 23 0

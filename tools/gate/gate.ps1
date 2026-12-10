@@ -43,6 +43,12 @@ param(
     # The memory stop: the run is closed when the system's commit left falls under this (0: 2 % of the memory).
     [int]$MemoryStopMB = 0,
     [switch]$NoStallStop,
+    # The run leaves the PC to its user: the game takes neither mouse nor keyboard (the launcher's Controls set to
+    # "Controller only", unless the run sets Controls itself), and the window that was in front when the run began
+    # is put in front again once the game's has opened. -Foreground: the game stays in front, as when played.
+    [switch]$Foreground,
+    # No pictures: else the layer saves a frame as PNG a few seconds into each segment (JAXE_CAPTURE, frames\).
+    [switch]$NoPictures,
     [switch]$DryRun
 )
 $ErrorActionPreference = 'Stop'
@@ -399,6 +405,7 @@ foreach ($k in $sc.Set.Keys) { $over[$k] = [string]$sc.Set[$k] }
 foreach ($k in $Set.Keys) { $over[[string]$k] = [string]$Set[$k] }
 # The world steps are made by a script of the mod menu's (VISE), which the launcher leaves out with multiplayer on.
 if ($anyWorld) { $over['ModMenu'] = 'On'; $over['Multiplayer'] = 'Off' }
+if (-not $Foreground -and -not $over.Contains('Controls')) { $over['Controls'] = 'Controller only' }
 $extra = [ordered]@{}
 foreach ($kv in ([string]$(if ($over.Contains('Extra')) { $over['Extra'] } else { $iniSet['Extra'] }) -split ';')) { if ($kv.Trim() -match '^(JAXE_\w+)=(.*)$') { $extra[$Matches[1]] = $Matches[2].Trim() } }
 foreach ($k in $sc.Env.Keys) { $extra[$k] = [string]$sc.Env[$k] }
@@ -406,6 +413,8 @@ foreach ($k in $More.Keys) { if ([string]$k -notmatch '^JAXE_\w+$' -or [string]$
 # A script of an earlier run's (the launcher's Tune) would press beside the gate's.
 $extra.Remove('JAXE_INPUT_SCRIPT')
 $extra['JAXE_INPUT_LIVE'] = $liveFile
+$frames = Join-Path $runDir 'frames'
+if (-not $NoPictures) { $extra['JAXE_CAPTURE'] = $frames }
 $over['Extra'] = (@($extra.Keys | ForEach-Object { "$_=$($extra[$_])" }) -join ';')
 $unknown = @($over.Keys | Where-Object { -not $iniSet.Contains($_) })
 
@@ -454,6 +463,37 @@ function Add-Line([string]$msg) {
     Write-Host "gate: $msg"
 }
 
+Add-Type -Namespace VicityGate -Name Win -MemberDefinition @'
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
+[DllImport("user32.dll")] public static extern bool IsWindow(IntPtr w);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
+[DllImport("user32.dll")] public static extern bool AttachThreadInput(uint from, uint to, bool attach);
+[DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+// The window `front` in front again, taken from `game` (which has the input now: only its thread may hand it on).
+public static bool GiveBack(IntPtr game, IntPtr front) {
+    uint pid; uint g = GetWindowThreadProcessId(game, out pid); uint me = GetCurrentThreadId();
+    IsGUIThread(true);   // (a thread without a message queue cannot be attached)
+    bool attached = g != 0 && AttachThreadInput(me, g, true);
+    try { SetForegroundWindow(front); } finally { if (attached) AttachThreadInput(me, g, false); }
+    if (GetForegroundWindow() != game) return true;
+    // Windows did not allow it: the game's window made small for a moment, which puts the window under it in
+    // front, then shown again without the input and behind that one.
+    ShowWindowAsync(game, 6 /* SW_MINIMIZE: the next window in order becomes the active one */);
+    for (int i = 0; i < 20 && GetForegroundWindow() == game; i++) System.Threading.Thread.Sleep(50);
+    System.Threading.Thread.Sleep(150);
+    ShowWindowAsync(game, 4 /* SW_SHOWNOACTIVATE */);
+    System.Threading.Thread.Sleep(150);
+    IntPtr now = GetForegroundWindow();
+    if (now != IntPtr.Zero && now != game) SetWindowPos(game, now, 0, 0, 0, 0, 0x0013 /* NOSIZE | NOMOVE | NOACTIVATE */);
+    return now != game;
+}
+[DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr w, int how);
+[DllImport("user32.dll")] public static extern bool IsGUIThread(bool convert);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr w, System.Text.StringBuilder s, int n);
+public static string Title(IntPtr w) { var s = new System.Text.StringBuilder(200); GetWindowText(w, s, 200); return w.ToString() + " '" + s + "'"; }
+[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
+'@
 Add-Type -Namespace VicityGate -Name Mem -MemberDefinition @'
 [StructLayout(LayoutKind.Sequential)] public struct PerfInfo { public int cb; public UIntPtr CommitTotal, CommitLimit, CommitPeak, PhysicalTotal, PhysicalAvailable, SystemCache, KernelTotal, KernelPaged, KernelNonpaged, PageSize; public int HandleCount, ProcessCount, ThreadCount; }
 [DllImport("psapi.dll", SetLastError = true)] public static extern bool GetPerformanceInfo(out PerfInfo info, int size);
@@ -654,6 +694,9 @@ try {
     $crashFrom = if (Test-Path -LiteralPath $crashLog) { (Get-Item -LiteralPath $crashLog).Length } else { 0 }
 
     # The launcher, as the launcher's own Play: it prepares, starts jaxe.exe and ends.
+    if (-not $NoPictures) { New-Item -ItemType Directory -Force $frames | Out-Null }
+    $front = [VicityGate.Win]::GetForegroundWindow()
+    Add-Line "setting gate.window=$(if ($Foreground) { 'foreground' } else { 'background' })"
     $env:VICITY_GATE_SETTINGS = $overrides
     try {
         $lp = Start-Process -FilePath 'powershell.exe' -WorkingDirectory $Install -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$Launcher`"", '-NoGui')
@@ -675,6 +718,7 @@ try {
     $errLog = @(Get-ChildItem -LiteralPath (Join-Path $Install 'logs') -Filter 'run-*.log.err' | Where-Object { $_.LastWriteTime -ge $t0.AddSeconds(-2) } | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
     if (-not $errLog) { throw 'the launcher wrote no logs\run-*.log.err' }
     Add-Line "started: jaxe $($proc.Id) at $(Get-Now) s; its log is $errLog"
+    $backUntil = $null; $gaveBack = 0; $pictureAt = $null
     $bootFrom = $clock.Elapsed.TotalSeconds
 
     $phase = 'boot'; $why = ''; $ended = $false; $quick = $false
@@ -698,6 +742,23 @@ try {
             }
         }
         if ($why) { break }
+        # The window that was in front, in front again: for the 20 s after the game's window opens (it comes to
+        # the front more than once while it starts), and only from the game's.
+        if (-not $Foreground -and $front -ne [IntPtr]::Zero -and ($null -eq $backUntil -or $now -lt $backUntil)) {
+            $proc.Refresh()
+            $gw = $proc.MainWindowHandle
+            if ($gw -ne [IntPtr]::Zero) {
+                if ($null -eq $backUntil) { $backUntil = $now + 20 }
+                if ([VicityGate.Win]::GetForegroundWindow() -eq $gw -and [VicityGate.Win]::IsWindow($front)) {
+                    $done = [VicityGate.Win]::GiveBack($gw, $front); $gaveBack++
+                    if ($gaveBack -le 5) { Add-Line "window: the game's came to the front at $(Get-Now) s; the one before it $(if ($done) { 'is in front again' } else { 'could not be put in front again' }) (try $gaveBack; in front now: $([VicityGate.Win]::Title([VicityGate.Win]::GetForegroundWindow())))" }
+                }
+            }
+        }
+        if ($pictureAt -and $now -ge $pictureAt) {
+            $pictureAt = $null
+            try { [IO.File]::WriteAllText((Join-Path $frames 'now'), '') } catch { }
+        }
         if ($proc.HasExited) { $ended = $true; Add-Line "ended by itself at $(Get-Now) s, before the gate's stop"; break }
         # A stall line and no frame line for 30 s after it: the title does not come back. (In the world only: a
         # start may go long without a frame, and has the boot timeout.)
@@ -755,6 +816,7 @@ try {
         }
         if ($phase -eq 'settle' -and $now -ge $phaseEnd) {
             Add-Line "segment $($seg.Name) starts"
+            if (-not $NoPictures) { $pictureAt = $now + [Math]::Min(3, $seg.Seconds / 2) }
             $phase = 'segment'; $segStart = $now
         }
         if ($phase -eq 'segment') {
@@ -810,6 +872,9 @@ try {
     $log = Join-Path $runDir 'jaxe.log'
     Copy-Item -LiteralPath $errLog $log -Force
     [IO.File]::AppendAllText($log, "`n" + ($script:Lines -join "`n") + "`n")
+    # The mod menu's log (the world steps' answers), and which picture is which segment's.
+    $vise = Join-Path $Bin 'vise.log'
+    if ($anyWorld -and (Test-Path -LiteralPath $vise)) { Copy-Item -LiteralPath $vise (Join-Path $runDir 'vise.log') -Force }
     $stdout = $errLog -replace '\.err$', ''
     if (Test-Path -LiteralPath $stdout) { Copy-Item -LiteralPath $stdout (Join-Path $runDir 'stdout.txt') -Force }
 

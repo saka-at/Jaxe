@@ -23,7 +23,7 @@ The engine is not changed: the driver reads the layer's log as it grows and play
 
 - An install whose `jaxe.ps1` is this tree's `release\jaxe.ps1` (it has the hook gate runs use,
   `VICITY_GATE_SETTINGS`), started once so that `jaxe.ini` names the game folder.
-- No game running. Nobody touching mouse, keyboard or controller.
+- No game running. Nobody touching a controller. Mouse and keyboard are free: see "Working while it runs".
 - `cargo`, the first time (to build `tools\jaxe-gate`), or `-Reporter <jaxe-gate.exe>`.
 
 ## What a run leaves alone
@@ -54,9 +54,32 @@ Everything of a run goes to its own folder under `%LOCALAPPDATA%\vicity\jaxe-gat
 | `jaxe.log` | the layer's log, then the gate's own lines |
 | `settings.txt` | every setting the launcher gave the run |
 | `gate-lines.txt` | the gate's lines, written as the run goes |
+| `frames\` | pictures the layer saved: one a few seconds into each segment, and the frames whose number is a power of two |
+| `vise.log` | the mod menu's log, when the run had world steps |
 
 The exit code is the verdict: 0 PASS, 2 FAIL, 3 ERROR (3 also when something of the install could not be put
 back: the lines above it say what and where its copy is). 1: the gate itself failed.
+
+## Working while it runs
+
+By default a run leaves the PC to its user:
+
+- The game takes neither mouse nor keyboard: the run sets the launcher's Controls to "Controller only" (unless
+  the scenario or `-Set` sets Controls itself). The scripted pad is not affected.
+- When the game's window opens it comes to the front; the gate puts the window that was in front before back in
+  front, and does so again if the game takes the front in its first 20 seconds. The game's window stays open
+  behind it.
+- A controller that is switched on still reaches the game: leave it alone.
+
+`-Foreground` leaves the game in front and its controls as the install has them, as when played. Which of the two
+a run was is recorded (`gate.window`), and `compare` refuses to compare one with the other. Work on the PC takes
+CPU and GPU time from the game: for numbers to compare, leave the PC alone or expect more noise.
+
+## Pictures
+
+The layer saves a frame as a PNG a few seconds into each segment (`frames\`, through `JAXE_CAPTURE`), so that a
+run shows where it was and in what light. `-NoPictures` turns that off. Look at them when a scenario is new: a
+teleport that the script confirms can still land inside a building.
 
 ## Scenarios
 
@@ -97,10 +120,11 @@ on and multiplayer off for itself. The script answers in VISE's log and the gate
 that is not confirmed fails the run (`-AllowUnconfirmedWorld` to judge it anyway), because its numbers would be
 of another place.
 
-Seen in the game once (10 December 2026, title 1.0.2.1, `city.scenario`): the script answered `done` for both
-steps and the gate confirmed them. `done` means every native the step needs was called without an error; nobody
-looked at the picture, so check the place, the light and the weather by eye before trusting a new scenario's
-coordinates. The natives' signatures are the ones VISE's own examples use for this title version.
+Seen in the game (10 December 2026, title 1.0.2.1, `city.scenario`): the script answers `done` for both steps,
+and the run's pictures show the first place at noon in clear weather and the second at night. `done` itself only
+means that every native the step needs was called without an error, so look at the pictures of a new scenario.
+The second place of `city.scenario` turned out to be inside a building under construction: the night shows, the
+rain does not. The natives' signatures are the ones VISE's own examples use for this title version.
 
 ## The verdict
 
@@ -109,6 +133,9 @@ panicked or crashed, ran out of memory, ended by itself, exited with an error, d
 `--max-gap-s`, fell under `-MinP5Fps`, or a world step was not confirmed. ERROR when the run could not be started
 or judged. Otherwise PASS, with fps (median, the 5th percentile, the lowest line), frame time, draws, pacing
 (the times between presents) and memory, for the whole measurement and for each segment.
+
+The report also lists what the layer's WARN and ERROR lines say, alike ones once with their count and the time
+of the first (all of them in `summary.json`, `messages`). They do not change the verdict.
 
 A log of a run made by hand can be judged too: `jaxe-gate report <logs\run-....log.err> --allow-unrequested-exit --min-play-s 60` (without `--min-play-s` it asks for 300 seconds of play).
 
