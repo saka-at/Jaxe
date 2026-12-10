@@ -47,7 +47,8 @@ param(
     # "Controller only", unless the run sets Controls itself), and the window that was in front when the run began
     # is put in front again once the game's has opened. -Foreground: the game stays in front, as when played.
     [switch]$Foreground,
-    # No pictures: else the layer saves a frame as PNG a few seconds into each segment (JAXE_CAPTURE, frames\).
+    # No pictures: else the layer saves a frame as PNG right before each segment's clock starts (JAXE_CAPTURE,
+    # frames\).
     [switch]$NoPictures,
     [switch]$DryRun
 )
@@ -414,6 +415,8 @@ foreach ($k in $More.Keys) { if ([string]$k -notmatch '^JAXE_\w+$' -or [string]$
 $extra.Remove('JAXE_INPUT_SCRIPT')
 $extra['JAXE_INPUT_LIVE'] = $liveFile
 $frames = Join-Path $runDir 'frames'
+# (One of the install's own would write elsewhere, and with -NoPictures none is wanted.)
+$extra.Remove('JAXE_CAPTURE')
 if (-not $NoPictures) { $extra['JAXE_CAPTURE'] = $frames }
 $over['Extra'] = (@($extra.Keys | ForEach-Object { "$_=$($extra[$_])" }) -join ';')
 $unknown = @($over.Keys | Where-Object { -not $iniSet.Contains($_) })
@@ -491,6 +494,7 @@ public static bool GiveBack(IntPtr game, IntPtr front) {
 [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr w, int how);
 [DllImport("user32.dll")] public static extern bool IsGUIThread(bool convert);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr w, System.Text.StringBuilder s, int n);
+public static int Owner(IntPtr w) { uint pid; GetWindowThreadProcessId(w, out pid); return (int)pid; }
 public static string Title(IntPtr w) { var s = new System.Text.StringBuilder(200); GetWindowText(w, s, 200); return w.ToString() + " '" + s + "'"; }
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
 '@
@@ -697,6 +701,7 @@ try {
     if (-not $NoPictures) { New-Item -ItemType Directory -Force $frames | Out-Null }
     $front = [VicityGate.Win]::GetForegroundWindow()
     Add-Line "setting gate.window=$(if ($Foreground) { 'foreground' } else { 'background' })"
+    Add-Line "setting gate.pictures=$(if ($NoPictures) { 'off' } else { 'on' })"
     $env:VICITY_GATE_SETTINGS = $overrides
     try {
         $lp = Start-Process -FilePath 'powershell.exe' -WorkingDirectory $Install -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$Launcher`"", '-NoGui')
@@ -742,22 +747,26 @@ try {
             }
         }
         if ($why) { break }
-        # The window that was in front, in front again: for the 20 s after the game's window opens (it comes to
-        # the front more than once while it starts), and only from the game's.
-        if (-not $Foreground -and $front -ne [IntPtr]::Zero -and ($null -eq $backUntil -or $now -lt $backUntil)) {
-            $proc.Refresh()
-            $gw = $proc.MainWindowHandle
-            if ($gw -ne [IntPtr]::Zero) {
-                if ($null -eq $backUntil) { $backUntil = $now + 20 }
-                if ([VicityGate.Win]::GetForegroundWindow() -eq $gw -and [VicityGate.Win]::IsWindow($front)) {
-                    $done = [VicityGate.Win]::GiveBack($gw, $front); $gaveBack++
-                    if ($gaveBack -le 5) { Add-Line "window: the game's came to the front at $(Get-Now) s; the one before it $(if ($done) { 'is in front again' } else { 'could not be put in front again' }) (try $gaveBack; in front now: $([VicityGate.Win]::Title([VicityGate.Win]::GetForegroundWindow())))" }
+        # The window that was in front, in front again whenever one of the game's has the front: while the game
+        # starts (it comes forward more than once) and for 20 s after its first window. The one given the front
+        # is the last that had it and was not the game's.
+        if (-not $Foreground -and ($phase -eq 'boot' -or $null -eq $backUntil -or $now -lt $backUntil)) {
+            $fg = [VicityGate.Win]::GetForegroundWindow()
+            if ($fg -ne [IntPtr]::Zero) {
+                if ([VicityGate.Win]::Owner($fg) -ne $proc.Id) { $front = $fg }
+                else {
+                    if ($null -eq $backUntil) { $backUntil = $now + 20 }
+                    if ($front -ne [IntPtr]::Zero -and [VicityGate.Win]::IsWindow($front)) {
+                        $done = [VicityGate.Win]::GiveBack($fg, $front); $gaveBack++
+                        if ($gaveBack -le 5) { Add-Line "window: the game's came to the front at $(Get-Now) s; the one before it $(if ($done) { 'is in front again' } else { 'could not be put in front again' }) (try $gaveBack; in front now: $([VicityGate.Win]::Title([VicityGate.Win]::GetForegroundWindow())))" }
+                    }
                 }
             }
         }
+        # The picture: before the segment's clock starts, so that its cost is not in the measurement.
         if ($pictureAt -and $now -ge $pictureAt) {
             $pictureAt = $null
-            try { [IO.File]::WriteAllText((Join-Path $frames 'now'), '') } catch { }
+            try { [IO.File]::WriteAllText((Join-Path $frames 'now'), ''); Add-Line "picture asked at $(Get-Now) s for segment $($seg.Name) (frames\: the frame saved next)" } catch { }
         }
         if ($proc.HasExited) { $ended = $true; Add-Line "ended by itself at $(Get-Now) s, before the gate's stop"; break }
         # A stall line and no frame line for 30 s after it: the title does not come back. (In the world only: a
@@ -796,27 +805,26 @@ try {
                     $phase = 'world'; $phaseEnd = $now + $WorldTimeout; $nextWorldLook = $now + 0.5
                 } else {
                     Add-Line "world step not confirmed: $($seg.Name): the mod menu (VISE, bin\vise_core.dll) is not there, so nothing makes it"
-                    $phase = 'settle'; $phaseEnd = $now + $seg.Settle
+                    $phase = 'settle'; $phaseEnd = $now + $seg.Settle; if (-not $NoPictures) { $pictureAt = [Math]::Max($now, $phaseEnd - 1.5) }
                 }
-            } else { $phase = 'settle'; $phaseEnd = $now + $seg.Settle }
+            } else { $phase = 'settle'; $phaseEnd = $now + $seg.Settle; if (-not $NoPictures) { $pictureAt = [Math]::Max($now, $phaseEnd - 1.5) } }
         }
         if ($phase -eq 'world' -and $now -ge $nextWorldLook) {
             $nextWorldLook = $now + 0.5
             $answer = Find-InViseLog "vicity-gate $worldId "
             if ($answer -and $answer -match "vicity-gate $([regex]::Escape($worldId)) done") {
                 Add-Line "world step confirmed: $($seg.Name) $(Get-WorldText $seg)"
-                $phase = 'settle'; $phaseEnd = $now + $seg.Settle
+                $phase = 'settle'; $phaseEnd = $now + $seg.Settle; if (-not $NoPictures) { $pictureAt = [Math]::Max($now, $phaseEnd - 1.5) }
             } elseif ($answer) {
                 Add-Line "world step not confirmed: $($seg.Name): the script said: $(($answer -replace '^.*?vicity-gate \S+ ', ''))"
-                $phase = 'settle'; $phaseEnd = $now + $seg.Settle
+                $phase = 'settle'; $phaseEnd = $now + $seg.Settle; if (-not $NoPictures) { $pictureAt = [Math]::Max($now, $phaseEnd - 1.5) }
             } elseif ($now -ge $phaseEnd) {
                 Add-Line "world step not confirmed: $($seg.Name): no answer from the script in $WorldTimeout s ($(Get-WorldText $seg))"
-                $phase = 'settle'; $phaseEnd = $now + $seg.Settle
+                $phase = 'settle'; $phaseEnd = $now + $seg.Settle; if (-not $NoPictures) { $pictureAt = [Math]::Max($now, $phaseEnd - 1.5) }
             }
         }
         if ($phase -eq 'settle' -and $now -ge $phaseEnd) {
             Add-Line "segment $($seg.Name) starts"
-            if (-not $NoPictures) { $pictureAt = $now + [Math]::Min(3, $seg.Seconds / 2) }
             $phase = 'segment'; $segStart = $now
         }
         if ($phase -eq 'segment') {
@@ -872,7 +880,7 @@ try {
     $log = Join-Path $runDir 'jaxe.log'
     Copy-Item -LiteralPath $errLog $log -Force
     [IO.File]::AppendAllText($log, "`n" + ($script:Lines -join "`n") + "`n")
-    # The mod menu's log (the world steps' answers), and which picture is which segment's.
+    # The mod menu's log (the world steps' answers).
     $vise = Join-Path $Bin 'vise.log'
     if ($anyWorld -and (Test-Path -LiteralPath $vise)) { Copy-Item -LiteralPath $vise (Join-Path $runDir 'vise.log') -Force }
     $stdout = $errLog -replace '\.err$', ''

@@ -54,7 +54,7 @@ Everything of a run goes to its own folder under `%LOCALAPPDATA%\vicity\jaxe-gat
 | `jaxe.log` | the layer's log, then the gate's own lines |
 | `settings.txt` | every setting the launcher gave the run |
 | `gate-lines.txt` | the gate's lines, written as the run goes |
-| `frames\` | pictures the layer saved: one a few seconds into each segment, and the frames whose number is a power of two |
+| `frames\` | pictures the layer saved: one right before each segment's clock starts, and the frames whose number is a power of two |
 | `vise.log` | the mod menu's log, when the run had world steps |
 
 The exit code is the verdict: 0 PASS, 2 FAIL, 3 ERROR (3 also when something of the install could not be put
@@ -66,9 +66,10 @@ By default a run leaves the PC to its user:
 
 - The game takes neither mouse nor keyboard: the run sets the launcher's Controls to "Controller only" (unless
   the scenario or `-Set` sets Controls itself). The scripted pad is not affected.
-- When the game's window opens it comes to the front; the gate puts the window that was in front before back in
-  front, and does so again if the game takes the front in its first 20 seconds. The game's window stays open
-  behind it.
+- When the game's window opens it comes to the front; the gate puts the window that last had the front back in
+  front, and does so again whenever the game takes the front while it starts and in the 20 seconds after its
+  window opened. The game's window stays open behind it. (Clicking the game in that time gives the front back
+  to the other window too.)
 - A controller that is switched on still reaches the game: leave it alone.
 
 `-Foreground` leaves the game in front and its controls as the install has them, as when played. Which of the two
@@ -77,9 +78,14 @@ CPU and GPU time from the game: for numbers to compare, leave the PC alone or ex
 
 ## Pictures
 
-The layer saves a frame as a PNG a few seconds into each segment (`frames\`, through `JAXE_CAPTURE`), so that a
-run shows where it was and in what light. `-NoPictures` turns that off. Look at them when a scenario is new: a
-teleport that the script confirms can still land inside a building.
+The layer saves a frame as a PNG right before each segment's clock starts (`frames\`, through `JAXE_CAPTURE`),
+so that a run shows where it was and in what light; the gate's line `picture asked at ... for segment ...` says
+which is which (the frame saved next after that moment). A saved frame is shown without frame generation and read
+back from the card, which costs that frame some time: the segment's picture is taken outside the measurement for
+that reason, but the frames whose number is a power of two are saved wherever they fall. `-NoPictures` turns all
+of it off; whether a run had pictures is recorded (`gate.pictures`), and `compare` refuses to compare one with the
+other. Look at the pictures when a scenario is new: a teleport that the script confirms can still land inside a
+building.
 
 ## Scenarios
 
@@ -135,7 +141,7 @@ or judged. Otherwise PASS, with fps (median, the 5th percentile, the lowest line
 (the times between presents) and memory, for the whole measurement and for each segment.
 
 The report also lists what the layer's WARN and ERROR lines say, alike ones once with their count and the time
-of the first (all of them in `summary.json`, `messages`). They do not change the verdict.
+of the first (in `summary.json`, `messages`: up to 64 kinds of each level). They do not change the verdict.
 
 A log of a run made by hand can be judged too: `jaxe-gate report <logs\run-....log.err> --allow-unrequested-exit --min-play-s 60` (without `--min-play-s` it asks for 300 seconds of play).
 

@@ -231,6 +231,8 @@ pub struct Summary {
     /// The WARN and ERROR lines themselves, alike ones as one (numbers
     /// aside): level, module, the first one's time and text, how many.
     pub messages: Vec<Message>,
+    /// Lines of kinds there was no room for (64 kinds a level).
+    pub messages_left_out: u64,
     pub events: Events,
     pub exit_code: Option<u32>,
     pub end_how: Option<String>,
@@ -508,6 +510,7 @@ pub fn summarise(log_name: &str, text: &str, thresholds: &Thresholds) -> Summary
         warns: BTreeMap::new(),
         errors: BTreeMap::new(),
         messages: Vec::new(),
+        messages_left_out: 0,
         events: Events::default(),
         exit_code: None,
         end_how: None,
@@ -550,7 +553,11 @@ pub fn summarise(log_name: &str, text: &str, thresholds: &Thresholds) -> Summary
             _ => {}
         }
         match p.level {
-            "WARN" | "ERROR" => note_message(&mut s.messages, p.level, p.target, p.t, p.msg),
+            "WARN" | "ERROR" => {
+                if !note_message(&mut s.messages, p.level, p.target, p.t, p.msg) {
+                    s.messages_left_out += 1;
+                }
+            }
             _ => {}
         }
         if own {
@@ -670,21 +677,41 @@ pub struct Message {
     key: String,
 }
 
-/// How many different messages a report keeps (a log that warns in a
-/// thousand ways is told by the counts by module).
+/// How many different messages of a level a report keeps (a log that warns
+/// in a thousand ways is told by the counts by module). Each level has its
+/// own room, so that warnings never crowd an error out.
 const MESSAGES: usize = 64;
 
-fn note_message(all: &mut Vec<Message>, level: &str, target: &str, t: f64, msg: &str) {
-    let level = if level == "ERROR" { "ERROR" } else { "WARN" };
-    // Alike: the same words before the line's first `name=value` field, numbers aside.
+/// What makes two lines alike: the words before the line's first
+/// `name=value` field, without numbers (decimal digits, and whole `0x...`
+/// words).
+fn message_key(msg: &str) -> String {
     let words = msg.find('=').and_then(|eq| msg[..eq].rfind(' ')).map_or(msg, |sp| &msg[..sp]);
-    let key: String = words.chars().filter(|c| !c.is_ascii_digit()).take(200).collect();
+    let mut key = String::new();
+    for word in words.split(' ').filter(|w| !w.trim_start_matches(['(', '[', '"']).starts_with("0x")) {
+        key.extend(word.chars().filter(|c| !c.is_ascii_digit()));
+        key.push(' ');
+        if key.len() >= 200 {
+            break;
+        }
+    }
+    key
+}
+
+/// Notes the line; whether it was kept or counted (`false`: a new kind with
+/// no room left).
+fn note_message(all: &mut Vec<Message>, level: &str, target: &str, t: f64, msg: &str) -> bool {
+    let level = if level == "ERROR" { "ERROR" } else { "WARN" };
+    let key = message_key(msg);
     if let Some(m) = all.iter_mut().find(|m| m.level == level && m.target == target && m.key == key) {
         m.count += 1;
-    } else if all.len() < MESSAGES {
+    } else if all.iter().filter(|m| m.level == level).count() < MESSAGES {
         let text: String = msg.chars().take(220).collect();
         all.push(Message { level, target: target.to_owned(), first: t, text, count: 1, key });
+    } else {
+        return false;
     }
+    true
 }
 
 /// One `gate.ps1: ...` line (tools/gate/gate.ps1 writes them; tools/gate/README.md).
@@ -1213,6 +1240,7 @@ impl Summary {
             )
             .with("warns_by_module", map(&self.warns))
             .with("errors_by_module", map(&self.errors))
+            .with("messages_left_out", self.messages_left_out)
             .with(
                 "messages",
                 Json::Arr(
@@ -1419,6 +1447,9 @@ impl Summary {
         if shown.len() > 12 {
             let _ = writeln!(o, "  ... and {} more kinds (summary.json: messages)", shown.len() - 12);
         }
+        if self.messages_left_out > 0 {
+            let _ = writeln!(o, "  ... and {} lines of kinds not kept (over {MESSAGES} kinds of a level; the log has them)", self.messages_left_out);
+        }
         let code = self.exit_code.map_or("not recorded".into(), |c| format!("{c:#010X} ({})", exit_meaning(c)).replacen("0X", "0x", 1));
         let _ = writeln!(
             o,
@@ -1604,6 +1635,22 @@ mod tests {
         assert_eq!(m, [("WARN", 2), ("ERROR", 1)]);
         assert!(s.messages[0].text.contains("stride=12"));
         assert!(s.text().contains("ERROR x1"));
+    }
+
+    #[test]
+    fn warnings_never_crowd_an_error_out_and_addresses_do_not_part_lines() {
+        let mut log = gate_run(60.0, 420.0, 40.0);
+        for i in 0..70 {
+            log += &line(70.0, "WARN", "jaxe_gpu::list", &format!("kind {} of warning", ["a", "b", "c", "d", "e", "f", "g"][i % 7].repeat(i / 7 + 1)));
+        }
+        log += &line(72.0, "ERROR", "jaxe_gpu::regions", "freed block 0xabc0 twice");
+        log += &line(73.0, "ERROR", "jaxe_gpu::regions", "freed block 0xdef0 twice");
+        let s = summarise("x.log", &log, &Thresholds::default());
+        let errors: Vec<_> = s.messages.iter().filter(|m| m.level == "ERROR").map(|m| m.count).collect();
+        assert_eq!(errors, [2]);
+        assert_eq!(s.messages.iter().filter(|m| m.level == "WARN").count(), 64);
+        assert_eq!(s.messages_left_out, 6);
+        assert!(s.text().contains("6 lines of kinds not kept"));
     }
 
     #[test]
