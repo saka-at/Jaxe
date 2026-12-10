@@ -14,7 +14,10 @@ $Root = $PSScriptRoot
 $Bin = Join-Path $Root 'bin'
 $Exe = Join-Path $Bin 'jaxe.exe'
 $Ini = Join-Path $Root 'jaxe.ini'
-$Repo = 'MrEikka/jaxe'
+# This build's releases: saka-at/vicity on GitHub, as the ViCity launcher's updater (launcher\src-tauri\src\update.rs).
+$Repo = 'saka-at/vicity'
+$ReleaseApi = "https://api.github.com/repos/$Repo/releases/latest"
+$ReleasePage = "https://github.com/$Repo/releases"
 
 # The title's executable and title ID come from the game folder's own MicrosoftGame.Config, so any title
 # folder the player picks works; nothing title-specific is written here.
@@ -1211,20 +1214,110 @@ function Import-SaveFrom($file, $quiet) {
 }
 
 function ConvertTo-Version($tag) { if ("$tag" -match '^v?(\d+(\.\d+){1,3})') { [version]$Matches[1] } }
+# The newest release of this build as GitHub's API gives it; $null when none is published yet (GitHub answers 404).
+function Get-LatestRelease {
+    try { Invoke-RestMethod $ReleaseApi -Headers @{ 'User-Agent' = 'jaxe-launcher'; 'Accept' = 'application/vnd.github+json' } -TimeoutSec 10 }
+    catch {
+        $resp = $_.Exception.Response
+        if ($resp -and [int]$resp.StatusCode -eq 404) { return $null }
+        throw
+    }
+}
+# The release's package for this build, jaxe-v<version>.zip (the name the ViCity launcher's updater takes too).
+function Get-ReleasePackage($r) {
+    @($r.assets | Where-Object { "$($_.name)" -match '^jaxe-v(\d+(\.\d+){1,3})\.zip$' }) | Select-Object -First 1
+}
+# A release's page, only when it is one of this build's on GitHub (its path read as the browser reads it); else the
+# releases page.
+function Get-ReleasePage($r) {
+    $u = $null
+    if ([Uri]::TryCreate("$($r.html_url)", [UriKind]::Absolute, [ref]$u) -and $u.Scheme -eq 'https' -and $u.Port -eq 443 -and
+        -not $u.UserInfo -and $u.Host -eq 'github.com' -and $u.AbsolutePath.StartsWith("/$Repo/", [StringComparison]::OrdinalIgnoreCase)) {
+        $u.AbsoluteUri
+    } else { $ReleasePage }
+}
+# An address a release's files may come from: HTTPS on the default port, one of GitHub's hosts, no user in it.
+function Test-ReleaseUrl($url) {
+    $u = $null
+    if (-not [Uri]::TryCreate([string]$url, [UriKind]::Absolute, [ref]$u)) { return $false }
+    ($u.Scheme -eq 'https') -and ($u.Port -eq 443) -and (-not $u.UserInfo) -and
+        (@('api.github.com', 'github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com') -contains $u.Host)
+}
+# Downloads a release file to $out, following up to five redirects, each address checked first; at most $max bytes.
+function Save-ReleaseFile($url, $out, [long]$max) {
+    for ($i = 0; $i -lt 6; $i++) {
+        if (-not (Test-ReleaseUrl $url)) { throw "refused to download from $url (not one of GitHub's release addresses)" }
+        $q = [Net.HttpWebRequest]::Create([string]$url)
+        $q.AllowAutoRedirect = $false; $q.UserAgent = 'jaxe-launcher'; $q.Accept = 'application/octet-stream'
+        $q.Timeout = 60000; $q.ReadWriteTimeout = 120000
+        $resp = $q.GetResponse()
+        try {
+            $code = [int]$resp.StatusCode
+            if ($code -ge 300 -and $code -lt 400) {
+                $to = $resp.Headers['Location']
+                if (-not $to) { throw "a release file redirected without an address" }
+                $url = (New-Object Uri ([Uri]$url), $to).AbsoluteUri
+                continue
+            }
+            if ($code -ne 200) { throw "GitHub answered $code for a release file" }
+            if ($resp.ContentLength -gt $max) { throw "a release file is larger than expected" }
+            $in = $resp.GetResponseStream(); $fs = [IO.File]::Create($out)
+            try {
+                $buf = New-Object byte[] 65536; [long]$got = 0
+                while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
+                    $got += $n
+                    if ($got -gt $max) { throw "a release file is larger than expected" }
+                    $fs.Write($buf, 0, $n)
+                }
+            } finally { $fs.Close(); $in.Close() }
+            return
+        } finally { $resp.Close() }
+    }
+    throw "a release file redirected too often"
+}
+# The SHA-256 a SHA256SUMS.txt gives $file ('<hash>  <name>' or '<hash> *<name>' lines, a folder before the name
+# allowed), upper case; $null when it names the file with two different hashes, or not at all (as update.rs).
+function Get-SumsHash($lines, $file) {
+    $found = $null
+    foreach ($line in @($lines)) {
+        $t = "$line".Trim()
+        if (-not $t -or $t.StartsWith('#') -or $t -notmatch '^([0-9a-fA-F]{64})\s+\*?(.+)$') { continue }
+        $hash = $Matches[1].ToUpperInvariant()
+        $base = @($Matches[2].Trim() -split '[\\/]')[-1]
+        if (-not $base.Equals([string]$file, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        if ($found -and $found -ne $hash) { return $null }
+        $found = $hash
+    }
+    $found
+}
 # The release zip of this build is jaxe-v<version>.zip; it is unpacked over this install, keeping what the
-# player made (settings, saves, shader cache, logs).
+# player made (settings, saves, shader cache, logs). Nothing is installed unless the zip comes from GitHub's
+# release addresses, has the size the release lists and the SHA-256 the release's SHA256SUMS.txt gives it (and
+# GitHub's own digest of it, when it gives one, agrees).
 function Install-Update($r) {
     if (Get-Process jaxe -ErrorAction SilentlyContinue) { Show-Msg 'Close the game first, then update.' 'OK' 'Warning' | Out-Null; return }
-    $asset = @($r.assets | Where-Object { $_.name -like 'jaxe-v*.zip' }) | Select-Object -First 1
-    if (-not $asset) { Show-Msg 'The release has no zip for this build. Opening its page instead.' | Out-Null; Start-Process $r.html_url; return }
+    $page = Get-ReleasePage $r
+    $asset = Get-ReleasePackage $r
+    if (-not $asset) { Show-Msg 'The release has no zip for this build. Opening its page instead.' | Out-Null; Start-Process $page; return }
+    $sumA = @($r.assets | Where-Object { "$($_.name)" -eq 'SHA256SUMS.txt' }) | Select-Object -First 1
+    if (-not $sumA) { Show-Msg 'This release publishes no checksum (SHA256SUMS.txt), so it is not installed from here. Opening its page instead.' 'OK' 'Warning' | Out-Null; Start-Process $page; return }
     $tmp = Join-Path $env:TEMP "jaxe-update-$(Get-Random)"
     $keep = 'jaxe.ini', 'data', 'cache', 'logs', 'ultrawide'
     try {
         New-Item -ItemType Directory -Force $tmp | Out-Null
         $zip = Join-Path $tmp $asset.name
+        $sums = Join-Path $tmp 'SHA256SUMS.txt'
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         $ProgressPreference = 'SilentlyContinue'
-        Invoke-WebRequest $asset.browser_download_url -OutFile $zip -UseBasicParsing -Headers @{ 'User-Agent' = 'jaxe-launcher' } -TimeoutSec 600
+        Save-ReleaseFile $sumA.browser_download_url $sums 64KB
+        $want = Get-SumsHash (Get-Content -LiteralPath $sums) $asset.name
+        if (-not $want) { throw "SHA256SUMS.txt of this release gives no single SHA-256 for $($asset.name)" }
+        if ("$($asset.digest)" -match '^sha256:([0-9a-fA-F]{64})$' -and $Matches[1].ToUpperInvariant() -ne $want) { throw "the checksums of $($asset.name) disagree (SHA256SUMS.txt and GitHub's own)" }
+        $size = [long]$asset.size
+        if ($size -le 0) { throw "the release does not list the size of $($asset.name)" }
+        Save-ReleaseFile $asset.browser_download_url $zip $size
+        if ((Get-Item -LiteralPath $zip).Length -ne $size) { throw "the download is not the size the release lists" }
+        if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $want) { throw "the download does not match the SHA-256 the release publishes" }
         $out = Join-Path $tmp 'x'
         Expand-Archive -LiteralPath $zip -DestinationPath $out
         $src = @(Get-ChildItem -LiteralPath $out -Recurse -Filter 'jaxe.ps1' | Sort-Object { $_.FullName.Length }) | Select-Object -First 1
@@ -1236,15 +1329,19 @@ function Install-Update($r) {
         Show-Msg "Updated to $($r.tag_name). The launcher starts again." | Out-Null
         Start-Process -FilePath (Join-Path $Root 'jaxe Launcher.cmd') -WorkingDirectory $Root
         if ($f) { $f.Close() }
-    } catch { Show-Msg "Update failed: $($_.Exception.Message)`nYour settings and saves were not touched; the release page opens." 'OK' 'Error' | Out-Null; Start-Process $r.html_url }
+    } catch { Show-Msg "Update failed: $($_.Exception.Message)`nYour settings and saves were not touched; the release page opens." 'OK' 'Error' | Out-Null; Start-Process $page }
     finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue } }
 }
 function Check-Update {
-    try { $r = Invoke-RestMethod "https://git.gtahub.st/api/v1/repos/$Repo/releases/latest" -Headers @{ 'User-Agent' = 'jaxe-launcher' } -TimeoutSec 10 }
+    try { $r = Get-LatestRelease }
     catch { Show-Msg "Could not check for updates: $($_.Exception.Message)" 'OK' 'Warning' | Out-Null; return }
-    $asset = @($r.assets | Where-Object { $_.name -like 'jaxe-v*.zip' }) | Select-Object -First 1
+    if (-not $r) { Show-Msg "No release of this build is published yet ($ReleasePage). You have $(if ($Version) { $Version } else { 'an unknown version' })." | Out-Null; return }
+    $asset = Get-ReleasePackage $r
     $latest = if ($asset -and $asset.name -match '^jaxe-v(.+)\.zip$') { $Matches[1] } else { $null }
-    if (-not $latest) { Show-Msg 'No release of this build yet.' | Out-Null; return }
+    if (-not $latest) {
+        if ((Show-Msg "The newest release ($($r.tag_name)) has no package for this build (jaxe-v<version>.zip). Open its page?" 'YesNo' 'Question') -eq 'Yes') { Start-Process (Get-ReleasePage $r) }
+        return
+    }
     $new = ConvertTo-Version $latest; $mine = ConvertTo-Version $Version
     if (-not $mine -or ($new -and $new -gt $mine)) {
         if ((Show-Msg "New version $latest (you have $(if ($Version) { $Version } else { 'an unknown version' })). Install it now?`nYour settings, saves, shader cache and logs stay." 'YesNo' 'Question') -eq 'Yes') { Install-Update $r }
@@ -6968,7 +7065,8 @@ function Get-ReleaseNotes {
         }
     }
     try {
-        $r = Invoke-RestMethod "https://git.gtahub.st/api/v1/repos/$Repo/releases/latest" -Headers @{ 'User-Agent' = 'jaxe-launcher' } -TimeoutSec 10
+        $r = Get-LatestRelease
+        if (-not $r) { return "No release of this build is published yet ($ReleasePage).`r`n`r`nInstalled version: $(if ($Version) { $Version } else { 'unknown' })" }
         $head = "OFFICIAL RELEASE: $(if ($r.name) { $r.name } else { $r.tag_name })"
         if ($r.tag_name -and $r.name -ne $r.tag_name) { $head += "  ($($r.tag_name))" }
         $day = ''; try { if ($r.published_at) { $day = ([datetime]$r.published_at).ToString('yyyy-MM-dd') } } catch { }
