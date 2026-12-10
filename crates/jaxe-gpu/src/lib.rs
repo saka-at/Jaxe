@@ -101,6 +101,7 @@ pub mod queue;
 mod queues;
 pub mod reflex;
 pub mod regions;
+pub mod replay;
 pub mod resource;
 pub mod root;
 pub mod rootsize;

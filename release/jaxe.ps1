@@ -1212,6 +1212,8 @@ function New-LogBundle([int]$TailChars = 0) {
         $files += @(Get-ChildItem -LiteralPath (Join-Path $data 'temp') -Filter '*.crash.log' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 3)
         $files += @(Get-Item -LiteralPath (Join-Path $data 'crashes.log'), (Join-Path $data 'settings.ini') -ErrorAction SilentlyContinue)
     }
+    # Frame captures (logs\frame-captures, *.jxcap and their pictures) hold the game's data and stay on this PC.
+    $files = @($files | Where-Object { $_.Name -notlike '*.jxcap*' })
     if (-not $files) { return $null }
     $tmp = Join-Path $env:TEMP "jaxe-logs-$(Get-Random)"
     New-Item -ItemType Directory -Force $tmp | Out-Null
