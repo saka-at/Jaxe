@@ -12,9 +12,12 @@ interface Auto { profile: string; upscaler: string; why: string[] }
 interface Title { exe: string; titleId: string }
 interface Boot { root: string; rootOk: boolean; rootProblem: string | null; version: string; launcherVersion: string; settings: Record<string, string>; title: Title | null; hardware: Hardware; auto: Auto }
 interface CacheInfo { path: string; bytes: number; files: number; hasPipelines: boolean }
+/** The shader compile's progress (`compile-progress`): a step before it runs, then the count. */
+interface Step { say: string; done: number; total: number; secs: number }
+interface Compiled { total: number; left: number; secs: number; stopped: boolean; log: string }
 
 // Outside Tauri (a plain browser on the dev server) the page runs on made-up data, to work on the look.
-// ?demo=running, ?demo=preparing and ?demo=nofolder show those states.
+// ?demo=running, ?demo=preparing, ?demo=compiling and ?demo=nofolder show those states.
 const demo = !isTauri();
 const demoState = demo ? (new URLSearchParams(location.search).get("demo") ?? "") : "";
 const demoBoot: Boot = {
@@ -26,7 +29,8 @@ const demoBoot: Boot = {
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!demo) return invoke<T>(cmd, args);
   const fake: Record<string, unknown> = {
-    boot: demoBoot, status: demoState === "running" || demoState === "preparing" ? demoState : "idle", save_settings: null, play: null, open_folder: null, open_classic: null,
+    boot: demoBoot, status: ["running", "preparing", "compiling"].includes(demoState) ? demoState : "idle", save_settings: null, play: null, open_folder: null, open_classic: null,
+    compile_shaders: null, stop_compile: null,
     cache_info: { path: "C:\\Users\\you\\AppData\\Local\\jaxe\\cache", bytes: 2.3e9, files: 41000, hasPipelines: true },
     check_game_dir: { exe: "game.exe", titleId: "1A2B3C4D" },
   };
@@ -52,6 +56,12 @@ let asking = false;
 const starting = () => preparing || launching;
 const ready = () => boot.rootOk && !!boot.title;
 let cache: CacheInfo | null = null;
+/** Shaders are being compiled (ahead of play): its progress so far. */
+let compiling: (Step & { fresh: boolean }) | null = demoState === "compiling" ? { say: "", done: 1830, total: 4120, secs: 96, fresh: false } : null;
+/** This window asked for the compile and waits for its answer (else the status poll ends it). */
+let compileCall = false;
+/** Changes when a compile starts and ends: a status poll begun before is stale and dropped. */
+let compileGen = 0;
 let toastTimer = 0;
 const pending: Record<string, string> = {};
 let saveTimer = 0;
@@ -307,7 +317,7 @@ const para = (text: string) => text.split("\n").filter((l) => l.trim()).map((l) 
 function tipContent(id: string): [string, string] | null {
   if (id === "@auto") return ["Auto", `<p>Picks the profile for this PC:</p><ul>${boot.auto.why.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`];
   if (id === "@play") return ["Play", para("Prepares the game with these settings and starts it.\nF5 starts it from anywhere in the launcher.")];
-  if (id === "@cache") return ["Shader cache", para("The game's shaders, compiled for your graphics card and shared by every install. The first start compiles them; later starts are quick.")];
+  if (id === "@cache") return ["Shader cache", para("The game's shaders, compiled for your graphics card and shared by every install. The first start lists and compiles them; later starts are quick.\n\nCompile: builds every shader the game has met now, on every CPU core, so the game starts smooth after an update or a new driver.\nRebuild: sets the compiled shaders aside and builds them all again, for a broken picture or a crash while loading. Both need the game closed.")];
   const s = findSetting(id);
   const body = help[id];
   return s && body ? [s.label, para(body)] : null;
@@ -419,12 +429,30 @@ const SKYLINE = (() => {
 const ICON_PLAY = '<svg viewBox="0 0 24 24"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.4-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>';
 const ICON_FOLDER = '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
 const ICON_RESTART = '<svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 3v5h5"/></svg>';
+const ICON_BOLT = '<svg viewBox="0 0 24 24"><path d="M13 3L5 13.5h6L10 21l8-10.5h-6z"/></svg>';
+const ICON_STOP = '<svg viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/></svg>';
 const ICON_OPEN = '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>';
 
 /** The upscaler as it will run, in a few words. */
 function upscaleLine(): string {
   const up = shown("Upscaler", values.Upscaler).replace("Profile · ", "");
   return up === "Off" ? "No upscaling" : `${up} ${qualityNow()}`;
+}
+
+const num = (n: number) => n.toLocaleString("en-US");
+/** The compile's share done, 0 to 100. */
+const compPct = () => (compiling && compiling.total ? Math.min(100, Math.floor((compiling.done / compiling.total) * 100)) : 0);
+/** How long the compile still takes, from its pace so far. */
+function compLeft(): string {
+  const c = compiling;
+  if (!c || !c.total || c.done <= 0 || c.secs < 6) return "estimating";
+  const left = ((c.total - c.done) * c.secs) / c.done;
+  if (left < 60) return "< 1 min left";
+  const m = Math.round(left / 60);
+  return m < 60 ? `${m} min left` : `${Math.floor(m / 60)} h ${m % 60} min left`;
+}
+function minutes(secs: number): string {
+  return secs < 60 ? `${secs} s` : `${Math.round(secs / 60)} min`;
 }
 
 /** Play, at the foot of the rail on every page: one line on what happens, and the button. */
@@ -440,6 +468,10 @@ function launch(): string {
   } else if (needDir) {
     [tone, line] = ["warn", "Pick your game folder first"];
     btn = `<button class="play icon-line" id="play" data-pick><span class="halo"></span><span class="fill"></span><span class="in">${ICON_FOLDER}<span>PICK FOLDER</span></span></button>`;
+  } else if (compiling) {
+    const pct = compPct();
+    [tone, line] = ["busy", compiling.say ? `${compiling.say}…` : compiling.total ? `Shaders ${pct}% · ${compLeft()}` : "Compiling shaders…"];
+    btn = `<button class="play quiet busy" id="play" disabled><span class="halo"></span><span class="fill"></span><span class="in"><span class="spinner"></span><span>COMPILING</span></span><span class="bar-prog${compiling.total ? " det" : ""}" style="--p:${(pct / 100).toFixed(3)}"></span></button>`;
   } else if (busy) {
     [tone, line] = ["busy", progress ? `${progress}…` : "Preparing…"];
     btn = `<button class="play quiet busy" id="play" disabled><span class="halo"></span><span class="fill"></span><span class="in"><span class="spinner"></span><span>PREPARING</span></span><span class="bar-prog"></span></button>`;
@@ -459,7 +491,9 @@ function hero(): string {
     ? ["Install not found", boot.rootProblem ?? ""]
     : !boot.title
       ? ["Find your game", "Pick the folder with the game's .exe; ViCity remembers it."]
-      : busy
+      : compiling
+        ? [compiling.fresh ? "Rebuilding shaders" : "Compiling shaders", "Built now, so play starts smooth. Stop any time; what is done is kept."]
+        : busy
         ? ["Getting ready", "Settings, mods and downloads; then the game starts."]
         : running
           ? ["Game on", "Restart ends it and starts it again with these settings."]
@@ -486,7 +520,15 @@ function playPage(): string {
       <b>${esc(p.name)}</b><small>${esc(line)}</small></button>`;
   }).join("");
   const quick = QUICK.map((k) => findSetting(k)).filter((s): s is Setting => !!s).map(row).join("");
-  const pct = cache ? (cache.hasPipelines ? 100 : Math.min(95, Math.round((cache.bytes / 2.2e9) * 100))) : 0;
+  const pct = compiling ? compPct() : cache ? (cache.hasPipelines ? 100 : Math.min(95, Math.round((cache.bytes / 2.2e9) * 100))) : 0;
+  const cacheLine = compiling
+    ? compiling.say ? `${compiling.say}…` : compiling.total ? `${num(compiling.done)} of ${num(compiling.total)} · ${compLeft()}` : "Starting…"
+    : cache ? `${gb(cache.bytes)} · ${cache.hasPipelines ? "ready to compile" : "builds at the first start"}` : "Looking…";
+  // Only with the game closed, and once a run has listed the game's shaders.
+  const canCompile = ready() && !running && !starting() && !!cache?.hasPipelines;
+  const cacheBtns = compiling
+    ? `<button class="btn" data-stop-compile ${compiling.say === "Stopping" ? "disabled" : ""}>${ICON_STOP}Stop</button>`
+    : `<button class="btn" data-compile="0" ${canCompile ? "" : "disabled"}>${ICON_BOLT}Compile</button><button class="btn" data-compile="1" ${canCompile ? "" : "disabled"}>${ICON_RESTART}Rebuild</button>`;
   const dir = values.GameDir;
   const folder = dir ? (dir.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? dir) : "";
   const gpu = hw.gpu ? `your ${hw.gpu}` : "this PC";
@@ -515,8 +557,9 @@ function playPage(): string {
         <div class="cache">
           <svg class="ring" viewBox="0 0 52 52"><defs><linearGradient id="ringgrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--a1)"/><stop offset="1" style="stop-color:var(--a2)"/></linearGradient></defs>
             <circle class="bg" cx="26" cy="26" r="22"/><circle class="fg" cx="26" cy="26" r="22" style="stroke-dashoffset:${(138.2 * (1 - pct / 100)).toFixed(1)}"/></svg>
-          <div class="rl" data-tip="@cache"><div><div class="big">Shader cache</div><div class="desc">${cache ? `${gb(cache.bytes)} · ${cache.hasPipelines ? "compiled" : "compiles at the first start"}` : "Looking…"}</div></div></div>
+          <div class="rl" data-tip="@cache"><div><div class="big">Shader cache</div><div class="desc">${esc(cacheLine)}</div></div></div>
         </div>
+        <div class="btns">${cacheBtns}</div>
       </div>
     </div>
   </section>`;
@@ -541,7 +584,7 @@ const TOOLS: { title: string; text: string; act: string; icon: string }[] = [
   { title: "Saves", text: "Your saves and their automatic backups.", act: "open:data", icon: '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>' },
   { title: "Shader cache", text: "Compiled shaders, shared by every install.", act: "open:cache", icon: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>' },
   { title: "Install folder", text: "Where ViCity, jaxe.ps1 and bin live.", act: "open:install", icon: ICON_FOLDER.replace(/^<svg[^>]*>|<\/svg>$/g, "") },
-  { title: "Classic launcher", text: "Shader compiling, save import, updates, feedback and the other tools.", act: "classic", icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>' },
+  { title: "Classic launcher", text: "Save import, updates, feedback and the other tools.", act: "classic", icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>' },
 ];
 const ARROW = '<svg viewBox="0 0 24 24"><path d="M7 17L17 7M8 7h9v9"/></svg>';
 
@@ -598,7 +641,12 @@ function shell() {
   <div id="layer"></div>`;
   $("#w-min").onclick = () => !demo && getCurrentWindow().minimize();
   $("#w-max").onclick = () => !demo && getCurrentWindow().toggleMaximize();
-  $("#w-close").onclick = async () => { await flush(); if (!demo) getCurrentWindow().close(); };
+  $("#w-close").onclick = async () => {
+    // Closing ends a compile that runs (else jaxe.exe would go on with no window): asked first.
+    if (compiling && !(await ask(STOP_ASK, { title: "ViCity", kind: "warning" }).catch(() => false))) return;
+    await flush();
+    if (!demo) getCurrentWindow().close();
+  };
   document.querySelectorAll<HTMLButtonElement>(".nav").forEach((b) => (b.onclick = () => go(b.dataset.page!)));
   $("#main").addEventListener("scroll", () => { closeMenu(); hideTip(true); }, { passive: true });
   paintLook();
@@ -683,7 +731,8 @@ function movePill() {
 
 /** The ambient motion rests while the game runs or the window is not in front (it costs GPU time). */
 function rest() {
-  document.documentElement.classList.toggle("idle", running || document.hidden || !document.hasFocus());
+  // The compile takes every CPU core: the window keeps still meanwhile, too.
+  document.documentElement.classList.toggle("idle", running || !!compiling || document.hidden || !document.hasFocus());
 }
 
 function go(id: string) {
@@ -711,6 +760,8 @@ function wire(m: HTMLElement) {
   m.querySelectorAll<HTMLInputElement>("input.text").forEach((t) => (t.onchange = () => { set(t.dataset.key!, t.value.trim()); render(); }));
   m.querySelectorAll<HTMLButtonElement>("[data-profile]").forEach((b) => (b.onclick = () => { set("Profile", b.dataset.profile!); render(); }));
   m.querySelectorAll<HTMLButtonElement>("[data-open]").forEach((b) => (b.onclick = () => openFolder(b.dataset.open!)));
+  m.querySelectorAll<HTMLButtonElement>("[data-compile]").forEach((b) => (b.onclick = () => compileShaders(b.dataset.compile === "1")));
+  m.querySelectorAll<HTMLButtonElement>("[data-stop-compile]").forEach((b) => (b.onclick = stopCompile));
   m.querySelectorAll<HTMLButtonElement>("[data-act]").forEach((b) => (b.onclick = () => act(b.dataset.act!)));
   m.querySelectorAll<HTMLButtonElement>("[data-pick]").forEach((b) => (b.onclick = pickFolder));
   // The info mark opens and closes its explanation on a click or a tap, too.
@@ -776,7 +827,7 @@ function detailChoices(): Record<string, string[]> {
 const END_ASK = "The game is already running (it may still be starting, or be stuck with no window).\n\nEnd it and start again?";
 
 async function doPlay() {
-  if (starting() || !ready()) return;
+  if (starting() || !ready() || compiling) return;
   // Taken at once: a second press (a double-click, F5) while the question below is open does nothing.
   launching = true;
   // The game runs (or is stuck with no window): Play ends it and starts again, once confirmed.
@@ -833,13 +884,73 @@ async function doPlay() {
   }
 }
 
+const REBUILD_ASK = "Rebuild every shader from scratch?\n\nThe compiled shaders are set aside (the newest set-aside copy stays beside the cache) and all of them are built again now: 10 to 30 minutes on every CPU core.\n\nFor a broken picture or a crash while loading. After an update, Compile is enough.";
+const STOP_ASK = "Shaders are still compiling.\n\nStop the compile and close? What is done is kept.";
+
+function refreshCache() {
+  call<CacheInfo>("cache_info", { dir: values.CacheDir ?? "" }).then((c) => { cache = c; render(); }).catch(() => {});
+}
+
+/** Compiles every shader the game has met (`fresh`: all of them again), with the game closed. */
+async function compileShaders(fresh: boolean) {
+  if (compiling || starting() || running || !ready()) return;
+  if (fresh) {
+    const yes = await ask(REBUILD_ASK, { title: "ViCity", kind: "warning" }).catch(() => false);
+    if (!yes || compiling || starting() || running) return;
+  }
+  compileCall = true;
+  compileGen++;
+  compiling = { say: fresh ? "Setting the old shaders aside" : "Preparing the shader cache", done: 0, total: 0, secs: 0, fresh };
+  rest();
+  render();
+  await flush();
+  try {
+    const r = await call<Compiled | null>("compile_shaders", { fresh });
+    if (r?.stopped) toast("Compile stopped. What was done is kept; the game builds the rest as it goes.");
+    else if (r) {
+      const slow = r.left ? ` The driver was slow on ${num(r.left)}: the game builds those.` : "";
+      toast(`${num(r.total)} shaders compiled in ${minutes(r.secs)}.${slow} The game starts without compiling now, until the next update or driver.`);
+    }
+  } catch (e) {
+    toast(String(e), true);
+  } finally {
+    compileCall = false;
+    compileGen++;
+    compiling = null;
+    rest();
+    render();
+    refreshCache();
+  }
+}
+
+async function stopCompile() {
+  if (!compiling) return;
+  compiling = { ...compiling, say: "Stopping" };
+  render();
+  await call("stop_compile").catch(() => {});
+}
+
 async function poll() {
   const gen = playGen;
+  const cgen = compileGen;
   const s = await call<string>("status").catch(() => "idle");
-  if (gen !== playGen || launching) return;
+  if (gen !== playGen || cgen !== compileGen || launching) return;
   const now = s === "running";
   const prep = s === "preparing";
-  if (now !== running || prep !== preparing) {
+  // A compile this window did not start (the window was reloaded), or one that ended without its answer here.
+  const comp = s === "compiling";
+  let changed = false;
+  if (comp && !compiling) {
+    compiling = { say: "", done: 0, total: 0, secs: 0, fresh: false };
+    changed = true;
+  } else if (!comp && compiling && !compileCall && !demo) {
+    compiling = null;
+    refreshCache();
+    changed = true;
+  }
+  if (now !== running || prep !== preparing || changed) {
+    // The game ended: its run may have listed shaders (Compile turns on).
+    if (running && !now) refreshCache();
     running = now;
     preparing = prep;
     rest();
@@ -863,12 +974,18 @@ async function start() {
   window.addEventListener("focus", rest);
   window.addEventListener("blur", () => { rest(); hideTip(true); });
   document.addEventListener("visibilitychange", rest);
-  call<CacheInfo>("cache_info", { dir: values.CacheDir ?? "" }).then((c) => { cache = c; render(); });
+  refreshCache();
   // Whether the game runs (also one started elsewhere, or ended): every two seconds.
   setInterval(poll, 2000);
   if (!demo) {
     await listen<string>("play-progress", (e) => {
       progress = e.payload;
+      render();
+    });
+    await listen<Step>("compile-progress", (e) => {
+      // Stop pressed: the line says so until the compile's answer comes.
+      if (compiling?.say === "Stopping") return;
+      compiling = { ...(compiling ?? { fresh: false }), ...e.payload };
       render();
     });
   }

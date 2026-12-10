@@ -9,6 +9,7 @@ mod game;
 mod hardware;
 mod launch;
 mod settings;
+mod shaders;
 mod start;
 
 use std::collections::BTreeMap;
@@ -28,9 +29,15 @@ struct App {
     preparing: AtomicBool,
     /// The game Play started (kept so its handle stays open while it runs).
     game: Mutex<Option<std::process::Child>>,
+    /// Shaders are being compiled (`compile_shaders`).
+    compiling: AtomicBool,
+    /// The engine compiling them, for Stop.
+    compile: Mutex<Option<std::process::Child>>,
+    /// Stop was pressed for the compile that runs.
+    stop: AtomicBool,
 }
 
-/// Clears `preparing` however Play ends.
+/// Clears `preparing` (or `compiling`) however Play (or the compile) ends.
 struct Preparing<'a>(&'a AtomicBool);
 
 impl Drop for Preparing<'_> {
@@ -172,6 +179,13 @@ async fn play(
     {
         return Err("The game is already starting.".into());
     }
+    // Shaders being compiled: jaxe.exe already runs (and Restart would end the compile).
+    if app.compiling.load(Ordering::SeqCst) {
+        app.preparing.store(false, Ordering::SeqCst);
+        return Err(
+            "Shaders are compiling. Wait until they are done, or stop the compile on Home.".into(),
+        );
+    }
     let h = handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let app = h.state::<App>();
@@ -202,16 +216,70 @@ async fn play(
     .map_err(err)?
 }
 
-/// "running" (jaxe.exe is there), "preparing" (Play still prepares) or "idle".
+/// "compiling" (the shader compile runs), "running" (jaxe.exe is there), "preparing" (Play still prepares) or
+/// "idle".
 #[tauri::command]
 fn status(app: State<'_, App>) -> &'static str {
-    if app.preparing.load(Ordering::SeqCst) {
+    if app.compiling.load(Ordering::SeqCst) {
+        "compiling"
+    } else if app.preparing.load(Ordering::SeqCst) {
         "preparing"
     } else if game::running() {
         "running"
     } else {
         "idle"
     }
+}
+
+/// Compiles every shader the game has met, ahead of play (`fresh`: all of them again, the compiled ones set
+/// aside first), telling the window (`compile-progress`). Not while the game runs or starts.
+#[tauri::command]
+async fn compile_shaders(handle: AppHandle, fresh: bool) -> Reply<shaders::Compiled> {
+    let app = handle.state::<App>();
+    let root = app.install()?.to_path_buf();
+    if app
+        .compiling
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("Shaders are already compiling.".into());
+    }
+    let busy = if app.preparing.load(Ordering::SeqCst) {
+        Some("The game is starting. Compile after it, with the game closed.")
+    } else if game::running() {
+        Some("Close the game first, then compile the shaders.")
+    } else {
+        None
+    };
+    if let Some(why) = busy {
+        app.compiling.store(false, Ordering::SeqCst);
+        return Err(why.into());
+    }
+    app.stop.store(false, Ordering::SeqCst);
+    let h = handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = h.state::<App>();
+        let _compiling = Preparing(&app.compiling);
+        let choices = BTreeMap::new();
+        let inp = start::Input {
+            root: &root,
+            hw: &app.hardware,
+            detail_choices: &choices,
+            io: &app.io,
+        };
+        let step = |s: shaders::Step| {
+            let _ = h.emit("compile-progress", s);
+        };
+        shaders::compile(&inp, fresh, &step, &app.compile, &app.stop)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Stops the shader compile that runs; what it made is kept.
+#[tauri::command]
+fn stop_compile(app: State<'_, App>) {
+    shaders::stop(&app.compile, &app.stop);
 }
 
 #[tauri::command]
@@ -259,6 +327,9 @@ fn main() {
         io: Mutex::new(()),
         preparing: AtomicBool::new(false),
         game: Mutex::new(None),
+        compiling: AtomicBool::new(false),
+        compile: Mutex::new(None),
+        stop: AtomicBool::new(false),
     };
     // `vicity.exe --info`: what the launcher sees (install, settings, PC, Auto), as JSON, for bug reports.
     if std::env::args().any(|a| a == "--info") {
@@ -325,9 +396,18 @@ fn main() {
             play,
             status,
             cache_info,
+            compile_shaders,
+            stop_compile,
             open_folder,
             open_classic
         ])
-        .run(tauri::generate_context!())
-        .expect("the launcher window could not start");
+        .build(tauri::generate_context!())
+        .expect("the launcher window could not start")
+        .run(|h, e| {
+            // A compile left running with no window would hold jaxe.exe (the next launcher would see the game).
+            if let tauri::RunEvent::Exit = e {
+                let app = h.state::<App>();
+                shaders::stop(&app.compile, &app.stop);
+            }
+        });
 }

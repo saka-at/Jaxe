@@ -162,6 +162,7 @@ p { text-wrap: pretty; }
 .play:disabled:not(.busy) { opacity: 0.45; }
 .play .bar-prog { position: absolute; left: 14px; right: 14px; bottom: 8px; height: 2px; border-radius: 2px; overflow: hidden; background: rgba(255, 255, 255, 0.08); }
 .play .bar-prog::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 40%; border-radius: inherit; background: var(--grad); animation: indet 1.4s var(--ease) infinite; }
+.play .bar-prog.det::after { width: 100%; animation: none; transform-origin: left; transform: scaleX(var(--p, 0)); transition: transform 1.2s var(--ease); }
 @keyframes indet { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 .spinner { width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.18); border-top-color: var(--a2); animation: rot 0.8s linear infinite; }
 @keyframes rot { to { transform: rotate(360deg); } }

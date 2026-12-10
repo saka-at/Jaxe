@@ -167,7 +167,7 @@ fn merge_tree(from: &Path, to: &Path, mv: bool) -> bool {
 /// into it (or, on another drive and while the shared one has no pipelines,
 /// used where it is); a shipped cache-pack\ merged in once per version.
 /// The cache folder to use.
-fn initialize_cache(inp: &Input, s: &mut Settings, say: &dyn Fn(&str)) -> PathBuf {
+pub(crate) fn initialize_cache(inp: &Input, s: &mut Settings, say: &dyn Fn(&str)) -> PathBuf {
     let mut cache = game::cache_dir(s.get("CacheDir"));
     let _ = fs::create_dir_all(&cache);
     let old = inp.root.join("cache");
@@ -449,7 +449,7 @@ pub fn plan_for(root: &Path, hw: &Hardware) -> Plan {
     launch::plan(hw, &s, &ctx(root, hw))
 }
 
-fn ctx(root: &Path, hw: &Hardware) -> Ctx {
+pub(crate) fn ctx(root: &Path, hw: &Hardware) -> Ctx {
     Ctx {
         monitor_width: hw.monitor_width,
         monitor_height: hw.monitor_height,
@@ -468,15 +468,11 @@ fn fall_back_fsr_fg(p: &mut Plan, hw: &Hardware) {
     }
 }
 
-/// Prepares and starts the game. `say` reports each step for the window.
-pub fn start(inp: &Input, say: &dyn Fn(&str)) -> R<(Started, Child)> {
-    let root = inp.root;
-    let hw = inp.hw;
-    let d = Dirs::new(root);
+/// The engine to start: `bin\jaxe.exe`, with a newer build put beside it while the game ran taken in first.
+pub(crate) fn engine_exe(d: &Dirs, warnings: &mut Vec<String>) -> R<PathBuf> {
     let exe = d.bin.join("jaxe.exe");
-    let mut warnings: Vec<String> = Vec::new();
     // Downloaded files carry Windows' "from the internet" mark: a marked jaxe.exe asks before it starts.
-    fetch_unblock(&d);
+    fetch_unblock(d);
     // A newer build put beside the exe while the game ran takes its place now.
     let new = d.bin.join("jaxe.exe.new");
     if new.is_file()
@@ -489,9 +485,16 @@ pub fn start(inp: &Input, say: &dyn Fn(&str)) -> R<(Started, Child)> {
     if !exe.is_file() {
         return Err(format!(
             "bin\\jaxe.exe is missing from {}.\nExtract the release zip again (some antivirus tools quarantine it).",
-            root.display()
+            d.root.display()
         ));
     }
+    Ok(exe)
+}
+
+/// The saved settings as a start uses them: an older install's one-time changes made, the game folder found
+/// when none is saved, and no scripted pad press left in the switches.
+pub(crate) fn saved_settings(inp: &Input) -> R<Settings> {
+    let root = inp.root;
     let mut entries = settings::load(&root.join("jaxe.ini")).map_err(|e| e.to_string())?;
     // An older install's one-time changes (the window makes them when it opens; --play may come first).
     let up = settings::migrate(&entries);
@@ -529,6 +532,17 @@ pub fn start(inp: &Input, say: &dyn Fn(&str)) -> R<(Started, Child)> {
         .collect();
     let extra = extra.join(";");
     s.set("Extra", &extra);
+    Ok(s)
+}
+
+/// Prepares and starts the game. `say` reports each step for the window.
+pub fn start(inp: &Input, say: &dyn Fn(&str)) -> R<(Started, Child)> {
+    let root = inp.root;
+    let hw = inp.hw;
+    let d = Dirs::new(root);
+    let mut warnings: Vec<String> = Vec::new();
+    let exe = engine_exe(&d, &mut warnings)?;
+    let mut s = saved_settings(inp)?;
     let game_dir = PathBuf::from(s.get("GameDir"));
     let title = game::read_title(&game_dir)
         .filter(|t| !s.get("GameDir").is_empty() && game_dir.join(&t.exe).is_file())
@@ -654,34 +668,7 @@ pub fn start(inp: &Input, say: &dyn Fn(&str)) -> R<(Started, Child)> {
         Err(e) => warnings.push(format!("The game's settings file could not be written ({e}). The game starts with the settings it has.")),
     }
 
-    // The engine's environment: none of this process's JAXE_ variables, the install's folders, then the plan.
-    let mut env: Vec<(String, String)> = vec![
-        ("JAXE_GAME_DIR".into(), s.get("GameDir").to_owned()),
-        ("JAXE_CACHE_DIR".into(), cache.display().to_string()),
-        (
-            "JAXE_DATA_DIR".into(),
-            root.join("data").display().to_string(),
-        ),
-        (
-            "JAXE_FSR_PATH".into(),
-            d.bin.join("fsr").display().to_string(),
-        ),
-        (
-            "JAXE_DLSS_PATH".into(),
-            d.bin.join("dlss").display().to_string(),
-        ),
-        (
-            "JAXE_XESS_PATH".into(),
-            d.bin.join("xess").display().to_string(),
-        ),
-    ];
-    for (k, v) in &p.env.0 {
-        env.retain(|(ek, _)| !ek.eq_ignore_ascii_case(k));
-        // An empty value takes the variable away, as PowerShell's Set-Item does.
-        if !v.is_empty() {
-            env.push((k.clone(), v.clone()));
-        }
-    }
+    let env = engine_env(root, &d, &s, &cache, &p.env);
     let _ = fs::create_dir_all(root.join("logs"));
     let _ = fs::create_dir_all(root.join("data"));
     let st = stamp();
@@ -720,14 +707,7 @@ pub fn start(inp: &Input, say: &dyn Fn(&str)) -> R<(Started, Child)> {
     if s.get("Intro").eq_ignore_ascii_case("Skip") {
         cmd.arg("-skipToIIS");
     }
-    for (k, _) in std::env::vars_os() {
-        if k.to_string_lossy()
-            .to_ascii_uppercase()
-            .starts_with("JAXE_")
-        {
-            cmd.env_remove(&k);
-        }
-    }
+    clear_jaxe_env(&mut cmd);
     cmd.envs(env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
         .stdout(out)
@@ -746,6 +726,57 @@ pub fn start(inp: &Input, say: &dyn Fn(&str)) -> R<(Started, Child)> {
         },
         child,
     ))
+}
+
+/// The engine's environment: the install's folders, then the plan's (an empty value takes one away). None of
+/// this process's own JAXE_ variables go with it (`clear_jaxe_env`).
+pub(crate) fn engine_env(
+    root: &Path,
+    d: &Dirs,
+    s: &Settings,
+    cache: &Path,
+    plan: &launch::Env,
+) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = vec![
+        ("JAXE_GAME_DIR".into(), s.get("GameDir").to_owned()),
+        ("JAXE_CACHE_DIR".into(), cache.display().to_string()),
+        (
+            "JAXE_DATA_DIR".into(),
+            root.join("data").display().to_string(),
+        ),
+        (
+            "JAXE_FSR_PATH".into(),
+            d.bin.join("fsr").display().to_string(),
+        ),
+        (
+            "JAXE_DLSS_PATH".into(),
+            d.bin.join("dlss").display().to_string(),
+        ),
+        (
+            "JAXE_XESS_PATH".into(),
+            d.bin.join("xess").display().to_string(),
+        ),
+    ];
+    for (k, v) in &plan.0 {
+        env.retain(|(ek, _)| !ek.eq_ignore_ascii_case(k));
+        // An empty value takes the variable away, as PowerShell's Set-Item does.
+        if !v.is_empty() {
+            env.push((k.clone(), v.clone()));
+        }
+    }
+    env
+}
+
+/// Takes this process's JAXE_ variables away from a command (the plan sets the engine's own).
+pub(crate) fn clear_jaxe_env(cmd: &mut Command) {
+    for (k, _) in std::env::vars_os() {
+        if k.to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("JAXE_")
+        {
+            cmd.env_remove(&k);
+        }
+    }
 }
 
 fn fetch_unblock(d: &Dirs) {
