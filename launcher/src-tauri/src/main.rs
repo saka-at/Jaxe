@@ -586,18 +586,27 @@ fn update_page(app: State<'_, App>) -> Reply<()> {
 
 /// Not while the game runs or starts, shaders compile or another update runs: takes `updating`.
 fn update_free(app: &App) -> Reply<()> {
-    if app.preparing.load(Ordering::SeqCst) || app.compiling.load(Ordering::SeqCst) {
-        return Err("Wait until the game has started or the shaders are compiled, then close the game and update.".into());
-    }
-    if game::running() {
-        return Err("Close the game first, then update.".into());
-    }
+    // Taken first, then the others looked at: Play and Compile take theirs first and then look at this one, so
+    // one of two clicks at once always sees the other.
     if app
         .updating
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
         return Err("An update is already being installed.".into());
+    }
+    let busy = if app.preparing.load(Ordering::SeqCst) || app.compiling.load(Ordering::SeqCst) {
+        Some(
+            "Wait until the game has started or the shaders are compiled, then close the game and update.",
+        )
+    } else if game::running() {
+        Some("Close the game first, then update.")
+    } else {
+        None
+    };
+    if let Some(why) = busy {
+        app.updating.store(false, Ordering::SeqCst);
+        return Err(why.into());
     }
     Ok(())
 }
@@ -638,7 +647,10 @@ async fn update_install(handle: AppHandle) -> Reply<String> {
         let step = |s: update::Step| {
             let _ = h.emit("update-progress", s);
         };
-        let j = update::install(&root, &current, &release, &step)?;
+        // Held until the new launcher is up (or the previous version is back): no other launcher touches the
+        // update meanwhile.
+        let lock = update::Lock::take(&root).ok_or("Another update is running.")?;
+        let j = update::install(&root, &current, &release, &step, &lock)?;
         step(update::Step {
             say: "Starting the new version".into(),
             done: 1,
@@ -665,6 +677,7 @@ async fn update_install(handle: AppHandle) -> Reply<String> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
         loop {
             if update::read_journal(&root).is_some_and(|j| j.state == "started") {
+                drop(lock);
                 h.exit(0);
                 return Ok(format!("Updated to {}.", release.version));
             }
@@ -695,6 +708,14 @@ async fn update_go_back(handle: AppHandle) -> Reply<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let app = h.state::<App>();
         let _updating = Preparing(&app.updating);
+        let _lock = update::Lock::take(&root).ok_or("An update is running in another window.")?;
+        match update::read_journal(&root).map(|j| j.state) {
+            Some(s) if s == "started" || s == "rolling-back" => {}
+            Some(_) => {
+                return Err("The update is still being put in place. Try again in a moment.".into());
+            }
+            None => return Err("There is no previous version to go back to.".into()),
+        }
         update::rollback(&root)?;
         if let Some(exe) = launcher_after(&root, own) {
             let _ = std::process::Command::new(exe).current_dir(&root).spawn();

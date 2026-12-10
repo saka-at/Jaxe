@@ -698,12 +698,15 @@ function updatesCard(i: number): string {
       </div>
       ${busy ? `<div class="track upd-track"><i style="--p:${pct.toFixed(1)}%"></i></div>` : ""}`
     : "";
-  const back = kept
-    ? `<div class="kept"><p class="desc">The previous version${kept.from ? ` (${esc(kept.from)})` : ""} is kept until the game has started once with ${esc(kept.to || "the new one")}.</p>
-      <button class="btn sm" data-upd="back" ${busy || running || starting() || !!compiling ? "disabled" : ""}>${ICON_BACK}Go back to it</button></div>`
+  const retry = kept?.state === "rolling-back";
+  const back = kept && (kept.state === "started" || retry)
+    ? `<div class="kept"><p class="desc">${retry
+        ? `Going back to ${esc(kept.from || "the previous version")} did not finish: close every program that uses the install's files and try again.`
+        : `The previous version${kept.from ? ` (${esc(kept.from)})` : ""} is kept until the game is started with ${esc(kept.to || "the new one")}.`}</p>
+      <button class="btn sm" data-upd="back" ${busy || running || starting() || !!compiling ? "disabled" : ""}>${ICON_BACK}${retry ? "Try again" : "Go back to it"}</button></div>`
     : "";
   return `<section class="card upd reveal" style="--i:${i}">
-    <div class="ch"><div><h2>Updates</h2><p class="desc">New versions from the project's releases. Nothing is downloaded until you press Install, and only a download whose SHA-256 matches the one published with the release is installed.</p></div>
+    <div class="ch"><div><h2>Updates</h2><p class="desc">New versions from the project's releases on GitHub. The launcher looks once when it starts; nothing is downloaded until you press Install, and only a download whose SHA-256 matches the one published with the release is installed.</p></div>
       <button class="btn sm" data-upd="check" ${updChecking || busy ? "disabled" : ""}>${ICON_RESTART}Check now</button></div>
     <div class="snote first">${line}</div>
     ${news}${back}
@@ -1653,7 +1656,7 @@ async function doPlay() {
 
 const REBUILD_ASK = "Rebuild every shader from scratch?\n\nThe compiled shaders are set aside (the newest set-aside copy stays beside the cache) and all of them are built again now: 10 to 30 minutes on every CPU core.\n\nFor a broken picture or a crash while loading. After an update, Compile is enough.";
 const STOP_ASK = "Shaders are still compiling.\n\nStop the compile and close? What is done is kept.";
-const UPDATE_ASK = "An update is being installed.\n\nClose anyway? A download is dropped; files already put in place go back to the previous version at the next start.";
+const UPDATE_ASK = "An update is being installed.\n\nClose anyway? A download is dropped. If files were already being put in place, the next start finishes or undoes it.";
 
 function refreshCache() {
   call<CacheInfo>("cache_info", { dir: values.CacheDir ?? "" }).then((c) => { cache = c; render(); }).catch(() => {});

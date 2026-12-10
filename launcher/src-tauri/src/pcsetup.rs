@@ -866,11 +866,15 @@ fn system_dir() -> PathBuf {
 // ---------- the fix ----------
 
 /// The pagefile fix's script, run elevated: Windows manages the pagefile (Win32_ComputerSystem's own switch). No
-/// value from outside goes in.
-const PAGEFILE_SCRIPT: &str = "$ErrorActionPreference = 'Stop'\n\
-    $cs = Get-CimInstance -ClassName Win32_ComputerSystem\n\
-    Set-CimInstance -InputObject $cs -Property @{ AutomaticManagedPagefile = $true }\n\
-    exit 0\n";
+/// value from outside goes in. Its modules come from Windows' own PowerShell folder only (not from the user's
+/// Documents, which PowerShell would search first).
+const PAGEFILE_SCRIPT: &str = r"$ErrorActionPreference = 'Stop'
+$env:PSModulePath = $PSHOME + '\Modules'
+Import-Module ($PSHOME + '\Modules\CimCmdlets')
+$cs = Get-CimInstance -ClassName Win32_ComputerSystem
+Set-CimInstance -InputObject $cs -Property @{ AutomaticManagedPagefile = $true }
+exit 0
+";
 
 /// Base64 of `text` in UTF-16LE, as PowerShell's `-EncodedCommand` takes it.
 pub fn encoded_command(text: &str) -> String {
@@ -935,7 +939,9 @@ fn run_elevated(script: &str) -> R<()> {
         let _ = GetExitCodeProcess(info.hProcess, &mut code);
         let _ = CloseHandle(info.hProcess);
         if waited != WAIT_OBJECT_0 {
-            return Err("Windows took too long to make the change.".into());
+            return Err(
+                "Windows took too long to answer; the change may still be made. Check again in a minute.".into(),
+            );
         }
         if code != 0 {
             return Err(format!(
@@ -952,9 +958,15 @@ pub fn fix(id: &str, root: &Path) -> R<String> {
     if id != "pagefile" {
         return Err(format!("There is no fix for {id}."));
     }
-    let before = paging_entries().unwrap_or_default();
-    if parse_paging(&before) == Paging::Managed {
-        return Ok("Windows already manages the pagefile.".into());
+    let before =
+        paging_entries().ok_or("Nothing was changed: the pagefile's setting could not be read.")?;
+    // Only where the page offers it: a pagefile that is off or smaller than the game needs.
+    match parse_paging(&before) {
+        Paging::Managed => return Ok("Windows already manages the pagefile.".into()),
+        Paging::Custom(mb) if mb >= MIN_PAGEFILE_MB => {
+            return Err("The pagefile is large enough; nothing was changed.".into());
+        }
+        _ => {}
     }
     let logs = root.join("logs");
     let stamp = std::time::SystemTime::now()
@@ -1223,5 +1235,7 @@ mod tests {
         assert_eq!(encoded_command("abc"), "YQBiAGMA");
         assert_eq!(encoded_command(""), "");
         assert!(!PAGEFILE_SCRIPT.contains('"'));
+        // Its modules come from Windows' own PowerShell folder, not from a folder the user can write.
+        assert!(PAGEFILE_SCRIPT.contains(r"$env:PSModulePath = $PSHOME + '\Modules'"));
     }
 }

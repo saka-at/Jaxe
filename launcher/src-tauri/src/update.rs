@@ -446,8 +446,11 @@ pub fn entry_path(name: &str) -> R<PathBuf> {
             stem.as_str(),
             "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
         ) || ((stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.len() == 4
-            && stem.as_bytes()[3].is_ascii_digit());
+            && stem.chars().count() == 4
+            && stem
+                .chars()
+                .nth(3)
+                .is_some_and(|c| c.is_ascii_digit() || "\u{b9}\u{b2}\u{b3}".contains(c)));
         if part.is_empty()
             || part == "."
             || part == ".."
@@ -536,8 +539,11 @@ fn package_root(dir: &Path) -> R<PathBuf> {
 /// What an install changes, written before it changes anything (so it can be undone after a cut).
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 pub struct Journal {
-    /// `installing`, `waiting` (in place, the new launcher not started yet) or `started`.
+    /// `installing`, `waiting` (in place, the new launcher not started yet), `started` or `rolling-back`.
     pub state: String,
+    /// Launcher starts while `waiting` with no update running (the window never came up): the third goes back.
+    #[serde(default)]
+    pub starts: u32,
     pub from: String,
     pub to: String,
     /// Files the package replaced: the old ones are in `.vicity-update\previous`.
@@ -594,13 +600,24 @@ pub fn plan(pkg: &Path, root: &Path, from: &str, to: &str) -> R<Journal> {
         for e in items {
             let name = e.file_name();
             let r = rel.join(&name);
-            if rel.as_os_str().is_empty() && kept(&name.to_string_lossy(), root) {
-                continue;
+            let key = r.to_string_lossy().into_owned();
+            if rel.as_os_str().is_empty() {
+                // A short (8.3) name could stand for a kept folder (DATA~1): refused.
+                if key.contains('~') {
+                    return Err(format!("The package has a name that is not allowed: {key}"));
+                }
+                if kept(&key, root) {
+                    continue;
+                }
             }
             let ft = e.file_type().map_err(|e| e.to_string())?;
             let target = root.join(&r);
             let meta = fs::symlink_metadata(&target).ok();
-            let key = r.to_string_lossy().into_owned();
+            if meta.as_ref().is_some_and(|m| m.file_type().is_symlink()) {
+                return Err(format!(
+                    "The install has a link (junction) at {key}; the update does not replace links."
+                ));
+            }
             if ft.is_dir() {
                 match &meta {
                     Some(m) if !m.is_dir() => {
@@ -642,6 +659,7 @@ fn move_file(from: &Path, to: &Path) -> io::Result<()> {
         return Ok(());
     }
     fs::copy(from, to)?;
+    fs::OpenOptions::new().write(true).open(to)?.sync_all()?;
     fs::remove_file(from)
 }
 
@@ -690,26 +708,48 @@ pub fn apply(root: &Path, pkg: &Path, j: &mut Journal) -> R<()> {
         });
     }
     j.state = "waiting".into();
-    write_journal(root, j)
+    if let Err(e) = write_journal(root, j) {
+        return Err(match rollback(root) {
+            Ok(()) => format!("{e}\nThe install is as it was."),
+            Err(r) => format!("{e}\nUndoing it failed too: {r}"),
+        });
+    }
+    Ok(())
+}
+
+/// Whether `rel` lies in a folder or file the player keeps (`jaxe.ini`, `data`, ...).
+fn players(rel: &str) -> bool {
+    let first = rel.split(['/', '\\']).next().unwrap_or(rel);
+    KEEP.iter().any(|k| k.eq_ignore_ascii_case(first))
 }
 
 /// Puts the previous version back from the journal: the added files go, the replaced ones come back. Safe to run
 /// again after a cut (a file not moved yet is where it was). The journal and the previous files go when all came
-/// back; otherwise they stay for another try.
+/// back; otherwise they stay, marked `rolling-back`, for another try (at the next start, or Go back). The caller
+/// holds the [`Lock`].
 pub fn rollback(root: &Path) -> R<()> {
-    let Some(j) = read_journal(root) else {
+    let Some(mut j) = read_journal(root) else {
         return Err("There is no previous version to go back to.".into());
     };
+    // From here the previous files are what counts: nothing may drop them until they are back.
+    if j.state != "rolling-back" {
+        j.state = "rolling-back".into();
+        write_journal(root, &j)?;
+    }
     let prev = work(root).join("previous");
     let mut failed = Vec::new();
     for rel in &j.added {
+        // A file the package brought into the player's folders (a first jaxe.ini, data) is theirs now.
+        if players(rel) {
+            continue;
+        }
         if let Err(e) = discard(root, rel) {
             failed.push(format!("{rel}: {e}"));
         }
     }
     for rel in &j.replaced {
         let old = prev.join(rel);
-        if !old.is_file() {
+        if fs::symlink_metadata(&old).is_err() {
             continue;
         }
         let r = discard(root, rel).and_then(|()| move_file(&old, &root.join(rel)));
@@ -760,19 +800,33 @@ pub fn tidy(root: &Path) {
     let Some(_lock) = Lock::take(root) else {
         return;
     };
-    if read_journal(root).is_some_and(|j| j.state == "installing") {
-        let _ = rollback(root);
+    match read_journal(root) {
+        Some(j) if j.state == "installing" || j.state == "rolling-back" => {
+            let _ = rollback(root);
+        }
+        // In place, but the update that put it there is gone and the new window has not come up: counted, and
+        // after two such starts the third goes back (a new launcher that cannot open its window).
+        Some(mut j) if j.state == "waiting" => {
+            j.starts += 1;
+            if j.starts >= 3 {
+                let _ = rollback(root);
+            } else {
+                let _ = write_journal(root, &j);
+            }
+        }
+        _ => {}
     }
     for d in ["download", "new", "rejected"] {
         let _ = fs::remove_dir_all(w.join(d));
     }
 }
 
-/// One update at a time: `.vicity-update\lock`, held open with no sharing while an update or a tidy-up runs.
-struct Lock(#[allow(dead_code)] fs::File);
+/// One update at a time: `.vicity-update\lock`, held open with no sharing while an update (until its new launcher
+/// is up), going back or a tidy-up runs.
+pub struct Lock(#[allow(dead_code)] fs::File);
 
 impl Lock {
-    fn take(root: &Path) -> Option<Lock> {
+    pub fn take(root: &Path) -> Option<Lock> {
         let w = work(root);
         fs::create_dir_all(&w).ok()?;
         let mut o = fs::OpenOptions::new();
@@ -817,8 +871,14 @@ pub struct Step {
 }
 
 /// Downloads release `r`, checks it, unpacks it and puts it over `root` (see the module's notes). The journal is
-/// `waiting` after it: the caller starts the new launcher.
-pub fn install(root: &Path, current: &str, r: &Release, step: &dyn Fn(Step)) -> R<Journal> {
+/// `waiting` after it: the caller starts the new launcher, still holding `_lock`.
+pub fn install(
+    root: &Path,
+    current: &str,
+    r: &Release,
+    step: &dyn Fn(Step),
+    _lock: &Lock,
+) -> R<Journal> {
     let say = |s: &str, done: u64, total: u64| {
         step(Step {
             say: s.to_owned(),
@@ -826,12 +886,13 @@ pub fn install(root: &Path, current: &str, r: &Release, step: &dyn Fn(Step)) -> 
             total,
         })
     };
-    let _lock = Lock::take(root).ok_or("Another update is running.")?;
     match read_journal(root) {
         // The version before is not needed once its successor has started: a new update replaces it.
         Some(j) if j.state == "started" => game_started_force(root),
         Some(_) => {
-            return Err("An update is still being finished. Start the launcher again first.".into());
+            return Err(
+                "An update is still being finished. Start the launcher again first.".into(),
+            );
         }
         None => {}
     }
@@ -874,7 +935,17 @@ pub fn install(root: &Path, current: &str, r: &Release, step: &dyn Fn(Step)) -> 
         let _ = fs::remove_dir_all(&new);
     })?;
     say("Putting the new version in place", r.size, r.size);
-    let mut j = plan(&pkg, root, current, &r.version)?;
+    // A game started meanwhile (a shortcut, the classic launcher) would have its files moved under it.
+    if crate::game::running() {
+        let _ = fs::remove_dir_all(&new);
+        return Err(
+            "The game was started during the download. Close it, then update again.".into(),
+        );
+    }
+    let plan = plan(&pkg, root, current, &r.version).inspect_err(|_| {
+        let _ = fs::remove_dir_all(&new);
+    });
+    let mut j = plan?;
     let applied = apply(root, &pkg, &mut j);
     let _ = fs::remove_dir_all(&new);
     applied?;
@@ -1265,6 +1336,86 @@ mod tests {
             Ok(r) => println!("{r:#?}"),
             Err(e) => println!("no release: {e}"),
         }
+    }
+
+    #[test]
+    fn going_back_keeps_the_players_new_files_and_survives_a_cut() {
+        let t = TempDir::new("updtest-back").unwrap();
+        let root = t.join("install");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("jaxe.ps1"), "old").unwrap();
+        let pkg = t.join("pkg");
+        fs::create_dir_all(pkg.join("data")).unwrap();
+        fs::write(pkg.join("jaxe.ps1"), "new").unwrap();
+        // The install had no jaxe.ini and no data: the package's first ones are taken, and kept on going back.
+        fs::write(pkg.join("jaxe.ini"), "Profile=Auto").unwrap();
+        fs::write(pkg.join("data").join("x.txt"), "x").unwrap();
+        let mut j = plan(&pkg, &root, "1", "2").unwrap();
+        apply(&root, &pkg, &mut j).unwrap();
+        fs::write(root.join("jaxe.ini"), "Profile=Ultra").unwrap();
+        // Going back cut short after it began: the journal says so, and nothing drops the previous files.
+        let mut j = read_journal(&root).unwrap();
+        j.state = "rolling-back".into();
+        write_journal(&root, &j).unwrap();
+        game_started(&root);
+        assert!(work(&root).join("previous").join("jaxe.ps1").is_file());
+        tidy(&root);
+        assert_eq!(fs::read_to_string(root.join("jaxe.ps1")).unwrap(), "old");
+        assert_eq!(
+            fs::read_to_string(root.join("jaxe.ini")).unwrap(),
+            "Profile=Ultra"
+        );
+        assert!(root.join("data").join("x.txt").is_file());
+        assert!(read_journal(&root).is_none());
+    }
+
+    #[test]
+    fn a_new_launcher_that_never_comes_up_is_undone_at_the_third_start() {
+        let t = TempDir::new("updtest-wait").unwrap();
+        let root = t.join("install");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("jaxe.ps1"), "old").unwrap();
+        let pkg = t.join("pkg");
+        fs::create_dir_all(&pkg).unwrap();
+        fs::write(pkg.join("jaxe.ps1"), "new").unwrap();
+        let mut j = plan(&pkg, &root, "1", "2").unwrap();
+        apply(&root, &pkg, &mut j).unwrap();
+        tidy(&root);
+        tidy(&root);
+        assert_eq!(fs::read_to_string(root.join("jaxe.ps1")).unwrap(), "new");
+        tidy(&root);
+        assert_eq!(fs::read_to_string(root.join("jaxe.ps1")).unwrap(), "old");
+        // While an update holds the lock, a start does not count.
+        let mut j = plan(&pkg_again(&t), &root, "1", "2").unwrap();
+        apply(&root, &t.join("pkg2"), &mut j).unwrap();
+        let lock = Lock::take(&root).unwrap();
+        for _ in 0..3 {
+            tidy(&root);
+        }
+        drop(lock);
+        assert_eq!(read_journal(&root).unwrap().starts, 0);
+        mark_started(&root);
+        assert_eq!(read_journal(&root).unwrap().state, "started");
+    }
+
+    fn pkg_again(t: &TempDir) -> PathBuf {
+        let p = t.join("pkg2");
+        fs::create_dir_all(&p).unwrap();
+        fs::write(p.join("jaxe.ps1"), "new").unwrap();
+        p
+    }
+
+    #[test]
+    fn short_names_and_links_are_refused() {
+        let t = TempDir::new("updtest-short").unwrap();
+        let root = t.join("install");
+        fs::create_dir_all(root.join("data")).unwrap();
+        let pkg = t.join("pkg");
+        fs::create_dir_all(pkg.join("DATA~1")).unwrap();
+        fs::write(pkg.join("DATA~1").join("x"), "x").unwrap();
+        assert!(plan(&pkg, &root, "1", "2").is_err());
+        assert!(entry_path("COM\u{b9}").is_err());
+        assert!(entry_path("lpt\u{b3}.txt").is_err());
     }
 
     #[test]
