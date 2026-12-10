@@ -1912,7 +1912,7 @@ const ICON_LOCK = '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height
 
 /** Mods change only with the game closed (it loads them as it starts), and not while Play, a compile or an update runs. */
 const modsLocked = () => running || starting() || !!compiling || !!updStep;
-const size = (b: number) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : b >= 1e3 ? `${Math.round(b / 1e3)} KB` : `${b} bytes`);
+const size = (b: number) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : b >= 1e3 ? `${Math.round(b / 1e3)} KB` : tn("ui.mods.size_bytes", b));
 const modKey = (m: Mod) => `${m.place}:${m.enabled ? 1 : 0}:${m.name}`;
 
 /** Reads the mods folders again. */
@@ -1935,18 +1935,18 @@ function modRow(m: Mod): string {
   const notes = [
     m.managed ? `<p class="mnote">${ICON_LOCK}${esc(m.managed)}</p>` : "",
     m.shadowed ? `<p class="mnote warn">${esc(m.shadowed)}</p>` : "",
-    m.companions.length ? `<p class="mnote">Moves and goes with it: ${esc(m.companions.join(", "))}</p>` : "",
+    m.companions.length ? `<p class="mnote">${esc(t("ui.mods.companions", { files: m.companions.join(", ") }))}</p>` : "",
   ].join("");
   const state = m.managed
-    ? `<span class="mtag">Managed</span>`
-    : `<button class="sw ${m.enabled ? "on" : ""}" role="switch" aria-checked="${m.enabled}" aria-label="${m.enabled ? "Turn off" : "Turn on"} ${esc(m.name)}" title="${m.enabled ? "On: loads at the next start. Click to turn it off." : "Off: in the disabled folder. Click to turn it on."}" data-mod-sw="${esc(modKey(m))}" ${lock ? "disabled" : ""}><i></i></button>
-       <button class="btn sm icon" data-mod-rm="${esc(modKey(m))}" title="Remove (to the recycle bin)" aria-label="Remove ${esc(m.name)}" ${lock ? "disabled" : ""}>${ICON_TRASH}</button>`;
+    ? `<span class="mtag">${esc(t("ui.mods.managed"))}</span>`
+    : `<button class="sw ${m.enabled ? "on" : ""}" role="switch" aria-checked="${m.enabled}" aria-label="${esc(m.enabled ? t("ui.mods.turn_off_name", { name: m.name }) : t("ui.mods.turn_on_name", { name: m.name }))}" title="${esc(m.enabled ? t("ui.mods.sw_on_title") : t("ui.mods.sw_off_title"))}" data-mod-sw="${esc(modKey(m))}" ${lock ? "disabled" : ""}><i></i></button>
+       <button class="btn sm icon" data-mod-rm="${esc(modKey(m))}" title="${esc(t("ui.mods.remove_title"))}" aria-label="${esc(t("ui.mods.remove_name", { name: m.name }))}" ${lock ? "disabled" : ""}>${ICON_TRASH}</button>`;
   return `<div class="mod ${m.enabled ? "" : "off"}" data-k="${esc(modKey(m))}">
     <span class="bi ${m.enabled && !m.shadowed ? "own" : ""}">${ICON_MOD}</span>
     <div class="si">
       <b title="${esc(m.description || m.name)}">${esc(m.name)}${m.version ? ` <em>${esc(m.version)}</em>` : ""}</b>
       <small title="${esc(meta)}">${esc(meta)}</small>
-      <code class="hash" title="SHA-256">${m.sha256 ? `SHA-256 ${esc(m.sha256)}` : "SHA-256 could not be read"}</code>
+      <code class="hash" title="SHA-256">${m.sha256 ? `SHA-256 ${esc(m.sha256)}` : esc(t("ui.mods.sha_unread"))}</code>
       ${notes}
     </div>
     <div class="bb">${state}</div>
@@ -1954,47 +1954,47 @@ function modRow(m: Mod): string {
 }
 
 function modsPage(): string {
-  const head = `<section class="head reveal" style="--i:0"><h1>${words("Mods")}</h1><p>The .dll and .asi mods the game loads as it starts. Turn them off and on, remove them, or add new ones.</p></section>`;
-  if (!boot.rootOk) return `${head}<section class="card reveal" style="--i:1"><div class="ch"><div><h2>Install not found</h2><p class="desc">${esc(boot.rootProblem ?? "")}</p></div></div></section>`;
+  const head = `<section class="head reveal" style="--i:0"><h1>${words(t("ui.mods.title"))}</h1><p>${esc(t("ui.mods.lead"))}</p></section>`;
+  if (!boot.rootOk) return `${head}<section class="card reveal" style="--i:1"><div class="ch"><div><h2>${esc(t("ui.mods.no_install"))}</h2><p class="desc">${esc(boot.rootProblem ?? "")}</p></div></div></section>`;
   const s = findSetting("Mods");
   const lock = modsLocked();
   const all = modList?.mods ?? [];
   const on = all.filter((m) => m.enabled && !m.shadowed).length;
   const master = values.Mods === "Off"
-    ? `<span class="dot warn calm"></span>Mods are Off: none loads at the next start, whatever is turned on below.`
-    : `<span class="dot calm"></span>${on ? `${on} mod${on === 1 ? "" : "s"} load${on === 1 ? "s" : ""} at the next start.` : "No mod is turned on."}`;
+    ? `<span class="dot warn calm"></span>${esc(t("ui.mods.master_off"))}`
+    : `<span class="dot calm"></span>${esc(on ? tn("ui.mods.loading", on) : t("ui.mods.none_on"))}`;
   const note = modsWork
     ? `<span class="dot busy"></span>${esc(modsWork)}…`
     : lock
-      ? `<span class="dot warn calm"></span>${running ? "The game is running" : "The game is starting, or shaders compile, or an update runs"}: changes wait until that is done.`
+      ? `<span class="dot warn calm"></span>${esc(running ? t("ui.mods.wait_running") : t("ui.mods.wait_busy"))}`
       : "";
   const top = `<section class="card reveal ${dragging && !lock ? "drop" : ""}" style="--i:1">
-    <div class="ch"><div><h2>Mods folder</h2><p class="desc">The master switch (the same as System › Mods). Turned off here, a mod waits in the folder <b>mods\\disabled</b>, which the game does not load from; the classic launcher sees it the same way.</p></div></div>
+    <div class="ch"><div><h2>${esc(t("ui.mods.folder"))}</h2><p class="desc">${th("ui.mods.folder_desc", { folder: "<b>mods\\disabled</b>" })}</p></div></div>
     <div class="rows">${s ? row(s) : ""}</div>
     <div class="snote first mline">${master}</div>
     <div class="btns">
-      <button class="btn acc" data-mods="add" ${lock || modsWork ? "disabled" : ""}>${ICON_PLUS}Add a mod…</button>
-      <button class="btn" data-open="mods">${ICON_OPEN}Open folder</button>
-      <span class="snote">${note || "Or drop a .dll, .asi or .zip on this page."}</span>
+      <button class="btn acc" data-mods="add" ${lock || modsWork ? "disabled" : ""}>${ICON_PLUS}${esc(t("ui.mods.add"))}</button>
+      <button class="btn" data-open="mods">${ICON_OPEN}${esc(t("ui.mods.open_folder"))}</button>
+      <span class="snote">${note || esc(t("ui.mods.drop_hint"))}</span>
     </div>
   </section>`;
   const list = !modList
-    ? `<p class="desc">${modsErr ? esc(modsErr) : "Reading the mods folders…"}</p>`
+    ? `<p class="desc">${esc(modsErr || t("ui.mods.reading"))}</p>`
     : all.length
       ? `<div class="mods">${all.map(modRow).join("")}</div>`
-      : `<p class="desc">No mods yet. Add one with <b>Add a mod…</b>, or drop its .dll, .asi or .zip here.</p>`;
+      : `<p class="desc">${th("ui.mods.empty", { add: `<b>${esc(t("ui.mods.add"))}</b>` })}</p>`;
   const where = modList?.folders.length
-    ? `<p class="fine-list">Read from ${modList.folders.map((f) => `<b title="${esc(f.path)}">${esc(f.label)}</b>`).join(", ")}, in that order: of two mods with the same name, the first loads.</p>`
+    ? `<p class="fine-list">${th("ui.mods.read_from", { folders: modList.folders.map((f) => `<b title="${esc(f.path)}">${esc(f.label)}</b>`).join(", ") })}</p>`
     : "";
-  const mods = `<section class="card reveal" style="--i:2"><div class="ch"><div><h2>Installed</h2><p class="desc">A mod is a program that runs inside the game with the game's rights. Its SHA-256 identifies the exact file.</p></div>
-      <button class="btn sm" data-mods="reload" ${modsWork ? "disabled" : ""}>${ICON_RESTART}Read again</button></div>
+  const mods = `<section class="card reveal" style="--i:2"><div class="ch"><div><h2>${esc(t("ui.mods.installed"))}</h2><p class="desc">${esc(t("ui.mods.installed_desc"))}</p></div>
+      <button class="btn sm" data-mods="reload" ${modsWork ? "disabled" : ""}>${ICON_RESTART}${esc(t("ui.mods.read_again"))}</button></div>
     ${list}${where}</section>`;
   return `${head}${top}${mods}`;
 }
 
 /** Runs a mod action: its buttons wait meanwhile, the list is read again after. */
 async function modsDo<T>(say: string, f: () => Promise<T>): Promise<T> {
-  if (modsWork) throw new Error("Another mod action is still running.");
+  if (modsWork) throw new Error(t("ui.mods.busy"));
   modsWork = say;
   render();
   try {
@@ -2012,8 +2012,8 @@ async function modToggle(key: string) {
   const m = findMod(key);
   if (!m || m.managed || modsWork || modsLocked()) return;
   const enable = !m.enabled;
-  await modsDo(enable ? "Turning on" : "Turning off", () => call("mods_set", { place: m.place, name: m.name, enable, companions: m.companions }))
-    .then(() => toast(enable ? `${m.name} is on: it loads at the next start.` : `${m.name} is off: it waits in ${m.place === "install" ? "mods" : m.folder}\\disabled.`),
+  await modsDo(enable ? t("ui.mods.turning_on") : t("ui.mods.turning_off"), () => call("mods_set", { place: m.place, name: m.name, enable, companions: m.companions }))
+    .then(() => toast(enable ? t("ui.mods.on_toast", { name: m.name }) : t("ui.mods.off_toast", { name: m.name, folder: m.place === "install" ? "mods" : m.folder })),
       (e) => toast(String(e), true));
 }
 
@@ -2023,17 +2023,17 @@ async function modRemove(key: string) {
   const files = [m.name, ...m.companions];
   await modal({
     icon: ICON_TRASH,
-    title: `Remove ${m.name}?`,
-    body: `<p>These go to the recycle bin, from where they can be put back:</p>
+    title: t("ui.mods.remove_ask", { name: m.name }),
+    body: `<p>${esc(t("ui.mods.remove_body"))}</p>
       <ul class="changes">${files.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>
-      <p class="fine">From ${esc(m.folder)}. Anything else the mod made elsewhere (its own settings or logs) stays.</p><div class="err" role="alert"></div>`,
-    buttons: [{ id: "cancel", label: "Cancel" }, { id: "remove", label: "Remove", kind: "acc" }],
+      <p class="fine">${esc(t("ui.mods.remove_from", { folder: m.folder }))}</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: t("ui.dlg.cancel") }, { id: "remove", label: t("ui.mods.remove"), kind: "acc" }],
     onAction: async (a, box) => {
       if (a !== "remove") return;
-      if (modsLocked()) { modalError(box, "Close the game first, then remove the mod."); return false; }
+      if (modsLocked()) { modalError(box, t("ui.mods.close_first_remove")); return false; }
       try {
-        await modsDo("Removing", () => call("mods_remove", { place: m.place, name: m.name, enabled: m.enabled, companions: m.companions }));
-        toast(`${m.name} is in the recycle bin.`);
+        await modsDo(t("ui.mods.removing"), () => call("mods_remove", { place: m.place, name: m.name, enabled: m.enabled, companions: m.companions }));
+        toast(t("ui.mods.removed", { name: m.name }));
       } catch (e) {
         modalError(box, String(e));
         return false;
@@ -2045,39 +2045,44 @@ async function modRemove(key: string) {
 /** Adds the .dll, .asi or .zip at `path`: what it holds, its SHA-256 and a warning first, then only on an explicit yes. */
 async function modAdd(path: string) {
   if (modsWork || modalOpen) return;
-  if (modsLocked()) { toast("Close the game first, then add the mod.", true); return; }
+  if (modsLocked()) { toast(t("ui.mods.close_first_add"), true); return; }
   let plan: AddPlan;
   try {
-    plan = await modsDo("Reading the mod", () => call<AddPlan>("mods_inspect", { path }));
+    plan = await modsDo(t("ui.mods.reading_mod"), () => call<AddPlan>("mods_inspect", { path }));
   } catch (e) {
     toast(String(e), true);
     return;
   }
   const item = (i: AddItem) => i.isMod
     ? `<li><b>${esc(i.name)}</b>${i.version ? ` ${esc(i.version)}` : ""}${i.product ? ` · ${esc(i.product)}` : ""} · ${size(i.size)}<code class="hash">SHA-256 ${esc(i.sha256)}</code></li>`
-    : `<li>${esc(i.name)}${i.folder ? `\\ (a folder, ${i.files} file${i.files === 1 ? "" : "s"})` : ` · ${size(i.size)}`}</li>`;
-  const clash = (list: string[], how: string, where: string) => list.length ? `<p class="fine">${how}, it replaces in <b>${where}</b>: ${esc(list.join(", "))}.</p>` : "";
+    : `<li>${i.folder ? esc(tn("ui.mods.add_folder", i.files, { name: i.name })) : `${esc(i.name)} · ${size(i.size)}`}</li>`;
+  // Added turned on, a mod replaces its namesake in mods; added turned off, in mods\disabled.
+  const clash = (list: string[], on: boolean) => {
+    if (!list.length) return "";
+    const p = { folder: `<b>${on ? "mods" : "mods\\disabled"}</b>`, files: esc(list.join(", ")) };
+    return `<p class="fine">${on ? th("ui.mods.clash_on", p) : th("ui.mods.clash_off", p)}</p>`;
+  };
   const clashes = plan.conflictsOn.length || plan.conflictsOff.length;
   const added = await modal({
     icon: ICON_MOD,
-    title: `Add ${plan.source}?`,
-    body: `<p>It puts these into the mods folder:</p>
+    title: t("ui.mods.add_ask", { name: plan.source }),
+    body: `<p>${esc(t("ui.mods.add_puts"))}</p>
       <ul class="changes">${plan.items.map(item).join("")}</ul>
-      <p class="warnbox">A mod is a program: it runs inside the game with the same rights as the game, so it can read, change and delete your files and send them anywhere. ViCity does not check what it does. Add it only if you trust where it came from, and compare the SHA-256 above with the one its author publishes.</p>
-      ${clashes ? `${clash(plan.conflictsOn, "Added turned on", "mods")}${clash(plan.conflictsOff, "Added turned off", "mods\\disabled")}
-        <label class="check"><input type="checkbox" id="m-replace"><i></i><span>Replace them (the old ones go to the recycle bin)</span></label>` : ""}
-      <label class="check"><input type="checkbox" id="m-trust"><i></i><span>I understand the risk and trust this mod</span></label>
+      <p class="warnbox">${esc(t("ui.mods.add_warn"))}</p>
+      ${clashes ? `${clash(plan.conflictsOn, true)}${clash(plan.conflictsOff, false)}
+        <label class="check"><input type="checkbox" id="m-replace"><i></i><span>${esc(t("ui.mods.replace"))}</span></label>` : ""}
+      <label class="check"><input type="checkbox" id="m-trust"><i></i><span>${esc(t("ui.mods.trust"))}</span></label>
       <div class="err" role="alert"></div>`,
-    buttons: [{ id: "cancel", label: "Cancel" }, { id: "off", label: "Add turned off" }, { id: "on", label: "Add and turn on", kind: "acc" }],
+    buttons: [{ id: "cancel", label: t("ui.dlg.cancel") }, { id: "off", label: t("ui.mods.add_off") }, { id: "on", label: t("ui.mods.add_on"), kind: "acc" }],
     onAction: async (a, box) => {
       if (a === "cancel") return;
-      if (!box.querySelector<HTMLInputElement>("#m-trust")!.checked) { modalError(box, "Tick that you understand the risk first."); return false; }
-      if (modsLocked()) { modalError(box, "Close the game first, then add the mod."); return false; }
+      if (!box.querySelector<HTMLInputElement>("#m-trust")!.checked) { modalError(box, t("ui.dlg.tick_risk")); return false; }
+      if (modsLocked()) { modalError(box, t("ui.mods.close_first_add")); return false; }
       const enable = a === "on";
       const replace = !!box.querySelector<HTMLInputElement>("#m-replace")?.checked;
       try {
-        await modsDo("Adding", () => call<string[]>("mods_add", { token: plan.token, enable, replace }));
-        toast(enable ? `${plan.source} added and on: it loads at the next start.` : `${plan.source} added, turned off: turn it on in the list when you want it.`);
+        await modsDo(t("ui.mods.adding"), () => call<string[]>("mods_add", { token: plan.token, enable, replace }));
+        toast(enable ? t("ui.mods.added_on", { name: plan.source }) : t("ui.mods.added_off", { name: plan.source }));
       } catch (e) {
         modalError(box, String(e));
         return false;
@@ -2091,15 +2096,15 @@ async function modsAct(a: string) {
   if (a === "reload") return loadMods();
   if (a !== "add" || modsWork || modsLocked()) return;
   const path = demo
-    ? "C:\\Users\\you\\Downloads\\FasterCars-1.2.zip"
-    : await openDialog({ title: "Pick a mod", filters: [{ name: "Mod (.dll, .asi, .zip)", extensions: ["dll", "asi", "zip"] }] });
+    ? "C:\\Users\\you\\Downloads\\FasterCars-1.2.zip" // i18n-ignore
+    : await openDialog({ title: t("ui.mods.pick"), filters: [{ name: t("ui.mods.pick_filter"), extensions: ["dll", "asi", "zip"] }] });
   if (typeof path === "string") await modAdd(path);
 }
 
 /** Files dropped on the window: added on the Mods page, one at a time. */
 function modsDrop(paths: string[]) {
   if (page !== "mods" || !paths.length) return;
-  if (paths.length > 1) toast("One mod at a time: the first is added.", true);
+  if (paths.length > 1) toast(t("ui.mods.one_at_a_time"), true);
   modAdd(paths[0]);
 }
 
@@ -2114,72 +2119,14 @@ interface TuneReport {
 }
 interface TuneState { running: boolean; progress: TuneProgress | null; last: TuneReport | null; recovered: string[] | null }
 
-/** Tune's English texts, whole sentences with {0}-style places (for the translations to come). The steps are
- *  tune.rs STEPS, in the same order. */
-const TUNE = {
-  title: "Tune for a frame rate",
-  desc: "A benchmark: the game starts and closes by itself up to 6 times (up to 25 minutes) to find the most world detail that holds the frame rate you pick on this PC. Nothing changes until you take the result.",
-  button: "Tune for {0} fps",
-  lastReached: "Last result for {1} fps: {0}.",
-  lastClosest: "Last result for {0} fps (none held it): {1}.",
-  lastNone: "Last result: no reading.",
-  show: "Show result",
-  askTitle: "Tune for {0} fps?",
-  askBody: "This runs the game as a test, not to play. It starts and closes by itself up to 6 times (about 3 to 4 minutes each, so up to 25 minutes). Each time it presses through the menus, loads your save and turns the camera around the busiest view, to find the most world detail that holds {0} fps on this PC.",
-  askPicture: "Your profile stays. The runs use 1080p with {0} at native size (anti-aliasing only), no frame rate cap and no frame generation.",
-  askKeep: "ViCity first keeps a copy of your settings, your saves and the files a start changes, and puts them back afterwards, also when you stop it or the game crashes. The result is a suggestion: nothing changes until you take it.",
-  askHands: "Don't touch the mouse, keyboard or controller until the result shows.",
-  askStart: "Start Tune",
-  cancel: "Cancel",
-  running: "Tuning for {0} fps",
-  stepLine: "Step {0} of up to {1}: {2}",
-  copying: "Keeping a copy of your settings, saves and files",
-  preparing: "Preparing the game",
-  loading: "Loading into the world · {0}",
-  measuring: "Measuring · {0} of {1} s",
-  closing: "Closing the game",
-  stopping: "Stopping: closing the game",
-  restoring: "Putting your settings and files back",
-  hands: "Don't touch the mouse, keyboard or controller: the game is being played by a script. Stop closes the game and puts everything back.",
-  stop: "Stop",
-  stopAsk: "Stop Tune? The game closes and your settings and files are put back. The steps measured so far are shown.",
-  closeAsk: "Tune is running.\n\nStop it and close? The game closes and your settings and files are put back first.",
-  runFps: "{0} fps",
-  runReached: "{0} fps · holds {1}",
-  runEnded: "No reading: the game closed after {0}",
-  runNoWorld: "No reading: it did not get into the world",
-  runFew: "No reading: too few frames measured",
-  headReached: "Recommended: {0}",
-  headClosest: "No step held {0} fps",
-  headNone: "Nothing to recommend",
-  headStopped: "Tune stopped",
-  headFailed: "Tune could not finish",
-  whyReached: "The most detailed step that held {0} fps ({1} fps measured). Steps go from the most detail to the least, and Tune stops at the first that holds the frame rate.",
-  whyClosest: "Suggested, as the step that came closest: {0} ({1} fps). A lower frame rate, or a lower profile, leaves more headroom.",
-  whyNone: "No run stayed in the world long enough to measure: the game may have closed, crashed or not loaded the save. The run logs (Tools › Logs) show why.",
-  stoppedNote: "Stopped after {0} of up to {1} steps: the steps after it were not tried.",
-  failedNote: "Tune ended there because the game did not start: {0}",
-  changes: "Taking it sets these:",
-  same: "Your settings already match it.",
-  notApplied: "Nothing has been changed. The classic launcher saved Tune's result by itself; here it is yours to take or leave.",
-  putBack: "Everything Tune changed while it ran was put back: your settings, saves and files are as they were.",
-  notPutBack: "These could not be put back (a program may hold them). Until they are, Play and changes to settings, saves and mods wait, since putting them back would undo those. ViCity tries again at the next of these and when it next starts:",
-  report: "The report is in {0}.",
-  take: "Use these settings",
-  close: "Close",
-  taken1: "1 setting taken from Tune",
-  takenN: "{0} settings taken from Tune",
-  recovered: "A Tune that was cut short (the launcher closed during it) has been undone: your settings, saves and files are as they were before it.",
-  recoveredBad: "A Tune that was cut short could not be undone completely. These are still as Tune left them. Until they are put back, Play and changes to settings, saves and mods wait; ViCity tries again at the next of these and when it next starts:",
-  busyPlay: "Tune is running. Stop it first, or wait for its result.",
-};
+/** The steps' names: tune.rs STEPS, in the same order. */
 const TUNE_STEPS = [
-  "The profile's detail",
-  "Draw distance 0.75, grass 0.5",
-  "Draw distance 0.75, grass 0.25, small objects 2",
-  "Draw distance 0.5, grass 0.25, small objects 4",
-  "As above, shadows and reflections medium",
-  "As above, upscaler Quality (renders at 2/3 size)",
+  () => t("ui.tune.step.profile"),
+  () => t("ui.tune.step.draw075_grass05"),
+  () => t("ui.tune.step.draw075_grass025_small2"),
+  () => t("ui.tune.step.draw05_grass025_small4"),
+  () => t("ui.tune.step.shadows_medium"),
+  () => t("ui.tune.step.upscaler_quality"),
 ];
 const TUNE_TARGETS = ["30", "40", "45", "50", "60", "75", "90", "120"];
 const ICON_GAUGE = '<svg viewBox="0 0 24 24"><path d="M4.5 18a9 9 0 1 1 15 0"/><path d="M12 13.5l4-5"/><circle cx="12" cy="14" r="1.6"/></svg>';
@@ -2194,14 +2141,14 @@ let tuneView = false;
 let tuneCall = false;
 let tuneStopping = false;
 
-const stepName = (i: number) => TUNE_STEPS[i] ?? `#${i + 1}`;
+const stepName = (i: number) => TUNE_STEPS[i]?.() ?? `#${i + 1}`;
 const fps1 = (f: number) => f.toFixed(1);
 const mmss = (secs: number) => `${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, "0")}`;
 
 function runLine(r: TuneRun, target: number): string {
-  if (r.fps !== null) return r.fps >= target ? fmt(TUNE.runReached, fps1(r.fps), target) : fmt(TUNE.runFps, fps1(r.fps));
-  if (r.endedEarly) return fmt(TUNE.runEnded, mmss(r.secs));
-  return r.world ? TUNE.runFew : TUNE.runNoWorld;
+  if (r.fps !== null) return r.fps >= target ? t("ui.tune.run_reached", { fps: fps1(r.fps), target }) : t("ui.tune.run_fps", { fps: fps1(r.fps) });
+  if (r.endedEarly) return t("ui.tune.run_ended", { time: mmss(r.secs) });
+  return r.world ? t("ui.tune.run_few") : t("ui.tune.run_no_world");
 }
 
 /** The runs as bars against the target (the target's line drawn across). */
@@ -2219,13 +2166,13 @@ function runBars(runs: TuneRun[], target: number, kept: number | null, live: num
 
 function phaseLine(p: TuneProgress): string {
   switch (p.phase) {
-    case "copying": return TUNE.copying;
-    case "preparing": return TUNE.preparing;
-    case "loading": return fmt(TUNE.loading, mmss(p.secs));
-    case "measuring": return fmt(TUNE.measuring, Math.min(p.secs, 100), 100);
-    case "closing": return TUNE.closing;
-    case "stopping": return TUNE.stopping;
-    case "restoring": return TUNE.restoring;
+    case "copying": return t("ui.tune.copying");
+    case "preparing": return t("ui.tune.preparing");
+    case "loading": return t("ui.tune.loading", { time: mmss(p.secs) });
+    case "measuring": return t("ui.tune.measuring", { secs: Math.min(p.secs, 100), total: 100 });
+    case "closing": return t("ui.tune.closing");
+    case "stopping": return t("ui.tune.stopping");
+    case "restoring": return t("ui.tune.restoring");
     default: return p.phase;
   }
 }
@@ -2237,9 +2184,9 @@ function tuneDiff(r: TuneReport): [string, string][] {
 
 function tuneHead(r: TuneReport): [string, string] {
   const o = r.outcome;
-  if (o.kept === null) return [r.failed ? TUNE.headFailed : r.stopped ? TUNE.headStopped : TUNE.headNone, TUNE.whyNone];
-  if (o.reached) return [fmt(TUNE.headReached, stepName(o.kept)), fmt(TUNE.whyReached, r.target, fps1(o.fps ?? 0))];
-  return [fmt(TUNE.headClosest, r.target), fmt(TUNE.whyClosest, stepName(o.kept), fps1(o.fps ?? 0))];
+  if (o.kept === null) return [r.failed ? t("ui.tune.head_failed") : r.stopped ? t("ui.tune.head_stopped") : t("ui.tune.head_none"), t("ui.tune.why_none")];
+  if (o.reached) return [t("ui.tune.head_reached", { step: stepName(o.kept) }), t("ui.tune.why_reached", { target: r.target, fps: fps1(o.fps ?? 0) })];
+  return [t("ui.tune.head_closest", { target: r.target }), t("ui.tune.why_closest", { step: stepName(o.kept), fps: fps1(o.fps ?? 0) })];
 }
 
 /** The window over the page while Tune runs (it cannot be closed: Stop ends Tune), then its answer. */
@@ -2250,13 +2197,13 @@ function tuneLayer(): string {
     const frac = p.phase === "measuring" ? Math.min(1, p.secs / 100) : 0;
     const pct = ((Math.min(p.runs.length, p.steps) + (live !== null ? frac : 0)) / p.steps) * 100;
     return `<div class="modal-wrap tune-wrap"><div class="modal wide tune" role="dialog" aria-modal="true" aria-labelledby="t-title">
-      <div class="mi">${ICON_GAUGE}</div><h2 id="t-title">${esc(fmt(TUNE.running, p.target))}</h2>
-      <p class="tstep">${esc(fmt(TUNE.stepLine, Math.min(p.step + 1, p.steps), p.steps, stepName(p.step)))}</p>
-      <div class="snote first"><span class="dot busy"></span>${esc(tuneStopping && p.phase !== "restoring" ? TUNE.stopping : phaseLine(p))}</div>
+      <div class="mi">${ICON_GAUGE}</div><h2 id="t-title">${esc(t("ui.tune.running", { fps: p.target }))}</h2>
+      <p class="tstep">${esc(t("ui.tune.step_line", { step: Math.min(p.step + 1, p.steps), steps: p.steps, name: stepName(p.step) }))}</p>
+      <div class="snote first"><span class="dot busy"></span>${esc(tuneStopping && p.phase !== "restoring" ? t("ui.tune.stopping") : phaseLine(p))}</div>
       <div class="track tune-track"><i style="--p:${pct.toFixed(1)}%"></i></div>
       ${p.runs.length || live !== null ? runBars(p.runs, p.target, null, live) : ""}
-      <p class="warnbox">${esc(TUNE.hands)}</p>
-      <div class="actions"><button class="btn" data-tune="stop" ${tuneStopping || p.phase === "restoring" ? "disabled" : ""}>${ICON_STOP}${esc(TUNE.stop)}</button></div>
+      <p class="warnbox">${esc(t("ui.tune.hands"))}</p>
+      <div class="actions"><button class="btn" data-tune="stop" ${tuneStopping || p.phase === "restoring" ? "disabled" : ""}>${ICON_STOP}${esc(t("ui.tune.stop"))}</button></div>
     </div></div>`;
   }
   if (!tuneRep || !tuneView) return "";
@@ -2265,22 +2212,22 @@ function tuneLayer(): string {
   const diff = tuneDiff(r);
   const rows = diff.map(([k, v]) => `<li><b>${esc(labelOf(k))}</b>: ${esc(shown(k, unstar(values[k] ?? DEFAULTS[k] ?? "")))} → ${esc(v)}</li>`).join("");
   const notes = [
-    r.stopped ? `<p>${esc(fmt(TUNE.stoppedNote, r.runs.length, r.steps))}</p>` : "",
-    r.failed ? `<p class="warnbox">${esc(fmt(TUNE.failedNote, r.failed))}</p>` : "",
+    r.stopped ? `<p>${esc(t("ui.tune.stopped_note", { done: r.runs.length, steps: r.steps }))}</p>` : "",
+    r.failed ? `<p class="warnbox">${esc(t("ui.tune.failed_note", { error: r.failed }))}</p>` : "",
   ].join("");
   const put = r.restoreProblems.length
-    ? `<div class="warnbox"><p>${esc(TUNE.notPutBack)}</p><ul class="changes">${r.restoreProblems.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>`
-    : `<p class="fine">${esc(TUNE.putBack)}</p>`;
+    ? `<div class="warnbox"><p>${esc(t("ui.tune.not_put_back"))}</p><ul class="changes">${r.restoreProblems.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>`
+    : `<p class="fine">${esc(t("ui.tune.put_back"))}</p>`;
   const take = r.picks.length
-    ? `${diff.length ? `<p>${esc(TUNE.changes)}</p><ul class="changes">${rows}</ul>` : `<p>${esc(TUNE.same)}</p>`}<p class="fine">${esc(TUNE.notApplied)}</p>`
+    ? `${diff.length ? `<p>${esc(t("ui.tune.changes"))}</p><ul class="changes">${rows}</ul>` : `<p>${esc(t("ui.tune.same"))}</p>`}<p class="fine">${esc(t("ui.tune.not_applied"))}</p>`
     : "";
   return `<div class="modal-wrap tune-wrap" data-tune-bg><div class="modal wide tune" role="dialog" aria-modal="true" aria-labelledby="t-title">
     <div class="mi">${ICON_GAUGE}</div><h2 id="t-title">${esc(head)}</h2>
     <p>${esc(why)}</p>${notes}
     ${r.runs.length ? runBars(r.runs, r.target, r.outcome.kept, null) : ""}
     ${take}${put}
-    ${r.file ? `<p class="fine">${esc(fmt(TUNE.report, r.file))}</p>` : ""}
-    <div class="actions">${r.file ? `<button class="btn lead" data-tune="logs">${ICON_FOLDER}Logs</button>` : ""}<button class="btn" data-tune="close">${esc(TUNE.close)}</button>${diff.length ? `<button class="btn acc" data-tune="take">${esc(TUNE.take)}</button>` : ""}</div>
+    ${r.file ? `<p class="fine">${esc(t("ui.tune.report", { file: r.file }))}</p>` : ""}
+    <div class="actions">${r.file ? `<button class="btn lead" data-tune="logs">${ICON_FOLDER}${esc(t("ui.tune.logs"))}</button>` : ""}<button class="btn" data-tune="close">${esc(t("ui.dlg.close"))}</button>${diff.length ? `<button class="btn acc" data-tune="take">${esc(t("ui.tune.take"))}</button>` : ""}</div>
   </div></div>`;
 }
 
@@ -2291,12 +2238,12 @@ function tuneCard(i: number): string {
   let last = "";
   if (tuneRep && !tuneView) {
     const o = tuneRep.outcome;
-    const text = o.kept === null ? TUNE.lastNone : o.reached ? fmt(TUNE.lastReached, stepName(o.kept), tuneRep.target) : fmt(TUNE.lastClosest, tuneRep.target, stepName(o.kept));
-    last = `<div class="tlast"><span class="dot ${o.reached ? "calm" : "warn calm"}"></span><span>${esc(text)}</span><button class="btn sm" data-tune="show">${esc(TUNE.show)}</button></div>`;
+    const text = o.kept === null ? t("ui.tune.last_none") : o.reached ? t("ui.tune.last_reached", { step: stepName(o.kept), fps: tuneRep.target }) : t("ui.tune.last_closest", { fps: tuneRep.target, step: stepName(o.kept) });
+    last = `<div class="tlast"><span class="dot ${o.reached ? "calm" : "warn calm"}"></span><span>${esc(text)}</span><button class="btn sm" data-tune="show">${esc(t("ui.tune.show"))}</button></div>`;
   }
   return `<section class="card reveal" style="--i:${i}">
-    <div class="ch"><div><h2>${esc(TUNE.title)}</h2><p class="desc">${esc(TUNE.desc)}</p></div></div>
-    <div class="tune-row">${seg}<button class="btn acc" data-tune="start" ${can ? "" : "disabled"}>${ICON_GAUGE}${esc(fmt(TUNE.button, tuneTarget))}</button></div>
+    <div class="ch"><div><h2>${esc(t("ui.tune.title"))}</h2><p class="desc">${esc(t("ui.tune.desc"))}</p></div></div>
+    <div class="tune-row">${seg}<button class="btn acc" data-tune="start" ${can ? "" : "disabled"}>${ICON_GAUGE}${esc(t("ui.tune.button", { fps: tuneTarget }))}</button></div>
     ${last}
   </section>`;
 }
@@ -2306,10 +2253,10 @@ async function tuneStart() {
   const target = +tuneTarget;
   const go = await modal({
     icon: ICON_GAUGE,
-    title: fmt(TUNE.askTitle, target),
-    body: `<p>${esc(fmt(TUNE.askBody, target))}</p><p>${esc(fmt(TUNE.askPicture, boot.hardware.rtx ? "DLSS" : "FSR"))}</p>
-      <p class="fine">${esc(TUNE.askKeep)}</p><p class="warnbox">${esc(TUNE.askHands)}</p>`,
-    buttons: [{ id: "cancel", label: TUNE.cancel }, { id: "go", label: TUNE.askStart, kind: "acc" }],
+    title: t("ui.tune.ask_title", { fps: target }),
+    body: `<p>${esc(t("ui.tune.ask_body", { fps: target }))}</p><p>${esc(t("ui.tune.ask_picture", { upscaler: boot.hardware.rtx ? "DLSS" : "FSR" }))}</p>
+      <p class="fine">${esc(t("ui.tune.ask_keep"))}</p><p class="warnbox">${esc(t("ui.tune.ask_hands"))}</p>`,
+    buttons: [{ id: "cancel", label: t("ui.dlg.cancel") }, { id: "go", label: t("ui.tune.ask_start"), kind: "acc" }],
   });
   if (go !== "go" || tuneProg || running || starting()) return;
   await flush();
@@ -2338,7 +2285,7 @@ async function tuneStart() {
 
 async function tuneStop() {
   if (!tuneProg || tuneStopping) return;
-  if (!(await ask(TUNE.stopAsk, { title: "ViCity", kind: "warning" }).catch(() => false))) return;
+  if (!(await ask(t("ui.tune.stop_ask"), { title: "ViCity", kind: "warning" }).catch(() => false))) return;
   tuneStopping = true;
   render();
   await call("tune_stop").catch(() => {});
@@ -2348,7 +2295,7 @@ function tuneTake() {
   if (!tuneRep) return;
   const diff = tuneDiff(tuneRep);
   for (const [k, v] of diff) set(k, v);
-  toast(diff.length === 1 ? TUNE.taken1 : fmt(TUNE.takenN, diff.length));
+  toast(tn("ui.tune.taken", diff.length));
   tuneView = false;
   render();
 }
@@ -2395,11 +2342,11 @@ async function tuneSync(first: boolean) {
   }
   render();
   if (first && st.recovered) {
-    if (!st.recovered.length) toast(TUNE.recovered);
+    if (!st.recovered.length) toast(t("ui.tune.recovered"));
     else await modal({
-      icon: ICON_CRASH, title: TUNE.headFailed,
-      body: `<p>${esc(TUNE.recoveredBad)}</p><ul class="changes">${st.recovered.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`,
-      buttons: [{ id: "ok", label: TUNE.close, kind: "acc" }],
+      icon: ICON_CRASH, title: t("ui.tune.head_failed"),
+      body: `<p>${esc(t("ui.tune.recovered_bad"))}</p><ul class="changes">${st.recovered.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`,
+      buttons: [{ id: "ok", label: t("ui.dlg.close"), kind: "acc" }],
     });
   }
 }
@@ -2418,21 +2365,21 @@ function demoTune(kind: string): TuneReport {
   const base = { target: 60, steps: 6, restoreProblems: [] as string[], file, failed: null as string | null, stopped: false };
   if (kind === "stopped") return { ...base, runs: [run(0, 41.2), run(1, 47.9)], outcome: { kept: 1, fps: 47.9, reached: false }, picks: picks(1), stopped: true };
   if (kind === "none") return { ...base, runs: [run(0, null, { endedEarly: true, secs: 131 }), run(1, null, { world: false, secs: 420 })], outcome: { kept: null, fps: null, reached: false }, picks: [] };
-  if (kind === "failed") return { ...base, runs: [run(0, 52.4)], outcome: { kept: 0, fps: 52.4, reached: false }, picks: picks(0), failed: "Windows did not let jaxe.exe start (Access is denied.). If a security prompt or your antivirus asked about jaxe.exe, allow it, then press Play again.", restoreProblems: ["D:\\Games\\ViCity\\bin\\winmm.dll: The process cannot access the file because it is being used by another process."] };
+  if (kind === "failed") return { ...base, runs: [run(0, 52.4)], outcome: { kept: 0, fps: 52.4, reached: false }, picks: picks(0), failed: "Windows did not let jaxe.exe start (Access is denied.). If a security prompt or your antivirus asked about jaxe.exe, allow it, then press Play again.", restoreProblems: ["D:\\Games\\ViCity\\bin\\winmm.dll: The process cannot access the file because it is being used by another process."] }; // i18n-ignore: made-up data of the dev preview
   return { ...base, runs: [run(0, 44.8), run(1, 53.1), run(2, 61.7)], outcome: { kept: 2, fps: 61.7, reached: true }, picks: picks(2) };
 }
 
 // ---- shell ------------------------------------------------------------------------
 
 const NAV = [
-  { id: "play", name: "Home", icon: '<path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>' },
-  { id: "graphics", name: "Graphics", icon: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>' },
-  { id: "detail", name: "Detail", icon: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>' },
-  { id: "saves", name: "Saves", icon: '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>' },
-  { id: "mods", name: "Mods", icon: '<path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3z"/>' },
-  { id: "system", name: "System", icon: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/>' },
-  { id: "setup", name: "PC setup", icon: '<path d="M3 12h4l3-8 4 16 3-8h4"/>' },
-  { id: "tools", name: "Tools", icon: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/>' },
+  { id: "play", name: () => t("ui.nav.play"), icon: '<path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>' },
+  { id: "graphics", name: () => t("ui.nav.graphics"), icon: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>' },
+  { id: "detail", name: () => t("ui.nav.detail"), icon: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>' },
+  { id: "saves", name: () => t("ui.nav.saves"), icon: '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>' },
+  { id: "mods", name: () => t("ui.nav.mods"), icon: '<path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3z"/>' },
+  { id: "system", name: () => t("ui.nav.system"), icon: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/>' },
+  { id: "setup", name: () => t("ui.nav.setup"), icon: '<path d="M3 12h4l3-8 4 16 3-8h4"/>' },
+  { id: "tools", name: () => t("ui.nav.tools"), icon: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/>' },
 ];
 
 function shell() {
@@ -2442,14 +2389,14 @@ function shell() {
     <span class="brand" data-tauri-drag-region>ViCity</span>
     <span class="spacer" data-tauri-drag-region></span>
     <div class="win">
-      <button id="w-min" title="Minimize"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
-      <button id="w-max" title="Maximize"><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1"/></svg></button>
-      <button id="w-close" class="x" title="Close"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
+      <button id="w-min" title="${esc(t("ui.win.minimize"))}"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
+      <button id="w-max" title="${esc(t("ui.win.maximize"))}"><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1"/></svg></button>
+      <button id="w-close" class="x" title="${esc(t("ui.win.close"))}"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
     </div>
   </header>
   <nav class="rail">
     <div class="navs"><span class="pill"></span>
-      ${NAV.map((n) => `<button class="nav" data-page="${n.id}"><svg viewBox="0 0 24 24">${n.icon}</svg><span>${n.name}</span></button>`).join("")}
+      ${NAV.map((n) => `<button class="nav" data-page="${n.id}"><svg viewBox="0 0 24 24">${n.icon}</svg><span>${esc(n.name())}</span></button>`).join("")}
     </div>
     <span class="grow"></span>
     <div id="launch"></div>
@@ -2462,11 +2409,11 @@ function shell() {
   $("#w-max").onclick = () => !demo && getCurrentWindow().toggleMaximize();
   $("#w-close").onclick = async () => {
     // Closing ends a compile that runs (else jaxe.exe would go on with no window): asked first.
-    if (compiling && !(await ask(STOP_ASK, { title: "ViCity", kind: "warning" }).catch(() => false))) return;
-    if (updStep && !(await ask(UPDATE_ASK, { title: "ViCity", kind: "warning" }).catch(() => false))) return;
+    if (compiling && !(await ask(t("ui.win.compile_ask"), { title: "ViCity", kind: "warning" }).catch(() => false))) return;
+    if (updStep && !(await ask(t("ui.win.update_ask"), { title: "ViCity", kind: "warning" }).catch(() => false))) return;
     // Closing stops Tune first: its game closes and everything is put back, then the launcher closes.
     if (tuneProg) {
-      if (!(await ask(TUNE.closeAsk, { title: "ViCity", kind: "warning" }).catch(() => false))) return;
+      if (!(await ask(t("ui.tune.close_ask"), { title: "ViCity", kind: "warning" }).catch(() => false))) return;
       tuneStopping = true;
       render();
     }
@@ -2776,20 +2723,18 @@ function modalError(box: HTMLElement, text: string) {
   if (e) { e.textContent = text; e.classList.toggle("on", !!text); }
 }
 
-const PRIVACY = "Your user name, the PC's name and network addresses are taken out.";
-
 async function feedback() {
   if (modalOpen) return;
   await flush();
   await modal({
     icon: ICON_CHAT,
-    title: "Send feedback",
-    body: `<p>What happened, or what would you like? English if you can. It goes to the developers with jaxe's version and this PC's graphics card, processor and memory.</p>
-      <p class="fine">Nothing private, please: there is no reply.</p>
-      <textarea id="fb-text" maxlength="1500" placeholder="The game crashes when\u2026 / I'd like\u2026 / Works great on\u2026"></textarea>
-      <div class="under"><label class="check"><input type="checkbox" id="fb-logs" checked><i></i><span>Attach the newest logs and settings</span></label><span class="count" id="fb-count">0 / 1500</span></div>
-      <p class="fine">${esc(PRIVACY)}</p><div class="err" role="alert"></div>`,
-    buttons: [{ id: "cancel", label: "Cancel" }, { id: "send", label: "Send", kind: "acc" }],
+    title: t("ui.feedback.title"),
+    body: `<p>${esc(t("ui.feedback.lead"))}</p>
+      <p class="fine">${esc(t("ui.feedback.private"))}</p>
+      <textarea id="fb-text" maxlength="1500" placeholder="${esc(t("ui.feedback.placeholder"))}"></textarea>
+      <div class="under"><label class="check"><input type="checkbox" id="fb-logs" checked><i></i><span>${esc(t("ui.feedback.attach"))}</span></label><span class="count" id="fb-count">0 / 1500</span></div>
+      <p class="fine">${esc(t("ui.feedback.privacy"))}</p><div class="err" role="alert"></div>`,
+    buttons: [{ id: "cancel", label: t("ui.dlg.cancel") }, { id: "send", label: t("ui.feedback.send"), kind: "acc" }],
     dirty: (box) => !!box.querySelector<HTMLTextAreaElement>("#fb-text")?.value.trim(),
     onOpen: (box) => {
       const t = box.querySelector<HTMLTextAreaElement>("#fb-text")!;
@@ -2799,13 +2744,13 @@ async function feedback() {
     onAction: async (id, box) => {
       if (id !== "send") return;
       const words = box.querySelector<HTMLTextAreaElement>("#fb-text")!.value.trim();
-      if (words.length < 10) { modalError(box, "Write a few words first."); box.querySelector<HTMLElement>("#fb-text")!.focus(); return false; }
+      if (words.length < 10) { modalError(box, t("ui.feedback.too_short")); box.querySelector<HTMLElement>("#fb-text")!.focus(); return false; }
       const btn = box.querySelector<HTMLButtonElement>('[data-m="send"]')!;
-      btn.textContent = "Sending\u2026";
+      btn.textContent = t("ui.dlg.sending");
       try {
         toast(await call<string>("send_report", { kind: "feedback", message: words, withLogs: box.querySelector<HTMLInputElement>("#fb-logs")!.checked }));
       } catch (e) {
-        btn.textContent = "Try again";
+        btn.textContent = t("ui.dlg.try_again");
         modalError(box, String(e));
         return false;
       }
@@ -2816,7 +2761,7 @@ async function feedback() {
 async function saveLogs() {
   try {
     const path = await call<string>("save_logs");
-    toast(`Logs saved to your desktop: ${path.split(/[\\/]/).pop()}. Attach that zip to your report.`);
+    toast(t("ui.logs.saved", { file: path.split(/[\\/]/).pop() ?? "" }));
   } catch (e) {
     toast(String(e), true);
   }
@@ -2828,11 +2773,11 @@ async function testerKey() {
   const has = !!(values.TesterKey ?? "").trim();
   await modal({
     icon: ICON_KEY,
-    title: "Tester key",
-    body: `<p>Only if the developers gave you one: paste your tester key (it starts with jxt_). Reports from this PC then go with it, in full and with your tester name.</p>
-      <p class="fine">${has ? "A tester key is set on this PC." : "No tester key is set on this PC."}</p>
+    title: t("ui.tester.title"),
+    body: `<p>${esc(t("ui.tester.lead"))}</p>
+      <p class="fine">${esc(has ? t("ui.tester.set") : t("ui.tester.not_set"))}</p>
       <input class="text wide" id="tk" spellcheck="false" autocomplete="off" placeholder="jxt_\u2026" value="${esc(values.TesterKey ?? "")}"><div class="err" role="alert"></div>`,
-    buttons: [...(has ? [{ id: "remove", label: "Remove", kind: "lead" as const }] : []), { id: "cancel", label: "Cancel" }, { id: "save", label: "Save", kind: "acc" }],
+    buttons: [...(has ? [{ id: "remove", label: t("ui.tester.remove"), kind: "lead" as const }] : []), { id: "cancel", label: t("ui.dlg.cancel") }, { id: "save", label: t("ui.tester.save"), kind: "acc" }],
     onOpen: (box) => {
       const i = box.querySelector<HTMLInputElement>("#tk")!;
       i.oninput = () => modalError(box, "");
@@ -2841,12 +2786,12 @@ async function testerKey() {
     onAction: (id, box) => {
       if (id === "save") {
         const v = box.querySelector<HTMLInputElement>("#tk")!.value.trim();
-        if (!/^jxt_[A-Za-z0-9_-]{16,100}$/.test(v)) { modalError(box, "That is no tester key: it starts with jxt_."); return false; }
+        if (!/^jxt_[A-Za-z0-9_-]{16,100}$/.test(v)) { modalError(box, t("ui.tester.invalid")); return false; }
         set("TesterKey", v);
-        toast("Tester key saved. Reports from this PC now go with it.");
+        toast(t("ui.tester.saved"));
       } else if (id === "remove") {
         set("TesterKey", "");
-        toast("Tester key removed.");
+        toast(t("ui.tester.removed"));
       }
     },
   });
@@ -2869,24 +2814,24 @@ async function crashCheck() {
     if (mode === "Always") {
       // Chosen by the user: sent without a question; only a report that arrived is mentioned.
       call<string>("send_report", { kind: "crash", message: "", withLogs: true })
-        .then(() => toast("The game crashed last time: a crash report went to the developers (System > Crash reports)."))
+        .then(() => toast(t("ui.crash.sent_always")))
         .catch(() => {});
     } else if (mode !== "Never") {
       const a = await modal({
         icon: ICON_CRASH,
-        title: "The game crashed last time",
-        body: `<p>Send a crash report to the developers of this jaxe build?</p>
-          <p class="fine">It holds the newest logs and settings: what you were doing (mission, place), why it crashed, and this PC's graphics card, processor and memory. ${esc(PRIVACY)}</p>
-          <p class="fine">System › Crash reports: Always sends without asking, Never does not send.</p><div class="err" role="alert"></div>`,
-        buttons: [{ id: "save", label: "Save logs instead", kind: "lead" }, { id: "skip", label: "Not now" }, { id: "send", label: "Send report", kind: "acc" }],
+        title: t("ui.crash.title"),
+        body: `<p>${esc(t("ui.crash.ask_send"))}</p>
+          <p class="fine">${esc(t("ui.crash.holds"))} ${esc(t("ui.feedback.privacy"))}</p>
+          <p class="fine">${esc(t("ui.crash.setting"))}</p><div class="err" role="alert"></div>`,
+        buttons: [{ id: "save", label: t("ui.crash.save_instead"), kind: "lead" }, { id: "skip", label: t("ui.crash.not_now") }, { id: "send", label: t("ui.crash.send"), kind: "acc" }],
         onAction: async (id, box) => {
           if (id !== "send") return;
           const btn = box.querySelector<HTMLButtonElement>('[data-m="send"]')!;
-          btn.textContent = "Sending\u2026";
+          btn.textContent = t("ui.dlg.sending");
           try {
             toast(await call<string>("send_report", { kind: "crash", message: "", withLogs: true }));
           } catch (e) {
-            btn.textContent = "Try again";
+            btn.textContent = t("ui.dlg.try_again");
             modalError(box, String(e));
             return false;
           }
@@ -2896,9 +2841,9 @@ async function crashCheck() {
     } else {
       const a = await modal({
         icon: ICON_CRASH,
-        title: "The game crashed last time",
-        body: `<p>Save the logs to your desktop for a bug report? They show what you were doing (mission, place) and why it crashed.</p>`,
-        buttons: [{ id: "skip", label: "Not now" }, { id: "save", label: "Save logs", kind: "acc" }],
+        title: t("ui.crash.title"),
+        body: `<p>${esc(t("ui.crash.ask_save"))}</p>`,
+        buttons: [{ id: "skip", label: t("ui.crash.not_now") }, { id: "save", label: t("ui.crash.save_logs"), kind: "acc" }],
       });
       if (a === "save") await saveLogs();
     }
@@ -2906,15 +2851,15 @@ async function crashCheck() {
     if (c.deviceRemoved && (values.CrashFix ?? "Auto") === "Auto" && boot.hardware.vendor === "AMD" && boot.hardware.family !== "RDNA2") {
       const a = await modal({
         icon: ICON_CRASH,
-        title: "Turn on the AMD crash fix?",
-        body: `<p>The crash was the graphics driver stopping the game (device removed). The AMD crash fix often stops these.</p>
-          <p class="fine">It can make some shadows flicker, and the next start builds the shaders again once (a few minutes). Graphics › AMD crash fix: set it back to Auto to undo.</p>`,
-        buttons: [{ id: "no", label: "Not now" }, { id: "yes", label: "Turn it on", kind: "acc" }],
+        title: t("ui.crash.amd_title"),
+        body: `<p>${esc(t("ui.crash.amd_body"))}</p>
+          <p class="fine">${esc(t("ui.crash.amd_fine"))}</p>`,
+        buttons: [{ id: "no", label: t("ui.crash.not_now") }, { id: "yes", label: t("ui.crash.amd_on"), kind: "acc" }],
       });
       if (a === "yes") {
-        set("CrashFix", "On (all AMD cards)");
+        set("CrashFix", "On (all AMD cards)"); // i18n-ignore: a value jaxe.ini keeps
         render();
-        toast("AMD crash fix on. The next start builds the shaders again once.");
+        toast(t("ui.crash.amd_done"));
       }
     }
   } finally {
@@ -2931,21 +2876,23 @@ const bytes = (b: number) => (b >= 1e9 ? gb(b) : size(b));
 function filesLine(): string {
   if (fullCheck) {
     const p = fullCheck.total ? Math.min(100, (fullCheck.done / fullCheck.total) * 100) : 0;
-    return `<div class="files"><div class="ft"><span>${fullStopping ? "Stopping…" : `Checking ${num(fullCheck.filesDone)} of ${num(fullCheck.files)} files · ${Math.floor(p)} %`}</span><small>${esc(fullCheck.current)}</small></div>
+    return `<div class="files"><div class="ft"><span>${esc(fullStopping ? t("ui.files.stopping") : tn("ui.files.checking_full", fullCheck.files, { n: num(fullCheck.files), done: num(fullCheck.filesDone), pct: Math.floor(p) }))}</span><small>${esc(fullCheck.current)}</small></div>
       <div class="track"><i style="--p:${p.toFixed(1)}%"></i></div></div>`;
   }
-  if (gcheck === undefined) return `<div class="files"><div class="fl">Checking the game files…</div></div>`;
+  if (gcheck === undefined) return `<div class="files"><div class="fl">${esc(t("ui.files.checking"))}</div></div>`;
   if (gcheck === null) return "";
   const r = gcheck;
-  const other = r.unlisted ? ` · ${num(r.unlisted)} other file${r.unlisted === 1 ? "" : "s"}` : "";
-  if (!r.build) return `<div class="files"><div class="fl">${esc(r.version ? `Version ${r.version}: n` : "N")}o list of this game's files, so they are not checked.</div></div>`;
+  const other = r.unlisted ? ` · ${esc(tn("ui.files.other", r.unlisted, { n: num(r.unlisted) }))}` : "";
+  if (!r.build) return `<div class="files"><div class="fl">${esc(r.version ? t("ui.files.no_list_version", { version: r.version }) : t("ui.files.no_list"))}</div></div>`;
   const bad = problems(r);
   if (bad.length) {
-    const names = bad.slice(0, 3).map((f) => f.path.split("/").pop()!).join(", ") + (bad.length > 3 ? ` and ${bad.length - 3} more` : "");
-    return `<div class="files"><div class="fl warn">${ICON_CRASH}<span>${num(bad.length)} file${bad.length === 1 ? "" : "s"} ${r.missing && !r.different ? "missing" : r.different && !r.missing ? "different" : "missing or different"}: ${esc(names)}${r.acknowledged ? " (you chose to play anyway)" : ""}</span></div></div>`;
+    const names = bad.slice(0, 3).map((f) => f.path.split("/").pop()!).join(", ") + (bad.length > 3 ? ` ${t("ui.files.and_more", { n: bad.length - 3 })}` : "");
+    const p = { n: num(bad.length), names };
+    const line = r.missing && !r.different ? tn("ui.files.bad_missing", bad.length, p) : r.different && !r.missing ? tn("ui.files.bad_different", bad.length, p) : tn("ui.files.bad_both", bad.length, p);
+    return `<div class="files"><div class="fl warn">${ICON_CRASH}<span>${esc(line)}${r.acknowledged ? ` ${esc(t("ui.files.played_anyway"))}` : ""}</span></div></div>`;
   }
-  if (r.unchecked) return `<div class="files"><div class="fl">${num(r.verified)} files verified; ${num(r.unchecked)} large one${r.unchecked === 1 ? " has" : "s have"} the right size and ${r.unchecked === 1 ? "is" : "are"} checked by Full check${other}</div></div>`;
-  return `<div class="files"><div class="fl ok">${ICON_OK}<span>Game files verified: all ${num(r.verified)} of version ${esc(r.build.split(" ").pop() ?? "")}${other}</span></div></div>`;
+  if (r.unchecked) return `<div class="files"><div class="fl">${esc(tn("ui.files.unchecked", r.unchecked, { n: num(r.unchecked), verified: num(r.verified) }))}${other}</div></div>`;
+  return `<div class="files"><div class="fl ok">${ICON_OK}<span>${esc(t("ui.files.verified", { n: num(r.verified), version: r.build.split(" ").pop() ?? "" }))}${other}</span></div></div>`;
 }
 
 /** The quick check (sizes, the executable and the small files), on start and when the game folder changes. */
@@ -2971,9 +2918,9 @@ async function fullFilesCheck() {
     gcheck = r;
     if (!r) return;
     const bad = problems(r).length;
-    if (r.cancelled) toast("Check stopped. What it hashed is kept: the next one goes on from there.");
-    else if (bad) toast(`${num(bad)} game file${bad === 1 ? " does" : "s do"} not match the known files. Play says which before the game starts.`, true);
-    else toast(`All ${num(r.verified)} game files verified.`);
+    if (r.cancelled) toast(t("ui.files.full_stopped"));
+    else if (bad) toast(tn("ui.files.full_bad", bad, { n: num(bad) }), true);
+    else toast(tn("ui.files.full_ok", r.verified, { n: num(r.verified) }));
   } catch (e) {
     toast(String(e), true);
   } finally {
@@ -3003,21 +2950,21 @@ async function filesGate(): Promise<boolean> {
 /** The warning about missing or differing files; true once the player ticked the risk and confirmed. */
 async function filesWarn(r: GameCheck): Promise<boolean> {
   const bad = problems(r);
-  const why = (f: GameFile) => f.state === "missing" ? "missing" : f.size !== f.expected ? `${bytes(f.size)}, should be ${bytes(f.expected)}` : "the right size, but different content";
-  const list = bad.slice(0, 10).map((f) => `<li><b>${esc(f.path)}</b> · ${why(f)}</li>`).join("") + (bad.length > 10 ? `<li>and ${bad.length - 10} more</li>` : "");
+  const why = (f: GameFile) => f.state === "missing" ? t("ui.files.why_missing") : f.size !== f.expected ? t("ui.files.why_size", { size: bytes(f.size), expected: bytes(f.expected) }) : t("ui.files.why_content");
+  const list = bad.slice(0, 10).map((f) => `<li><b>${esc(f.path)}</b> · ${esc(why(f))}</li>`).join("") + (bad.length > 10 ? `<li>${esc(t("ui.files.and_more", { n: bad.length - 10 }))}</li>` : "");
   const a = await modal({
     icon: ICON_BAD,
-    title: bad.length === 1 ? "A game file does not match" : `${bad.length} game files do not match`,
-    body: `<p>These files in the game folder are not the ones of the game version ViCity is made for (${esc(r.build)}):</p>
+    title: bad.length === 1 ? t("ui.files.warn_title_single") : tn("ui.files.warn_title", bad.length),
+    body: `<p>${esc(t("ui.files.warn_intro", { build: r.build }))}</p>
       <ul class="changes">${list}</ul>
-      <p class="warnbox">They may have been changed or damaged, belong to another version of the game, or not be the real files: ViCity cannot tell which. Its patches fit only the known files, so the game may crash, misbehave or not start. ViCity has not changed anything in the game folder.</p>
-      <p class="fine">Your answer is remembered for exactly these files. If any of them changes again, Play asks again.</p>
-      <label class="check"><input type="checkbox" id="f-risk"><i></i><span>I understand the risk</span></label>
+      <p class="warnbox">${esc(t("ui.files.warn_risk"))}</p>
+      <p class="fine">${esc(t("ui.files.warn_remembered"))}</p>
+      <label class="check"><input type="checkbox" id="f-risk"><i></i><span>${esc(t("ui.files.understand"))}</span></label>
       <div class="err" role="alert"></div>`,
-    buttons: [{ id: "cancel", label: "Cancel" }, { id: "start", label: "Start anyway", kind: "acc" }],
+    buttons: [{ id: "cancel", label: t("ui.dlg.cancel") }, { id: "start", label: t("ui.files.start_anyway"), kind: "acc" }],
     onAction: async (id, box) => {
       if (id !== "start") return;
-      if (!box.querySelector<HTMLInputElement>("#f-risk")!.checked) { modalError(box, "Tick that you understand the risk first."); return false; }
+      if (!box.querySelector<HTMLInputElement>("#f-risk")!.checked) { modalError(box, t("ui.dlg.tick_risk")); return false; }
       try {
         await call("verify_ack", { signature: r.signature });
       } catch (e) {
@@ -3032,17 +2979,17 @@ async function filesWarn(r: GameCheck): Promise<boolean> {
 }
 
 async function pickFolder() {
-  const dir = demo ? "D:\\Games\\Title" : await openDialog({ directory: true, title: "Pick the game folder" });
+  const dir = demo ? "D:\\Games\\Title" : await openDialog({ directory: true, title: t("ui.files.pick_folder") });
   if (typeof dir !== "string") return;
   try {
-    const t = await call<Title>("check_game_dir", { dir });
-    boot.title = t;
+    const title = await call<Title>("check_game_dir", { dir });
+    boot.title = title;
     set("GameDir", dir);
     // The saves are kept per title: the new one's, once the settings name it.
     saves = null;
     savesErr = "";
     render();
-    toast(`Game folder set: ${t.exe}`);
+    toast(t("ui.files.folder_set", { exe: title.exe }));
     await flush();
     loadSaves();
     gcheck = undefined;
@@ -3060,14 +3007,12 @@ function detailChoices(): Record<string, string[]> {
   return out;
 }
 
-const END_ASK = "The game is already running (it may still be starting, or be stuck with no window).\n\nEnd it and start again?";
-
 async function doPlay() {
   if (starting() || !ready() || compiling) return;
-  if (tuneProg) { toast(TUNE.busyPlay, true); return; }
-  if (updStep) { toast("An update is being installed. Play once it is done.", true); return; }
+  if (tuneProg) { toast(t("ui.tune.busy_play"), true); return; }
+  if (updStep) { toast(t("ui.playrun.updating"), true); return; }
   // The game would write the saves while they are copied.
-  if (savesWork) { toast("The saves are being copied. Start the game once that is done.", true); return; }
+  if (savesWork) { toast(t("ui.playrun.saves_busy"), true); return; }
   // Taken at once: a second press (a double-click, F5) while the question below is open does nothing.
   launching = true;
   // The game runs (or is stuck with no window): Play ends it and starts again, once confirmed.
@@ -3075,7 +3020,7 @@ async function doPlay() {
   if (running) {
     asking = true;
     // A dialog that fails counts as "no" (Play must not stay dead).
-    const end = await ask(END_ASK, { title: "ViCity", kind: "warning" }).catch(() => false).finally(() => (asking = false));
+    const end = await ask(t("ui.playrun.end_ask"), { title: "ViCity", kind: "warning" }).catch(() => false).finally(() => (asking = false));
     if (!end) {
       launching = false;
       render();
@@ -3114,7 +3059,7 @@ async function doPlay() {
         try {
           return await call<Started>("play", { force: f, detailChoices: detailChoices() });
         } catch (e2) {
-          throw String(e2) === "game-files" ? "The game files changed again while Play was starting. Press Play once more." : e2;
+          throw String(e2) === "game-files" ? t("ui.playrun.files_changed") : e2;
         }
       }
     };
@@ -3127,7 +3072,7 @@ async function doPlay() {
       running = true;
       asking = true;
       render();
-      const end = await ask(END_ASK, { title: "ViCity", kind: "warning" }).finally(() => (asking = false));
+      const end = await ask(t("ui.playrun.end_ask"), { title: "ViCity", kind: "warning" }).finally(() => (asking = false));
       if (!end) return;
       started = await play(true);
     }
@@ -3139,7 +3084,7 @@ async function doPlay() {
     const fresh = await call<Boot>("boot").catch(() => null);
     if (fresh) for (const [k, v] of Object.entries(fresh.settings)) if (!(k in pending)) values[k] = v;
     if (started?.warnings.length) toast(started.warnings.join("\n\n"), true);
-    else toast("Starting\u2026 the first start compiles shaders (a progress bar shows it).");
+    else toast(t("ui.playrun.starting"));
   } catch (e) {
     toast(String(e), true);
   } finally {
@@ -3150,10 +3095,6 @@ async function doPlay() {
   }
 }
 
-const REBUILD_ASK = "Rebuild every shader from scratch?\n\nThe compiled shaders are set aside (the newest set-aside copy stays beside the cache) and all of them are built again now: 10 to 30 minutes on every CPU core.\n\nFor a broken picture or a crash while loading. After an update, Compile is enough.";
-const STOP_ASK = "Shaders are still compiling.\n\nStop the compile and close? What is done is kept.";
-const UPDATE_ASK = "An update is being installed.\n\nClose anyway? A download is dropped. If files were already being put in place, the next start finishes or undoes it.";
-
 function refreshCache() {
   call<CacheInfo>("cache_info", { dir: values.CacheDir ?? "" }).then((c) => { cache = c; render(); }).catch(() => {});
 }
@@ -3162,22 +3103,23 @@ function refreshCache() {
 async function compileShaders(fresh: boolean) {
   if (compiling || starting() || running || !ready()) return;
   if (fresh) {
-    const yes = await ask(REBUILD_ASK, { title: "ViCity", kind: "warning" }).catch(() => false);
+    const yes = await ask(t("ui.compile.rebuild_ask"), { title: "ViCity", kind: "warning" }).catch(() => false);
     if (!yes || compiling || starting() || running) return;
   }
   compileCall = true;
   compileGen++;
-  compiling = { say: fresh ? "Setting the old shaders aside" : "Preparing the shader cache", done: 0, total: 0, secs: 0, fresh };
+  compiling = { say: fresh ? t("ui.compile.set_aside") : t("ui.compile.preparing"), done: 0, total: 0, secs: 0, fresh };
   rest();
   render();
   await flush();
   try {
     const r = await call<Compiled | null>("compile_shaders", { fresh });
-    if (r?.stopped) toast("Compile stopped. What was done is kept; the game builds the rest as it goes.");
-    else if (r && r.total === 0) toast("Every shader the game has met is compiled already. The game starts without compiling.");
+    if (r?.stopped) toast(t("ui.compile.stopped"));
+    else if (r && r.total === 0) toast(t("ui.compile.nothing"));
     else if (r) {
-      const slow = r.left ? ` The driver was slow on ${num(r.left)}: the game builds those.` : "";
-      toast(`${num(r.total - r.left)} shaders compiled in ${minutes(r.secs)}.${slow} The game starts without compiling now, until the next update or driver.`);
+      const done = r.total - r.left;
+      const p = { n: num(done), time: minutes(r.secs), slow: num(r.left) };
+      toast(r.left ? tn("ui.compile.done_slow", done, p) : tn("ui.compile.done", done, p));
     }
   } catch (e) {
     toast(String(e), true);
@@ -3193,7 +3135,7 @@ async function compileShaders(fresh: boolean) {
 
 async function stopCompile() {
   if (!compiling) return;
-  compiling = { ...compiling, say: "Stopping" };
+  compiling = { ...compiling, say: t("ui.compile.stopping") };
   render();
   await call("stop_compile").catch(() => {});
 }
@@ -3322,7 +3264,7 @@ async function start() {
     await listen<Step>("compile-progress", (e) => {
       // None known (one that already ended, or a reloaded window the status poll catches up on), or Stop
       // pressed: the line says so until the compile's answer comes.
-      if (!compiling || compiling.say === "Stopping") return;
+      if (!compiling || compiling.say === t("ui.compile.stopping")) return;
       compiling = { ...compiling, ...e.payload };
       render();
     });
