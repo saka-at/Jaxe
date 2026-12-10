@@ -134,8 +134,11 @@ fn run_report(args: &[String]) -> Result<i32, String> {
     let mut summary = report::summarise(&log.display().to_string(), &text, &thresholds);
     // The layer's performance log of the run, a row a second: numbers by the second beside the log's.
     if let Some(csv) = a.option("perf") {
-        let bytes = std::fs::read(csv).map_err(|e| format!("reading {csv}: {e}"))?;
-        summary.perf = perf::parse(&String::from_utf8_lossy(&bytes)).map_err(|e| format!("{csv}: {e}"))?;
+        // (One that cannot be read costs the numbers by the second, not the report.)
+        match std::fs::read(csv).map_err(|e| e.to_string()).and_then(|bytes| perf::parse(&String::from_utf8_lossy(&bytes))) {
+            Ok(rows) => summary.perf = rows,
+            Err(e) => eprintln!("jaxe-gate: no numbers by the second, {csv}: {e}"),
+        }
     }
     print!("{}", summary.text());
     if let Some(out) = a.option("json") {

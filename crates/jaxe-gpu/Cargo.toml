@@ -45,9 +45,10 @@ cc = "1"
 diagnostics = []
 # NVIDIA's Aftermath (`aftermath.rs`): off in every build unless asked for.
 aftermath = []
-# The bench's measuring: the per-second performance log (`JAXE_PERF_LOG`) and the
-# card-time marks at the title's barriers, copies, resolves and clears. Off in the
-# play build, so it carries none of it.
+# The bench's measuring: the card-time marks at the title's barriers, copies,
+# resolves and clears, and their columns in the per-second performance log
+# (`JAXE_PERF_LOG`, which every build writes when asked). Off in the play build,
+# so it carries none of the marks.
 bench = []
 
 [lints]

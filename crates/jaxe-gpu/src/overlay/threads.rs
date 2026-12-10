@@ -1,12 +1,12 @@
 //! The performance panel's CPU rows: how busy the process's threads are.
 //!
-//! While the panel shows, a thread of its own lists the process's threads
+//! While the panel shows or the performance log is on (`JAXE_PERF_LOG`), a thread of its own lists the process's threads
 //! once a second (`CreateToolhelp32Snapshot`) and takes each one's CPU time
 //! (`GetThreadTimes`). A thread's share is its CPU time over the second, in
 //! percent of one core: 100 % is a thread that never waited, the limit of a
 //! thread that holds the frame up on its own. The process's share is of all
 //! the logical processors (`GetProcessTimes`). Nothing runs on the title's
-//! or the layer's threads, and nothing runs while the panel is hidden.
+//! or the layer's threads, and nothing runs while the panel is hidden and the log is off.
 //!
 //! Threads are named as they were named (`SetThreadDescription`); the
 //! thread that sends the host's submissions (`crate::host`) is named for

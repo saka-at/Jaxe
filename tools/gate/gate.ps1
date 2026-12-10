@@ -844,7 +844,7 @@ try {
             }
             if ($now - $segStart -ge $seg.Seconds) {
                 Add-Line "segment $($seg.Name) ends"
-                $ran.Add([pscustomobject]@{ Name = $seg.Name; From = $segStart; To = $now })
+                $ran.Add([pscustomobject]@{ Name = $seg.Name; From = $segStart; To = $now; Seconds = $seg.Seconds })
                 # The pad back at rest: what a segment holds does not reach into the next.
                 foreach ($b in @($held.Keys)) { Send-Pad "up $b" }; $held = @{}
                 foreach ($rest in 'stick l 0 0', 'stick r 0 0', 'trigger l 0', 'trigger r 0') { Send-Pad $rest }
@@ -853,8 +853,11 @@ try {
         }
     }
 
+    # A segment the run ended in: what a person did in it is still that segment's (a route driven until the game is closed).
+    if ($phase -eq 'segment' -and $seg) { $ran.Add([pscustomobject]@{ Name = $seg.Name; From = $segStart; To = (Get-Now); Seconds = $seg.Seconds }) }
+
     # The end: the measurement first, so that the shutdown never counts.
-    Add-Line "measurement ends at $(Get-Now) s: $why$(if ($ended) { 'jaxe.exe ended by itself' })"
+    Add-Line"measurement ends at $(Get-Now) s: $why$(if ($ended) { 'jaxe.exe ended by itself' })"
     if (-not $ended) {
         $proc.Refresh()
         $asked = $false
@@ -893,16 +896,34 @@ try {
     if ((Test-Path -LiteralPath $recorded) -and $proc) {
         try {
             $born = $proc.StartTime.ToUniversalTime(); $all = 0; $inside = 0; $by = [ordered]@{}
+            # The pad as it stands while the steps are read: only changes are recorded, so what is held when a
+            # segment starts is written at its second 0 (a trigger pressed since the warm-up still drives).
+            $pad = [ordered]@{}; $opened = 0
+            $open = {
+                param($upTo)
+                while ($opened -lt $ran.Count -and $ran[$opened].From -le $upTo) {
+                    $name = $ran[$opened].Name
+                    foreach ($v in $pad.Values) { if (-not $by.Contains($name)) { $by[$name] = @() }; $by[$name] += "0.00 $v" }
+                    Set-Variable -Name opened -Value ($opened + 1) -Scope 1
+                }
+            }
             foreach ($l in [IO.File]::ReadAllLines($recorded)) {
                 if ($l -notmatch '^([0-9.]+)s (.+)$') { continue }
                 $all++
                 $at = ($born.AddSeconds([double]::Parse($Matches[1], $Inv)) - $clockUtc).TotalSeconds
                 $step = $Matches[2]
+                & $open $at
+                $w = @($step -split ' ')
+                $key = if ($w[0] -in 'down', 'up') { "button $($w[1])" } else { "$($w[0]) $($w[1])" }
+                $atRest = $w[0] -eq 'up' -or ($w[0] -in 'stick', 'trigger' -and -not ($w | Select-Object -Skip 2 | Where-Object { [double]::Parse($_, $Inv) -ne 0 }))
+                if ($atRest) { $pad.Remove($key) } else { $pad[$key] = $step }
                 $in = $ran | Where-Object { $at -ge $_.From -and $at -le $_.To } | Select-Object -First 1
-                if ($in) { $inside++; if (-not $by.Contains($in.Name)) { $by[$in.Name] = @() }; $by[$in.Name] += ('{0} {1}' -f ($at - $in.From).ToString('0.00', $Inv), $step) }
+                # (The segment's end is the gate's first look after its seconds: a step in between is at its last moment.)
+                if ($in) { $inside++; if (-not $by.Contains($in.Name)) { $by[$in.Name] = @() }; $by[$in.Name] += ('{0} {1}' -f ([Math]::Min($at - $in.From, $in.Seconds)).ToString('0.00', $Inv), $step) }
             }
+            & $open ([double]::MaxValue)
             if ($all) {
-                $text = @('# What a person did on the pad inside each segment of this run, as a scenario''s pad steps.')
+                $text = @('# What a person did on the pad inside each segment of this run, as a scenario''s pad steps (at 0.00: what was held as it started).')
                 foreach ($name in $by.Keys) { $text += "# segment $name"; $text += $by[$name] }
                 [IO.File]::WriteAllLines((Join-Path $runDir 'input-recorded-segments.txt'), [string[]]$text)
                 Add-Line "person input: $all steps by a person on the pad, $inside of them inside segments (input-recorded.txt; those inside segments as scenario steps in input-recorded-segments.txt)"
