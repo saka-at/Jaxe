@@ -237,7 +237,8 @@ $PresetGame = @{
 # Returns the settings to apply and one line per reason.
 function Get-AutoSettings($hw) {
     $set = [ordered]@{ FrameGen = 'Off'; AntiLag = 'On'; Compile = 'Smooth'; CrashFix = 'Auto'; CrashData = 'Off'; Window = 'Borderless'
-        Console = 'Profile'; Resolution = 'Profile'; Upscaler = 'Profile'; UpscaleQuality = 'Profile'; FrameRate = 'Profile'; FsrVersion = 'Auto'; StreamBudget = 'Auto' }
+        Console = 'Profile'; Resolution = 'Profile'; Upscaler = 'Profile'; UpscaleQuality = 'Profile'; FrameRate = 'Profile'; FsrVersion = 'Auto'; StreamBudget = 'Auto'
+        DetailPreset = 'Profile' }
     $why = @()
     $laptop = $hw.Gpu -match 'RX\s*\d{4}\s*M\b|Radeon\s*\d{3}M|8\d0M'
     $low = $hw.VramGB -lt 12 -or $hw.RamGB -lt 24 -or $laptop
@@ -300,7 +301,7 @@ function Invoke-Tune($target) {
     try {
         foreach ($st in $TuneSteps) {
             foreach ($k in $keep.Keys) { $s[$k] = $keep[$k] }
-            foreach ($k in @($s.Keys)) { if ($k -like 'D_*') { $s[$k] = 'Profile' } }
+            foreach ($k in @($s.Keys)) { if ($k -like 'D_*' -or $k -eq 'DetailPreset') { $s[$k] = 'Profile' } }
             $s.Resolution = '1080p'; $s.Upscaler = $(if ($hw.Rtx) { 'DLSS' } else { 'FSR' }); $s.UpscaleQuality = 'Native'; $s.FsrVersion = 'Auto'
             foreach ($k in $st.Keys) { if ($k -ne 'N') { $s[$k] = $st[$k] } }
             $s.FrameRate = 'Uncapped'; $s.FrameGen = 'Off'
@@ -328,7 +329,7 @@ function Invoke-Tune($target) {
         if ($f) { $f.Show() }
     }
     $last = if ($chosen) { $chosen } elseif ($best) { $best } else { $TuneSteps[0] }
-    foreach ($k in @($s.Keys)) { if ($k -like 'D_*') { $s[$k] = 'Profile' } }
+    foreach ($k in @($s.Keys)) { if ($k -like 'D_*' -or $k -eq 'DetailPreset') { $s[$k] = 'Profile' } }
     $s.Resolution = '1080p'; $s.Upscaler = $(if ($hw.Rtx) { 'DLSS' } else { 'FSR' }); $s.UpscaleQuality = 'Native'
     foreach ($k in $last.Keys) { if ($k -ne 'N') { $s[$k] = $last[$k] } }
     $s.FrameRate = "$target"

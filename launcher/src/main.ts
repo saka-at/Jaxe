@@ -237,7 +237,7 @@ function recCard(i: number): string {
   }).join("");
   const notes = r.notes.map((n) => `<p class="rec-note">${esc(n)}</p>`).join("");
   return `<section class="card reveal" style="--i:${i}">
-    <div class="ch"><div><h2>Recommended for this PC</h2><p class="desc">From its graphics memory, RAM, processor and card. Nothing changes unless you take it; each row stays yours to change.</p></div></div>
+    <div class="ch"><div><h2>Recommended for this PC</h2><p class="desc">From its graphics memory, RAM, processor and card. Nothing changes unless you take it. Taken, these rows are set as shown and a profile card no longer changes them; each stays yours to change.</p></div></div>
     <div class="rec">${rows}</div>${notes}
     <div class="btns"><button class="btn acc" data-rec="apply">Use these</button><button class="btn" data-rec="hide">Hide</button></div>
   </section>`;

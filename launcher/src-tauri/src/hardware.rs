@@ -161,8 +161,10 @@ fn rtx_series(name: &str) -> Option<u32> {
 ///
 /// The rules, by the card's memory first, then what holds it back:
 /// - Detail preset: under 8 GB Potato, 8-9 GB Low, 10-15 GB Medium, 16-19 GB
-///   High, 20 GB and more Ultra; at most Medium under 24 GB of RAM, Low under 16
+///   High, 20 GB and more Ultra; at most Medium with 16 GB of RAM, Low under 16
 ///   GB, High under 32 GB; at most Medium under 12 processor threads, Low under 8.
+///   RAM is read as the whole GB the system reports, a little under the modules'
+///   (graphics on the processor reserve some): 15 counts as 16, 22 as 24, 30 as 32.
 /// - Console profile: Series X from 16 GB of card memory and 24 GB of RAM, else
 ///   Series S (12 GB cards and less ran at 10-25 fps on High end).
 /// - Upscaler: DLSS on GeForce RTX, XeSS on Intel, FSR on every other card;
@@ -202,17 +204,17 @@ pub fn recommend(hw: &Hardware) -> Recommendation {
     let mut why = base;
     let caps = [
         (
-            hw.ram_gb > 0 && hw.ram_gb < 16,
+            hw.ram_gb > 0 && hw.ram_gb < 14,
             1,
             format!("{} GB RAM", hw.ram_gb),
         ),
         (
-            hw.ram_gb > 0 && hw.ram_gb < 24,
+            hw.ram_gb > 0 && hw.ram_gb < 22,
             2,
             format!("{} GB RAM", hw.ram_gb),
         ),
         (
-            hw.ram_gb > 0 && hw.ram_gb < 32,
+            hw.ram_gb > 0 && hw.ram_gb < 30,
             3,
             format!("{} GB RAM", hw.ram_gb),
         ),
@@ -239,7 +241,7 @@ pub fn recommend(hw: &Hardware) -> Recommendation {
         format!("{}: {why}", STEPS[step]),
     );
     // The console: Series X needs the memory on the card and in the PC.
-    let series_x = hw.vram_gb >= 16 && hw.ram_gb >= 24;
+    let series_x = hw.vram_gb >= 16 && hw.ram_gb >= 22;
     pick(
         "Console",
         if series_x { "Series X" } else { "Series S" },
@@ -272,7 +274,8 @@ pub fn recommend(hw: &Hardware) -> Recommendation {
     pick("Upscaler", up, up_why.to_owned());
     let (q, q_why) = match hw.vram_gb {
         1..=7 => ("Performance", "renders at half size to fit a small card"),
-        8..=9 => (
+        // Unread: as the Low preset it gets.
+        0 | 8..=9 => (
             "Balanced",
             "renders at 0.58 of the size, the mode most reported on 8 GB cards",
         ),
@@ -543,6 +546,12 @@ mod tests {
             ("NVIDIA GeForce RTX 3050", "NVIDIA", "Other", 6, 16, 8, ["Potato", "Series S", "DLSS", "Performance", "Off"]),
             ("NVIDIA GeForce GTX 1660 SUPER", "NVIDIA", "Other", 6, 16, 12, ["Potato", "Series S", "FSR", "Performance", "Off"]),
             ("Intel(R) Arc(TM) B580 Graphics", "Intel", "Other", 12, 32, 16, ["Medium", "Series S", "XeSS", "Quality", "Off"]),
+            // RAM as the system reports it, under the modules' size.
+            ("AMD Radeon RX 9070 XT", "AMD", "RDNA4", 16, 15, 16, ["Medium", "Series S", "FSR", "Quality", "FSR 2x"]),
+            ("AMD Radeon RX 7900 XTX", "AMD", "RDNA3", 24, 31, 24, ["Ultra", "Series X", "FSR", "Quality", "FSR 2x"]),
+            ("AMD Radeon RX 7900 XTX", "AMD", "RDNA3", 24, 23, 24, ["High", "Series X", "FSR", "Quality", "FSR 2x"]),
+            ("AMD Radeon RX 7600", "AMD", "RDNA3", 8, 12, 12, ["Low", "Series S", "FSR", "Balanced", "Off"]),
+            ("AMD Radeon RX 9070 XT", "AMD", "RDNA4", 16, 12, 16, ["Low", "Series S", "FSR", "Quality", "FSR 2x"]),
         ];
         for (gpu, vendor, family, vram, ram, threads, want) in cases {
             let hw = pc(gpu, vendor, family, *vram, *ram, *threads);
@@ -609,7 +618,15 @@ mod tests {
     #[test]
     fn unread_card_and_signature() {
         let hw = pc("", "", "Other", 0, 0, 0);
-        assert_eq!(picks(&hw)[..2], ["DetailPreset=Low", "Console=Series S"]);
+        assert_eq!(
+            picks(&hw)[..4],
+            [
+                "DetailPreset=Low",
+                "Console=Series S",
+                "Upscaler=FSR",
+                "UpscaleQuality=Balanced"
+            ]
+        );
         let a = recommend(&pc("AMD Radeon RX 7600", "AMD", "RDNA3", 8, 16, 12));
         let b = recommend(&pc("AMD Radeon RX 7600", "AMD", "RDNA3", 8, 32, 12));
         assert_ne!(a.signature, b.signature);

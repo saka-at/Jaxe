@@ -516,7 +516,9 @@ pub fn hooked(manager: &'static SettingsManager, live: bool) {
 /// log (the first 16 times, with the time into the run) and put back to ours
 /// (`JAXE_LOD_HOLD=0`: said only). The first look that finds ours there is
 /// said once, so a run's log shows the route works before anything changes
-/// it. The idea of holding the global is VIctory-xmem's (detail.rs,
+/// it. Only the scale is kept: the distance the apply makes of it
+/// (`clamp(scale, 0, 1) * 950 + 50` m, +0x6b520b0) is left as the apply
+/// made it. The idea of holding the global is VIctory-xmem's (detail.rs,
 /// GPL-3.0-or-later).
 pub fn watch_lod_scale(global: usize) {
     let hold = std::env::var("JAXE_LOD_HOLD").ok().as_deref() != Some("0");
