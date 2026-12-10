@@ -76,10 +76,11 @@ extern "system" fn query(this: This, iid: *const Iid, out: *mut This) -> HRESULT
 extern "system" fn release(this: This) -> u32 {
     object::release_boxed::<Fence>(this)
 }
-/// The title's call: the value (`UINT64_MAX` once the run's blocking
-/// waits have ended, as D3D12 has it for a removed device).
+/// The title's call: the value.
 extern "system" fn completed(this: This) -> u64 {
     let _zone = jaxe_tracy::zone_fine!("fence: completed value");
+    // Once the run's blocking waits have ended: `UINT64_MAX`, as D3D12 has
+    // it for a removed device.
     if ENDING.ended() {
         return u64::MAX;
     }
