@@ -2153,14 +2153,14 @@ const TUNE = {
   same: "Your settings already match it.",
   notApplied: "Nothing has been changed. The classic launcher saved Tune's result by itself; here it is yours to take or leave.",
   putBack: "Everything Tune changed while it ran was put back: your settings, saves and files are as they were.",
-  notPutBack: "These could not be put back (a program may hold them). ViCity tries again when it next starts:",
+  notPutBack: "These could not be put back (a program may hold them). Until they are, Play and changes to settings, saves and mods wait, since putting them back would undo those. ViCity tries again at the next of these and when it next starts:",
   report: "The report is in {0}.",
   take: "Use these settings",
   close: "Close",
   taken1: "1 setting taken from Tune",
   takenN: "{0} settings taken from Tune",
   recovered: "A Tune that was cut short (the launcher closed during it) has been undone: your settings, saves and files are as they were before it.",
-  recoveredBad: "A Tune that was cut short could not be undone completely. These are still as Tune left them; ViCity tries again when it next starts:",
+  recoveredBad: "A Tune that was cut short could not be undone completely. These are still as Tune left them. Until they are put back, Play and changes to settings, saves and mods wait; ViCity tries again at the next of these and when it next starts:",
   busyPlay: "Tune is running. Stop it first, or wait for its result.",
 };
 const TUNE_STEPS = [

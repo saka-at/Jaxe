@@ -37,8 +37,9 @@ use crate::start;
 
 // ---------- the steps ----------
 
-/// The frame rates the player can tune for (the classic launcher's list).
-pub const TARGETS: [u32; 8] = [30, 40, 45, 50, 60, 75, 90, 120];
+/// The highest frame rate Tune aims for. The window offers the classic launcher's list (30, 40, 45, 50, 60, 75,
+/// 90, 120 fps); the command line takes any up to this one, as the classic `-Tune <fps>` took any.
+pub const MAX_TARGET: u32 = 1000;
 
 /// One step: a name (for the report file; the window has its own words for each step, by number) and the
 /// settings it sets over the run's base.
@@ -351,7 +352,14 @@ pub fn measure(text: &str) -> Reading {
         return Reading { fps: None, lines };
     }
     v.sort_by(f64::total_cmp);
-    let m = v[lines / 2];
+    // `$v[[int]($v.Count / 2)]`: PowerShell rounds half the count to even, so an odd count whose half rounds up
+    // (11, 15, 19 lines) takes the line above the middle one.
+    let half = lines / 2;
+    let m = v[if lines % 2 == 1 && half % 2 == 1 {
+        half + 1
+    } else {
+        half
+    }];
     // `if ($fps)`: a reading of 0 is none.
     Reading {
         fps: (m > 0.0).then_some(m),
@@ -488,9 +496,10 @@ pub fn work_dir(root: &Path) -> PathBuf {
 
 /// Everything a start can change, under the install: the settings, the game's settings file and what the launcher
 /// last wrote into it, the saves and the game's storage, `bin\` (the engine's folder: the mod menu, OptiScaler,
-/// DLSS and XeSS are put there, an update of the engine takes its place), the mods folder and the add-ons' own
-/// folders. Not guarded: the logs (each run writes its own, kept), the shader cache (it only gains the shaders a
-/// run compiles) and the game folder (nothing writes there).
+/// DLSS and XeSS are put there, an update of the engine takes its place), the mods folder, the add-ons' own
+/// folders and the game's temporary drive. Not guarded: the logs (each run writes its own, kept), the shader cache
+/// (it only gains the shaders a run compiles) and the game folder (nothing writes there). A link (a junction or a
+/// symbolic link) inside a guarded folder is left as it is, and what it points to is not copied.
 pub fn guarded(title_id: &str) -> Vec<String> {
     let mut v: Vec<String> = [
         "jaxe.ini",
@@ -507,7 +516,13 @@ pub fn guarded(title_id: &str) -> Vec<String> {
     .map(|s| (*s).to_owned())
     .collect();
     if !title_id.is_empty() {
-        for p in ["settings.ini", "launcher-wrote.ini", "saves", "storage"] {
+        for p in [
+            "settings.ini",
+            "launcher-wrote.ini",
+            "saves",
+            "storage",
+            "temp",
+        ] {
             v.push(format!("data\\{title_id}\\{p}"));
         }
     }
@@ -578,8 +593,15 @@ fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// A link (a junction or a symbolic link): not followed, not copied, left in place.
+fn is_link(p: &Path) -> bool {
+    fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+}
+
 fn remove_any(p: &Path) -> io::Result<()> {
     match fs::symlink_metadata(p) {
+        // The link only, not what it points to.
+        Ok(m) if m.file_type().is_symlink() => fs::remove_file(p).or_else(|_| fs::remove_dir(p)),
         Ok(m) if m.is_dir() => fs::remove_dir_all(p),
         Ok(m) => {
             if m.permissions().readonly() {
@@ -595,32 +617,63 @@ fn remove_any(p: &Path) -> io::Result<()> {
     }
 }
 
-/// `cur` made as `bk` is: what is not in `bk` goes (a log stays), what differs is copied back.
+/// What a run made that was not there before goes, except its logs (and the folders they are in).
+fn remove_new(c: &Path, problems: &mut Vec<String>) {
+    if is_link(c) {
+        return;
+    }
+    if c.is_dir() {
+        if let Ok(rd) = fs::read_dir(c) {
+            for e in rd.flatten() {
+                remove_new(&e.path(), problems);
+            }
+        }
+        // Left when a log is still in it.
+        let _ = fs::remove_dir(c);
+    } else if !is_log(c)
+        && let Err(e) = remove_any(c)
+    {
+        problems.push(format!("{}: {e}", c.display()));
+    }
+}
+
+fn names(d: &Path) -> io::Result<Vec<std::ffi::OsString>> {
+    fs::read_dir(d)?.map(|e| e.map(|e| e.file_name())).collect()
+}
+
+/// `cur` made as `bk` is: what is not in `bk` goes (a log stays), what differs is copied back. A link in `cur` is
+/// left alone. An unreadable copy changes nothing.
 fn sync_dir(bk: &Path, cur: &Path, problems: &mut Vec<String>) {
+    let kept = match names(bk) {
+        Ok(n) => n,
+        Err(e) => {
+            problems.push(format!("{}: {e}", bk.display()));
+            return;
+        }
+    };
     if let Err(e) = fs::create_dir_all(cur) {
         problems.push(format!("{}: {e}", cur.display()));
         return;
     }
-    let names = |d: &Path| -> Vec<std::ffi::OsString> {
-        fs::read_dir(d)
-            .map(|rd| rd.flatten().map(|e| e.file_name()).collect())
-            .unwrap_or_default()
-    };
-    for n in names(cur) {
-        let c = cur.join(&n);
-        let b = bk.join(&n);
-        if fs::symlink_metadata(&b).is_err() {
-            if c.is_file() && is_log(&c) {
-                continue;
-            }
-            if let Err(e) = remove_any(&c) {
-                problems.push(format!("{}: {e}", c.display()));
+    match names(cur) {
+        Ok(now) => {
+            for n in now {
+                if !kept.contains(&n) {
+                    remove_new(&cur.join(&n), problems);
+                }
             }
         }
+        Err(e) => problems.push(format!("{}: {e}", cur.display())),
     }
-    for n in names(bk) {
+    for n in kept {
         let c = cur.join(&n);
         let b = bk.join(&n);
+        if is_link(&c)
+            && let Err(e) = remove_any(&c)
+        {
+            problems.push(format!("{}: {e}", c.display()));
+            continue;
+        }
         if b.is_dir() {
             if c.exists()
                 && !c.is_dir()
@@ -722,10 +775,13 @@ impl Guard {
     fn write(&self) -> io::Result<()> {
         let dir = self.dir();
         let tmp = dir.join("journal.tmp");
-        fs::write(
-            &tmp,
-            serde_json::to_vec_pretty(&self.journal).map_err(io::Error::other)?,
-        )?;
+        {
+            use std::io::Write as _;
+            let mut f = fs::File::create(&tmp)?;
+            f.write_all(&serde_json::to_vec_pretty(&self.journal).map_err(io::Error::other)?)?;
+            // On the disk before it takes the old one's place (a power cut leaves one whole journal).
+            f.sync_all()?;
+        }
         fs::rename(&tmp, dir.join("journal.json"))
     }
 
@@ -747,6 +803,40 @@ impl Guard {
         })
     }
 
+    /// A journal that cannot be read: it is only written once the copy is whole, so the copy says what was there
+    /// (a guarded place missing from it was not there). The game's folders are found by the title's folder in the
+    /// copy.
+    fn rebuild(root: &Path) -> Guard {
+        let bk = work_dir(root).join("backup");
+        let mut rels = guarded("");
+        if let Ok(rd) = fs::read_dir(bk.join("data")) {
+            for e in rd.flatten() {
+                if e.path().is_dir() {
+                    let tid = e.file_name().to_string_lossy().into_owned();
+                    rels.extend(guarded(&tid).into_iter().skip(guarded("").len()));
+                }
+            }
+        }
+        let entries = rels
+            .into_iter()
+            .map(|rel| {
+                let kind = match fs::symlink_metadata(bk.join(rel_path(&rel))) {
+                    Ok(m) if m.is_dir() => Kind::Dir,
+                    Ok(_) => Kind::File,
+                    Err(_) => Kind::Absent,
+                };
+                Entry { rel, kind }
+            })
+            .collect();
+        Guard {
+            root: root.to_path_buf(),
+            journal: Journal {
+                entries,
+                ..Journal::default()
+            },
+        }
+    }
+
     /// Puts every guarded place back as it was. The problems (a file still in use); with none, the copy goes.
     pub fn restore(self) -> Vec<String> {
         let bk = self.dir().join("backup");
@@ -761,6 +851,10 @@ impl Guard {
                     }
                 }
                 Kind::File => {
+                    if !b.is_file() {
+                        problems.push(format!("{}: the copy is missing", b.display()));
+                        continue;
+                    }
                     if same_file(&b, &cur) {
                         continue;
                     }
@@ -775,6 +869,10 @@ impl Guard {
                     }
                 }
                 Kind::Dir => {
+                    if !b.is_dir() {
+                        problems.push(format!("{}: the copy is missing", b.display()));
+                        continue;
+                    }
                     if cur.exists()
                         && !cur.is_dir()
                         && let Err(x) = remove_any(&cur)
@@ -833,24 +931,55 @@ pub fn running_elsewhere(root: &Path) -> bool {
     o.open(dir.join("lock")).is_err()
 }
 
+/// Whether an earlier Tune's copy still waits to be put back (or a Tune runs now): what it puts back would undo a
+/// change made meanwhile.
+pub fn pending(root: &Path) -> bool {
+    work_dir(root).join("journal.json").exists()
+}
+
 /// A Tune cut short (the launcher closed or crashed mid-run): its game ended, everything put back. None when there
-/// was nothing to do or another launcher's Tune still runs; Some(problems) else (empty: all put back).
+/// was nothing to do or another launcher holds the lock (its Tune runs, or it puts the copy back now);
+/// Some(problems) else (empty: all put back).
 pub fn recover(root: &Path) -> Option<Vec<String>> {
+    recover_if(root, game::running)
+}
+
+/// [`recover`], `game_runs` telling whether a game runs (after the run's own was ended).
+fn recover_if(root: &Path, game_runs: fn() -> bool) -> Option<Vec<String>> {
     let dir = work_dir(root);
-    if !dir.exists() || running_elsewhere(root) {
+    if !dir.exists() {
         return None;
     }
-    let Some(g) = Guard::load(root) else {
-        // The copy was being made when the launcher stopped: nothing was changed yet.
+    let held = lock(root).ok()?;
+    let r = recover_held(root, game_runs);
+    drop(held);
+    if !dir.join("journal.json").exists() && !dir.join("backup").exists() {
         let _ = fs::remove_dir_all(&dir);
+    }
+    r
+}
+
+/// [`recover`], the lock held.
+fn recover_held(root: &Path, game_runs: fn() -> bool) -> Option<Vec<String>> {
+    let dir = work_dir(root);
+    if !dir.join("journal.json").exists() {
+        // The copy was being made when the launcher stopped (the journal comes last): nothing was changed yet.
+        let _ = fs::remove_dir_all(dir.join("backup"));
+        let _ = fs::remove_file(dir.join("journal.tmp"));
         return None;
-    };
+    }
+    let g = Guard::load(root).unwrap_or_else(|| Guard::rebuild(root));
     if let Some(pid) = g.journal.game_pid
         && game::game_pids().contains(&pid)
     {
         game::end_pid(pid);
     }
-    let _ = fs::remove_file(dir.join("lock"));
+    if game_runs() {
+        // A game started meanwhile (the classic launcher): its files are not put back under it.
+        return Some(vec![
+            "The game is running: what Tune changed is put back once it has closed.".into(),
+        ]);
+    }
     Some(g.restore())
 }
 
@@ -905,8 +1034,10 @@ pub struct Ctx<'a> {
 /// Runs Tune for `target` fps. Nothing is changed for good: everything a start changes is put back before this
 /// returns (see [`Guard`]).
 pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
-    if !TARGETS.contains(&target) {
-        return Err(format!("{target} fps is not one of Tune's frame rates."));
+    if !(1..=MAX_TARGET).contains(&target) {
+        return Err(format!(
+            "{target} fps is not a frame rate Tune can aim for (1 to {MAX_TARGET})."
+        ));
     }
     let root = cx.root;
     if game::running() {
@@ -933,7 +1064,12 @@ pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
         .ok_or(
             "Pick the game folder first (the one with MicrosoftGame.Config and the game's .exe).",
         )?;
-    if let Some(p) = recover(root)
+    // Held until everything is put back: another launcher leaves the copy alone meanwhile.
+    let held = lock(root).map_err(|_| {
+        "Tune already runs in another ViCity window (or puts an earlier Tune's files back)."
+            .to_owned()
+    })?;
+    if let Some(p) = recover_held(root, game::running)
         && !p.is_empty()
     {
         return Err(format!(
@@ -941,10 +1077,6 @@ pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
             p.join("\n")
         ));
     }
-    if running_elsewhere(root) {
-        return Err("Tune already runs in another ViCity window.".into());
-    }
-    cx.stop.store(false, Ordering::SeqCst);
     let mut runs: Vec<Run> = Vec::new();
     let say = |phase: &'static str, step: usize, secs: u64, runs: &[Run]| {
         on(&Progress {
@@ -957,8 +1089,6 @@ pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
         });
     };
     say("copying", 0, 0, &runs);
-    // Held until everything is put back: another launcher window leaves the copy alone meanwhile.
-    let held = lock(root).map_err(|e| format!("Tune could not start ({e})."))?;
     let mut guard = match Guard::take(root, &guarded(&title.title_id)) {
         Ok(g) => g,
         Err(e) => {
@@ -1052,6 +1182,8 @@ pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
                 CLOSE_WAIT
             },
         );
+        // A game the run's game started in its place (a title that starts itself again) ends with it.
+        job.end_all();
         let text = read_log(&err_log);
         let r = measure(&text);
         let run = Run {
@@ -1076,6 +1208,7 @@ pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
         let _ = c.kill();
         let _ = c.wait();
     }
+    job.end_all();
     drop(job);
     let restore_problems = guard.restore();
     drop(held);
@@ -1179,6 +1312,43 @@ impl Job {
     }
     #[cfg(not(windows))]
     fn add(&self, _c: &Child) {}
+
+    /// Ends every process in the job and waits (up to 10 s) until none is left.
+    #[cfg(windows)]
+    fn end_all(&self) {
+        use windows::Win32::System::JobObjects::{
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JobObjectBasicAccountingInformation,
+            QueryInformationJobObject, TerminateJobObject,
+        };
+        let Some(h) = self.0 else { return };
+        let left = || {
+            let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+            // SAFETY: the job's handle, read into a struct of the size passed.
+            unsafe {
+                QueryInformationJobObject(
+                    Some(h),
+                    JobObjectBasicAccountingInformation,
+                    std::ptr::from_mut(&mut info).cast(),
+                    size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                    None,
+                )
+                .map_or(0, |()| info.ActiveProcesses)
+            }
+        };
+        if left() == 0 {
+            return;
+        }
+        // SAFETY: the job's handle.
+        unsafe {
+            let _ = TerminateJobObject(h, 1);
+        }
+        let until = Instant::now() + Duration::from_secs(10);
+        while left() > 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    #[cfg(not(windows))]
+    fn end_all(&self) {}
 }
 
 #[cfg(windows)]
@@ -1450,6 +1620,11 @@ mod tests {
 
     // ---- putting back, on temporary folders ----
 
+    /// The tests' recovery does not look at the games running on this PC.
+    fn no_game() -> bool {
+        false
+    }
+
     fn tmp(tag: &str) -> crate::fetch::TempDir {
         crate::fetch::TempDir::new(tag).unwrap()
     }
@@ -1642,14 +1817,14 @@ mod tests {
         mess_up(&root);
         // The launcher stops here (closed, crashed): the guard is lost, the journal stays.
         drop(g);
-        let problems = recover(&root).expect("there was something to put back");
+        let problems = recover_if(&root, no_game).expect("there was something to put back");
         assert!(problems.is_empty(), "{problems:?}");
         let mut after = snapshot(&root);
         after.retain(|(p, _, _)| !p.ends_with(".log"));
         let mut before = before;
         before.retain(|(p, _, _)| !p.ends_with(".log"));
         assert_eq!(after, before);
-        assert!(recover(&root).is_none());
+        assert!(recover_if(&root, no_game).is_none());
     }
 
     #[test]
@@ -1660,7 +1835,7 @@ mod tests {
         // A copy being made when the launcher stopped: no journal yet.
         write(&work_dir(&root).join("backup").join("jaxe.ini"), "half");
         let before = snapshot(&root);
-        assert!(recover(&root).is_none());
+        assert!(recover_if(&root, no_game).is_none());
         assert!(!work_dir(&root).exists());
         assert_eq!(snapshot(&root), before);
     }
@@ -1676,7 +1851,7 @@ mod tests {
         #[cfg(windows)]
         {
             assert!(running_elsewhere(&root));
-            assert!(recover(&root).is_none());
+            assert!(recover_if(&root, no_game).is_none());
             assert!(work_dir(&root).join("journal.json").is_file());
         }
         drop(held);
@@ -1705,7 +1880,7 @@ mod tests {
             assert_eq!(problems.len(), 1, "{problems:?}");
             assert!(work_dir(&root).join("journal.json").is_file());
             drop(f);
-            assert_eq!(recover(&root), Some(Vec::new()));
+            assert_eq!(recover_if(&root, no_game), Some(Vec::new()));
         }
         #[cfg(not(windows))]
         assert!(g.restore().is_empty());
@@ -1714,6 +1889,161 @@ mod tests {
         let mut before = before;
         before.retain(|(p, _, _)| !p.ends_with(".log"));
         assert_eq!(after, before);
+    }
+
+    #[test]
+    fn the_median_rounds_as_the_classic_one() {
+        // 8 lines inside the first 40 s, then n readings: 60.8, 60.9, ...
+        let reading = |n: u32| measure(&run_log(20, 0, 0, 8 + n, 60.0, 9000)).fps;
+        // 9 readings: [int]4.5 = 4 (even).
+        assert_eq!(reading(9), Some(61.2));
+        // 11 readings: [int]5.5 = 6 (even), one above the middle.
+        assert_eq!(reading(11), Some(61.4));
+        // 10 readings: 5.
+        assert_eq!(reading(10), Some(61.3));
+    }
+
+    #[test]
+    fn pending_until_put_back() {
+        let t = tmp("tune-pending");
+        let root = t.0.join("install");
+        install(&root);
+        assert!(!pending(&root));
+        let g = Guard::take(&root, &guarded("ABC")).unwrap();
+        assert!(pending(&root));
+        assert!(g.restore().is_empty());
+        assert!(!pending(&root));
+    }
+
+    #[test]
+    fn a_missing_copy_deletes_nothing() {
+        let t = tmp("tune-missing");
+        let root = t.0.join("install");
+        install(&root);
+        let g = Guard::take(&root, &guarded("ABC")).unwrap();
+        write(
+            &root.join("data").join("ABC").join("saves").join("new.bin"),
+            "played meanwhile",
+        );
+        // The copy of the saves is gone (another launcher put it back and removed it, or it was deleted by hand).
+        fs::remove_dir_all(
+            work_dir(&root)
+                .join("backup")
+                .join("data")
+                .join("ABC")
+                .join("saves"),
+        )
+        .unwrap();
+        let problems = g.restore();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        let saves = root.join("data").join("ABC").join("saves");
+        assert!(saves.join("new.bin").is_file());
+        assert!(
+            saves
+                .join("0009")
+                .join("SARC0001~a")
+                .join("s.bin")
+                .is_file()
+        );
+        // The rest was put back; the copy stays for the next try.
+        assert!(pending(&root));
+    }
+
+    #[test]
+    fn an_unreadable_journal_is_rebuilt_from_the_copy() {
+        let t = tmp("tune-badjournal");
+        let root = t.0.join("install");
+        install(&root);
+        let mut before = snapshot(&root);
+        let g = Guard::take(&root, &guarded("ABC")).unwrap();
+        mess_up(&root);
+        drop(g);
+        // A power cut left it empty.
+        fs::write(work_dir(&root).join("journal.json"), "").unwrap();
+        assert_eq!(recover_if(&root, no_game), Some(Vec::new()));
+        let mut after = snapshot(&root);
+        after.retain(|(p, _, _)| !p.ends_with(".log"));
+        before.retain(|(p, _, _)| !p.ends_with(".log"));
+        assert_eq!(after, before);
+        assert!(!work_dir(&root).exists());
+    }
+
+    #[test]
+    fn a_game_running_waits_for_the_put_back() {
+        let t = tmp("tune-gamerunning");
+        let root = t.0.join("install");
+        install(&root);
+        let g = Guard::take(&root, &guarded("ABC")).unwrap();
+        mess_up(&root);
+        drop(g);
+        let problems = recover_if(&root, || true).unwrap();
+        assert_eq!(problems.len(), 1);
+        assert!(pending(&root));
+        assert!(
+            fs::read_to_string(root.join("jaxe.ini"))
+                .unwrap()
+                .contains("Uncapped")
+        );
+        assert_eq!(recover_if(&root, no_game), Some(Vec::new()));
+        assert!(!pending(&root));
+    }
+
+    #[test]
+    fn new_folders_keep_only_their_logs() {
+        let t = tmp("tune-newdirs");
+        let root = t.0.join("install");
+        install(&root);
+        let g = Guard::take(&root, &guarded("ABC")).unwrap();
+        write(
+            &root.join("bin").join("logs").join("run.log"),
+            "a run's log",
+        );
+        write(&root.join("bin").join("logs").join("dump.bin"), "x");
+        write(
+            &root.join("bin").join("made").join("deep").join("a.txt"),
+            "x",
+        );
+        assert!(g.restore().is_empty());
+        assert!(root.join("bin").join("logs").join("run.log").is_file());
+        assert!(!root.join("bin").join("logs").join("dump.bin").exists());
+        assert!(!root.join("bin").join("made").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn links_inside_are_left_alone() {
+        let t = tmp("tune-links");
+        let root = t.0.join("install");
+        install(&root);
+        let elsewhere = t.0.join("elsewhere");
+        write(&elsewhere.join("big.pak"), "a mod kept on another drive");
+        fs::create_dir_all(root.join("mods")).unwrap();
+        let link = root.join("mods").join("MyMod");
+        let ok = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&elsewhere)
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok);
+        let g = Guard::take(&root, &guarded("ABC")).unwrap();
+        // Not copied: the copy has no MyMod.
+        assert!(
+            !work_dir(&root)
+                .join("backup")
+                .join("mods")
+                .join("MyMod")
+                .exists()
+        );
+        write(&root.join("mods").join("sixm_host.dll"), "host");
+        assert!(g.restore().is_empty());
+        assert!(is_link(&link));
+        assert!(link.join("big.pak").is_file());
+        assert!(!root.join("mods").join("sixm_host.dll").exists());
+        assert!(!work_dir(&root).exists());
+        fs::remove_dir(&link).unwrap();
     }
 
     #[test]

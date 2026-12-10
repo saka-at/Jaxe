@@ -189,6 +189,7 @@ fn boot_of(app: &App) -> Boot {
 /// an old install's and put several back to defaults.
 #[tauri::command]
 fn save_settings(app: State<'_, App>, values: BTreeMap<String, String>) -> Reply<()> {
+    tune_free(&app, app.install()?)?;
     let ini = app.ini()?;
     let _lock = app.io.lock().map_err(err)?;
     let mut values = values;
@@ -210,6 +211,30 @@ fn check_game_dir(dir: String) -> Reply<game::Title> {
     Ok(t)
 }
 
+/// Tune runs (in this window or another), or an earlier Tune's copy of the files still waits to be put back (tried
+/// again here): what Tune puts back would undo a change made now, so nothing that it guards is changed meanwhile.
+fn tune_free(app: &App, root: &Path) -> Reply<()> {
+    if app.tuning.load(Ordering::SeqCst) || tune::running_elsewhere(root) {
+        return Err("Tune is running. Wait for its result, or stop it first.".into());
+    }
+    if tune::pending(root) {
+        let problems = tune::recover(root).unwrap_or_default();
+        if tune::pending(root) {
+            return Err(if problems.is_empty() {
+                "Tune is running in another ViCity window. Wait for its result.".to_owned()
+            } else {
+                format!(
+                    "An earlier Tune's changes could not all be undone yet, so nothing is changed now (it would be                      undone with them). Close what holds these files, then try again:
+{}",
+                    problems.join("
+")
+                )
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Play: prepares and starts the game (see `start`), telling the window each
 /// step (`play-progress`). The game already running: the answer is the error
 /// "running" unless `force`, which ends it first (as the classic launcher's
@@ -222,9 +247,7 @@ async fn play(
 ) -> Reply<start::Started> {
     let app = handle.state::<App>();
     let root = app.install()?.to_path_buf();
-    if app.tuning.load(Ordering::SeqCst) || tune::running_elsewhere(&root) {
-        return Err("Tune is running. Stop it first, or wait for its result.".into());
-    }
+    tune_free(&app, &root)?;
     if app
         .preparing
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -333,6 +356,7 @@ fn status(app: State<'_, App>) -> &'static str {
 async fn compile_shaders(handle: AppHandle, fresh: bool) -> Reply<shaders::Compiled> {
     let app = handle.state::<App>();
     let root = app.install()?.to_path_buf();
+    tune_free(&app, &root)?;
     if app
         .compiling
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -496,6 +520,7 @@ fn save_place(app: &App) -> Reply<(PathBuf, String)> {
 /// Saves change only with the game closed (it writes them while it runs) and not while Play prepares (it backs
 /// them up).
 fn saves_free(app: &App) -> Reply<()> {
+    tune_free(app, app.install()?)?;
     if app.preparing.load(Ordering::SeqCst) {
         return Err("The game is starting. Change saves with the game closed.".into());
     }
@@ -654,6 +679,7 @@ fn update_page(app: State<'_, App>) -> Reply<()> {
 
 /// Not while the game runs or starts, shaders compile or another update runs: takes `updating`.
 fn update_free(app: &App) -> Reply<()> {
+    tune_free(app, app.install()?)?;
     // Taken first, then the others looked at: Play and Compile take theirs first and then look at this one, so
     // one of two clicks at once always sees the other.
     if app
@@ -806,6 +832,7 @@ async fn update_go_back(handle: AppHandle) -> Reply<()> {
 /// Called with `mods_io` held: Play sets `preparing` first and then looks at that lock, so one of the two waits. A
 /// compile (`jaxe.exe precompile` loads no mods) and an update (it keeps mods\) do not look at the lock.
 fn mods_free(app: &App) -> Reply<()> {
+    tune_free(app, app.install()?)?;
     if app.preparing.load(Ordering::SeqCst) {
         return Err("The game is starting. Change mods with the game closed.".into());
     }
@@ -1072,6 +1099,7 @@ async fn reset_game_settings(handle: AppHandle) -> Reply<bool> {
         // The saves' lock, as a save action: Play sets `preparing` first and then looks at this lock (it writes
         // this file), so one of two clicks at once waits.
         let _lock = app.saves_io.lock().map_err(err)?;
+        tune_free(&app, &root)?;
         if app.preparing.load(Ordering::SeqCst) {
             return Err("The game is starting. Reset its settings with the game closed.".into());
         }
@@ -1088,6 +1116,7 @@ async fn reset_game_settings(handle: AppHandle) -> Reply<bool> {
 /// launcher's theme and language and the one-time marks stay).
 #[tauri::command]
 fn reset_all_settings(app: State<'_, App>) -> Reply<()> {
+    tune_free(&app, app.install()?)?;
     let ini = app.ini()?;
     let _lock = app.io.lock().map_err(err)?;
     tools::reset_all(&ini).map_err(err)
@@ -1117,6 +1146,7 @@ fn slots_list(app: State<'_, App>) -> Reply<Vec<Option<tools::SlotInfo>>> {
 #[tauri::command]
 fn slot_save(app: State<'_, App>, num: u8, keys: Vec<String>) -> Reply<()> {
     let root = app.install()?;
+    tune_free(&app, root)?;
     let _lock = app.io.lock().map_err(err)?;
     tools::slot_save(root, num, &keys)
 }
@@ -1166,6 +1196,7 @@ async fn cache_move_plan(handle: AppHandle, picked: String) -> Reply<tools::Cach
 async fn cache_move(handle: AppHandle, picked: String) -> Reply<String> {
     let app = handle.state::<App>();
     let root = app.install()?.to_path_buf();
+    tune_free(&app, &root)?;
     if app
         .moving_cache
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -1232,6 +1263,7 @@ async fn downloads_state(handle: AppHandle) -> Reply<tools::Downloads> {
 async fn get_download(handle: AppHandle, what: String) -> Reply<String> {
     let app = handle.state::<App>();
     let root = app.install()?.to_path_buf();
+    tune_free(&app, &root)?;
     if !["xess", "anr", "sixm"].contains(&what.as_str()) {
         return Err(format!("unknown download {what}"));
     }
@@ -1416,6 +1448,8 @@ async fn tune_start(handle: AppHandle, target: u32) -> Reply<tune::Report> {
     if let Ok(mut l) = app.tune_last.lock() {
         *l = None;
     }
+    // Cleared here, not in the run: a Stop pressed while it still prepares counts.
+    app.tune_stop.store(false, Ordering::SeqCst);
     let h = handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let app = h.state::<App>();
@@ -1481,12 +1515,15 @@ fn tune_cli(app: &App, root: &Path, args: &[String]) -> i32 {
             let _ = SetConsoleCtrlHandler(Some(ctrl), true);
         }
     }
-    let target = args
+    let Some(target) = args
         .iter()
         .position(|a| a == "--tune")
         .and_then(|i| args.get(i + 1))
         .and_then(|v| v.parse::<u32>().ok())
-        .unwrap_or(60);
+    else {
+        eprintln!("Give the frame rate to tune for: --tune <fps> (for example --tune 60).");
+        return 2;
+    };
     let game = Mutex::new(None);
     let cx = tune::Ctx {
         root,
@@ -1635,12 +1672,7 @@ fn main() {
             eprintln!("The game is already running.");
             std::process::exit(1);
         }
-        if tune::running_elsewhere(&root)
-            || app
-                .tune_recovered
-                .lock()
-                .is_ok_and(|r| r.as_ref().is_some_and(|p| !p.is_empty()))
-        {
+        if tune::running_elsewhere(&root) || tune::pending(&root) {
             eprintln!(
                 "Tune is running, or an earlier Tune's files could not all be put back. Open ViCity to see it."
             );

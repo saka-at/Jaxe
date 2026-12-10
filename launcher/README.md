@@ -78,14 +78,20 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   lines at least. Tune keeps the first (most detailed) step that reaches the target, else the fastest; with no
   reading at all it suggests nothing. The window shows each step's frame rate against the target and the settings
   taking it would change; nothing is saved until **Use these settings** (the classic launcher saved its pick by
-  itself). Before the first run it copies everything a start can change into `dataicity-tune` (`jaxe.ini`,
+  itself). Before the first run it copies everything a start can change into `data\vicity-tune` (`jaxe.ini`,
   `profiles.json`, `bin\`, `mods\`, the add-ons' folders, the game's `settings.ini` and `launcher-wrote.ini`, the
-  saves and the game's storage) and puts it back after the last run, after Stop, a crash of the game, or (at the
-  launcher's next start) a crash or close of the launcher; a run's logs (`*.log`, `logs\`) and the shader cache are
-  kept. The runs' games are in a Windows job object, so they end with the launcher. The runs skip the rolling save
-  backup (Tune's copy covers the saves). Differences from the classic one: Stop; nothing applied by itself; field of
-  view, HDR, exposure, film grain, lens flares, sharpening and motion blur stay the player's (the classic one reset
-  every Detail row); no suggestion without a reading; a run past midnight still counts; everything put back.
+  saves, the game's storage and its temporary drive) and puts it back after the last run, after Stop, a crash of the
+  game, or (at the launcher's next start) a crash or close of the launcher; a run's logs (`*.log`, `logs\`) and the
+  shader cache are kept, and a link (junction) inside those folders is left as it is (what it points to is not
+  copied). The copy is held by a lock file there, so a second launcher window neither runs a Tune nor puts the copy
+  back at the same time. Until it is all put back (a file still in use), Play, saving settings, the saves', mods' and
+  Tools' actions and updates refuse (each tries the put-back again first), since the put-back would undo them. The
+  runs' games are in a Windows job object, so they end with the launcher, as does a game a run's game started in its
+  place. The runs skip the rolling save backup (Tune's copy covers the saves). Differences from the classic one:
+  Stop; nothing applied by itself; field of view, HDR, exposure, film grain, lens flares, sharpening and motion blur
+  stay the player's (the classic one reset every Detail row); no suggestion without a reading; a run past midnight
+  still counts; everything put back; the window offers the classic list of frame rates, the command line takes any
+  from 1 to 1000 (the classic `-Tune` took any number) and needs the number.
 - `vicity.exe --info > info.json`: what the launcher detects (install, settings, PC, Auto), for bug reports.
 - `vicity.exe --plan`: what Play would hand the engine with the saved settings (environment, command line, the game's
   settings), as JSON; nothing is written or started.
@@ -121,8 +127,9 @@ Put `vicity.exe` in the install folder, beside `jaxe.ps1` and `bin\`. It finds t
   entries, putting it in place and going back), the PC setup checks, and the Tools ports on temporary folders (both
   resets, settings export and import, profile slots, moving the shader cache and putting it back when a file fails,
   save presets, another install's saves, sixm's checksums), and Tune (`cargo test tune`: reading made-up log lines
-  in the engine's format, the choice and the suggestion, and on temporary folders putting everything back, after a
-  run, after the launcher stopped mid-run, with a file still in use, and with another window's Tune running).
+  in the engine's format, the classic median's rounding, the choice and the suggestion, and on temporary folders
+  putting everything back, after a run, after the launcher stopped mid-run, with a file still in use, a game running,
+  another window's Tune running, an unreadable journal, a missing copy, new folders with logs, and a junction).
 - `cargo test this_pc -- --ignored --nocapture`: this PC's setup checks as JSON (reads only).
 - `cargo test mods::tests::recycle_bin -- --ignored`: one small temporary file to the real recycle bin.
 - `cargo test --release verify::tests::game_folder -- --ignored --nocapture` (with `VICITY_ROOT` naming the
