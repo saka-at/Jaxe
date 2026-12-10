@@ -32,6 +32,24 @@ pub struct Outcome {
     pub json: Json,
 }
 
+/// The leaderboard figures compared ([`crate::board`], the summary's
+/// `board.figures`): where each is in it, its name, and whether more is
+/// better.
+const BOARD: &[(&[&str], &str, bool)] = &[
+    (&["fps", "average"], "average fps", true),
+    (&["fps", "median"], "median fps (of the frames)", true),
+    (&["fps", "low_1pct"], "1% low fps", true),
+    (&["fps", "low_0_1pct"], "0.1% low fps", true),
+    (&["frame_ms", "p95"], "p95 frame ms", false),
+    (&["frame_ms", "p99"], "p99 frame ms", false),
+    (&["frame_ms", "longest"], "longest frame ms", false),
+    (&["over_50_ms_per_minute"], "frames over 50 ms a minute", false),
+    (&["over_100_ms_per_minute"], "frames over 100 ms a minute", false),
+    (&["vram_growth_mb"], "VRAM growth MB", false),
+    (&["ram_growth_mb"], "RAM growth MB", false),
+    (&["ms_per_1000_draws"], "ms a frame per 1,000 draws", false),
+];
+
 /// What of a summary the comparison needs.
 struct Run {
     file: String,
@@ -57,6 +75,10 @@ struct Run {
     skip_s: Option<f64>,
     fps: Option<f64>,
     ms: Option<f64>,
+    /// The leaderboard figures (`board.figures`), if the report had the
+    /// performance log: how the frame times were had, and the figures.
+    /// How the frames were had, that and what was measured, and the figures.
+    board: Option<(String, String, Vec<Option<f64>>)>,
 }
 
 impl Run {
@@ -99,6 +121,15 @@ impl Run {
             skip_s: n(&["thresholds", "skip_s"]),
             fps: n(&["fps", "median"]),
             ms: n(&["frame_ms", "median"]),
+            board: j.at(&["board", "figures"]).filter(|f| !matches!(f, Json::Null)).map(|f| {
+                let source = f.get("frame_times").and_then(Json::str).unwrap_or("?");
+                // What was measured goes with how: figures of other stretches, or with other seconds left out,
+                // are not set side by side.
+                let measured = s(&["board", "measured"]).unwrap_or_else(|| "?".into());
+                let draws = n(&["board", "min_draws"]).map_or("?".into(), |d| format!("{d}"));
+                let how = format!("{source}, {measured}, seconds under {draws} draws left out");
+                (source.to_owned(), how, BOARD.iter().map(|(path, _, _)| f.at(path).and_then(Json::num)).collect())
+            }),
         })
     }
 }
@@ -147,6 +178,22 @@ pub fn t95(df: usize) -> f64 {
         61..=120 => 1.98,
         _ => 1.96,
     }
+}
+
+/// Which side the pairs' differences `d` (B - A) favour, past the noise:
+/// none with one pair, or when the 95 % interval holds zero.
+fn winner(d: &[f64], higher_better: bool) -> (f64, f64, f64, f64, Option<&'static str>) {
+    let (mean, se, lo, hi) = mean_se(d);
+    let w = if d.len() < 2 || !lo.is_finite() {
+        None
+    } else if lo > 0.0 {
+        Some(if higher_better { "B" } else { "A" })
+    } else if hi < 0.0 {
+        Some(if higher_better { "A" } else { "B" })
+    } else {
+        None
+    };
+    (mean, se, lo, hi, w)
 }
 
 /// Mean, standard error and 95 % interval of `d`.
@@ -300,16 +347,7 @@ pub fn compare(summaries: &[(String, Json)], o: &Options) -> Result<Outcome, Str
         .with("pairs", pairs);
     let mut winners = Vec::new();
     for (name, d, higher_better) in [("median fps", &dfps, true), ("median frame ms", &dms, false)] {
-        let (mean, se, lo, hi) = mean_se(d);
-        let winner = if pairs < 2 || !lo.is_finite() {
-            None
-        } else if lo > 0.0 {
-            Some(if higher_better { "B" } else { "A" })
-        } else if hi < 0.0 {
-            Some(if higher_better { "A" } else { "B" })
-        } else {
-            None
-        };
+        let (mean, se, lo, hi, winner) = self::winner(d, higher_better);
         if pairs >= 2 {
             let _ = writeln!(
                 text,
@@ -357,6 +395,51 @@ pub fn compare(summaries: &[(String, Json)], o: &Options) -> Result<Outcome, Str
         );
     }
     json = json.with("segments", segments);
+    // The leaderboard figures of what was measured, each the same way: only
+    // when every run has them, had the same way (frame times of every frame
+    // and frame times made up from the seconds' percentiles differ by more
+    // than most changes).
+    let sources: BTreeSet<&str> = runs.iter().map(|r| r.board.as_ref().map_or("none", |b| b.1.as_str())).collect();
+    let mut board = Vec::new();
+    if sources.len() > 1 || sources.contains("none") {
+        let _ = writeln!(
+            text,
+            "leaderboard figures: not compared (the runs' frame times: {}; jaxe-gate report --perf gives them)",
+            sources.into_iter().collect::<Vec<_>>().join(" / ")
+        );
+    } else {
+        let source = runs.first().and_then(|r| r.board.as_ref()).map_or("?", |b| b.0.as_str());
+        let _ = writeln!(text, "leaderboard figures ({source}):");
+        for (i, &(_, name, higher_better)) in BOARD.iter().enumerate() {
+            let value = |r: &Run| r.board.as_ref().and_then(|b| b.2[i]);
+            if !runs.iter().all(|r| value(r).is_some()) {
+                continue;
+            }
+            let d: Vec<f64> = a_runs.iter().zip(&b_runs).map(|(a, b)| value(b).unwrap_or(f64::NAN) - value(a).unwrap_or(f64::NAN)).collect();
+            let a_mean = a_runs.iter().filter_map(|r| value(r)).sum::<f64>() / pairs as f64;
+            let (mean, se, lo, hi, winner) = winner(&d, higher_better);
+            if pairs >= 2 {
+                let _ = writeln!(
+                    text,
+                    "  {name}: A {a_mean:.2}, B - A = {mean:+.2} ± {se:.2}; 95% interval {lo:+.2} to {hi:+.2}: {}",
+                    winner.map_or("no winner".to_owned(), |w| format!("{w} is better"))
+                );
+            } else {
+                let _ = writeln!(text, "  {name}: A {a_mean:.2}, B - A = {mean:+.2}");
+            }
+            board.push(
+                Json::obj()
+                    .with("name", name)
+                    .with("a_mean", a_mean)
+                    .with("mean_difference", mean)
+                    .with("standard_error", se)
+                    .with("ci95_low", lo)
+                    .with("ci95_high", hi)
+                    .with("winner", winner),
+            );
+        }
+    }
+    json = json.with("board", board);
     if pairs < 2 {
         let _ = writeln!(text, "One pair proves nothing: runs of the same build differ by more than most changes. Run at least 3 A/B pairs (A B A B ...).");
     } else if winners[0].is_some() && winners[1].is_some() && winners[0] != winners[1] {
@@ -556,6 +639,61 @@ mod tests {
         let runs = named(vec![on(with_adapter(summary("x", "1", 25.0, 330.0)), "AMD Radeon RX 9070 XT"), summary("y", "1", 26.0, 330.0)]);
         let out = compare(&runs, &Options::default()).unwrap();
         assert!(out.refused && out.text.contains("not recorded"), "{}", out.text);
+    }
+
+    #[test]
+    fn the_leaderboard_figures_are_compared_had_the_same_way() {
+        let with = |j: Json, source: &str, avg: f64, low: f64, growth: Option<f64>| {
+            let Json::Obj(mut f) = j else { unreachable!() };
+            let figures = Json::obj()
+                .with("frame_times", source)
+                .with("fps", Json::obj().with("average", avg).with("median", avg).with("low_1pct", low).with("low_0_1pct", low / 2.0))
+                .with("frame_ms", Json::obj().with("p95", 1000.0 / avg).with("p99", 1000.0 / low).with("longest", 80.0))
+                .with("over_50_ms_per_minute", 1.0)
+                .with("over_100_ms_per_minute", 0.0)
+                .with("vram_growth_mb", growth)
+                .with("ram_growth_mb", 10.0)
+                .with("ms_per_1000_draws", 3.0);
+            f.push(("board".into(), Json::obj().with("figures", figures)));
+            Json::Obj(f)
+        };
+        let pairs = [(40.0, 30.0, 42.0, 33.0), (40.5, 29.5, 42.4, 33.5), (39.8, 30.2, 41.9, 32.6)];
+        let runs: Vec<Json> = pairs
+            .iter()
+            .flat_map(|&(a, al, b, bl)| {
+                [with(summary("x", "1", 25.0, 330.0), "per frame", a, al, Some(100.0)), with(summary("y", "1", 25.5, 330.0), "per frame", b, bl, None)]
+            })
+            .collect();
+        let out = compare(&named(runs), &Options::default()).unwrap();
+        assert!(!out.refused, "{}", out.text);
+        assert!(out.text.contains("leaderboard figures (per frame):"), "{}", out.text);
+        assert!(out.text.contains("  average fps: A 40.10, B - A = +2.00"), "{}", out.text);
+        assert!(out.text.contains("  1% low fps: A 29.90, B - A = +3.13"), "{}", out.text);
+        // A figure some run has not (no memory column): not compared.
+        assert!(!out.text.contains("VRAM growth"), "{}", out.text);
+        let Some(Json::Arr(list)) = out.json.get("board") else { panic!("no board") };
+        let low = list.iter().find(|f| f.get("name").and_then(Json::str) == Some("1% low fps")).unwrap();
+        assert_eq!(low.get("winner").and_then(Json::str), Some("B"));
+        let p99 = list.iter().find(|f| f.get("name").and_then(Json::str) == Some("p99 frame ms")).unwrap();
+        assert_eq!(p99.get("winner").and_then(Json::str), Some("B"), "fewer ms is better");
+        // Made up from the seconds on one side, every frame on the other: not compared.
+        let mixed = named(vec![with(summary("x", "1", 25.0, 330.0), "per frame", 40.0, 30.0, None), with(summary("y", "1", 25.5, 330.0), "estimated from the seconds' percentiles", 42.0, 33.0, None)]);
+        let out = compare(&mixed, &Options::default()).unwrap();
+        assert!(!out.refused && out.text.contains("leaderboard figures: not compared"), "{}", out.text);
+        assert_eq!(out.json.get("board"), Some(&Json::Arr(Vec::new())));
+        // Other stretches measured: not compared.
+        let mut other = with(summary("y", "1", 25.5, 330.0), "per frame", 42.0, 33.0, None);
+        if let Json::Obj(f) = &mut other
+            && let Some((_, Json::Obj(b))) = f.iter_mut().find(|(k, _)| k == "board")
+        {
+            b.push(("measured".into(), Json::from("segments coast")));
+        }
+        let out = compare(&named(vec![with(summary("x", "1", 25.0, 330.0), "per frame", 40.0, 30.0, None), other]), &Options::default()).unwrap();
+        assert!(!out.refused && out.text.contains("leaderboard figures: not compared") && out.text.contains("segments coast"), "{}", out.text);
+        // Summaries from before the figures: not compared, and nothing refused.
+        let old = named(vec![summary("x", "1", 25.0, 330.0), summary("y", "1", 26.0, 330.0)]);
+        let out = compare(&old, &Options::default()).unwrap();
+        assert!(!out.refused && out.text.contains("not compared (the runs' frame times: none"), "{}", out.text);
     }
 
     #[test]

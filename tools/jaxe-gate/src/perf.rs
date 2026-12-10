@@ -7,21 +7,40 @@
 //!
 //! The columns are found by their names in the header, so a log with more
 //! or fewer of them still reads; a row that does not parse is left out.
+//! A layer from this tree on also writes every time between the second's
+//! presents (`presents_us`): the frames themselves, for the figures of
+//! [`crate::board`].
 
 use crate::json::Json;
 use crate::report::percentile;
+
+/// How far the PC's clock and the log's steady one may part over a row
+/// before the steady one is taken: the steady one is written to the tenth.
+const STEADY_SLACK_S: f64 = 0.2;
 
 /// One second's row: what the report uses of it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     /// When the row was written, seconds since 1970 (the log lines' clock).
     pub t: f64,
+    /// The seconds the row tells: from the row before it (1 for the first).
+    pub span: f64,
+    /// The marks dropped so far (Ctrl+F3).
+    pub mark: u32,
     pub fps: f64,
     /// The times between the second's presents, ms.
     pub present_p50: f64,
+    /// (None in a log without the column.)
+    pub present_p95: Option<f64>,
     pub present_p99: f64,
     pub present_max: f64,
-    pub draws: f64,
+    /// Every time between the second's presents, ms (empty in a log of a
+    /// layer that does not write them).
+    pub presents: Vec<f64>,
+    /// Draws a frame (None in a log without the column).
+    pub draws: Option<f64>,
+    /// The draws a frame of the row before it in the log (None for the first).
+    pub draws_before: Option<f64>,
     /// The process's share of every core, percent.
     pub process_cpu: f64,
     /// The busiest thread and its share of one core, percent.
@@ -43,7 +62,10 @@ pub fn parse(text: &str) -> Result<Vec<Row>, String> {
     let need = |name: &str| col(name).ok_or_else(|| format!("no column {name}: not a performance log (JAXE_PERF_LOG)"));
     let (t, fps, p50, p99, max) = (need("unix_ms")?, need("fps")?, need("present_p50_ms")?, need("present_p99_ms")?, need("present_max_ms")?);
     let optional = ["draws", "process_cpu_pct", "thread1", "thread1_pct", "submit_pct", "ram_private_mb", "vram_used_mb", "vram_budget_mb", "pipelines_making"].map(col);
-    let mut rows = Vec::new();
+    let (p95, mark, presents, clock) = (col("present_p95_ms"), col("mark"), col("presents_us"), col("seconds"));
+    let mut rows: Vec<Row> = Vec::new();
+    // The log's own clock (seconds since it started, a steady clock) of the row before, and its draws.
+    let mut last_clock: Option<f64> = None;
     for line in lines {
         let cells: Vec<&str> = line.split(',').collect();
         let num = |i: usize| cells.get(i).and_then(|c| c.trim().parse::<f64>().ok()).filter(|v| v.is_finite());
@@ -51,13 +73,40 @@ pub fn parse(text: &str) -> Result<Vec<Row>, String> {
         let (Some(t), Some(fps), Some(p50), Some(p99), Some(max)) = (num(t), num(fps), num(p50), num(p99), num(max)) else {
             continue;
         };
+        let t = t / 1000.0;
+        // (Times that are no number are left out: a cut row loses its last.)
+        let presents: Vec<f64> = presents
+            .and_then(|i| cells.get(i))
+            .map(|c| c.split_whitespace().filter_map(|w| w.parse::<u32>().ok()).map(|us| f64::from(us) / 1000.0).collect())
+            .unwrap_or_default();
+        // The seconds a row tells: by the PC's clock (to the millisecond), unless the log's steady clock (to the
+        // tenth, `seconds`) says otherwise: the PC's clock was set forward or back during the run.
+        let steady = clock.and_then(num);
+        let span = match (rows.last(), steady, last_clock) {
+            (None, _, _) => 1.0,
+            (Some(r), Some(now), Some(before)) => {
+                let (wall, kept) = (t - r.t, now - before);
+                if (wall - kept).abs() <= STEADY_SLACK_S { wall } else { kept }
+            }
+            (Some(r), _, _) => t - r.t,
+        };
+        if span <= 0.0 {
+            // A row out of order: its second cannot be placed.
+            continue;
+        }
+        last_clock = steady.or(last_clock);
         rows.push(Row {
-            t: t / 1000.0,
+            t,
+            span,
+            mark: mark.and_then(num).map_or(0, |m| m as u32),
             fps,
             present_p50: p50,
+            present_p95: p95.and_then(num),
             present_p99: p99,
             present_max: max,
-            draws: opt(optional[0]),
+            presents,
+            draws: optional[0].and_then(num),
+            draws_before: rows.last().and_then(|r| r.draws),
             process_cpu: opt(optional[1]),
             thread: optional[2].and_then(|i| cells.get(i)).map_or(String::new(), |c| c.trim().to_owned()),
             thread_pct: opt(optional[3]),
@@ -255,6 +304,19 @@ pipelines_making,shader_cache_hits,shader_cache_misses";
         let few = parse("unix_ms,fps,present_p50_ms,present_p99_ms,present_max_ms\n5000,40,25,30,35\n").unwrap();
         assert_eq!((few[0].t, few[0].fps, few[0].thread.as_str()), (5.0, 40.0, ""));
         assert!(parse("time,value\n1,2\n").is_err());
+        // Every frame's time (µs, apart by spaces) and the marks; a row out of order is left out.
+        let frames = parse(
+            "unix_ms,mark,fps,present_p50_ms,present_p95_ms,present_p99_ms,present_max_ms,draws,presents_us\n\
+             5000,0,2,25,30,30,35,900,25000 35000\n7500,1,1,25,25,25,25,4000,25000 x\n7000,1,1,25,25,25,25,4000,1\n",
+        )
+        .unwrap();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(
+            (frames[0].presents.clone(), frames[0].span, frames[0].present_p95, frames[0].draws),
+            (vec![25.0, 35.0], 1.0, Some(30.0), Some(900.0))
+        );
+        assert_eq!((frames[1].presents.clone(), frames[1].span, frames[1].mark), (vec![25.0], 2.5, 1));
+        assert_eq!((few[0].present_p95, few[0].draws, few[0].presents.len(), few[0].mark), (None, None, 0, 0));
     }
 
     #[test]
@@ -275,5 +337,23 @@ pipelines_making,shader_cache_hits,shader_cache_misses";
         // Only the rows of the stretch.
         assert_eq!(stats(&rows, 1030.0, 1040.0).unwrap().seconds, 10);
         assert_eq!(stats(&rows, 2000.0, 2010.0), None);
+    }
+
+    #[test]
+    fn a_clock_set_forward_or_back_does_not_make_or_lose_seconds() {
+        let text = "unix_ms,seconds,fps,present_p50_ms,present_p99_ms,present_max_ms
+                    1000000,0.0,60,16,17,18
+                    1001012,1.0,60,16,17,18
+                    4601020,2.0,60,16,17,18
+                    1002030,3.0,60,16,17,18
+                    1003040,4.0,60,16,17,18
+";
+        let rows = parse(text).unwrap();
+        assert_eq!(rows.len(), 5);
+        // By the PC's clock where the two agree (to the millisecond), else by the steady one.
+        let spans: Vec<f64> = rows.iter().map(|r| r.span).collect();
+        for (got, want) in spans.iter().zip([1.0, 1.012, 1.0, 1.0, 1.01]) {
+            assert!((got - want).abs() < 1e-9, "{spans:?}");
+        }
     }
 }
