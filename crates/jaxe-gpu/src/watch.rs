@@ -53,18 +53,17 @@ const STRIPE: usize = (64 << 20) / PAGE;
 
 /// One shard of the journal: the pages of its stripes.
 struct Shard {
-    /// Page number â†’ the asking that last found it written.
+    /// Page number → the asking that last found it written.
     written: BTreeMap<usize, u64>,
-    /// Room for the kernel's answer (the first shard an asking locks lends it).
-    found: Vec<usize>,
 }
 
-static SHARDS: [Mutex<Shard>; SHARDS_MAX] = [const {
-    Mutex::new(Shard {
-        written: BTreeMap::new(),
-        found: Vec::new(),
-    })
-}; SHARDS_MAX];
+static SHARDS: [Mutex<Shard>; SHARDS_MAX] = [const { Mutex::new(Shard { written: BTreeMap::new() }) }; SHARDS_MAX];
+
+thread_local! {
+    /// Room for the kernel's answer, one per asking thread (not per shard:
+    /// an asking of 1 GiB needs 2 MiB).
+    static FOUND: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
 /// Numbers the askings; 0 is "never". A number that a page is noted under
 /// is taken with the page's shard locked.
@@ -152,15 +151,6 @@ impl Held {
             at = to;
         }
         out
-    }
-
-    /// Room for the kernel's answer, given back with [`Held::give_back`].
-    fn take_found(&mut self) -> Vec<usize> {
-        std::mem::take(&mut self.shards[0].1.found)
-    }
-
-    fn give_back(&mut self, found: Vec<usize>) {
-        self.shards[0].1.found = found;
     }
 }
 
@@ -428,7 +418,7 @@ fn ask_kernel(held: &mut Held, now: u64, first: usize, last: usize) -> bool {
     use windows_sys::Win32::System::Memory::GetWriteWatch;
     const WRITE_WATCH_FLAG_RESET: u32 = 1;
     let mut count = (last - first) * PAGE / KERNEL_PAGE;
-    let mut found = held.take_found();
+    let mut found = FOUND.take();
     found.resize(count.max(found.len()), 0);
     let mut granularity = 0;
     #[cfg(feature = "diagnostics")]
@@ -450,7 +440,7 @@ fn ask_kernel(held: &mut Held, now: u64, first: usize, last: usize) -> bool {
     #[cfg(feature = "diagnostics")]
     calls::note(0, first, last, failed);
     if failed {
-        held.give_back(found);
+        FOUND.set(found);
         return false;
     }
     #[cfg(feature = "diagnostics")]
@@ -468,7 +458,7 @@ fn ask_kernel(held: &mut Held, now: u64, first: usize, last: usize) -> bool {
             held.note(page, now);
         }
     }
-    held.give_back(found);
+    FOUND.set(found);
     true
 }
 
@@ -501,7 +491,7 @@ pub(crate) fn writes(start: usize, end: usize) -> Option<(u64, Vec<(usize, u64)>
         return Some((now, held.read(first, last)));
     }
     let mut count = (last - first) * PAGE / KERNEL_PAGE;
-    let mut found = held.take_found();
+    let mut found = FOUND.take();
     found.resize(count.max(found.len()), 0);
     let mut granularity = 0;
     #[cfg(feature = "diagnostics")]
@@ -540,7 +530,7 @@ pub(crate) fn writes(start: usize, end: usize) -> Option<(u64, Vec<(usize, u64)>
         match written {
             Some(written) => written,
             None => {
-                held.give_back(found);
+                FOUND.set(found);
                 return None;
             }
         }
@@ -564,7 +554,7 @@ pub(crate) fn writes(start: usize, end: usize) -> Option<(u64, Vec<(usize, u64)>
             held.note(page, now);
         }
     }
-    held.give_back(found);
+    FOUND.set(found);
     for page in guarded {
         if page != prev_page {
             prev_page = page;
