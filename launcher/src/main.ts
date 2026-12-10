@@ -48,25 +48,29 @@ interface VerifyProgress { done: number; total: number; filesDone: number; files
 const demo = !isTauri();
 const demoState = demo ? (new URLSearchParams(location.search).get("demo") ?? "") : "";
 // i18n-ignore-start
-const demoBoot: Boot = {
+// The preview speaks the language of ?lang= (a saved name, e.g. ?lang=Deutsch); its made-up backend texts use the
+// backend's own keys, so they follow it too.
+const demoLang = demo ? (new URLSearchParams(location.search).get("lang") ?? "") : "";
+if (demoLang) setLanguage(demoLang);
+const demoBoot = (): Boot => ({
   root: "D:\\Games\\ViCity", rootOk: true, rootProblem: null, version: "2026.12.09.3", launcherVersion: "0.1.0",
-  settings: { GameDir: demoState === "nofolder" ? "" : "D:\\Games\\Title" }, title: demoState === "nofolder" ? null : { exe: "game.exe", titleId: "1A2B3C4D" },
+  settings: { GameDir: demoState === "nofolder" ? "" : "D:\\Games\\Title", ...(demoLang ? { Language: demoLang } : {}) }, title: demoState === "nofolder" ? null : { exe: "game.exe", titleId: "1A2B3C4D" },
   hardware: { gpu: "NVIDIA GeForce RTX 5050", family: "Other", vendor: "NVIDIA", rtx: true, vramGb: 8, ramGb: 16, threads: 12, cpu: "AMD Ryzen 5 7600 6-Core Processor", monitorWidth: 2560, monitorHeight: 1440 },
-  auto: { profile: "Low end", upscaler: "DLSS Performance", why: ["8 GB graphics memory: Low end (High end needs 12 GB+)", "16 GB RAM: Low end (High end needs 24 GB+)", "GeForce RTX: DLSS upscaling (in place of FSR 3.1)"] },
+  auto: { profile: "Low end", upscaler: "DLSS Performance", why: [t("hardware.auto.vram_low", { vram: 8, low: "Low end", high: "High end" }), t("hardware.auto.ram_low", { ram: 16, low: "Low end", high: "High end" }), t("hardware.auto.dlss")] },
   recommend: {
     signature: "1|NVIDIA GeForce RTX 5050|8|16|12",
     picks: [
-      { key: "DetailPreset", value: "Low", why: "Low: 8 GB graphics memory" },
-      { key: "Console", value: "Series S", why: "Series S: 8 GB graphics memory (Series X needs 16 GB+; 12 GB cards ran at 10-25 fps on it)" },
+      { key: "DetailPreset", value: "Low", why: t("hardware.rec.value_why", { value: "Low", why: t("hardware.rec.vram", { vram: 8 }) }) },
+      { key: "Console", value: "Series S", why: t("hardware.rec.series_s_vram", { vram: 8 }) },
       { key: "Upscaler", value: "DLSS", why: "GeForce RTX: DLSS" },
-      { key: "UpscaleQuality", value: "Balanced", why: "Balanced: renders at 0.58 of the size, the mode most reported on 8 GB cards" },
-      { key: "FrameGen", value: "Off", why: "Off: on cards under 12 GB it lowered the base rate" },
-      { key: "StreamBudget", value: "Auto", why: "Auto: below it streaming starves (stuck menus, a crash under about 2500 MB), above it the card evicts" },
+      { key: "UpscaleQuality", value: "Balanced", why: t("hardware.rec.q_balanced", { value: "Balanced" }) },
+      { key: "FrameGen", value: "Off", why: t("hardware.rec.fg_small_card", { value: "Off" }) },
+      { key: "StreamBudget", value: "Auto", why: t("hardware.rec.stream_auto", { value: "Auto" }) },
     ],
     notes: [],
   },
   support: new URLSearchParams(location.search).get("support") !== "0",
-};
+});
 /** Made-up saves, dated from now. */
 function demoSaves() {
   const now = Math.floor(Date.now() / 1000);
@@ -98,28 +102,28 @@ const demoUpdate: UpdateInfo = {
   name: "ViCity 2026.12.11.1", published: "2026-12-11", size: 182_400_000, checksum: true, page: "https://github.com/saka-at/vicity/releases",
   notes: "Crash fixes\n- A crash after about 30 minutes while building descriptor tables\n- Blue sparks near water\nPicture\n- Smeared textures at native 4K",
 };
-const demoChecks: SetupCheck[] = [
-  { id: "driver", title: "Graphics driver", status: "ok", detail: "NVIDIA GeForce RTX 5050: driver 581.57, dated 10-21-2025.", advice: null, links: [], fix: null },
-  { id: "hags", title: "Hardware-accelerated GPU scheduling", status: "warn", detail: "Off. DLSS frame generation needs it.", advice: "Turn it on under Settings › System › Display › Graphics › Advanced graphics settings, then restart Windows.", links: [{ id: "graphics", label: "Open graphics settings" }], fix: null },
-  { id: "gamemode", title: "Windows Game Mode", status: "ok", detail: "On.", advice: null, links: [{ id: "gamemode", label: "Open Game Mode settings" }], fix: null },
-  { id: "pagefile", title: "Pagefile (virtual memory)", status: "warn", detail: "Fixed, up to 4.0 GB. Now 4.0 GB of pagefile with 16 GB of RAM: 20 GB in all. The game reserves (commits) far more memory than it uses. When RAM and pagefile together run out, it ends with an out-of-memory crash even with RAM free.", advice: "Let Windows manage the pagefile, or give it at least 32 GB (Initial and Maximum size), then restart Windows.", links: [{ id: "virtualmemory", label: "Open virtual memory settings" }],
-    fix: { label: "Let Windows manage it", admin: true, restart: true, undo: "In the same Virtual memory window: turn the automatic option off and enter the sizes again.", changes: ["Turns on \"Automatically manage paging file size for all drives\" (System Properties › Advanced › Performance › Virtual memory).", "Replaces the setting now (C:\\pagefile.sys 1024 4096). It is written to logs\\pagefile-before-<time>.txt in the install first."] } },
-  { id: "disk", title: "Free space for the shader cache", status: "ok", detail: "212 GB free on the drive of C:\\Users\\you\\AppData\\Local\\jaxe\\cache.", advice: null, links: [{ id: "open:cache", label: "Open the cache" }], fix: null },
-  { id: "tdr", title: "GPU timeout (TDR)", status: "ok", detail: "Windows' defaults (a card that does not answer for 2 seconds is reset).", advice: null, links: [{ id: "tdr", label: "Microsoft: TDR registry keys" }], fix: null },
-  { id: "longpaths", title: "Long paths", status: "ok", detail: "The longest path in the game and install folders is 168 characters (Windows' limit: 260).", advice: null, links: [], fix: null },
-  { id: "cfa", title: "Controlled folder access", status: "ok", detail: "Off.", advice: null, links: [], fix: null },
+const demoChecks = (): SetupCheck[] => [
+  { id: "driver", title: t("pcsetup.driver.title"), status: "ok", detail: t("pcsetup.driver.version_dated", { card: "NVIDIA GeForce RTX 5050", version: "581.57", date: "10-21-2025" }), advice: null, links: [], fix: null },
+  { id: "hags", title: t("pcsetup.hags.title"), status: "warn", detail: t("pcsetup.hags.off_rtx"), advice: t("pcsetup.hags.advice"), links: [{ id: "graphics", label: t("pcsetup.link.graphics") }], fix: null },
+  { id: "gamemode", title: t("pcsetup.gamemode.title"), status: "ok", detail: t("pcsetup.on"), advice: null, links: [{ id: "gamemode", label: t("pcsetup.link.gamemode") }], fix: null },
+  { id: "pagefile", title: t("pcsetup.pagefile.title"), status: "warn", detail: `${t("pcsetup.pagefile.fixed", { size: "4.0" })} ${t("pcsetup.pagefile.now", { pagefile: "4.0 GB", ram: "16 GB", total: "20 GB" })} ${t("pcsetup.pagefile.why")}`, advice: t("pcsetup.pagefile.advice"), links: [{ id: "virtualmemory", label: t("pcsetup.link.virtualmemory") }],
+    fix: { label: t("pcsetup.pagefile.fix"), admin: true, restart: true, undo: t("pcsetup.pagefile.undo"), changes: [t("pcsetup.pagefile.change_auto"), t("pcsetup.pagefile.change_replace", { setting: "C:\\pagefile.sys 1024 4096" })] } },
+  { id: "disk", title: t("pcsetup.disk.title"), status: "ok", detail: t("pcsetup.disk.free", { size: "212 GB", path: "C:\\Users\\you\\AppData\\Local\\jaxe\\cache" }), advice: null, links: [{ id: "open:cache", label: t("pcsetup.link.cache") }], fix: null },
+  { id: "tdr", title: t("pcsetup.tdr.title"), status: "ok", detail: t("pcsetup.tdr.defaults"), advice: null, links: [{ id: "tdr", label: t("pcsetup.link.tdr") }], fix: null },
+  { id: "longpaths", title: t("pcsetup.longpaths.title"), status: "ok", detail: tn("pcsetup.longpaths.longest", 168), advice: null, links: [], fix: null },
+  { id: "cfa", title: t("pcsetup.cfa.title"), status: "ok", detail: t("pcsetup.off"), advice: null, links: [], fix: null },
 ];
 
 /** Made-up mods: one on with its files, one off, one of multiplayer's (managed), one loaded in its place elsewhere. */
-const demoMods = {
+const demoMods = () => ({
   folders: [{ place: "install", label: "mods", path: "D:\\Games\\ViCity\\mods" }, { place: "bin", label: "bin\\mods", path: "D:\\Games\\ViCity\\bin\\mods" }, { place: "user", label: "%LOCALAPPDATA%\\jaxe\\mods", path: "C:\\Users\\you\\AppData\\Local\\jaxe\\mods" }],
   mods: [
     { place: "install", folder: "mods", name: "FasterCars.asi", enabled: true, size: 412_672, modified: 1765300000, version: "1.2.0.0", product: "Faster Cars", description: "Faster Cars mod", sha256: "9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08", companions: ["FasterCars.ini"], managed: null, shadowed: null },
-    { place: "install", folder: "mods", name: "sixm_host.dll", enabled: true, size: 88_064, modified: 1765100000, version: "", product: "", description: "", sha256: "60303AE22B998861BCE3B28F33EEC1BE758A213C86C93C076DBE9F558C11C752", companions: [], managed: "Multiplayer (sixm): the launcher puts it here and takes it away. System › Multiplayer turns it on and off.", shadowed: null },
+    { place: "install", folder: "mods", name: "sixm_host.dll", enabled: true, size: 88_064, modified: 1765100000, version: "", product: "", description: "", sha256: "60303AE22B998861BCE3B28F33EEC1BE758A213C86C93C076DBE9F558C11C752", companions: [], managed: t("mods.sixm_managed"), shadowed: null },
     { place: "install", folder: "mods\\disabled", name: "NoHud.dll", enabled: false, size: 51_200, modified: 1764900000, version: "0.9.3.0", product: "NoHud", description: "", sha256: "FD61A03AF4F77D870FC21E05E7E80678095C92D808CFB3B5C279EE04C74ACA13", companions: ["NoHud", "NoHud.log"], managed: null, shadowed: null },
-    { place: "user", folder: "%LOCALAPPDATA%\\jaxe\\mods", name: "fastercars.asi", enabled: true, size: 409_600, modified: 1763000000, version: "1.1.0.0", product: "Faster Cars", description: "", sha256: "A665A45920422F9D417E4867EFDC4FB8A04A1F3FFF1FA07E998E86F7F7A27AE3", companions: [], managed: null, shadowed: "Not loaded: fastercars.asi in mods loads first." },
+    { place: "user", folder: "%LOCALAPPDATA%\\jaxe\\mods", name: "fastercars.asi", enabled: true, size: 409_600, modified: 1763000000, version: "1.1.0.0", product: "Faster Cars", description: "", sha256: "A665A45920422F9D417E4867EFDC4FB8A04A1F3FFF1FA07E998E86F7F7A27AE3", companions: [], managed: null, shadowed: t("mods.shadowed", { name: "fastercars.asi", folder: "mods" }) },
   ],
-};
+});
 const demoAdd = {
   token: "1", source: "FasterCars-1.3.zip", conflictsOn: ["FasterCars.ini"], conflictsOff: [],
   items: [
@@ -147,9 +151,9 @@ function demoCheck(): GameCheck {
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!demo) return invoke<T>(cmd, args);
   const fake: Record<string, unknown> = {
-    boot: demoBoot, status: ["running", "preparing", "compiling"].includes(demoState) ? demoState : "idle", save_settings: null, play: null, open_folder: null,
+    boot: demoBoot(), status: ["running", "preparing", "compiling"].includes(demoState) ? demoState : "idle", save_settings: null, play: null, open_folder: null,
     compile_shaders: null, stop_compile: null,
-    crash_check: demoState === "crash" ? { deviceRemoved: false } : null, send_report: "Sent. Thank you!",
+    crash_check: demoState === "crash" ? { deviceRemoved: false } : null, send_report: t("reports.sent"),
     save_logs: "C:\\Users\\you\\Desktop\\jaxe-logs-20261210-101500.zip",
     cache_info: { path: "C:\\Users\\you\\AppData\\Local\\jaxe\\cache", bytes: 2.3e9, files: 41000, hasPipelines: true },
     check_game_dir: { exe: "game.exe", titleId: "1A2B3C4D" },
@@ -157,8 +161,8 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
     export_saves: "C:\\Users\\you\\Desktop\\ViCity-saves-20261210-101500.zip",
     update_check: demoUpdate, update_kept: demoState === "kept" ? { from: "2026.12.09.2", to: "2026.12.09.3", state: "started" } : null,
     update_page: null, update_install: null, update_go_back: null,
-    setup_checks: demoChecks, setup_open: null, setup_fix: "Windows manages the pagefile now. Restart Windows to apply it.",
-    mods_list: demoState === "nomods" ? { mods: [], folders: demoMods.folders } : demoMods, mods_set: null, mods_remove: [], mods_inspect: demoAdd, mods_add: [], mods_forget: null,
+    setup_checks: demoChecks(), setup_open: null, setup_fix: t("pcsetup.fix.done", { file: "pagefile-before-20261210-101500.txt" }),
+    mods_list: demoState === "nomods" ? { mods: [], folders: demoMods().folders } : demoMods(), mods_set: null, mods_remove: [], mods_inspect: demoAdd, mods_add: [], mods_forget: null,
     verify_quick: demoCheck(), verify_full: demoCheck(), verify_stop: null, verify_ack: null,
     slots_list: [{ num: 1, saved: "2026-12-09T21:40:12", profile: "High" }, null, { num: 3, saved: "2026-11-30T18:02:55", profile: "Auto" }, null],
     slot_save: null, slot_load: { values: { Upscaler: "FSR", UpscaleQuality: "Quality" }, profile: "High", extra: "" },
@@ -2376,7 +2380,7 @@ async function tuneSync(first: boolean) {
 function demoTune(kind: string): TuneReport {
   const run = (step: number, fps: number | null, more: Partial<TuneRun> = {}): TuneRun => ({ step, fps, lines: fps ? 22 : 3, world: true, endedEarly: false, secs: 214, ...more });
   const picks = (step: number): [string, string][] => {
-    const p: [string, string][] = [["DetailPreset", "Profile"], ["D_texture_detail", "Profile"], ["Resolution", "1080p"], ["Upscaler", demoBoot.hardware.rtx ? "DLSS" : "FSR"], ["UpscaleQuality", "Native"]];
+    const p: [string, string][] = [["DetailPreset", "Profile"], ["D_texture_detail", "Profile"], ["Resolution", "1080p"], ["Upscaler", "DLSS"], ["UpscaleQuality", "Native"]];
     if (step >= 1) p.push(["D_lod_scale", step >= 3 ? "0.5" : "0.75"], ["D_grass_lod", step >= 2 ? "0.25" : "0.5"]);
     if (step >= 2) p.push(["D_small_cull_threshold", step >= 3 ? "4" : "2"]);
     p.push(["FrameRate", "60"]);
