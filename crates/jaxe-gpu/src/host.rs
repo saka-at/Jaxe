@@ -2135,6 +2135,8 @@ fn create() -> windows::core::Result<Host> {
                 heap_first_lane = jaxe_shader::emit::heap_first_lane(),
                 no_live_quads = jaxe_shader::emit::no_live_quads(),
                 coherent_views = jaxe_shader::emit::coherent_views(),
+                mad64_carry_dwords = jaxe_shader::emit::mad64_carry_dwords(),
+                i64_compare_dwords = jaxe_shader::emit::i64_compare_dwords(),
                 heap_nonuniform = ?jaxe_shader::emit::heap_nonuniform_programs()
                     .iter()
                     .map(|h| format!("{h:016x}"))
