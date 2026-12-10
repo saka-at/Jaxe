@@ -1697,6 +1697,8 @@ tool.Import Settings|Importar ajustes
 tooldesc.Import Settings|Carga los ajustes del launcher desde un archivo exportado. Tu carpeta del juego, la de cach\u00e9 de shaders y las variables avanzadas se mantienen.
 tool.Check Updates|Buscar actualizaciones
 tooldesc.Check Updates|Busca una versi\u00f3n m\u00e1s reciente. Tus ajustes, partidas, cach\u00e9 de shaders y registros se mantienen. Nota: al actualizar se sobrescribe jaxe.ps1 con el launcher original, as\u00ed que haz una copia de seguridad o reinstala jaxe+ despu\u00e9s.
+tool.ViCity Community|Comunidad ViCity
+tooldesc.ViCity Community|Abre la comunidad de ViCity en Fluxer en tu navegador: preguntas, ayuda y novedades de las nuevas versiones.
 msg.resetTab|\u00bfDevolver todos los ajustes de esta pesta\u00f1a a sus valores predeterminados?
 msg.resetAll|\u00bfDevolver todos los ajustes del launcher a sus valores predeterminados? (La carpeta del juego, la de cach\u00e9 y el tema se mantienen.)
 msg.resetAllDone|Todos los ajustes del launcher han vuelto a sus valores predeterminados.
@@ -2011,6 +2013,8 @@ tool.Import Settings|Importer les r\u00e9glages
 tooldesc.Import Settings|Charge les r\u00e9glages du launcher depuis un fichier export\u00e9. Votre dossier de jeu, celui du cache de shaders et les variables avanc\u00e9es restent tels quels.
 tool.Check Updates|Rechercher des mises \u00e0 jour
 tooldesc.Check Updates|Cherche une version plus r\u00e9cente. Vos r\u00e9glages, sauvegardes, cache de shaders et journaux sont conserv\u00e9s. Remarque : la mise \u00e0 jour \u00e9crase jaxe.ps1 avec le launcher d'origine ; sauvegardez-le ou r\u00e9installez jaxe+ ensuite.
+tool.ViCity Community|Communaut\u00e9 ViCity
+tooldesc.ViCity Community|Ouvre la communaut\u00e9 ViCity sur Fluxer dans votre navigateur : questions, aide et annonces des nouvelles versions.
 msg.resetTab|Remettre tous les r\u00e9glages de cet onglet par d\u00e9faut ?
 msg.resetAll|Remettre tous les r\u00e9glages du launcher par d\u00e9faut ? (Le dossier du jeu, celui du cache et le th\u00e8me sont conserv\u00e9s.)
 msg.resetAllDone|Tous les r\u00e9glages du launcher sont revenus par d\u00e9faut.
@@ -2325,6 +2329,8 @@ tool.Import Settings|Importar ajustes
 tooldesc.Import Settings|Carrega os ajustes do launcher de um arquivo exportado. A sua pasta do jogo, a do cache de shaders e as vari\u00e1veis avan\u00e7adas continuam como est\u00e3o.
 tool.Check Updates|Buscar atualiza\u00e7\u00f5es
 tooldesc.Check Updates|Procura uma vers\u00e3o mais nova. Seus ajustes, saves, cache de shaders e logs continuam. Nota: atualizar sobrescreve o jaxe.ps1 com o launcher original, ent\u00e3o fa\u00e7a backup ou reinstale o jaxe+ depois.
+tool.ViCity Community|Comunidade ViCity
+tooldesc.ViCity Community|Abre a comunidade ViCity no Fluxer no seu navegador: perguntas, ajuda e novidades das novas vers\u00f5es.
 msg.resetTab|Voltar todos os ajustes desta aba ao padr\u00e3o?
 msg.resetAll|Voltar todos os ajustes do launcher ao padr\u00e3o? (A pasta do jogo, a do cache e o tema continuam.)
 msg.resetAllDone|Todos os ajustes do launcher voltaram ao padr\u00e3o.
@@ -2653,6 +2659,8 @@ tool.Import Settings|\u5bfc\u5165\u8bbe\u7f6e
 tooldesc.Import Settings|\u4ece\u5bfc\u51fa\u7684\u6587\u4ef6\u8f7d\u5165\u542f\u52a8\u5668\u8bbe\u7f6e\u3002\u4f60\u7684\u6e38\u620f\u6587\u4ef6\u5939\u3001\u7740\u8272\u5668\u7f13\u5b58\u6587\u4ef6\u5939\u548c\u9ad8\u7ea7\u5f00\u5173\u4fdd\u6301\u4e0d\u53d8\u3002
 tool.Check Updates|\u68c0\u67e5\u66f4\u65b0
 tooldesc.Check Updates|\u67e5\u627e\u66f4\u65b0\u7684\u7248\u672c\u3002\u4f60\u7684\u8bbe\u7f6e\u3001\u5b58\u6863\u3001\u7740\u8272\u5668\u7f13\u5b58\u548c\u65e5\u5fd7\u90fd\u4f1a\u4fdd\u7559\u3002\u6ce8\u610f\uff1a\u66f4\u65b0\u4f1a\u7528\u539f\u7248\u542f\u52a8\u5668\u8986\u76d6 jaxe.ps1\uff0c\u8bf7\u5148\u5907\u4efd\uff0c\u6216\u5728\u66f4\u65b0\u540e\u91cd\u65b0\u5b89\u88c5 jaxe+\u3002
+tool.ViCity Community|ViCity \u793e\u533a
+tooldesc.ViCity Community|\u5728\u6d4f\u89c8\u5668\u4e2d\u6253\u5f00 Fluxer \u4e0a\u7684 ViCity \u793e\u533a\uff1a\u63d0\u95ee\u3001\u6c42\u52a9\u548c\u65b0\u7248\u672c\u6d88\u606f\u3002
 g.On foot|\u6b65\u884c
 g.In a vehicle|\u9a7e\u9a76\u8f7d\u5177
 g.Everywhere|\u901a\u7528
@@ -2970,6 +2978,8 @@ tool.Import Settings|\u532f\u5165\u8a2d\u5b9a
 tooldesc.Import Settings|\u5f9e\u532f\u51fa\u7684\u6a94\u6848\u8f09\u5165\u555f\u52d5\u5668\u8a2d\u5b9a\u3002\u4f60\u7684\u904a\u6232\u8cc7\u6599\u593e\u3001\u8457\u8272\u5668\u5feb\u53d6\u8cc7\u6599\u593e\u548c\u9032\u968e\u958b\u95dc\u4fdd\u6301\u4e0d\u8b8a\u3002
 tool.Check Updates|\u6aa2\u67e5\u66f4\u65b0
 tooldesc.Check Updates|\u67e5\u8a62\u66f4\u65b0\u7684\u7248\u672c\u3002\u4f60\u7684\u8a2d\u5b9a\u3001\u5b58\u6a94\u3001\u8457\u8272\u5668\u5feb\u53d6\u548c\u8a18\u9304\u6a94\u90fd\u6703\u4fdd\u7559\u3002\u6ce8\u610f\uff1a\u66f4\u65b0\u6703\u4ee5\u539f\u7248\u555f\u52d5\u5668\u8986\u5beb jaxe.ps1\uff0c\u8acb\u5148\u5099\u4efd\uff0c\u6216\u5728\u66f4\u65b0\u5f8c\u91cd\u65b0\u5b89\u88dd jaxe+\u3002
+tool.ViCity Community|ViCity \u793e\u7fa4
+tooldesc.ViCity Community|\u5728\u700f\u89bd\u5668\u4e2d\u958b\u555f Fluxer \u4e0a\u7684 ViCity \u793e\u7fa4\uff1a\u63d0\u554f\u3001\u6c42\u52a9\u548c\u65b0\u7248\u672c\u6d88\u606f\u3002
 g.On foot|\u6b65\u884c
 g.In a vehicle|\u99d5\u99db\u8f09\u5177
 g.Everywhere|\u901a\u7528
@@ -3288,6 +3298,8 @@ tool.Import Settings|\uc124\uc815 \uac00\uc838\uc624\uae30
 tooldesc.Import Settings|\ub0b4\ubcf4\ub0b8 \ud30c\uc77c\uc5d0\uc11c \ub7f0\ucc98 \uc124\uc815\uc744 \ubd88\ub7ec\uc635\ub2c8\ub2e4. \uac8c\uc784 \ud3f4\ub354, \uc170\uc774\ub354 \uce90\uc2dc \ud3f4\ub354, \uace0\uae09 \uc2a4\uc704\uce58\ub294 \uadf8\ub300\ub85c \uc720\uc9c0\ub429\ub2c8\ub2e4.
 tool.Check Updates|\uc5c5\ub370\uc774\ud2b8 \ud655\uc778
 tooldesc.Check Updates|\uc0c8 \ub9b4\ub9ac\uc2a4\uac00 \uc788\ub294\uc9c0 \ud655\uc778\ud569\ub2c8\ub2e4. \uc124\uc815, \uc138\uc774\ube0c, \uc170\uc774\ub354 \uce90\uc2dc, \ub85c\uadf8\ub294 \uadf8\ub300\ub85c \uc720\uc9c0\ub429\ub2c8\ub2e4. \ucc38\uace0: \uc5c5\ub370\uc774\ud2b8\ud558\uba74 jaxe.ps1\uc774 \uae30\ubcf8 \ub7f0\ucc98\ub85c \ub36e\uc5b4\uc4f0\uc5ec\uc9c0\ubbc0\ub85c, \ubc31\uc5c5\ud574 \ub450\uac70\ub098 \uc5c5\ub370\uc774\ud2b8 \ud6c4 jaxe+\ub97c \ub2e4\uc2dc \uc124\uce58\ud558\uc138\uc694.
+tool.ViCity Community|ViCity \ucee4\ubba4\ub2c8\ud2f0
+tooldesc.ViCity Community|\ube0c\ub77c\uc6b0\uc800\uc5d0\uc11c Fluxer\uc758 ViCity \ucee4\ubba4\ub2c8\ud2f0\ub97c \uc5fd\ub2c8\ub2e4: \uc9c8\ubb38, \ub3c4\uc6c0\ub9d0, \uc0c8 \ube4c\ub4dc \uc18c\uc2dd.
 sw.JAXE_FRAME_RATE|\ud504\ub808\uc784 \uc81c\ud55c. 0 = \uc81c\ud55c \uc5c6\uc74c, 30\uc740 \uac8c\uc784\uc744 \uc790\uccb4 30 \ud504\ub808\uc784\uc73c\ub85c \ub3cc\ub824 \ud504\ub808\uc784 \uc0dd\uc131\uc73c\ub85c 60\uc744 \ud45c\uc2dc\ud569\ub2c8\ub2e4. \uc81c\ud55c\uc774 \ub192\uc744\uc218\ub85d GPU \uc2dc\uac04\uc744 \ub354 \uc501\ub2c8\ub2e4.
 sw.JAXE_RESOLUTION|\ud654\uba74\uacfc HUD\ub97c \ub80c\ub354\ub9c1\ud558\ub294 \ud06c\uae30(WxH). \ubbf8\uc124\uc815 = \uac8c\uc784 \uc790\uccb4 \ud06c\uae30(Series X\uc5d0\uc11c\ub294 4K). \uc791\uc744\uc218\ub85d \ube60\ub985\ub2c8\ub2e4.
 sw.JAXE_UPSCALER|\uc0ac\uc6a9\ud560 \uc5c5\uc2a4\ucf00\uc77c\ub7ec: fsr, xess \ub610\ub294 off. \ud504\ub808\uc784 \uc0dd\uc131\uc5d0\ub294 fsr \ub610\ub294 xess\uac00 \ud544\uc694\ud569\ub2c8\ub2e4.
@@ -3605,6 +3617,8 @@ tool.Import Settings|\u8a2d\u5b9a\u3092\u8aad\u307f\u8fbc\u3080
 tooldesc.Import Settings|\u66f8\u304d\u51fa\u3057\u305f\u30d5\u30a1\u30a4\u30eb\u304b\u3089\u30e9\u30f3\u30c1\u30e3\u30fc\u306e\u8a2d\u5b9a\u3092\u8aad\u307f\u8fbc\u307f\u307e\u3059\u3002\u30b2\u30fc\u30e0\u30d5\u30a9\u30eb\u30c0\u3001\u30b7\u30a7\u30fc\u30c0\u30fc\u30ad\u30e3\u30c3\u30b7\u30e5\u30d5\u30a9\u30eb\u30c0\u3001\u8a73\u7d30\u30b9\u30a4\u30c3\u30c1\u306f\u305d\u306e\u307e\u307e\u7dad\u6301\u3055\u308c\u307e\u3059\u3002
 tool.Check Updates|\u30a2\u30c3\u30d7\u30c7\u30fc\u30c8\u78ba\u8a8d
 tooldesc.Check Updates|\u65b0\u3057\u3044\u30ea\u30ea\u30fc\u30b9\u304c\u3042\u308b\u304b\u78ba\u8a8d\u3057\u307e\u3059\u3002\u8a2d\u5b9a\u3001\u30bb\u30fc\u30d6\u3001\u30b7\u30a7\u30fc\u30c0\u30fc\u30ad\u30e3\u30c3\u30b7\u30e5\u3001\u30ed\u30b0\u306f\u305d\u306e\u307e\u307e\u6b8b\u308a\u307e\u3059\u3002\u6ce8\u610f\uff1a\u30a2\u30c3\u30d7\u30c7\u30fc\u30c8\u3059\u308b\u3068 jaxe.ps1 \u304c\u6a19\u6e96\u30e9\u30f3\u30c1\u30e3\u30fc\u3067\u4e0a\u66f8\u304d\u3055\u308c\u308b\u305f\u3081\u3001\u30d0\u30c3\u30af\u30a2\u30c3\u30d7\u3059\u308b\u304b\u3001\u66f4\u65b0\u5f8c\u306b jaxe+ \u3092\u518d\u30a4\u30f3\u30b9\u30c8\u30fc\u30eb\u3057\u3066\u304f\u3060\u3055\u3044\u3002
+tool.ViCity Community|ViCity \u30b3\u30df\u30e5\u30cb\u30c6\u30a3
+tooldesc.ViCity Community|\u30d6\u30e9\u30a6\u30b6\u30fc\u3067 Fluxer \u306e ViCity \u30b3\u30df\u30e5\u30cb\u30c6\u30a3\u3092\u958b\u304d\u307e\u3059\uff1a\u8cea\u554f\u3001\u30d8\u30eb\u30d7\u3001\u65b0\u3057\u3044\u30d3\u30eb\u30c9\u306e\u304a\u77e5\u3089\u305b\u3002
 sw.JAXE_FRAME_RATE|\u30d5\u30ec\u30fc\u30e0\u30ec\u30fc\u30c8\u4e0a\u9650\u30020 = \u7121\u5236\u9650\u300130 \u306f\u30b2\u30fc\u30e0\u3092\u672c\u6765\u306e30\u3067\u52d5\u304b\u3057\u3001\u30d5\u30ec\u30fc\u30e0\u751f\u6210\u306760\u3092\u8868\u793a\u3057\u307e\u3059\u3002\u4e0a\u9650\u304c\u9ad8\u3044\u307b\u3069GPU\u6642\u9593\u3092\u6d88\u8cbb\u3057\u307e\u3059\u3002
 sw.JAXE_RESOLUTION|\u6620\u50cf\u3068HUD\u3092\u63cf\u753b\u3059\u308b\u30b5\u30a4\u30ba\uff08WxH\uff09\u3002\u672a\u8a2d\u5b9a = \u30b2\u30fc\u30e0\u672c\u6765\u306e\u30b5\u30a4\u30ba\uff08Series X \u3067\u306f 4K\uff09\u3002\u5c0f\u3055\u3044\u307b\u3069\u9ad8\u901f\u3067\u3059\u3002
 sw.JAXE_UPSCALER|\u4f7f\u7528\u3059\u308b\u30a2\u30c3\u30d7\u30b9\u30b1\u30fc\u30e9\u30fc: fsr\u3001xess\u3001\u307e\u305f\u306f off\u3002\u30d5\u30ec\u30fc\u30e0\u751f\u6210\u306b\u306f fsr \u304b xess \u304c\u5fc5\u8981\u3067\u3059\u3002
@@ -3923,6 +3937,8 @@ tool.Import Settings|\u0418\u043c\u043f\u043e\u0440\u0442 \u043d\u0430\u0441\u04
 tooldesc.Import Settings|\u0417\u0430\u0433\u0440\u0443\u0436\u0430\u0435\u0442 \u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438 \u043b\u0430\u0443\u043d\u0447\u0435\u0440\u0430 \u0438\u0437 \u044d\u043a\u0441\u043f\u043e\u0440\u0442\u0438\u0440\u043e\u0432\u0430\u043d\u043d\u043e\u0433\u043e \u0444\u0430\u0439\u043b\u0430. \u0412\u0430\u0448\u0430 \u043f\u0430\u043f\u043a\u0430 \u0438\u0433\u0440\u044b, \u043f\u0430\u043f\u043a\u0430 \u043a\u044d\u0448\u0430 \u0448\u0435\u0439\u0434\u0435\u0440\u043e\u0432 \u0438 \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043d\u043d\u044b\u0435 \u043f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0430\u0442\u0435\u043b\u0438 \u043e\u0441\u0442\u0430\u044e\u0442\u0441\u044f \u043a\u0430\u043a \u0435\u0441\u0442\u044c.
 tool.Check Updates|\u041f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f
 tooldesc.Check Updates|\u0418\u0449\u0435\u0442 \u0431\u043e\u043b\u0435\u0435 \u043d\u043e\u0432\u044b\u0439 \u0440\u0435\u043b\u0438\u0437. \u0412\u0430\u0448\u0438 \u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438, \u0441\u043e\u0445\u0440\u0430\u043d\u0435\u043d\u0438\u044f, \u043a\u044d\u0448 \u0448\u0435\u0439\u0434\u0435\u0440\u043e\u0432 \u0438 \u043b\u043e\u0433\u0438 \u043e\u0441\u0442\u0430\u044e\u0442\u0441\u044f. \u041f\u0440\u0438\u043c\u0435\u0447\u0430\u043d\u0438\u0435: \u043f\u0440\u0438 \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u0438 jaxe.ps1 \u043f\u0435\u0440\u0435\u0437\u0430\u043f\u0438\u0441\u044b\u0432\u0430\u0435\u0442\u0441\u044f \u0441\u0442\u0430\u043d\u0434\u0430\u0440\u0442\u043d\u044b\u043c \u043b\u0430\u0443\u043d\u0447\u0435\u0440\u043e\u043c, \u043f\u043e\u044d\u0442\u043e\u043c\u0443 \u0441\u0434\u0435\u043b\u0430\u0439\u0442\u0435 \u0440\u0435\u0437\u0435\u0440\u0432\u043d\u0443\u044e \u043a\u043e\u043f\u0438\u044e \u0438\u043b\u0438 \u043f\u0435\u0440\u0435\u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u0435 jaxe+ \u043f\u043e\u0441\u043b\u0435 \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f.
+tool.ViCity Community|\u0421\u043e\u043e\u0431\u0449\u0435\u0441\u0442\u0432\u043e ViCity
+tooldesc.ViCity Community|\u041e\u0442\u043a\u0440\u044b\u0432\u0430\u0435\u0442 \u0441\u043e\u043e\u0431\u0449\u0435\u0441\u0442\u0432\u043e ViCity \u0432 Fluxer \u0432 \u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0435: \u0432\u043e\u043f\u0440\u043e\u0441\u044b, \u043f\u043e\u043c\u043e\u0449\u044c \u0438 \u043d\u043e\u0432\u043e\u0441\u0442\u0438 \u043e \u043d\u043e\u0432\u044b\u0445 \u0441\u0431\u043e\u0440\u043a\u0430\u0445.
 ctl.note|\u0420\u0430\u0441\u043a\u043b\u0430\u0434\u043a\u0430 \u043f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e (v2026.12.09.2) \u0434\u043b\u044f \u0440\u0430\u0441\u043a\u043b\u0430\u0434\u043a\u0438 \u0433\u0435\u0439\u043c\u043f\u0430\u0434\u0430 1/3. \u041f\u0435\u0440\u0435\u043d\u0430\u0437\u043d\u0430\u0447\u0430\u0439\u0442\u0435 \u043f\u0440\u044f\u043c\u043e \u0432 \u0438\u0433\u0440\u0435 \u0447\u0435\u0440\u0435\u0437 F10 -> Controls (F10 -> Controls -> Reset \u0432\u043e\u0437\u0432\u0440\u0430\u0449\u0430\u0435\u0442 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u044f \u043f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e) \u0438\u043b\u0438 \u043f\u0440\u0430\u0432\u044c\u0442\u0435 bin\\bindings.ini (\u043a\u043b\u0430\u0432\u0438\u0448\u0438 \u0447\u0435\u0440\u0435\u0437 \u0437\u0430\u043f\u044f\u0442\u0443\u044e).
 ctl.noBindings|bindings.ini \u0435\u0449\u0451 \u043d\u0435 \u0441\u043e\u0437\u0434\u0430\u043d. \u041e\u043d \u043f\u043e\u044f\u0432\u043b\u044f\u0435\u0442\u0441\u044f \u0432 \u043f\u0430\u043f\u043a\u0435 bin, \u043a\u043e\u0433\u0434\u0430 \u0432\u044b \u043c\u0435\u043d\u044f\u0435\u0442\u0435 \u043a\u043b\u0430\u0432\u0438\u0448\u0443 \u0432 \u0438\u0433\u0440\u0435 (F10 > Controls) \u0438\u043b\u0438 \u043f\u043e\u0441\u043b\u0435 \u043f\u0435\u0440\u0432\u043e\u0433\u043e \u0437\u0430\u043f\u0443\u0441\u043a\u0430 \u0438\u0433\u0440\u044b \u0441 \u044d\u0442\u043e\u0439 \u0432\u0435\u0440\u0441\u0438\u0435\u0439.
 sw.title|\u041f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0430\u0442\u0435\u043b\u0438 - \u0441\u043f\u0440\u0430\u0432\u043e\u0447\u043d\u0438\u043a JAXE_
@@ -4240,6 +4256,8 @@ tool.Import Settings|Settings importieren
 tooldesc.Import Settings|L\u00e4dt Launcher-Einstellungen aus einer exportierten Datei. Dein Spielordner, Shader-Cache-Ordner und die Erweiterten Schalter bleiben, wie sie sind.
 tool.Check Updates|Nach Updates suchen
 tooldesc.Check Updates|Sucht nach einem neueren Release. Deine Einstellungen, Saves, dein Shader-Cache und deine Logs bleiben. Hinweis: Das Update \u00fcberschreibt jaxe.ps1 mit dem Standard-Launcher; sichere die Datei oder installiere jaxe+ danach neu.
+tool.ViCity Community|ViCity-Community
+tooldesc.ViCity Community|\u00d6ffnet die ViCity-Community auf Fluxer im Browser: Fragen, Hilfe und Neuigkeiten zu neuen Builds.
 ctl.note|Standardbelegung (v2026.12.09.2) f\u00fcr Controller-Layout 1/3. Live im Spiel neu belegen \u00fcber F10 -> Controls (F10 -> Controls -> Reset stellt den Standard wieder her) oder bin\\bindings.ini bearbeiten (Tasten durch Komma getrennt).
 ctl.noBindings|bindings.ini wurde noch nicht erstellt. Sie erscheint im Ordner bin, sobald du im Spiel eine Taste \u00e4nderst (F10 > Controls) oder nach dem ersten Spielstart mit dieser Version.
 sw.title|Schalter - JAXE_-Referenz
@@ -4548,6 +4566,8 @@ tool.Import Settings|Ayarlar\u0131 \u0130\u00e7e Aktar
 tooldesc.Import Settings|Ba\u015flat\u0131c\u0131 ayarlar\u0131n\u0131 d\u0131\u015fa aktar\u0131lm\u0131\u015f bir dosyadan y\u00fckler. Oyun klas\u00f6r\u00fcn, shader \u00f6nbelle\u011fi klas\u00f6r\u00fcn ve Geli\u015fmi\u015f anahtarlar\u0131n oldu\u011fu gibi kal\u0131r.
 tool.Check Updates|G\u00fcncelleme Denetle
 tooldesc.Check Updates|Daha yeni bir s\u00fcr\u00fcm arar. Ayarlar\u0131n, kay\u0131tlar\u0131n, shader \u00f6nbelle\u011fin ve g\u00fcnl\u00fcklerin korunur. Not: g\u00fcncelleme jaxe.ps1 dosyas\u0131n\u0131 standart ba\u015flat\u0131c\u0131yla de\u011fi\u015ftirir, bu y\u00fczden yedekle ya da sonras\u0131nda jaxe+'\u0131 yeniden kur.
+tool.ViCity Community|ViCity Toplulu\u011fu
+tooldesc.ViCity Community|Fluxer'daki ViCity toplulu\u011funu taray\u0131c\u0131n\u0131zda a\u00e7ar: sorular, yard\u0131m ve yeni s\u00fcr\u00fcm haberleri.
 tool.Copy Launch Info|Bilgiyi Kopyala
 tooldesc.Copy Launch Info|Alg\u0131lanan GPU/VRAM, etkin profil, \u00e7\u00f6z\u00fcn\u00fcrl\u00fck, \u00f6l\u00e7ekleyici ve JAXE_* anahtarlar\u0131n\u0131 sorun giderme i\u00e7in panoya kopyalar.
 msg.launchInfoCopied|Ba\u015flatma bilgisi panoya kopyaland\u0131!
@@ -6461,6 +6481,7 @@ Add-Tool $pTo 'Import Settings' "Load launcher settings from an exported file. Y
 }
 Add-Tool $pTo 'Update Multiplayer' "Get the newest sixm (online multiplayer, System > Multiplayer). It also updates by itself at every launch." { Update-Sixm }
 Add-Tool $pTo 'Check Updates' "Look for a newer release. Your settings, saves, shader cache and logs stay." { Check-Update }
+Add-Tool $pTo 'ViCity Community' "Opens the ViCity community on Fluxer in your browser: questions, help and news of new builds." { Start-Process 'https://fluxer.gg/C2pOGQfG' }
 # Invisible spacer so AutoScroll keeps full bottom padding: the last tools scroll clear of the LAUNCH WITH bar.
 $toSpacer = New-Object Windows.Forms.Panel -Property @{ Location = (New-Object Drawing.Point(0, ($pTo.Tag + 28))); Size = (New-Object Drawing.Size(10, 28)); BackColor = $Bg }
 $pTo.Controls.Add($toSpacer)

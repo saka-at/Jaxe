@@ -13,7 +13,7 @@ interface Auto { profile: string; upscaler: string; why: string[] }
 interface Pick { key: string; value: string; why: string }
 interface Recommendation { signature: string; picks: Pick[]; notes: string[] }
 interface Title { exe: string; titleId: string }
-interface Boot { root: string; rootOk: boolean; rootProblem: string | null; version: string; launcherVersion: string; settings: Record<string, string>; title: Title | null; hardware: Hardware; auto: Auto; recommend: Recommendation }
+interface Boot { root: string; rootOk: boolean; rootProblem: string | null; version: string; launcherVersion: string; settings: Record<string, string>; title: Title | null; hardware: Hardware; auto: Auto; recommend: Recommendation; support: boolean }
 interface CacheInfo { path: string; bytes: number; files: number; hasPipelines: boolean }
 /** The shader compile's progress (`compile-progress`): a step before it runs, then the count. */
 interface Step { say: string; done: number; total: number; secs: number }
@@ -33,7 +33,7 @@ interface SetupCheck { id: string; title: string; status: "ok" | "warn" | "bad" 
 
 // Outside Tauri (a plain browser on the dev server) the page runs on made-up data, to work on the look.
 // ?demo=running, ?demo=preparing, ?demo=compiling, ?demo=crash and ?demo=nofolder show those states; ?demo=update a
-// newer release and ?demo=kept an update's previous version kept.
+// newer release and ?demo=kept an update's previous version kept. ?support=0: no PayPal link set (no Support button).
 const demo = !isTauri();
 const demoState = demo ? (new URLSearchParams(location.search).get("demo") ?? "") : "";
 const demoBoot: Boot = {
@@ -53,6 +53,7 @@ const demoBoot: Boot = {
     ],
     notes: [],
   },
+  support: new URLSearchParams(location.search).get("support") !== "0",
 };
 /** Made-up saves, dated from now. */
 function demoSaves() {
@@ -147,6 +148,8 @@ let saveTimer = 0;
 let upd: UpdateInfo | null = null;
 let updErr = "";
 let updChecking = false;
+/** The check running is the quiet one at start (an offline PC says nothing). */
+let updQuiet = false;
 /** An update being installed: how far. */
 let updStep: UpdateStep | null = null;
 /** The previous version an update keeps. */
@@ -570,6 +573,8 @@ const ICON_CRASH = '<svg viewBox="0 0 24 24"><path d="M10.3 4.2L2.6 17.5A2 2 0 0
 const ICON_BOLT = '<svg viewBox="0 0 24 24"><path d="M13 3L5 13.5h6L10 21l8-10.5h-6z"/></svg>';
 const ICON_STOP = '<svg viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/></svg>';
 const ICON_OPEN = '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>';
+const ICON_PEOPLE = '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18.5 14.2a6.5 6.5 0 0 1 3 5.8"/></svg>';
+const ICON_HEART = '<svg viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-9.2-9.4C1.6 7.2 3.8 4 7.2 4c2 0 3.6 1.1 4.8 2.9C13.2 5.1 14.8 4 16.8 4c3.4 0 5.6 3.2 4.4 6.6C19.5 15.4 12 20 12 20z"/></svg>';
 
 /** The upscaler as it will run, in a few words. */
 function upscaleLine(): string {
@@ -591,6 +596,25 @@ function compLeft(): string {
 }
 function minutes(secs: number): string {
   return secs < 60 ? `${secs} s` : `${Math.round(secs / 60)} min`;
+}
+
+/** Above Play: the community's buttons (each opens one fixed page in the browser, see `pcsetup::link_target`) and this
+ * build's version with a way to the update check. A short window shows them in one row. */
+function side(): string {
+  const link = (id: string, icon: string, head: string, line: string, where: string) =>
+    `<button class="clink ${id}" data-link="${id}" title="${where} in your browser" aria-label="${head}: ${line}"><span class="ico">${icon}</span><span class="t"><b>${head}</b><small>${line}</small></span></button>`;
+  const v = boot.version || "unknown";
+  return `<div class="side">
+    <div class="clinks">${link("fluxer", ICON_PEOPLE, "Join Fluxer", "ViCity community", "Opens Fluxer")}${boot.support ? link("support", ICON_HEART, "Support ViCity", "Donate with PayPal", "Opens PayPal") : ""}</div>
+    <div class="ver"><span title="Build ${esc(v)}">${esc(v)}</span><button data-rail-upd title="Check updates (Tools)" aria-label="Check updates" ${updChecking || updStep ? "disabled" : ""}>${ICON_RESTART}<span>Check updates</span></button></div>
+  </div>`;
+}
+
+/** The rail's Check updates: the update check of Tools › Updates, shown there. */
+function railCheck() {
+  go("tools");
+  $("#main").scrollTo({ top: 0, behavior: "smooth" });
+  checkUpdates();
 }
 
 /** Play, at the foot of the rail on every page: one line on what happens, and the button. */
@@ -620,7 +644,7 @@ function launch(): string {
     [tone, line] = ["calm", `${profileNow()} · ${upscaleLine()}`];
     btn = `<button class="play" id="play" data-tip="@play"><span class="halo"></span><span class="fill"></span><span class="in">${ICON_PLAY}<span>PLAY</span></span></button>`;
   }
-  return `<div class="launch"><div class="cap" title="${esc(line)}"><span class="dot ${tone}"></span><span>${esc(line)}</span></div>${btn}</div>`;
+  return `<div class="launch">${side()}<div class="cap" title="${esc(line)}"><span class="dot ${tone}"></span><span>${esc(line)}</span></div>${btn}</div>`;
 }
 
 function hero(): string {
@@ -790,6 +814,7 @@ function toolsPage(): string {
       <b>Launcher</b><span>${esc(boot.launcherVersion)}</span>
       <b>Build</b><span>${esc(boot.version || "unknown")}</span>
       <b>Install</b><span title="${esc(boot.root)}">${esc(boot.root)}</span>
+      <b>Community</b><span><button class="kvlink" data-setup-link="fluxer" title="Opens Fluxer in your browser">ViCity on Fluxer</button></span>
     </div>
   </div></section>`;
 }
@@ -860,15 +885,18 @@ async function setupFix(id: string) {
 
 /** Looks for a newer release (`quiet`: at start, where an offline PC says nothing). */
 async function checkUpdates(quiet = false) {
-  if (updChecking || updStep) return;
+  // A check asked for while the quiet one at start runs: that one says how it went.
+  if (updChecking || updStep) { if (!quiet) updQuiet = false; return; }
   updChecking = true;
+  updQuiet = quiet;
   updErr = "";
-  if (page === "tools") render();
+  // The rail's Check updates shows on every page: drawn as busy now.
+  render();
   try {
     upd = await call<UpdateInfo>("update_check");
-    if (quiet && upd.newer) toast(`ViCity ${upd.latest} is out: Tools › Updates.`);
+    if (updQuiet && upd.newer) toast(`ViCity ${upd.latest} is out: Tools › Updates.`);
   } catch (e) {
-    if (!quiet) updErr = `Could not check: ${String(e)}`;
+    if (!updQuiet) updErr = `Could not check: ${String(e)}`;
   } finally {
     updChecking = false;
     render();
@@ -1210,6 +1238,13 @@ function shell() {
     if (!demo) getCurrentWindow().close();
   };
   document.querySelectorAll<HTMLButtonElement>(".nav").forEach((b) => (b.onclick = () => go(b.dataset.page!)));
+  // The rail's community buttons and Check updates (Play has its own handler).
+  $("#launch").addEventListener("click", (e) => {
+    const b = (e.target as Element).closest<HTMLButtonElement>("[data-link], [data-rail-upd]");
+    if (!b || b.disabled) return;
+    if (b.dataset.link) setupLink(b.dataset.link);
+    else railCheck();
+  });
   $("#main").addEventListener("scroll", () => { closeMenu(); hideTip(true); }, { passive: true });
   paintLook();
 }
