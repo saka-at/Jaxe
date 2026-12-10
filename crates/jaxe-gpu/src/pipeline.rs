@@ -329,9 +329,13 @@ fn timed(cell: &OnceLock<Option<Translated>>, init: impl FnOnce() -> Option<Tran
     }
     let began = std::time::Instant::now();
     let mut made_here = false;
-    let t = cell.get_or_init(|| {
-        made_here = true;
-        init()
+    // The making under way on this thread is in our translator meanwhile, waiting for another thread's translation
+    // of it too (`make`'s hang limit tells the phases apart).
+    let t = hang::translating(|| {
+        cell.get_or_init(|| {
+            made_here = true;
+            init()
+        })
     });
     let ns = u64::try_from(began.elapsed().as_nanos()).unwrap_or(u64::MAX);
     TRANSLATION_NS[usize::from(!made_here)].fetch_add(ns, std::sync::atomic::Ordering::Relaxed);

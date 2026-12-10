@@ -292,6 +292,9 @@ pub(crate) struct Shader {
     pub flags: u64,
     /// Every UAV heap handle is rasterizer ordered (`by_hash::ORDERED_VIEWS`).
     pub ordered_views: bool,
+    /// Every UAV heap handle is globally coherent (`super::lower::coherent_views`: a compute
+    /// program that hands data between its threads through views across group barriers).
+    pub coherent_views: bool,
     /// A compute shader with this thread-group size.
     pub threads: Option<[u32; 3]>,
     /// The wave size a compute shader requires (`WaveSize`).
@@ -381,6 +384,7 @@ impl Shader {
             root_uavs: Vec::new(),
             flags: 0,
             ordered_views: false,
+            coherent_views: false,
             threads: None,
             wave_size: None,
             lds_dwords: 0,
@@ -437,6 +441,8 @@ impl Shader {
         opcode: u32,
         args: &[V],
     ) -> V {
+        #[cfg(test)]
+        EMITTED.with(|e| e.borrow_mut().0.push(name.to_owned()));
         // A buffer offset or element index stays below 2 GiB of bytes.
         // Offsets the title computes from data wrap to near 2^32 (a record
         // before the first, `(x - 1) * stride`); the console reads zeros
@@ -661,6 +667,8 @@ impl Shader {
     }
 
     pub fn annotate(&mut self, block: usize, h: V, props0: u32, props1: u32) -> V {
+        #[cfg(test)]
+        EMITTED.with(|e| e.borrow_mut().1.push((props0, props1)));
         let p = [self.m.i32(props0), self.m.i32(props1)];
         let p = self.m.aggregate(self.t.props, &p);
         self.op(
@@ -683,7 +691,7 @@ impl Shader {
         nonuniform: bool,
         props: (u32, u32),
     ) -> V {
-        // On AMD RDNA 2 under Windows (`super::lower::heap_first_lane`): in a pixel program, an
+        // On AMD cards (`super::lower::heap_first_lane`): in a pixel program, an
         // index without the non-uniform mark is read as one value for the wave first, ahead of
         // the clamps below, so the driver makes the handle from a scalar (a tester's
         // measurements on an RX 6750 XT: the pixel programs drawn with the indirect mesh draws
@@ -750,6 +758,8 @@ impl Shader {
         } else {
             props.0
         };
+        // a UAV of a program of coherent views: globally coherent (bit 14)
+        let props0 = if self.coherent_views && props0 & 0x1000 != 0 { props0 | 0x4000 } else { props0 };
         self.annotate(block, h, props0, props.1)
     }
 
@@ -1133,10 +1143,19 @@ impl Shader {
         self.m.named_md("dx.shaderModel", vec![sm]);
         self.m.named_md("dx.entryPoints", vec![entry]);
 
+        // (`JAXE_JOIN_EDGES`: one exit block for a loop whose exits all lead
+        // to one join, as DXC writes them; before the latches are made one)
+        // Only the classified light gathers ([`JOIN_EDGE_PROGRAMS`]): over every
+        // program upstream's players saw freezes of 5-12 s.
+        if super::join_edges_for(super::by_hash::current_hash()) {
+            self.m.skip_empty_edges();
+        }
         // dxil-spirv's structurizer (vkd3d-proton v3.1-83 and later) takes
         // the module as the lowering made it, once every loop has one latch.
         self.m.single_latches();
         let bitcode = self.m.write();
+        #[cfg(test)]
+        super::bitcode::keep_written(&mut self.m);
         let mut dxil = Vec::with_capacity(24 + bitcode.len());
         dxil.extend((kind << 16 | 0x66).to_le_bytes());
         dxil.extend((((24 + bitcode.len()) / 4) as u32).to_le_bytes());
@@ -1268,6 +1287,21 @@ impl Shader {
 }
 
 #[cfg(test)]
+thread_local! {
+    /// What the shaders made on this thread emitted ([`take_emitted`]): the `dx.op` functions
+    /// called, by `<class>.<overload>`, and the properties of every handle annotated.
+    static EMITTED: std::cell::RefCell<(Vec<String>, Vec<(u32, u32)>)> =
+        const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+}
+
+/// What the shaders made on this thread emitted since the last call: the `dx.op` calls and the
+/// handle properties, in order.
+#[cfg(test)]
+pub(crate) fn take_emitted() -> (Vec<String>, Vec<(u32, u32)>) {
+    EMITTED.take()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::emit::bitcode::{Bin, Term};
@@ -1340,3 +1374,72 @@ mod tests {
         assert_eq!(build_shader(true), build_shader(false));
     }
 }
+
+/// The classified light gathers, by hash, in order: the programs [`crate::emit::join_edges`] is for
+/// (`emit::join_edges_for`). Upstream's list (v2026.12.10.1, `emit/shader.rs`).
+pub(super) const JOIN_EDGE_PROGRAMS: &[u64] = &[
+    0x0184869d6e47e5fa,
+    0x037ba4fa5aecbf89,
+    0x06796b9a23b4a7b1,
+    0x0a4eca09cad151c0,
+    0x0d6e8ac93ccea91b,
+    0x13f18b271bfdaca6,
+    0x1ac5f63486c4698b,
+    0x20ab5ea44cad8dca,
+    0x26cf79a814c4a7c8,
+    0x2862e80ae0bfbd1f,
+    0x2d1a812e23c2b70f,
+    0x2dc1a06791036e46,
+    0x481d8caa494c661c,
+    0x4a88a9732b2f30c4,
+    0x4c97c2ac777ebc3c,
+    0x4c9cd93d98b9347f,
+    0x4fed4bf6248dbea2,
+    0x542917a7b1af4dcd,
+    0x5b919f378a79b1a1,
+    0x5d31643ffcd84085,
+    0x5e197ce95da2d6ad,
+    0x6697dff15287e544,
+    0x7398df71d31fc190,
+    0x756fa3f4e4b4e935,
+    0x776d835da5ffa646,
+    0x782e8e19cfa21ce1,
+    0x7a071f906f98311b,
+    0x7c1419b5888b6d38,
+    0x84eafa50504bc9ef,
+    0x85f8e9aba7fde2a6,
+    0x87df99711607dd60,
+    0x8a7b68076089f7a8,
+    0x8bbcbda6008eaa37,
+    0x8d0899ce5fcf72a7,
+    0x90f66a7ce8cd6085,
+    0x915ed81ea580a276,
+    0x919bafe017d59512,
+    0x95233550c259a69e,
+    0x962a7cfc5520cf4f,
+    0x9c15f00bc28065f6,
+    0x9c6637ef8c1f1d96,
+    0xa76402b7158613cf,
+    0xa9983f75e1e974a1,
+    0xab8bd5a9904baf76,
+    0xb3077d23eaff71b8,
+    0xb461734931c923ed,
+    0xb4939788e50c1ed7,
+    0xb90ad53ea8b086b0,
+    0xbba90b2f0ff2eada,
+    0xbc6ca78d5425c179,
+    0xc33149466b5352ed,
+    0xc5c4a7e31b5aa399,
+    0xc7feccae4e01e454,
+    0xce30cb330ef34306,
+    0xd1934235b4c1a802,
+    0xdafaedf3b3cf3c09,
+    0xdb18772fff8e2c62,
+    0xdd1a1a8167ae636e,
+    0xdf3aef23e6df0b24,
+    0xe5008781a83e9e6d,
+    0xe510f34f4e2abadb,
+    0xe71c92f2a86c8760,
+    0xede59e0c382bd4d9,
+    0xfb251bdc3c450bd3,
+];

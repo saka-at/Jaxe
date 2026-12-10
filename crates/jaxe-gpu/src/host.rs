@@ -2217,6 +2217,8 @@ fn create() -> windows::core::Result<Host> {
         }
         // The high-performance adapter with enhanced barriers (#852).
         let (device, dynamic_depth_bias) = create_host_device()?;
+        // Whether a GPU hang ends the run or freezes the PC (read only).
+        crate::tdr::log();
         // A frame capture (`JAXE_FRAME_CAPTURE`) hooks the device before anything is made of it.
         crate::replay::record::from_env(&device);
         // The rest of the making takes a few ms where the driver is well ([`DeviceMade`]); timed from here,
@@ -2314,6 +2316,9 @@ fn create() -> windows::core::Result<Host> {
                 || options[1] == 0
         };
         jaxe_shader::emit::set_host_rdna2(rdna2);
+        // Under Wine the AMD workarounds for AMD's Windows driver alone stay off
+        // (`jaxe_shader::emit::no_live_quads`, `coherent_views`).
+        jaxe_shader::emit::set_host_wine(on_wine());
         // A driver that has not come back from a GPU failure of an earlier run
         // gives a device that is removed, or that takes seconds to make and is
         // removed at the first submission ([`start_note`]).
@@ -2335,11 +2340,15 @@ fn create() -> windows::core::Result<Host> {
                 bvh_fences = jaxe_shader::emit::bvh_fences_enabled(),
                 rdna2,
                 heap_first_lane = jaxe_shader::emit::heap_first_lane(),
+                no_live_quads = jaxe_shader::emit::no_live_quads(),
+                coherent_views = jaxe_shader::emit::coherent_views(),
+                mad64_carry_dwords = jaxe_shader::emit::mad64_carry_dwords(),
+                i64_compare_dwords = jaxe_shader::emit::i64_compare_dwords(),
                 heap_nonuniform = ?jaxe_shader::emit::heap_nonuniform_programs()
                     .iter()
                     .map(|h| format!("{h:016x}"))
                     .collect::<Vec<_>>(),
-                "host device: AMD GPU detected (AMD workarounds active; NVIDIA unaffected); RDNA 2 (no byte offset views): heap indices read as one value for the wave (JAXE_HEAP_FIRST_LANE)"
+                "host device: AMD GPU detected (AMD workarounds active; NVIDIA unaffected): heap indices read as one value for the wave (JAXE_HEAP_FIRST_LANE), killed pixels leave at the kill (JAXE_NO_LIVE_QUADS), views of compute programs that share data across barriers globally coherent (JAXE_COHERENT_VIEWS)"
             );
         }
         tracing::info!(

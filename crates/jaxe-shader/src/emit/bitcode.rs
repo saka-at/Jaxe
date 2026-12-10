@@ -8,6 +8,8 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
+#[cfg(test)]
+mod eval;
 pub mod opt;
 mod pairs;
 
@@ -704,6 +706,58 @@ impl Module {
             });
         }
         live
+    }
+
+    /// `JAXE_JOIN_EDGES` ([`super::join_edges`]): a block with no phi and no instruction that
+    /// only jumps on (the lowering gives every forward edge into a join a block of its own, for
+    /// what it computes on that edge, and most stay empty) is left out: the block before it
+    /// goes straight on, and the target's phis name that block. A loop whose exits all lead to
+    /// one join then has one exit block, as DXC's code has, not one empty block per exit, which
+    /// AMD's compiler joined behind per-lane flags. Not where the block before already reaches
+    /// the target (its two sides would be one edge with two values), nor for the entry. Exact:
+    /// no instruction moves. A block left out keeps no way in, so [`Self::write`] (the blocks
+    /// reached from the entry) leaves it out. Ported from larp-amd, DropItLikeItsHot and Darner
+    /// (GPL-3.0-or-later; `Module::skip_empty_edges`), re-implemented here.
+    pub fn skip_empty_edges(&mut self) {
+        let n = self.blocks.len();
+        let reached = self.reached();
+        let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for b in (0..n).filter(|&b| reached[b]) {
+            for &s in successors(self.blocks[b].term).iter() {
+                preds[s].push(b);
+            }
+        }
+        for t in 1..n {
+            if !reached[t] || !self.blocks[t].phis.is_empty() || !self.blocks[t].body.is_empty() {
+                continue;
+            }
+            let Some(Term::Br(target)) = self.blocks[t].term else {
+                continue;
+            };
+            let [p] = preds[t][..] else { continue };
+            if target == t || p == t || successors(self.blocks[p].term).contains(&target) {
+                continue;
+            }
+            let to = |x: usize| if x == t { target } else { x };
+            self.blocks[p].term = match self.blocks[p].term {
+                Some(Term::Br(x)) => Some(Term::Br(to(x))),
+                Some(Term::CondBr(c, x, y)) => Some(Term::CondBr(c, to(x), to(y))),
+                other => other,
+            };
+            for &id in &self.blocks[target].phis {
+                if let Op::Phi(incoming) = &mut self.insts[id as usize].op {
+                    for (_, from) in incoming.iter_mut().filter(|(_, from)| *from == t) {
+                        *from = p;
+                    }
+                }
+            }
+            // (no way in now: not written)
+            preds[t].clear();
+            if let Some(k) = preds[target].iter().position(|&q| q == t) {
+                preds[target][k] = p;
+            }
+            self.blocks[t].term = Some(Term::Ret);
+        }
     }
 
     /// Gives every loop one latch ([`Self::split_shared_latches`],
@@ -1453,8 +1507,445 @@ impl Writer {
 }
 
 #[cfg(test)]
+thread_local! {
+    /// The last module [`keep_written`] kept on this thread.
+    static WRITTEN: std::cell::RefCell<Option<Module>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Keeps a module just written (`shader::Shader::finish`), for a test to look into
+/// ([`take_written`]).
+#[cfg(test)]
+pub(crate) fn keep_written(m: &mut Module) {
+    WRITTEN.with(|w| *w.borrow_mut() = Some(std::mem::take(m)));
+}
+
+/// The module [`keep_written`] last kept on this thread.
+#[cfg(test)]
+pub(crate) fn take_written() -> Option<Module> {
+    WRITTEN.with(|w| w.borrow_mut().take())
+}
+
+/// What [`Module::run`] saw: the calls made (function name, argument values) in order, the
+/// blocks entered, and whether it returned within its steps.
+#[cfg(test)]
+#[derive(Debug, Default)]
+pub(crate) struct Run {
+    pub calls: Vec<(String, Vec<u64>)>,
+    pub blocks: Vec<usize>,
+    pub returned: bool,
+}
+
+#[cfg(test)]
+impl Module {
+    /// Runs the module as one lane, from the entry, for at most `steps` blocks: integer
+    /// arithmetic, compares, selects, casts between integers and phis (taken from the block
+    /// the lane came from); a call's result is what `call` answers for it (the fields of a
+    /// struct result in order, a scalar result the first). Memory operations and float
+    /// arithmetic are not run. Phis nothing reads are taken like the others (the writer drops
+    /// them; they read nothing).
+    pub(crate) fn run(&self, steps: usize, call: &mut dyn FnMut(&str, &[u64]) -> Vec<u64>) -> Run {
+        let width = |ty: Ty| match self.types[ty.0 as usize] {
+            TypeDef::Int(bits) => bits,
+            TypeDef::Float => 32,
+            TypeDef::Double => 64,
+            TypeDef::Half => 16,
+            _ => 64,
+        };
+        let mask = |bits: u32, v: u64| {
+            if bits >= 64 {
+                v
+            } else {
+                v & ((1u64 << bits) - 1)
+            }
+        };
+        let sext = |bits: u32, v: u64| {
+            if bits >= 64 {
+                v as i64
+            } else {
+                ((v << (64 - bits)) as i64) >> (64 - bits)
+            }
+        };
+        let mut vals: HashMap<u32, u64> = HashMap::new();
+        let mut fields: HashMap<u32, Vec<u64>> = HashMap::new();
+        let value = |vals: &HashMap<u32, u64>, v: V| -> u64 {
+            match v {
+                V::Const(i) => {
+                    let (ty, c) = &self.consts[i as usize];
+                    match c {
+                        Const::Int(x) => mask(width(*ty), *x as u64),
+                        Const::Float(bits) => u64::from(*bits),
+                        Const::Undef | Const::Aggregate(_) => 0,
+                    }
+                }
+                V::Inst(i) => *vals
+                    .get(&i)
+                    .unwrap_or_else(|| panic!("instruction {i} read before it is set")),
+                V::Global(_) | V::Func(_) => 0,
+            }
+        };
+        let mut run = Run::default();
+        let (mut b, mut from) = (0usize, usize::MAX);
+        for _ in 0..steps {
+            run.blocks.push(b);
+            let blk = &self.blocks[b];
+            // Phis at once, from the block the lane came from.
+            let set: Vec<(u32, u64)> = blk
+                .phis
+                .iter()
+                .map(|&p| {
+                    let Op::Phi(incoming) = &self.insts[p as usize].op else {
+                        panic!("a phi that is none")
+                    };
+                    let &(v, _) = incoming
+                        .iter()
+                        .find(|&&(_, q)| q == from)
+                        .unwrap_or_else(|| {
+                            panic!("phi {p} in block {b} has no value from block {from}")
+                        });
+                    (p, value(&vals, v))
+                })
+                .collect();
+            vals.extend(set);
+            for &i in &blk.body {
+                let inst = &self.insts[i as usize];
+                let bits = width(inst.ty);
+                let r = match &inst.op {
+                    Op::Bin(op, x, y) => {
+                        let (x, y) = (value(&vals, *x), value(&vals, *y));
+                        let shift = y as u32 % bits.max(1);
+                        match op {
+                            Bin::Add => x.wrapping_add(y),
+                            Bin::Sub => x.wrapping_sub(y),
+                            Bin::Mul => x.wrapping_mul(y),
+                            Bin::UDiv => x.checked_div(y).unwrap_or(0),
+                            Bin::URem => x.checked_rem(y).unwrap_or(0),
+                            Bin::SDiv => {
+                                sext(bits, x).checked_div(sext(bits, y)).unwrap_or(0) as u64
+                            }
+                            Bin::Shl => x << shift,
+                            Bin::LShr => x >> shift,
+                            Bin::AShr => (sext(bits, x) >> shift) as u64,
+                            Bin::And => x & y,
+                            Bin::Or => x | y,
+                            Bin::Xor => x ^ y,
+                        }
+                    }
+                    Op::Cmp(p, x, y) => {
+                        let w = width(self.type_of(*x));
+                        let (x, y) = (value(&vals, *x), value(&vals, *y));
+                        let (sx, sy) = (sext(w, x), sext(w, y));
+                        u64::from(match *p {
+                            pred::EQ => x == y,
+                            pred::NE => x != y,
+                            pred::IUGT => x > y,
+                            pred::IUGE => x >= y,
+                            pred::IULT => x < y,
+                            pred::IULE => x <= y,
+                            pred::SGT => sx > sy,
+                            pred::SGE => sx >= sy,
+                            pred::SLT => sx < sy,
+                            pred::SLE => sx <= sy,
+                            other => panic!("float compare {other} is not run"),
+                        })
+                    }
+                    Op::Select(c, t, f) => {
+                        if value(&vals, *c) & 1 != 0 {
+                            value(&vals, *t)
+                        } else {
+                            value(&vals, *f)
+                        }
+                    }
+                    Op::Cast(op, x) => {
+                        let w = width(self.type_of(*x));
+                        let x = value(&vals, *x);
+                        match op {
+                            Cast::SExt => sext(w, x) as u64,
+                            Cast::Trunc | Cast::ZExt | Cast::Bitcast => x,
+                            other => panic!("cast {other:?} is not run"),
+                        }
+                    }
+                    Op::Extract(x, n) => match x {
+                        V::Inst(i) => fields
+                            .get(i)
+                            .and_then(|f| f.get(*n as usize))
+                            .copied()
+                            .unwrap_or(0),
+                        _ => 0,
+                    },
+                    Op::Call(f, args) => {
+                        let args: Vec<u64> = args.iter().map(|&a| value(&vals, a)).collect();
+                        let name = &self.funcs[*f as usize].name;
+                        let r = call(name, &args);
+                        run.calls.push((name.clone(), args));
+                        let first = r.first().copied().unwrap_or(0);
+                        fields.insert(i, r);
+                        first
+                    }
+                    Op::Phi(_) => panic!("a phi in a block's body"),
+                    other => panic!("{other:?} is not run"),
+                };
+                vals.insert(i, mask(bits, r));
+            }
+            match blk.term {
+                Some(Term::Br(t)) => (from, b) = (b, t),
+                Some(Term::CondBr(c, t, f)) => {
+                    let to = if value(&vals, c) & 1 != 0 { t } else { f };
+                    (from, b) = (b, to);
+                }
+                Some(Term::Ret) => {
+                    run.returned = true;
+                    return run;
+                }
+                None => panic!("block {b} has no terminator"),
+            }
+        }
+        run
+    }
+
+    /// The blocks reached from the entry.
+    pub(crate) fn reached_blocks(&self) -> usize {
+        self.reached().iter().filter(|&&r| r).count()
+    }
+
+    /// The blocks reached from the entry that return.
+    pub(crate) fn returns(&self) -> usize {
+        let reached = self.reached();
+        (0..self.blocks.len())
+            .filter(|&b| reached[b] && matches!(self.blocks[b].term, Some(Term::Ret)))
+            .count()
+    }
+
+    /// The blocks reached from the entry, each with a terminator, and every phi of each with
+    /// one value from each predecessor and from no other block: what a module needs before
+    /// it is written.
+    pub(crate) fn check_edges(&self) -> Result<(), String> {
+        let reached = self.reached();
+        let mut preds = vec![Vec::new(); self.blocks.len()];
+        for b in (0..self.blocks.len()).filter(|&b| reached[b]) {
+            if self.blocks[b].term.is_none() {
+                return Err(format!("block {b} has no terminator"));
+            }
+            for &s in successors(self.blocks[b].term).iter() {
+                if s == 0 {
+                    return Err(format!("block {b} branches to the entry"));
+                }
+                preds[s].push(b);
+            }
+        }
+        for b in (0..self.blocks.len()).filter(|&b| reached[b]) {
+            let mut want = preds[b].clone();
+            want.sort_unstable();
+            want.dedup();
+            for &p in &self.blocks[b].phis {
+                let Op::Phi(incoming) = &self.insts[p as usize].op else {
+                    return Err(format!("phi {p} is none"));
+                };
+                let mut got: Vec<usize> = incoming.iter().map(|&(_, q)| q).collect();
+                got.sort_unstable();
+                got.dedup();
+                if got != want {
+                    return Err(format!(
+                        "phi {p} of block {b} names {got:?}, its predecessors are {want:?}"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A module with `main` and two calls: `in(k)` (input k) and `out(v)`.
+    fn with_io() -> (Module, V, V, Ty) {
+        let mut m = Module::default();
+        let i32t = m.int(32);
+        let void = m.void();
+        let fty = m.func_ty(i32t, vec![i32t]);
+        let input = m.function("in", fty, Some(Attr::ReadNone), false);
+        let output = m.function("out", fty, Some(Attr::NoUnwind), false);
+        let main_ty = m.func_ty(void, vec![]);
+        m.function("main", main_ty, None, true);
+        (m, input, output, i32t)
+    }
+
+    /// What `m` puts out for `inputs`, and whether it ended.
+    fn outputs(m: &Module, inputs: &[u64]) -> (Vec<u64>, bool) {
+        let r = m.run(10_000, &mut |name, args| match name {
+            "in" => vec![inputs[args[0] as usize]],
+            _ => vec![0],
+        });
+        let out = r
+            .calls
+            .iter()
+            .filter(|(n, _)| n == "out")
+            .map(|(_, a)| a[0])
+            .collect();
+        (out, r.returned)
+    }
+
+    /// `build` with and without `JAXE_JOIN_EDGES` ([`Module::skip_empty_edges`]), each made
+    /// one latch a loop ([`Module::single_latches`]) as `finish` does: the same outputs for
+    /// every input in `grid`, phis that name their predecessors, a module that is written, and
+    /// the blocks reached with and without the pass.
+    fn joined_keeps_what_it_does(build: fn() -> Module, grid: &[Vec<u64>]) -> (usize, usize) {
+        let mut apart = build();
+        apart.single_latches();
+        let mut joined = build();
+        joined.skip_empty_edges();
+        joined.check_edges().expect("joined");
+        joined.single_latches();
+        apart.check_edges().expect("apart");
+        joined.check_edges().expect("joined, one latch a loop");
+        for inputs in grid {
+            let want = outputs(&apart, inputs);
+            assert!(want.1, "{inputs:?}: the test program ends");
+            assert_eq!(outputs(&joined, inputs), want, "{inputs:?}");
+        }
+        assert!(joined.write().starts_with(b"BC\xC0\xDE"));
+        (apart.reached_blocks(), joined.reached_blocks())
+    }
+
+    /// An empty edge block whose predecessor does not already reach its target is left out,
+    /// and the target's phis name the predecessor; one whose predecessor does stays.
+    #[test]
+    fn empty_edge_blocks_are_left_out() {
+        let (mut m, input, output, i32t) = with_io();
+        let [b0, e1, b2, e2, j, e3, k] = [(); 7].map(|()| m.new_block());
+        let (zero, one) = (m.i32(0), m.i32(1));
+        let a = m.call(b0, input, vec![zero]);
+        let c = m.cmp(b0, pred::EQ, a, zero);
+        m.terminate(b0, Term::CondBr(c, e1, b2));
+        m.terminate(e1, Term::Br(j));
+        let x = m.call(b2, input, vec![one]);
+        m.terminate(b2, Term::Br(e2));
+        m.terminate(e2, Term::Br(j));
+        let p = m.phi(j, i32t);
+        m.set_phi(p, vec![(zero, e1), (x, e2)]);
+        // j also reaches k straight: its edge block on the other side stays
+        m.terminate(j, Term::CondBr(c, e3, k));
+        m.terminate(e3, Term::Br(k));
+        let q = m.phi(k, i32t);
+        m.set_phi(q, vec![(p, e3), (one, j)]);
+        let _ = m.call(k, output, vec![q]);
+        m.terminate(k, Term::Ret);
+        m.skip_empty_edges();
+        assert!(matches!(m.blocks[b0].term, Some(Term::CondBr(_, t, f)) if t == j && f == b2));
+        assert!(matches!(m.blocks[b2].term, Some(Term::Br(t)) if t == j));
+        let V::Inst(pi) = p else { unreachable!() };
+        let Op::Phi(inc) = &m.insts[pi as usize].op else {
+            panic!()
+        };
+        assert_eq!(inc.iter().map(|&(_, b)| b).collect::<Vec<_>>(), [b0, b2]);
+        assert!(matches!(m.blocks[j].term, Some(Term::CondBr(_, t, f)) if t == e3 && f == k));
+        assert!(matches!(m.blocks[e3].term, Some(Term::Br(t)) if t == k));
+        m.check_edges().unwrap();
+        assert_eq!(outputs(&m, &[0, 7]), (vec![0], true));
+        assert_eq!(outputs(&m, &[1, 7]), (vec![1], true));
+    }
+
+    /// A counted loop with three exits into one join, each through an empty edge block with
+    /// its own value in the join's phi, and an empty latch; the third exit is the count's
+    /// limit (8 trips), which inputs that never meet the other two reach.
+    fn three_exits() -> Module {
+        let (mut m, input, output, i32t) = with_io();
+        let [entry, h, body, test, latch, e1, e2, e3, join] = [(); 9].map(|()| m.new_block());
+        let (zero, one, eight, ninety_nine) = (m.i32(0), m.i32(1), m.i32(8), m.i32(99));
+        let n = m.call(entry, input, vec![zero]);
+        let t = m.call(entry, input, vec![one]);
+        m.terminate(entry, Term::Br(h));
+        let i = m.phi(h, i32t);
+        let acc = m.phi(h, i32t);
+        let hit = m.cmp(h, pred::EQ, i, n);
+        m.terminate(h, Term::CondBr(hit, e1, body));
+        let acc1 = m.bin(body, Bin::Add, acc, i);
+        let over = m.cmp(body, pred::IUGT, acc1, t);
+        m.terminate(body, Term::CondBr(over, e2, test));
+        let i1 = m.bin(test, Bin::Add, i, one);
+        let more = m.cmp(test, pred::IULT, i1, eight);
+        m.terminate(test, Term::CondBr(more, latch, e3));
+        m.terminate(latch, Term::Br(h));
+        m.set_phi(i, vec![(zero, entry), (i1, latch)]);
+        m.set_phi(acc, vec![(zero, entry), (acc1, latch)]);
+        for e in [e1, e2, e3] {
+            m.terminate(e, Term::Br(join));
+        }
+        let r = m.phi(join, i32t);
+        m.set_phi(r, vec![(acc, e1), (acc1, e2), (ninety_nine, e3)]);
+        let _ = m.call(join, output, vec![r]);
+        m.terminate(join, Term::Ret);
+        m
+    }
+
+    /// [`three_exits`]: its three edge blocks and its empty latch are left out, and every
+    /// input does what it did, those that reach the limit too.
+    #[test]
+    fn a_loop_with_several_exits_keeps_its_values() {
+        let grid: Vec<Vec<u64>> = (0..12)
+            .flat_map(|n| [0, 5, 20, 1000].map(|t| vec![n, t]))
+            .collect();
+        // (n 11, t 1000: neither exit; the limit's exit gives 99)
+        assert_eq!(outputs(&three_exits(), &[11, 1000]), (vec![99], true));
+        let (apart, joined) = joined_keeps_what_it_does(three_exits, &grid);
+        assert_eq!(apart - joined, 4, "three edge blocks and the latch");
+    }
+
+    /// Nested loops: the inner one leaves to the outer latch through two empty edge blocks
+    /// (one value each in the outer latch's phi), and a third way out of the inner loop goes
+    /// straight back to the outer header through an empty block: left out, that block's
+    /// branch is a second back edge into the outer header from the inner one, which
+    /// [`Module::single_latches`] then gives one latch again.
+    fn nested() -> Module {
+        let (mut m, input, output, i32t) = with_io();
+        let [entry, oh, ih, ib, il, x1, x2, x3, ol, end] = [(); 10].map(|()| m.new_block());
+        let (zero, one, three, four) = (m.i32(0), m.i32(1), m.i32(3), m.i32(4));
+        let t = m.call(entry, input, vec![zero]);
+        let skip = m.call(entry, input, vec![one]);
+        m.terminate(entry, Term::Br(oh));
+        let j = m.phi(oh, i32t);
+        let total = m.phi(oh, i32t);
+        let j1 = m.bin(oh, Bin::Add, j, one);
+        m.terminate(oh, Term::Br(ih));
+        let i = m.phi(ih, i32t);
+        let s = m.phi(ih, i32t);
+        let i1 = m.bin(ih, Bin::Add, i, one);
+        let s1 = m.bin(ih, Bin::Add, s, i);
+        let big = m.cmp(ih, pred::IUGT, s1, t);
+        m.terminate(ih, Term::CondBr(big, x1, ib));
+        let skipped = m.cmp(ib, pred::EQ, j, skip);
+        m.terminate(ib, Term::CondBr(skipped, x3, il));
+        let more = m.cmp(il, pred::IULT, i1, four);
+        m.terminate(il, Term::CondBr(more, ih, x2));
+        m.set_phi(i, vec![(zero, oh), (i1, il)]);
+        m.set_phi(s, vec![(j, oh), (s1, il)]);
+        m.terminate(x1, Term::Br(ol));
+        m.terminate(x2, Term::Br(ol));
+        let got = m.phi(ol, i32t);
+        m.set_phi(got, vec![(s1, x1), (i1, x2)]);
+        let total1 = m.bin(ol, Bin::Add, total, got);
+        let _ = m.call(ol, output, vec![total1]);
+        let again = m.cmp(ol, pred::IULT, j1, three);
+        m.terminate(ol, Term::CondBr(again, oh, end));
+        // (continue the outer loop without counting)
+        m.terminate(x3, Term::Br(oh));
+        m.set_phi(j, vec![(zero, entry), (j1, ol), (j1, x3)]);
+        m.set_phi(total, vec![(zero, entry), (total1, ol), (total, x3)]);
+        let _ = m.call(end, output, vec![total]);
+        m.terminate(end, Term::Ret);
+        m
+    }
+
+    #[test]
+    fn nested_loops_keep_their_values() {
+        let grid: Vec<Vec<u64>> = [0, 1, 2, 5, 100]
+            .iter()
+            .flat_map(|&t| [0, 1, 2, 7].map(|skip| vec![t, skip]))
+            .collect();
+        let (apart, joined) = joined_keeps_what_it_does(nested, &grid);
+        assert!(joined < apart, "{joined} blocks joined, {apart} apart");
+    }
 
     /// A module with a 16-bit type is written with the native 16-bit layout,
     /// others with the minimum-precision one.

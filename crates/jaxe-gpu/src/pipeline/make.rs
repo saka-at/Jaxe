@@ -1565,26 +1565,70 @@ fn next(worker: usize) -> Arc<Pending> {
 /// translation on the same threads, 2.06 times): 8 / 1.24 = 6.5 and
 /// 24 / 2.06 = 11.7 compiles' worth at once. Offline, 32 threads made the
 /// 83,579 listed pipelines anew in 253 s.
+///
+/// The default is also capped by the RAM ([`memory_cap`]); a
+/// setting (`JAXE_PRELOAD_THREADS`, `JAXE_PRELOAD_CPU`, which the launcher
+/// sets on some profiles) wins over it.
 fn worker_count() -> usize {
     let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let default_workers = if logical <= 12 {
+    let ram_gib = usable_ram_gib();
+    let env_val = std::env::var("JAXE_PRELOAD_THREADS")
+        .or_else(|_| std::env::var("JAXE_PRELOAD_CPU"))
+        .ok();
+    let workers = workers_from(env_val.as_deref(), logical, ram_gib);
+    tracing::info!(workers, logical, ram_gib, "host pipeline workers: started");
+    workers
+}
+
+/// How many workers make pipelines with `logical` processors, `ram_gib`
+/// GiB of RAM (`None`: unknown) and the setting `asked` ([`worker_count`]).
+fn workers_from(asked: Option<&str>, logical: usize, ram_gib: Option<u64>) -> usize {
+    let by_processors = if logical <= 12 {
         (logical / 2).clamp(2, 6)
     } else {
         (logical * 3 / 4).clamp(2, 24)
     };
-    let env_val = std::env::var("JAXE_PRELOAD_THREADS")
-        .or_else(|_| std::env::var("JAXE_PRELOAD_CPU"))
-        .ok();
-    let workers = match env_val.as_deref().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+    let default_workers = by_processors.min(memory_cap(ram_gib));
+    match asked.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
         Some("low") => (logical / 4).max(1),
         Some("medium" | "med") => (logical / 2).max(2),
         Some("high") => (logical * 3 / 4).clamp(2, 24),
         Some("max" | "full") => logical.clamp(2, 32),
         Some(n) => n.parse::<usize>().ok().map(|v| v.clamp(1, 32)).unwrap_or(default_workers),
         None => default_workers,
+    }
+}
+
+/// The most workers the default lets compile at once on a host with
+/// `ram_gib` GiB of RAM ([`usable_ram_gib`]; `None`: unknown): 4 at 16 GiB
+/// or less, 6 at 24 or less, 12 at 32 or less, 16 at 64 or less, 24 above,
+/// 8 if unknown. A driver compile takes some 400-600 MB on its thread, beside
+/// the title and our own, and many at once on a 16 GiB PC page. Ported
+/// from larp (`pipeline/make.rs` `memory_cap`, GPL-3.0-or-later),
+/// re-implemented here.
+fn memory_cap(ram_gib: Option<u64>) -> usize {
+    match ram_gib {
+        Some(gib) if gib <= 16 => 4,
+        Some(gib) if gib <= 24 => 6,
+        Some(gib) if gib <= 32 => 12,
+        Some(gib) if gib <= 64 => 16,
+        Some(_) => 24,
+        None => 8,
+    }
+}
+
+/// The RAM Windows can use, in whole GiB (`None` if it can't be read): a
+/// little under what is installed (31 for 32), and without what an APU
+/// gives its graphics, as larp's steps were set for.
+fn usable_ram_gib() -> Option<u64> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut m = MEMORYSTATUSEX {
+        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
     };
-    tracing::info!(workers, "host pipeline workers: started");
-    workers
+    // SAFETY: `dwLength` is the structure's size; the call fills it in.
+    let read = unsafe { GlobalMemoryStatusEx(&mut m) } != 0;
+    (read && m.ullTotalPhys != 0).then_some(m.ullTotalPhys >> 30)
 }
 
 /// Starts the workers ([`worker_count`]) on first use.
@@ -1652,31 +1696,32 @@ pub(crate) fn given_up_workers() -> u64 {
     GIVEN_UP.load(Ordering::Relaxed)
 }
 
-/// The making of `p` ran past the hang limit (`super::hang`), on worker `worker` or a title thread (`None`), for
-/// `took`: put in quarantine if `blamed`, and given up on for the run. Draws and dispatches waiting for it go on
-/// without it. A worker is counted out and, up to [`MAX_REPLACED`] a run, replaced; its thread is left in the
-/// driver, and leaves if it returns. A title thread's making is waited for still, by that thread.
-pub(crate) fn given_up(p: &Arc<Pending>, worker: Option<usize>, took: Duration, blamed: bool) {
+/// The making `o.what` ran past the hang limit (`super::hang`), on worker `o.worker` or a title thread (`None`), for
+/// `o.took`, in the phase `o.phase`: put in quarantine if `o.blamed`, with the phase that was slow, and given up on
+/// for the run. Draws and dispatches waiting for it go on without it. A worker is counted out and, up to
+/// [`MAX_REPLACED`] a run, replaced; its thread is left where it is (our translator or the driver), and leaves if
+/// it returns. A title thread's making is waited for still, by that thread.
+pub(crate) fn given_up(o: &super::hang::Overdue<Arc<Pending>>) {
+    let (p, worker) = (&o.what, o.worker);
     // (Made as the limit was reached: not hung.)
-    let blamed = blamed && !matches!(p.made.get(), Some(Some(_)));
+    let blamed = o.blamed && !matches!(p.made.get(), Some(Some(_)));
     if blamed {
-        super::quarantine::record(
-            &p.key,
-            &format!(
-                "hung: making it took over {} s: {:?}",
-                took.as_secs(),
-                p.shaders
-            ),
-        );
+        super::quarantine::record(&p.key, &o.why(&format!("{:?}", p.shaders)));
     }
     tracing::error!(
         pipeline = %p.key,
         shaders = ?p.shaders,
-        s = took.as_secs(),
+        s = o.took.as_secs(),
+        translating_s = o.translating.as_secs(),
+        phase = match o.phase {
+            super::hang::Phase::Translator => "our translator",
+            super::hang::Phase::Driver => "the driver",
+        },
         on = if worker.is_some() { "a worker" } else { "a title thread" },
         quarantined = blamed,
-        "pipelines: a making ran past the hang limit and is given up on for this run, its thread left in the driver \
-         (JAXE_COMPILE_HANG_S; not quarantined when the driver made nothing else meanwhile)"
+        "pipelines: a making ran past the hang limit and is given up on for this run, its thread left where it is \
+         (JAXE_COMPILE_HANG_S; in the driver, not quarantined when the driver made nothing else meanwhile while \
+         other makings waited in it)"
     );
     if p.made.set(None).is_ok() {
         let (lock, done) = &DONE;
@@ -1745,8 +1790,9 @@ fn say_drained() {
 const AMD_GLASS_PREPASS: &str = "cad3ecfdcdcf2a7d";
 
 /// Why a pipeline on the quarantine list is left out (`super::quarantine`).
-const QUARANTINED: &str = "the driver's compiler faulted or hung on it in an earlier run with this translator and driver \
-                           (compile-quarantine.txt; JAXE_COMPILE_QUARANTINE=off tries it)";
+const QUARANTINED: &str = "the driver's compiler faulted or hung on it, or our translator was too slow on it, in an \
+                           earlier run with this translator and driver (compile-quarantine.txt; \
+                           JAXE_COMPILE_QUARANTINE=off tries it)";
 
 /// Shader hashes whose pipelines are skipped via `JAXE_LEAVE_OUT=<hash>[,...]`.
 fn leave_out() -> &'static [String] {
@@ -1879,6 +1925,42 @@ pub(crate) fn drop_why(p: &Pending) -> Why {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The default worker count is capped by the installed RAM (4 at 16 GiB
+    /// or less); a setting wins over the cap.
+    #[test]
+    fn default_workers_capped_by_ram_unless_set() {
+        let default = |logical, gib| workers_from(None, logical, gib);
+        // At or under 16 GiB: 4, whatever the processors allow.
+        assert_eq!(default(32, Some(8)), 4);
+        assert_eq!(default(32, Some(16)), 4);
+        assert_eq!(default(16, Some(16)), 4);
+        // Fewer than the cap: the processor rule.
+        assert_eq!(default(4, Some(16)), 2);
+        assert_eq!(default(8, Some(16)), 4);
+        assert_eq!(default(12, Some(64)), 6);
+        // The steps above 16 GiB.
+        assert_eq!(default(32, Some(17)), 6);
+        assert_eq!(default(32, Some(24)), 6);
+        assert_eq!(default(32, Some(25)), 12);
+        assert_eq!(default(32, Some(32)), 12);
+        assert_eq!(default(32, Some(33)), 16);
+        assert_eq!(default(32, Some(64)), 16);
+        assert_eq!(default(32, Some(65)), 24);
+        assert_eq!(default(64, Some(128)), 24);
+        // Unknown RAM: at most 8.
+        assert_eq!(default(32, None), 8);
+        assert_eq!(default(8, None), 4);
+        // A setting wins over the RAM (the launcher's `medium`, `max`, a number).
+        assert_eq!(workers_from(Some("medium"), 32, Some(16)), 16);
+        assert_eq!(workers_from(Some("max"), 32, Some(16)), 32);
+        assert_eq!(workers_from(Some("low"), 32, Some(16)), 8);
+        assert_eq!(workers_from(Some("high"), 32, Some(16)), 24);
+        assert_eq!(workers_from(Some(" 12 "), 32, Some(16)), 12);
+        assert_eq!(workers_from(Some("99"), 32, Some(16)), 32);
+        // Anything else is the default, capped.
+        assert_eq!(workers_from(Some("lots"), 32, Some(16)), 4);
+    }
 
     #[test]
     fn parse_wait_budget_handles_opt_in_values() {

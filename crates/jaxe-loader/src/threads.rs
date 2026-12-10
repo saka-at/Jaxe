@@ -266,7 +266,10 @@ unsafe extern "system" fn on_thread(_: *mut c_void, reason: u32, _: *mut c_void)
     // Rust's std sets its threads up after this callback and aborts the
     // process if their per-thread state was touched first (the current
     // thread's id, which our logging asks for when title code calls us).
-    // That state is put back as the thread started.
+    // That state is put back as the thread started. mimalloc's per-thread
+    // pointers are in the same block: making `notify` above allocates, which
+    // sets them up on this thread before the copy, so putting the copy back
+    // leaves them as they are. Keep an allocation ahead of the copy.
     let saved = (reason == DLL_THREAD_ATTACH && started_by_rust()).then(OwnTls::save);
     // Ahead of the title's notices, which may write the watched words.
     #[cfg(feature = "diagnostics")]
