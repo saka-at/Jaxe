@@ -62,8 +62,9 @@ impl Figure {
         }
     }
 
+    /// Whole MB, toward 0 (as `crate::hostmem`'s line says them).
     fn mb(&self) -> i64 {
-        self.bytes >> 20
+        self.bytes / (1 << 20)
     }
 }
 
@@ -209,7 +210,13 @@ impl Watch {
 
     fn minute_lines(&mut self, now: Vec<Figure>) -> Vec<Line> {
         let mut lines = Vec::new();
-        self.written = self.now;
+        // On the minute, so lines do not drift by the second that passed
+        // it; after a stall of over a minute, from now.
+        self.written = if self.now - self.written >= 2.0 * EVERY {
+            self.now
+        } else {
+            self.written + EVERY
+        };
         self.minutes += 1;
         let m = std::mem::take(&mut self.minute);
         let world = if m.n == 0 {
@@ -582,16 +589,56 @@ mod tests {
         let (mut w, mut reads) = (Watch::default(), 0);
         run(&mut w, 60, s(200.0, 0.2, 50.0), (6000, 3000), &mut reads);
         run(&mut w, 60, s(30.0, 8.0, 4000.0), (6000, 3000), &mut reads);
+        // 25 ms: a step from the menus' 0.2 ms, not from the world's 8 ms.
         assert_eq!(
             warns(&run(
                 &mut w,
                 60,
-                s(25.0, 12.0, 4000.0),
+                s(25.0, 25.0, 4000.0),
                 (6000, 3000),
                 &mut reads
             )),
             0
         );
+    }
+
+    #[test]
+    fn lines_stay_on_the_minute() {
+        let (mut w, mut reads) = (Watch::default(), 0);
+        let late = Sample {
+            secs: 1.3,
+            ..s(60.0, 2.0, 5000.0)
+        };
+        // 1.3 s samples over 2418 s: a line on each minute, 40 (the 40th at 2400.2 s); a line 61.1 s
+        // after the last, as the second that passed the minute was carried on, would make 39.
+        let lines = run(&mut w, 1860, late, (6000, 3000), &mut reads);
+        assert_eq!(lines.len(), 40);
+        // A stall of several minutes is one line, and the next comes a minute after it.
+        let mut w = Watch::default();
+        assert!(run(&mut w, 30, s(60.0, 2.0, 5000.0), (6000, 3000), &mut reads).is_empty());
+        let stall = Sample {
+            secs: 300.0,
+            ..s(1.0, 2.0, 5000.0)
+        };
+        assert_eq!(run(&mut w, 1, stall, (6000, 3000), &mut reads).len(), 1);
+        assert!(run(&mut w, 59, s(60.0, 2.0, 5000.0), (6000, 3000), &mut reads).is_empty());
+        assert_eq!(
+            run(&mut w, 1, s(60.0, 2.0, 5000.0), (6000, 3000), &mut reads).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_negative_figure_rounds_toward_0() {
+        let from = [Figure {
+            name: "a",
+            bytes: 0,
+        }];
+        let to = [Figure {
+            name: "a",
+            bytes: -(300 << 10),
+        }];
+        assert_eq!(all(Some(&from), &to), "");
     }
 
     #[test]
