@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::fetch::{self, Existing, R, TempDir};
+use crate::i18n::tr;
 
 const HEADER: usize = 0x170;
 const STORY: u32 = 1;
@@ -34,6 +35,20 @@ const STORY: u32 = 1;
 const USER: &str = "0009000000000001";
 /// The note an own backup keeps beside the saves (what it was made for).
 const NOTE: &str = "vicity-backup.txt";
+/// The notes the launcher writes there (English in the file; the window gets them in the player's language).
+const NOTE_RESTORE: &str = "Before restoring"; // i18n-ignore
+const NOTE_IMPORT: &str = "Before an import"; // i18n-ignore
+const NOTE_PRESET: &str = "Before loading a preset"; // i18n-ignore
+
+/// A backup's note as the window shows it.
+fn note_shown(note: &str) -> String {
+    match note {
+        NOTE_RESTORE => tr!("saves.note.restoring"),
+        NOTE_IMPORT => tr!("saves.note.import"),
+        NOTE_PRESET => tr!("saves.note.preset"),
+        _ => note.to_owned(),
+    }
+}
 
 /// One story slot as the game's load menu shows it.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -225,10 +240,11 @@ pub fn list(root: &Path, title_id: &str) -> Saves {
                 continue;
             }
             backups.push(Backup {
-                note: fs::read_to_string(e.path().join(NOTE))
-                    .unwrap_or_default()
-                    .trim()
-                    .to_owned(),
+                note: note_shown(
+                    fs::read_to_string(e.path().join(NOTE))
+                        .unwrap_or_default()
+                        .trim(),
+                ),
                 slots: slots_in(&e.path()),
                 kind: kind.to_owned(),
                 id,
@@ -255,7 +271,7 @@ fn backup_dir(root: &Path, title_id: &str, kind: &str, id: &str) -> R<PathBuf> {
     };
     let p = title_dir(root, title_id).join(folder).join(id);
     if !ok || !p.is_dir() {
-        return Err("That backup is not there any more.".into());
+        return Err(tr!("saves.backup_gone"));
     }
     Ok(p)
 }
@@ -294,9 +310,7 @@ fn backup_now(root: &Path, title_id: &str, note: &str, storage: bool) -> R<Optio
     });
     if let Err(e) = made {
         let _ = fs::remove_dir_all(&to);
-        return Err(format!(
-            "The backup could not be made ({e}). Nothing was changed."
-        ));
+        return Err(tr!("saves.backup_not_made", error = e));
     }
     Ok(Some(id))
 }
@@ -308,13 +322,12 @@ fn next_second(id: &str) -> String {
 }
 
 pub fn make_backup(root: &Path, title_id: &str) -> R<String> {
-    backup_now(root, title_id, "", false)?
-        .ok_or_else(|| "There are no saves to back up yet: play once first.".into())
+    backup_now(root, title_id, "", false)?.ok_or_else(|| tr!("saves.nothing_to_back_up"))
 }
 
 pub fn delete_backup(root: &Path, title_id: &str, id: &str) -> R<()> {
     let p = backup_dir(root, title_id, "own", id)?;
-    fs::remove_dir_all(&p).map_err(|e| format!("The backup could not be deleted ({e})."))
+    fs::remove_dir_all(&p).map_err(|e| tr!("saves.backup_not_deleted", error = e))
 }
 
 /// Puts `from` (a full saves folder) in place of the saves, the saves there
@@ -345,13 +358,7 @@ fn put_in_place(root: &Path, title_id: &str, from: &Path, note: &str) -> R<Optio
         match set {
             Ok(old) => aside.push((cur, old)),
             Err(e) => {
-                return Err(undo(
-                    &aside,
-                    &kept,
-                    &format!(
-                        "The saves could not be replaced ({e}). Close anything that uses them (the game), then try again."
-                    ),
-                ));
+                return Err(undo(&aside, &kept, &tr!("saves.not_replaced", error = e)));
             }
         }
     }
@@ -372,7 +379,7 @@ fn put_in_place(root: &Path, title_id: &str, from: &Path, note: &str) -> R<Optio
         return Err(undo(
             &aside,
             &kept,
-            &format!("The saves could not be put in place ({e})."),
+            &tr!("saves.not_put_in_place", error = e),
         ));
     }
     for (_, old) in aside {
@@ -397,12 +404,13 @@ fn undo(aside: &[(PathBuf, Option<PathBuf>)], kept: &Option<String>, what: &str)
         }
     }
     match (ok, kept) {
-        (true, _) => format!("{what} They are as they were."),
-        (false, Some(id)) => format!(
-            "{what} They could not all be put back: restore the backup from {} under Your backups, with the game closed.",
-            stamp_text(id)
+        (true, _) => tr!("saves.undo.as_they_were", what = what),
+        (false, Some(id)) => tr!(
+            "saves.undo.restore_backup",
+            what = what,
+            when = stamp_text(id)
         ),
-        (false, None) => format!("{what} The saves folder may be incomplete now."),
+        (false, None) => tr!("saves.undo.incomplete", what = what),
     }
 }
 
@@ -428,15 +436,15 @@ pub fn restore(root: &Path, title_id: &str, kind: &str, id: &str) -> R<Option<St
     // Copied out first: the backup made of the saves now could otherwise replace it (Play's keep only 3).
     let tmp = TempDir::new("restore")?;
     fetch::copy_tree(&from, &tmp.join("saves"), Existing::Replace, &[])
-        .map_err(|e| format!("The backup could not be read ({e}). Nothing was changed."))?;
-    put_in_place(root, title_id, &tmp.join("saves"), "Before restoring")
+        .map_err(|e| tr!("saves.backup_unreadable", error = e))?;
+    put_in_place(root, title_id, &tmp.join("saves"), NOTE_RESTORE)
 }
 
 /// `Import-SaveFrom` for a zip or a folder: its save folders (`SARC...~`,
 /// `Player~...`) become the title's saves, its `storage` the game's storage.
 /// The number of save folders and the backup of what was there.
 pub fn import(root: &Path, title_id: &str, path: &Path) -> R<(usize, Option<String>)> {
-    import_noted(root, title_id, path, "Before an import")
+    import_noted(root, title_id, path, NOTE_IMPORT)
 }
 
 fn import_noted(
@@ -460,15 +468,13 @@ fn import_noted(
         .iter()
         .find(|d| !seen.insert(d.file_name().unwrap_or_default().to_ascii_lowercase()))
     {
-        return Err(format!(
-            "{} is in there twice (two copies of the saves). Pick the folder with one set of saves, or a zip of it. Nothing was imported.",
-            d.file_name().unwrap_or_default().to_string_lossy()
+        return Err(tr!(
+            "saves.twice",
+            name = d.file_name().unwrap_or_default().to_string_lossy()
         ));
     }
     if dirs.is_empty() {
-        return Err(
-            "No save slots found there (SARC...~ or Player~ folders). Nothing was imported.".into(),
-        );
+        return Err(tr!("saves.no_slots"));
     }
     let container = tmp.join("saves").join(USER).join(format!(
         "00000000-0000-0000-0000-0000{}",
@@ -541,14 +547,9 @@ pub fn presets(root: &Path) -> Vec<Preset> {
 /// the saves, which are kept as a backup first. As `import`.
 pub fn load_preset(root: &Path, title_id: &str, file: &str) -> R<(usize, Option<String>)> {
     if !presets(root).iter().any(|p| p.file == file) {
-        return Err("That save preset is not in saves\\presets any more.".into());
+        return Err(tr!("saves.preset_gone"));
     }
-    import_noted(
-        root,
-        title_id,
-        &presets_dir(root).join(file),
-        "Before loading a preset",
-    )
+    import_noted(root, title_id, &presets_dir(root).join(file), NOTE_PRESET)
 }
 
 /// Saves found in another install (Import Save with another install's jaxe.exe).
@@ -594,9 +595,7 @@ pub fn other_install(root: &Path, title_id: &str, picked: &Path) -> R<Other> {
 }
 
 fn other_in(root: &Path, title_id: &str, picked: &Path, local: Option<&Path>) -> R<Other> {
-    let from = other_data(root, title_id, picked, local).ok_or(
-        "No save for this game found for that install. Pick the other install's folder (the one with its data folder) or its jaxe.exe. Nothing was imported.",
-    )?;
+    let from = other_data(root, title_id, picked, local).ok_or_else(|| tr!("saves.other_none"))?;
     Ok(Other {
         slots: slots_in(&from.join("saves")),
         storage: from.join("storage").is_dir(),
@@ -620,7 +619,7 @@ fn import_other_in(
 ) -> R<String> {
     let o = other_in(root, title_id, picked, local)?;
     if o.from != expect {
-        return Err("The other install changed meanwhile. Pick it again.".into());
+        return Err(tr!("saves.other_changed"));
     }
     let from = PathBuf::from(&o.from);
     // Copied out first, as a backup is: this install's own backup could otherwise be what is read.
@@ -639,10 +638,8 @@ fn import_other_in(
                 Ok(())
             }
         })
-        .map_err(|e| {
-            format!("The other install's saves could not be read ({e}). Nothing was changed.")
-        })?;
-    put_in_place(root, title_id, &saves, "Before an import")?;
+        .map_err(|e| tr!("saves.other_unreadable", error = e))?;
+    put_in_place(root, title_id, &saves, NOTE_IMPORT)?;
     Ok(o.from)
 }
 
@@ -667,7 +664,7 @@ pub fn export(root: &Path, title_id: &str) -> R<PathBuf> {
     let mut files = Vec::new();
     walk(&saves, &mut files);
     if files.is_empty() {
-        return Err("There are no saves to export yet: play once first.".into());
+        return Err(tr!("saves.nothing_to_export"));
     }
     let dest =
         crate::reports::desktop().join(format!("ViCity-saves-{}.zip", crate::start::stamp()));

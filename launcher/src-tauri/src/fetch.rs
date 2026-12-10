@@ -9,6 +9,8 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
+use crate::i18n::tr;
+
 pub type R<T> = Result<T, String>;
 
 fn agent(timeout_s: u64) -> ureq::Agent {
@@ -91,7 +93,7 @@ pub fn download_checked(url: &str, to: &Path, sha: &str, timeout_s: u64) -> R<()
     let have = sha256(to);
     if !have.eq_ignore_ascii_case(sha) {
         let _ = fs::remove_file(to);
-        return Err(format!("{url}: not the expected file (SHA-256 {have})"));
+        return Err(tr!("fetch.not_expected", url = url, sha = have));
     }
     Ok(())
 }

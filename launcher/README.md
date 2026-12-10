@@ -26,7 +26,7 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   the engine copies `VICITY_<NAME>` to `JAXE_<NAME>` when that is not set, and reads no names without one.
   System's foot opens the **Switches guide** (every switch by its short name, with its stock value and the value the
   next Play passes, from `launch.rs`; Insert replaces an earlier entry of the same switch in any spelling) and the
-  **Controls guide** (the classic launcher's controls and hotkeys, `src/guides.json`).
+  **Controls guide** (the classic launcher's controls and hotkeys, `src/guides.json` and the language tables).
 - **Saves:** besides backups, restore, import and export, **Load preset** puts one of the saves shipped in
   `saves\presets` in place, and Import › **Another install** takes the saves (and the game's storage) of another
   ViCity or jaxe install on this PC; both keep the saves there now as a backup first and refuse while the game runs.
@@ -94,6 +94,17 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   stay the player's (the classic one reset every Detail row); no suggestion without a reading; a run past midnight
   still counts; everything put back; the window offers the classic list of frame rates, the command line takes any
   from 1 to 1000 (the classic `-Tune` took any number) and needs the number.
+- **Languages:** the classic launcher's eleven (English, Español, Português, Français, Русский, Deutsch, Türkçe,
+  简体中文, 繁體中文, 한국어, 日本語), picked under System › Look › **Language**, the `Language` setting both launchers
+  share in `jaxe.ini` (an unknown or missing one is English, as in `jaxe.ps1`, which does not look at the system's
+  language either). A pick changes the window at once, without a restart (English is in the bundle; another table loads when picked). Every text is in `src/locales/<code>.json`
+  (one flat table per language, `{name}` placeholders, `.one` / `.few` / `.many` / `.other` for texts with a
+  number), read by the window (`src/i18n.ts`: `t`, `tn`, `th`) and by the backend (`src-tauri/src/i18n.rs`:
+  `tr!`, `trn!`) alike. English is the source and the fallback: a text a language lacks shows in English. The
+  setting values the engine reads (Profile, Off, On, DLSS, ...) stay as they are, as in `jaxe.ps1`. Logs, crash
+  reports and `--info` / `--plan` stay English. Cyrillic and Turkish letters come with the bundled fonts; Chinese,
+  Japanese and Korean use the Windows font of the language (`style.css`, `:lang`). The engine's own texts
+  (`locales/`, `JAXE_LANGUAGE`) are separate and not set by the launcher.
 - `vicity.exe --info > info.json`: what the launcher detects (install, settings, PC, Auto), for bug reports.
 - `vicity.exe --plan`: what Play would hand the engine with the saved settings (environment, command line, the game's
   settings), as JSON; nothing is written or started.
@@ -132,6 +143,10 @@ Put `vicity.exe` in the install folder, beside `jaxe.ps1` and `bin\`. It finds t
   in the engine's format, the classic median's rounding, the choice and the suggestion, and on temporary folders
   putting everything back, after a run, after the launcher stopped mid-run, with a file still in use, a game running,
   another window's Tune running, an unreadable journal, a missing copy, new folders with logs, and a junction).
+- `cargo test i18n`: every language has every English key and no other (but its own plural forms), placeholders
+  match English's, a missing text falls back to English, every key the code names (`t("…")`, `tr!("…")`, ...) and
+  every setting's label and help are in English, and no text a player reads is written into the code without a key (a
+  line that is not for the player says `i18n-ignore`).
 - `cargo test this_pc -- --ignored --nocapture`: this PC's setup checks as JSON (reads only).
 - `cargo test mods::tests::recycle_bin -- --ignored`: one small temporary file to the real recycle bin.
 - `cargo test --release verify::tests::game_folder -- --ignored --nocapture` (with `VICITY_ROOT` naming the
@@ -174,5 +189,4 @@ artifact.
 ## Next steps
 
 1. Signing: the release's files are not signed, so Windows SmartScreen warns at the first start.
-2. Languages (the classic launcher's ten translations).
-3. Retire `jaxe.ps1` once nothing needs it.
+2. Retire `jaxe.ps1` once nothing needs it.

@@ -19,6 +19,7 @@ use std::time::UNIX_EPOCH;
 use serde::Serialize;
 
 use crate::fetch::{self, R, TempDir};
+use crate::i18n::tr;
 use crate::update;
 
 /// The subfolder a turned-off mod waits in (the engine does not look into subfolders).
@@ -47,7 +48,7 @@ impl Place {
         Place::ALL
             .into_iter()
             .find(|p| p.id() == s)
-            .ok_or_else(|| format!("unknown mods folder {s}"))
+            .ok_or_else(|| tr!("mods.unknown_folder", id = s))
     }
 
     /// How the page names the folder.
@@ -145,7 +146,9 @@ pub fn engine_loads(d: &Dirs) -> Vec<PathBuf> {
 
 // ---------- managed files ----------
 
-const SIXM_WHY: &str = "Multiplayer (sixm): the launcher puts it here and takes it away. System › Multiplayer turns it on and off.";
+fn sixm_why() -> String {
+    tr!("mods.sixm_managed")
+}
 
 /// The lower-case names at the top of the install's `mods\` (and its `disabled\`) the launchers manage: sixm's host
 /// DLL, its folder, and whatever else is at the top of its tree in `sixm\mods` (copied over by Set-Sixm).
@@ -284,9 +287,7 @@ pub fn list(d: &Dirs) -> Listing {
                 let lc = name.to_ascii_lowercase();
                 let shadowed = if enabled {
                     match first.get(&lc) {
-                        Some(o) => {
-                            Some(format!("Not loaded: {name} in {} loads first.", o.label()))
-                        }
+                        Some(o) => Some(tr!("mods.shadowed", name = name, folder = o.label())),
                         None => {
                             first.insert(lc.clone(), p);
                             None
@@ -310,7 +311,7 @@ pub fn list(d: &Dirs) -> Listing {
                     description,
                     sha256: fetch::sha256(&path),
                     companions: companions(&at, &name, &managed),
-                    managed: managed.contains(&lc).then(|| SIXM_WHY.to_owned()),
+                    managed: managed.contains(&lc).then(sixm_why),
                     shadowed,
                     name,
                 });
@@ -332,18 +333,17 @@ fn short_alias(name: &str) -> bool {
 /// A mod's name as the page sends it: one plain file name (no folder, no `..`, no stream, no short alias), a
 /// `.dll` or `.asi`.
 fn check_name(name: &str) -> R<()> {
-    let p = update::entry_path(name).map_err(|_| format!("{name:?} is not a mod's file name."))?;
+    let not_a_mod = || tr!("mods.not_mod_name", name = format!("{name:?}"));
+    let p = update::entry_path(name).map_err(|_| not_a_mod())?;
     if p.components().count() != 1 || !is_mod_name(name) || short_alias(name) {
-        return Err(format!("{name:?} is not a mod's file name."));
+        return Err(not_a_mod());
     }
     Ok(())
 }
 
 /// The folder a mod is in now.
 fn folder_of(d: &Dirs, p: Place, enabled: bool) -> R<PathBuf> {
-    let dir = d
-        .dir(p)
-        .ok_or("Windows names no LOCALAPPDATA folder on this PC.")?;
+    let dir = d.dir(p).ok_or_else(|| tr!("mods.no_localappdata"))?;
     Ok(if enabled { dir } else { dir.join(DISABLED) })
 }
 
@@ -376,9 +376,7 @@ fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 fn move_all(from: &Path, to: &Path, names: &[String], to_label: &str) -> R<()> {
     for n in names {
         if there(&to.join(n)) {
-            return Err(format!(
-                "{to_label} already has a {n}. Move or remove that one first: nothing was changed."
-            ));
+            return Err(tr!("mods.already_has", folder = to_label, name = n));
         }
     }
     fs::create_dir_all(to).map_err(|e| format!("{to_label}: {e}"))?;
@@ -391,17 +389,17 @@ fn move_all(from: &Path, to: &Path, names: &[String], to_label: &str) -> R<()> {
                 .filter(|m| rename_new(&to.join(m), &from.join(m)).is_err())
                 .map(|m| m.as_str())
                 .collect();
-            let after = if stuck.is_empty() {
-                "Nothing was changed.".to_owned()
+            return Err(if stuck.is_empty() {
+                tr!("mods.not_moved", name = n, error = e)
             } else {
-                format!(
-                    "{} stayed in {to_label} and could not be moved back.",
-                    stuck.join(", ")
+                tr!(
+                    "mods.not_moved_stuck",
+                    name = n,
+                    error = e,
+                    stuck = stuck.join(", "),
+                    folder = to_label
                 )
-            };
-            return Err(format!(
-                "{n} could not be moved ({e}). Is a program using it? {after}"
-            ));
+            });
         }
         done.push(n);
     }
@@ -413,12 +411,10 @@ fn move_all(from: &Path, to: &Path, names: &[String], to_label: &str) -> R<()> {
 fn the_mod(at: &Path, name: &str, managed: &HashSet<String>, shown: &[String]) -> R<Vec<String>> {
     check_name(name)?;
     if managed.contains(&name.to_ascii_lowercase()) {
-        return Err(SIXM_WHY.into());
+        return Err(sixm_why());
     }
     if !mod_files(at).iter().any(|m| m == name) {
-        return Err(format!(
-            "{name} is not there any more. The list is read again."
-        ));
+        return Err(tr!("mods.gone", name = name));
     }
     let mut names = vec![name.to_owned()];
     let mine = companions(at, name, managed);
@@ -426,9 +422,7 @@ fn the_mod(at: &Path, name: &str, managed: &HashSet<String>, shown: &[String]) -
     a.sort();
     b.sort();
     if a != b {
-        return Err(format!(
-            "The files that go with {name} changed since the list was read. The list is read again: look and try again."
-        ));
+        return Err(tr!("mods.companions_changed", name = name));
     }
     names.extend(mine);
     Ok(names)
@@ -559,10 +553,10 @@ pub fn stage(src: &Path, d: &Dirs, token: &str) -> R<Staged> {
     let file = src
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or("That is not a file.")?
+        .ok_or_else(|| tr!("mods.not_a_file"))?
         .to_owned();
     if !src.is_file() {
-        return Err(format!("{file} is not a file."));
+        return Err(tr!("mods.file_not_a_file", file = file));
     }
     let ext = Path::new(&file)
         .extension()
@@ -578,33 +572,24 @@ pub fn stage(src: &Path, d: &Dirs, token: &str) -> R<Staged> {
             top
         }
         "zip" => {
-            update::unpack(src, &top).map_err(|e| e.replace("The package", "The zip"))?;
-            content_root(&top).ok_or(
-                "This zip has no .dll or .asi at its top, in its one folder or in a mods folder in it, so it is not a \
-                 mod for the mods folder. Its readme may say where it goes.",
-            )?
+            // The updater's English words for its package (in another language its own words stay).
+            update::unpack(src, &top).map_err(|e| e.replace("The package", "The zip"))?; // i18n-ignore
+            content_root(&top).ok_or_else(|| tr!("mods.zip_no_mod"))?
         }
-        _ => return Err("Only a .dll, an .asi or a .zip can be added.".into()),
+        _ => return Err(tr!("mods.wrong_type")),
     };
     let managed = managed_names(&d.root);
     let mut items = Vec::new();
     for n in entries(&root) {
         let lc = n.to_ascii_lowercase();
         if short_alias(&n) {
-            return Err(format!(
-                "This zip has {n}: a name like that can stand for another file on Windows, so it is not added."
-            ));
+            return Err(tr!("mods.zip_short_name", name = n));
         }
         if lc == DISABLED {
-            return Err(format!(
-                "This zip has a folder named {DISABLED}: the launcher keeps turned-off mods there, so it is not added."
-            ));
+            return Err(tr!("mods.zip_disabled_folder", folder = DISABLED));
         }
         if managed.contains(&lc) {
-            return Err(format!(
-                "This zip has {n}, a file of multiplayer (sixm) the launcher manages. Turn multiplayer on under \
-                 System › Multiplayer instead."
-            ));
+            return Err(tr!("mods.zip_sixm", name = n));
         }
         let p = root.join(&n);
         let folder = p.is_dir();
@@ -671,7 +656,7 @@ fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
         io::copy(&mut src, &mut dst)?;
         dst.sync_all()
     } else {
-        Err(io::Error::other("not a file or folder"))
+        Err(io::Error::other(tr!("mods.not_file_or_folder")))
     }
 }
 
@@ -693,16 +678,11 @@ pub fn commit(st: &Staged, d: &Dirs, enable: bool, replace: bool, trash: Trash) 
         .map(|i| i.name.clone())
         .collect();
     if now.iter().any(|n| !shown.contains(n)) {
-        return Err(
-            "The mods folder changed since this mod was picked. Add it again to see what it would replace.".into(),
-        );
+        return Err(tr!("mods.folder_changed"));
     }
     if !now.is_empty() {
         if !replace {
-            return Err(format!(
-                "The mods folder already has {}. Tick Replace to put the new ones in their place.",
-                now.join(", ")
-            ));
+            return Err(tr!("mods.folder_has", names = now.join(", ")));
         }
         trash(&now.iter().map(|n| to.join(n)).collect::<Vec<_>>())?;
     }
@@ -717,7 +697,7 @@ pub fn commit(st: &Staged, d: &Dirs, enable: bool, replace: bool, trash: Trash) 
         } else {
             Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
-                "it is there already",
+                tr!("mods.there_already"),
             ))
         };
         if let Err(e) = r {
@@ -733,12 +713,11 @@ pub fn commit(st: &Staged, d: &Dirs, enable: bool, replace: bool, trash: Trash) 
                     fs::remove_file(&p)
                 };
             }
-            let gone = if now.is_empty() {
-                String::new()
+            return Err(if now.is_empty() {
+                tr!("mods.not_added", name = i.name, error = e)
             } else {
-                " The files it was to replace are in the recycle bin.".to_owned()
-            };
-            return Err(format!("{} could not be added ({e}).{gone}", i.name));
+                tr!("mods.not_added_replaced", name = i.name, error = e)
+            });
         }
         done.push(i.name.clone());
     }
@@ -776,7 +755,7 @@ pub fn to_recycle_bin(paths: &[PathBuf]) -> R<()> {
             w.drain(..verbatim.len());
         }
         if w.is_empty() || w.contains(&0) {
-            return Err(format!("{} cannot be removed.", p.display()));
+            return Err(tr!("mods.cannot_remove", path = p.display()));
         }
         list.extend(w);
         list.push(0);
@@ -804,30 +783,29 @@ pub fn to_recycle_bin(paths: &[PathBuf]) -> R<()> {
         return Ok(());
     }
     let why = if op.fAnyOperationsAborted.as_bool() {
-        "the removal was cancelled".to_owned()
+        tr!("mods.bin.cancelled")
     } else if r != 0 {
-        format!(
-            "Windows could not move them to the recycle bin (error {r}); is a program using them?"
-        )
+        tr!("mods.bin.error", code = r)
     } else {
-        "they are still there".to_owned()
+        tr!("mods.bin.still_there")
     };
     let left: Vec<String> = left.into_iter().map(name).collect();
     let gone: Vec<String> = gone.into_iter().map(name).collect();
     Err(if gone.is_empty() {
-        format!("Not removed: {why}.")
+        tr!("mods.bin.not_removed", why = why)
     } else {
-        format!(
-            "Only partly removed: {why}. In the recycle bin now: {}. Still there: {}.",
-            gone.join(", "),
-            left.join(", ")
+        tr!(
+            "mods.bin.partly",
+            why = why,
+            gone = gone.join(", "),
+            left = left.join(", ")
         )
     })
 }
 
 #[cfg(not(windows))]
 pub fn to_recycle_bin(_paths: &[PathBuf]) -> R<()> {
-    Err("The recycle bin is only there on Windows.".into())
+    Err(tr!("mods.bin.not_windows"))
 }
 
 /// A file's version, product name and description from its version resource (read as data: nothing of it runs).

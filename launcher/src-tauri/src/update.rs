@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::fetch::R;
+use crate::i18n::tr;
 
 /// Where releases are published: the project's repository on GitHub.
 pub const REPO: &str = "saka-at/vicity";
@@ -143,7 +144,7 @@ pub fn release_from_json(v: &serde_json::Value) -> R<Release> {
     let asset = assets
         .iter()
         .find(|a| package_version(a["name"].as_str().unwrap_or_default()).is_some())
-        .ok_or("The newest release has no package for this build (jaxe-v<version>.zip).")?;
+        .ok_or_else(|| tr!("update.no_package"))?;
     let package = asset["name"].as_str().unwrap_or_default().to_owned();
     let version = package_version(&package).unwrap_or_default().to_owned();
     let sums_url = assets
@@ -283,81 +284,91 @@ fn agent() -> ureq::Agent {
 
 /// GET `url`, following up to five redirects to allowed addresses; the answer of a 200.
 fn get(url: &str, accept: &str) -> R<ureq::http::Response<ureq::Body>> {
+    get_or_status(url, accept).map_err(|(_, e)| e)
+}
+
+/// [`get`], with the status of an answer other than a 200 (0 where there was none) beside the error.
+fn get_or_status(
+    url: &str,
+    accept: &str,
+) -> Result<ureq::http::Response<ureq::Body>, (u16, String)> {
     let agent = agent();
     let mut url = url.to_owned();
     for _ in 0..6 {
         if !allowed(&url) {
-            return Err(format!(
-                "Refused to download from {url}: not one of the release's addresses."
-            ));
+            return Err((0, tr!("update.refused", url = url)));
         }
         let resp = agent
             .get(&url)
             .header("Accept", accept)
             .call()
-            .map_err(|e| format!("{url}: {e}"))?;
+            .map_err(|e| (0, format!("{url}: {e}")))?;
         let status = resp.status().as_u16();
         if (300..400).contains(&status) {
             let to = resp
                 .headers()
                 .get("location")
                 .and_then(|l| l.to_str().ok())
-                .ok_or_else(|| format!("{url}: a redirect without an address"))?;
+                .ok_or_else(|| (0, tr!("update.redirect_no_address", url = url)))?;
             url = to.to_owned();
             continue;
         }
         if status != 200 {
-            return Err(format!("{url}: the server answered {status}"));
+            return Err((
+                status,
+                tr!("update.server_answered", url = url, status = status),
+            ));
         }
         return Ok(resp);
     }
-    Err(format!("{url}: too many redirects"))
+    Err((0, tr!("update.too_many_redirects", url = url)))
 }
 
 /// The newest release.
 pub fn check() -> R<Release> {
-    let mut resp = get(&latest_url(), "application/vnd.github+json").map_err(|e| {
-        if e.ends_with("answered 404") {
-            format!("No release is published yet ({}).", releases_page())
-        } else {
-            e
-        }
-    })?;
+    let mut resp =
+        get_or_status(&latest_url(), "application/vnd.github+json").map_err(|(status, e)| {
+            if status == 404 {
+                tr!("update.no_release", page = releases_page())
+            } else {
+                e
+            }
+        })?;
     let text = resp
         .body_mut()
         .with_config()
         .limit(4 << 20)
         .read_to_string()
-        .map_err(|e| format!("The release could not be read: {e}"))?;
+        .map_err(|e| tr!("update.unreadable", error = e))?;
     let v: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| format!("The release could not be read: {e}"))?;
+        serde_json::from_str(&text).map_err(|e| tr!("update.unreadable", error = e))?;
     release_from_json(&v)
 }
 
 /// The SHA-256 the release publishes for its package, checked against GitHub's digest when it gives one.
 fn expected_sha(r: &Release) -> R<String> {
-    let url = r.sums_url.as_deref().ok_or(
-        "This release publishes no checksum (SHA256SUMS.txt), so it is not installed from here. Its page opens instead.",
-    )?;
+    let url = r
+        .sums_url
+        .as_deref()
+        .ok_or_else(|| tr!("update.no_checksum"))?;
     let mut resp = get(url, "application/octet-stream")?;
     let text = resp
         .body_mut()
         .with_config()
         .limit(MAX_SUMS)
         .read_to_string()
-        .map_err(|e| format!("{SUMS} could not be read: {e}"))?;
-    let sha = parse_sums(&text, &r.package).ok_or_else(|| {
-        format!(
-            "{SUMS} of this release gives no single SHA-256 for {}.",
-            r.package
-        )
-    })?;
+        .map_err(|e| tr!("update.sums_unreadable", file = SUMS, error = e))?;
+    let sha = parse_sums(&text, &r.package)
+        .ok_or_else(|| tr!("update.sums_no_sha", file = SUMS, package = r.package))?;
     if let Some(d) = &r.digest
         && *d != sha
     {
-        return Err(format!(
-            "The checksums of {} disagree ({SUMS}: {sha}, GitHub: {d}). Nothing was installed.",
-            r.package
+        return Err(tr!(
+            "update.sums_disagree",
+            package = r.package,
+            file = SUMS,
+            sha = sha,
+            digest = d
         ));
     }
     Ok(sha)
@@ -382,15 +393,13 @@ pub fn save_checked(
         loop {
             let n = from
                 .read(&mut buf)
-                .map_err(|e| format!("The download stopped: {e}"))?;
+                .map_err(|e| tr!("update.download_stopped", error = e))?;
             if n == 0 {
                 break;
             }
             got += n as u64;
             if got > len {
-                return Err(format!(
-                    "The download is larger than the release says ({len} bytes)."
-                ));
+                return Err(tr!("update.download_larger", len = len));
             }
             h.update(&buf[..n]);
             f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
@@ -402,15 +411,11 @@ pub fn save_checked(
         f.sync_all().map_err(|e| e.to_string())?;
         drop(f);
         if got != len {
-            return Err(format!(
-                "The download stopped early ({got} of {len} bytes). Nothing was installed."
-            ));
+            return Err(tr!("update.download_short", got = got, len = len));
         }
         let have: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
         if !have.eq_ignore_ascii_case(sha) {
-            return Err(format!(
-                "The download is not the published file (SHA-256 {have}, published {sha}). Nothing was installed."
-            ));
+            return Err(tr!("update.download_different", have = have, sha = sha));
         }
         fs::rename(&part, to).map_err(|e| e.to_string())
     })();
@@ -425,11 +430,7 @@ pub fn save_checked(
 /// A zip entry's path inside the package, or why it is refused: relative, no `..`, no drive, no stream (`:`), no
 /// names Windows treats as devices or trims (a trailing dot or space).
 pub fn entry_path(name: &str) -> R<PathBuf> {
-    let bad = || {
-        Err(format!(
-            "The package has an entry that is not allowed: {name:?}"
-        ))
-    };
+    let bad = || Err(tr!("update.entry_not_allowed", name = format!("{name:?}")));
     let trimmed = name.trim_end_matches(['/', '\\']);
     if trimmed.is_empty() || trimmed.starts_with(['/', '\\']) {
         return bad();
@@ -475,21 +476,21 @@ pub fn entry_path(name: &str) -> R<PathBuf> {
 /// name twice, or more than 16 GB refuses the whole package.
 pub fn unpack(zip: &Path, to: &Path) -> R<()> {
     let f = fs::File::open(zip).map_err(|e| e.to_string())?;
-    let mut a = zip::ZipArchive::new(f).map_err(|e| format!("The package is no zip: {e}"))?;
+    let mut a = zip::ZipArchive::new(f).map_err(|e| tr!("update.not_zip", error = e))?;
     if a.len() > MAX_ENTRIES {
-        return Err("The package has too many files.".into());
+        return Err(tr!("update.too_many_files"));
     }
     fs::create_dir_all(to).map_err(|e| e.to_string())?;
     let mut total = 0u64;
     for i in 0..a.len() {
         let mut e = a
             .by_index(i)
-            .map_err(|e| format!("The package is damaged: {e}"))?;
+            .map_err(|e| tr!("update.damaged", error = e))?;
         let rel = entry_path(e.name())?;
         if e.enclosed_name().is_none() || e.is_symlink() {
-            return Err(format!(
-                "The package has an entry that is not allowed: {:?}",
-                e.name()
+            return Err(tr!(
+                "update.entry_not_allowed",
+                name = format!("{:?}", e.name())
             ));
         }
         let dest = to.join(&rel);
@@ -507,10 +508,10 @@ pub fn unpack(zip: &Path, to: &Path) -> R<()> {
             .map_err(|err| format!("{}: {err}", rel.display()))?;
         let left = MAX_UNPACKED - total;
         let n = io::copy(&mut (&mut e).take(left + 1), &mut out)
-            .map_err(|err| format!("The package is damaged ({}): {err}", rel.display()))?;
+            .map_err(|err| tr!("update.damaged_file", file = rel.display(), error = err))?;
         total += n;
         if total > MAX_UNPACKED {
-            return Err("The package unpacks to more than 16 GB.".into());
+            return Err(tr!("update.too_big"));
         }
     }
     Ok(())
@@ -530,7 +531,7 @@ fn package_root(dir: &Path) -> R<PathBuf> {
         .collect();
     match subs.as_slice() {
         [one] => Ok(one.clone()),
-        _ => Err("The package is not a release of this build (no jaxe.ps1 in it).".into()),
+        _ => Err(tr!("update.not_release")),
     }
 }
 
@@ -574,7 +575,7 @@ fn write_journal(root: &Path, j: &Journal) -> R<()> {
         drop(f);
         fs::rename(&tmp, &path)
     })()
-    .map_err(|e| format!("The update's journal could not be written: {e}"))
+    .map_err(|e| tr!("update.journal_not_written", error = e))
 }
 
 fn kept(first: &str, root: &Path) -> bool {
@@ -604,7 +605,7 @@ pub fn plan(pkg: &Path, root: &Path, from: &str, to: &str) -> R<Journal> {
             if rel.as_os_str().is_empty() {
                 // A short (8.3) name could stand for a kept folder (DATA~1): refused.
                 if key.contains('~') {
-                    return Err(format!("The package has a name that is not allowed: {key}"));
+                    return Err(tr!("update.name_not_allowed", name = key));
                 }
                 if kept(&key, root) {
                     continue;
@@ -614,16 +615,12 @@ pub fn plan(pkg: &Path, root: &Path, from: &str, to: &str) -> R<Journal> {
             let target = root.join(&r);
             let meta = fs::symlink_metadata(&target).ok();
             if meta.as_ref().is_some_and(|m| m.file_type().is_symlink()) {
-                return Err(format!(
-                    "The install has a link (junction) at {key}; the update does not replace links."
-                ));
+                return Err(tr!("update.link_in_install", path = key));
             }
             if ft.is_dir() {
                 match &meta {
                     Some(m) if !m.is_dir() => {
-                        return Err(format!(
-                            "The package has a folder {key} where the install has a file."
-                        ));
+                        return Err(tr!("update.folder_over_file", path = key));
                     }
                     Some(_) => {}
                     None => j.dirs.push(key),
@@ -632,9 +629,7 @@ pub fn plan(pkg: &Path, root: &Path, from: &str, to: &str) -> R<Journal> {
             } else if ft.is_file() {
                 match &meta {
                     Some(m) if m.is_dir() => {
-                        return Err(format!(
-                            "The package has a file {key} where the install has a folder."
-                        ));
+                        return Err(tr!("update.file_over_folder", path = key));
                     }
                     Some(_) => j.replaced.push(key),
                     None => j.added.push(key),
@@ -645,7 +640,7 @@ pub fn plan(pkg: &Path, root: &Path, from: &str, to: &str) -> R<Journal> {
     }
     walk(pkg, Path::new(""), root, &mut j)?;
     if j.replaced.is_empty() && j.added.is_empty() {
-        return Err("The package has nothing to install.".into());
+        return Err(tr!("update.nothing"));
     }
     Ok(j)
 }
@@ -691,9 +686,8 @@ pub fn apply(root: &Path, pkg: &Path, j: &mut Journal) -> R<()> {
             fs::create_dir_all(root.join(d)).map_err(|e| format!("{d}: {e}"))?;
         }
         for rel in &j.replaced {
-            move_file(&root.join(rel), &prev.join(rel)).map_err(|e| {
-                format!("{rel} could not be replaced ({e}). Close every program that uses it, then try again.")
-            })?;
+            move_file(&root.join(rel), &prev.join(rel))
+                .map_err(|e| tr!("update.not_replaced", file = rel, error = e))?;
             move_file(&pkg.join(rel), &root.join(rel)).map_err(|e| format!("{rel}: {e}"))?;
         }
         for rel in &j.added {
@@ -703,15 +697,15 @@ pub fn apply(root: &Path, pkg: &Path, j: &mut Journal) -> R<()> {
     })();
     if let Err(e) = r {
         return Err(match rollback(root) {
-            Ok(()) => format!("{e}\nThe install is as it was."),
-            Err(r) => format!("{e}\nUndoing it failed too: {r}"),
+            Ok(()) => tr!("update.undone", error = e),
+            Err(r) => tr!("update.undo_failed", error = e, reason = r),
         });
     }
     j.state = "waiting".into();
     if let Err(e) = write_journal(root, j) {
         return Err(match rollback(root) {
-            Ok(()) => format!("{e}\nThe install is as it was."),
-            Err(r) => format!("{e}\nUndoing it failed too: {r}"),
+            Ok(()) => tr!("update.undone", error = e),
+            Err(r) => tr!("update.undo_failed", error = e, reason = r),
         });
     }
     Ok(())
@@ -729,7 +723,7 @@ fn players(rel: &str) -> bool {
 /// holds the [`Lock`].
 pub fn rollback(root: &Path) -> R<()> {
     let Some(mut j) = read_journal(root) else {
-        return Err("There is no previous version to go back to.".into());
+        return Err(tr!("update.no_previous"));
     };
     // From here the previous files are what counts: nothing may drop them until they are back.
     if j.state != "rolling-back" {
@@ -761,10 +755,7 @@ pub fn rollback(root: &Path) -> R<()> {
         let _ = fs::remove_dir(root.join(d));
     }
     if !failed.is_empty() {
-        return Err(format!(
-            "Some files could not be put back ({}). Close every program that uses them and try again.",
-            failed.join("; ")
-        ));
+        return Err(tr!("update.not_put_back", files = failed.join("; ")));
     }
     let _ = fs::remove_dir_all(&prev);
     let _ = fs::remove_file(work(root).join(JOURNAL));
@@ -890,28 +881,23 @@ pub fn install(
         // The version before is not needed once its successor has started: a new update replaces it.
         Some(j) if j.state == "started" => game_started_force(root),
         Some(_) => {
-            return Err(
-                "An update is still being finished. Start the launcher again first.".into(),
-            );
+            return Err(tr!("update.finishing"));
         }
         None => {}
     }
     if r.size == 0 || r.size > MAX_PACKAGE {
-        return Err(format!(
-            "The package's size ({} bytes) is not plausible.",
-            r.size
-        ));
+        return Err(tr!("update.size_implausible", size = r.size));
     }
     if let Some(free) = free_bytes(root)
         && free < r.size.saturating_mul(4) + (1 << 30)
     {
-        return Err(format!(
-            "Not enough free space on the install's drive: {} MB free, about {} MB needed.",
-            free >> 20,
-            (r.size.saturating_mul(4) + (1 << 30)) >> 20
+        return Err(tr!(
+            "update.no_space",
+            free = free >> 20,
+            needed = (r.size.saturating_mul(4) + (1 << 30)) >> 20
         ));
     }
-    say("Reading the published checksum", 0, r.size);
+    say(&tr!("update.step.checksum"), 0, r.size);
     let sha = expected_sha(r)?;
     let w = work(root);
     for d in ["download", "new"] {
@@ -920,27 +906,26 @@ pub fn install(
     let dl = w.join("download");
     fs::create_dir_all(&dl).map_err(|e| e.to_string())?;
     let zip = dl.join(&r.package);
-    say(&format!("Downloading {}", r.package), 0, r.size);
+    let downloading = tr!("update.step.downloading", file = r.package);
+    say(&downloading, 0, r.size);
     let mut resp = get(&r.package_url, "application/octet-stream")?;
     let mut body = resp.body_mut().with_config().limit(MAX_PACKAGE).reader();
     save_checked(&mut body, &zip, r.size, &sha, &|n| {
-        say(&format!("Downloading {}", r.package), n, r.size)
+        say(&downloading, n, r.size)
     })?;
     drop(body);
-    say("Checksum matches. Unpacking", r.size, r.size);
+    say(&tr!("update.step.unpacking"), r.size, r.size);
     let new = w.join("new");
     let unpacked = unpack(&zip, &new).and_then(|()| package_root(&new));
     let _ = fs::remove_dir_all(&dl);
     let pkg = unpacked.inspect_err(|_| {
         let _ = fs::remove_dir_all(&new);
     })?;
-    say("Putting the new version in place", r.size, r.size);
+    say(&tr!("update.step.placing"), r.size, r.size);
     // A game started meanwhile (a shortcut, the classic launcher) would have its files moved under it.
     if crate::game::running() {
         let _ = fs::remove_dir_all(&new);
-        return Err(
-            "The game was started during the download. Close it, then update again.".into(),
-        );
+        return Err(tr!("update.game_started"));
     }
     let plan = plan(&pkg, root, current, &r.version).inspect_err(|_| {
         let _ = fs::remove_dir_all(&new);

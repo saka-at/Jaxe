@@ -16,6 +16,7 @@ use serde::Serialize;
 use crate::addons::Dirs;
 use crate::fetch::R;
 use crate::game;
+use crate::i18n::tr;
 use crate::launch;
 use crate::start::{self, Input};
 
@@ -80,10 +81,10 @@ fn only_cache(dir: &Path) -> Result<(), String> {
                 || (name.starts_with("pack-merged-") && name.ends_with(".txt"))
         };
         if !ours {
-            return Err(format!(
-                "The shader cache folder ({}) holds other things too ({}). ViCity does not move it: give the cache a folder of its own (System > Shader cache folder), or empty it by hand.",
-                dir.display(),
-                e.file_name().to_string_lossy()
+            return Err(tr!(
+                "shaders.not_only_cache",
+                path = dir.display(),
+                name = e.file_name().to_string_lossy()
             ));
         }
     }
@@ -137,26 +138,19 @@ fn set_aside(cache: &Path) -> R<Option<PathBuf>> {
     if !cache.is_dir() {
         return Ok(None);
     }
-    let parent = cache.parent().ok_or_else(|| {
-        format!(
-            "The shader cache is a whole drive ({}): ViCity does not move it.",
-            cache.display()
-        )
-    })?;
+    let parent = cache
+        .parent()
+        .ok_or_else(|| tr!("shaders.whole_drive", path = cache.display()))?;
     only_cache(cache)?;
     let old = parent.join(format!("cache-old-{}", start::stamp()));
     if old.exists() {
-        return Err("A rebuild was started a moment ago. Try again in a few seconds.".into());
+        return Err(tr!("shaders.just_started"));
     }
-    fs::rename(cache, &old).map_err(|e| {
-        format!("The shader cache could not be set aside ({e}). Close anything that uses it (the game, a compile), then try again.")
-    })?;
+    fs::rename(cache, &old).map_err(|e| tr!("shaders.set_aside_failed", error = e))?;
     if let Err(e) = bring_lists(&old, cache) {
         let _ = fs::remove_dir_all(cache);
         let _ = fs::rename(&old, cache);
-        return Err(format!(
-            "The game's shader lists could not be kept ({e}). The cache is as it was."
-        ));
+        return Err(tr!("shaders.lists_failed", error = e));
     }
     // Older set-aside caches go: only folders of that exact name, never the one just made.
     for e in fs::read_dir(parent).into_iter().flatten().flatten() {
@@ -180,7 +174,7 @@ fn progress_of(line: &str) -> Option<(u64, u64, u64)> {
 /// `compiling shaders: 7 left to the game (...)`: the count left.
 fn left_of(line: &str) -> Option<u64> {
     let rest = line.trim().strip_prefix("compiling shaders: ")?;
-    rest.split_once(" left to the game")?.0.parse().ok()
+    rest.split_once(" left to the game")?.0.parse().ok() // i18n-ignore: the engine's output, read
 }
 
 /// Compiles every shader the game has met (`fresh`: sets the compiled ones
@@ -205,10 +199,10 @@ pub fn compile(
     let exe = start::engine_exe(&d, &mut warnings)?;
     let mut s = start::saved_settings(inp)?;
     if fresh {
-        say("Setting the old shaders aside");
+        say(&tr!("shaders.setting_aside"));
         set_aside(&game::cache_dir(s.get("CacheDir")))?;
     }
-    say("Preparing the shader cache");
+    say(&tr!("start.preparing_cache"));
     let cache = start::initialize_cache(inp, &mut s, &say);
     // The game's own switches change the translated shaders (the AMD crash fix): compiled without them, every
     // pipeline would be made again at the next start.
@@ -222,7 +216,7 @@ pub fn compile(
     let mut out_log = fs::File::create(&log).map_err(|e| format!("{}: {e}", log.display()))?;
     let err_log = PathBuf::from(format!("{}.err", log.display()));
     let err = fs::File::create(&err_log).map_err(|e| format!("{}: {e}", err_log.display()))?;
-    say("Reading the game's shader list");
+    say(&tr!("shaders.reading_list"));
     let mut cmd = Command::new(&exe);
     cmd.current_dir(root).arg("precompile");
     start::clear_jaxe_env(&mut cmd);
@@ -232,9 +226,9 @@ pub fn compile(
         .stderr(err);
     #[cfg(windows)]
     cmd.creation_flags(game::CREATE_NO_WINDOW);
-    let mut child = cmd.spawn().map_err(|e| {
-        format!("Windows did not let jaxe.exe start ({e}). If a security prompt or your antivirus asked about jaxe.exe, allow it, then compile again.")
-    })?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| tr!("shaders.spawn_failed", error = e))?;
     let out = child.stdout.take();
     {
         let mut g = hold.lock().map_err(|e| e.to_string())?;
@@ -304,9 +298,9 @@ pub fn compile(
             stopped: false,
             log: log.display().to_string(),
         }),
-        Some(NOTHING) => Err("Nothing to compile yet. The list of the game's shaders is made while you play: play once (the first start compiles as it goes), then compile here after updates.".into()),
-        Some(c) => Err(format!("Compiling stopped with an error (code {c}). Its log is logs\\{name}.")),
-        None => Err(format!("Compiling ended without an exit code. Its log is logs\\{name}.")),
+        Some(NOTHING) => Err(tr!("shaders.nothing")),
+        Some(c) => Err(tr!("shaders.error_code", code = c, name = name)),
+        None => Err(tr!("shaders.no_code", name = name)),
     }
 }
 

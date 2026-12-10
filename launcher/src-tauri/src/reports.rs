@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 
 use crate::fetch::R;
 use crate::hardware::Hardware;
+use crate::i18n::tr;
 
 /// The relay; `JAXE_REPORT_URL` points the launcher at another (a test relay).
 const REPORT_URL: &str = "https://vicity-report-relay.jaxe-reports.workers.dev/v1/report";
@@ -557,13 +558,13 @@ pub fn send(ctx: &Ctx, kind: &str, message: &str, with_logs: bool) -> Sent {
 /// `Get-ReportResultText`: what to tell the user after sending.
 pub fn result_text(r: &Sent) -> String {
     if r.ok {
-        return "Sent. Thank you!".into();
+        return tr!("reports.sent");
     }
     match r.error.as_str() {
-        "rate_limited" => "Not sent: too many reports from this connection. Try again in an hour.".into(),
-        "bad_tester_key" => "Not sent: the tester key (Tools > Tester key) is not valid. Check it, or remove it to send as everyone does.".into(),
-        "daily_limit" => "Not sent: the developers got very many reports today. Try again tomorrow.".into(),
-        e => format!("Not sent: the report service could not be reached ({e}). Tools > Save logs puts the logs on your desktop instead."),
+        "rate_limited" => tr!("reports.rate_limited"),
+        "bad_tester_key" => tr!("reports.bad_tester_key"),
+        "daily_limit" => tr!("reports.daily_limit"),
+        e => tr!("reports.unreachable", error = e),
     }
 }
 
@@ -594,8 +595,8 @@ pub fn desktop() -> PathBuf {
 
 /// `Save-Logs`: the logs zip (user name taken out) on the desktop. Its path.
 pub fn save_logs(root: &Path, title_id: Option<&str>) -> R<PathBuf> {
-    let zip = bundle(root, title_id, 0, &Scrub::from_env())?
-        .ok_or("There are no logs yet: play once first.")?;
+    let zip =
+        bundle(root, title_id, 0, &Scrub::from_env())?.ok_or_else(|| tr!("reports.no_logs"))?;
     let dir = desktop();
     let dest = dir.join(format!("jaxe-logs-{}.zip", crate::start::stamp()));
     fs::write(&dest, zip).map_err(|e| format!("{}: {e}", dest.display()))?;
@@ -655,7 +656,7 @@ pub fn check(root: &Path, title_id: &str, seen: &str, remember: &dyn Fn(&str)) -
         let near = last
             .checked_sub(Duration::from_secs(120))
             .is_none_or(|from| *t >= from);
-        let closed = lower.contains("title: suspending (window closed")
+        let closed = lower.contains("title: suspending (window closed") // i18n-ignore: the engine's log, read
             || lower.contains("title: suspending (quit");
         if near && closed && !has_crash(&text) {
             return None;

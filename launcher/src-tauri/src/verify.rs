@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::fetch::R;
+use crate::i18n::{tr, trn};
 use crate::{game, update};
 
 /// The known builds: `<title id>-<version>` and the list.
@@ -693,9 +694,10 @@ pub fn acknowledge(cx: &Ctx, signature: &str) -> R<()> {
         s.games.entry(key).or_default().ack = signature.to_owned();
     })
     .map_err(|e| {
-        format!(
-            "The answer could not be kept in {}: {e}",
-            store_path(cx.root).display()
+        tr!(
+            "verify.ack_not_kept",
+            path = store_path(cx.root).display(),
+            error = e
         )
     })
 }
@@ -707,29 +709,21 @@ pub fn warning(r: &Report) -> String {
         .iter()
         .take(8)
         .map(|f| {
-            format!(
-                "{} ({})",
-                f.path,
-                if f.state == State::Missing {
-                    "missing"
-                } else {
-                    "different"
-                }
-            )
+            if f.state == State::Missing {
+                tr!("verify.file_missing", path = f.path)
+            } else {
+                tr!("verify.file_different", path = f.path)
+            }
         })
         .collect();
     if p.len() > 8 {
-        names.push(format!("and {} more", p.len() - 8));
+        names.push(trn!("verify.and_more", p.len() - 8));
     }
-    format!(
-        "{} game file{} do{} not match the known files of the game build this engine supports ({}): {}. They may \
-         have been changed or damaged, be of another game version, or not be the real files: the launcher cannot \
-         tell which. The engine's own patches only fit the known build, so the game may crash or misbehave.",
+    trn!(
+        "verify.warning",
         p.len(),
-        if p.len() == 1 { "" } else { "s" },
-        if p.len() == 1 { "es" } else { "" },
-        r.build,
-        names.join(", ")
+        build = r.build,
+        files = names.join(", ")
     )
 }
 
