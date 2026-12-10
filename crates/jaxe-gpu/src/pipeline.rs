@@ -978,6 +978,13 @@ pub fn stacks_at_stall(dump: fn()) {
     crate::stall::stacks_with(dump);
 }
 
+/// `dump` asks for a minidump of every thread (`jaxe_loader::hang_dump`);
+/// the stall observer calls it at its first report of each stall
+/// (`crate::stall`).
+pub fn dump_at_stall(dump: fn()) {
+    crate::stall::dump_with(dump);
+}
+
 /// Keeps compiled host pipelines, and the list of the pipelines the title
 /// creates, in `dir` (a folder of the cache) across runs.
 pub fn use_pipeline_cache(dir: std::path::PathBuf) {

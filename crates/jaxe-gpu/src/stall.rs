@@ -271,6 +271,9 @@ pub(crate) fn start() {
                 if (said == 0 && s >= after_s()) || (said == 1 && s >= 3 * after_s()) {
                     said += 1;
                     say(&format!("no frame begun for {s} s (frame {frame})"));
+                    if said == 1 {
+                        hang_dump();
+                    }
                     if said == 2 {
                         stacks("still no frame");
                     }
@@ -287,6 +290,24 @@ static STACKS: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 /// Keeps `dump` for [`stacks`].
 pub(crate) fn stacks_with(dump: fn()) {
     let _ = STACKS.set(dump);
+}
+
+/// What writes a minidump of every thread (`jaxe_loader::hang_dump`,
+/// [`dump_with`]).
+static DUMP: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// Keeps `dump` for [`hang_dump`].
+pub(crate) fn dump_with(dump: fn()) {
+    let _ = DUMP.set(dump);
+}
+
+/// A minidump of every thread at the first report of each stall, before
+/// the title's own watchdog ends the process (it waits 30 s). `dump` asks
+/// for it and returns; it caps how many a run writes.
+fn hang_dump() {
+    if let Some(dump) = DUMP.get() {
+        dump();
+    }
 }
 
 /// Every thread's stack, once per run: where each thread waits during a

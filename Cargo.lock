@@ -212,6 +212,7 @@ dependencies = [
  "anyhow",
  "blake3",
  "clap",
+ "iced-x86",
  "jaxe-coop",
  "jaxe-coop-shell",
  "jaxe-core",

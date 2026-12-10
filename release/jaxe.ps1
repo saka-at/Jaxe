@@ -1271,7 +1271,8 @@ function Reset-GameSettings {
 # For sending ($TailChars > 0) the PC's name and network addresses go too, and each file keeps only its end.
 function New-LogBundle([int]$TailChars = 0) {
     $logs = Join-Path $Root 'logs'
-    $files = @(Get-ChildItem -LiteralPath $logs -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 6)
+    # Text logs only: jaxe's minidumps (logs\dumps\*.dmp) hold the game's memory and stay on this PC.
+    $files = @(Get-ChildItem -LiteralPath $logs -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -ne '.dmp' } | Sort-Object LastWriteTime -Descending | Select-Object -First 6)
     if ($TitleId) {
         $data = Join-Path $Root "data\$TitleId"
         $files += @(Get-ChildItem -LiteralPath (Join-Path $data 'temp') -Filter '*.crash.log' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 3)
