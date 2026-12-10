@@ -2023,6 +2023,8 @@ fn create() -> windows::core::Result<Host> {
         }
         // The high-performance adapter with enhanced barriers (#852).
         let (device, dynamic_depth_bias) = create_host_device()?;
+        // Whether a GPU hang ends the run or freezes the PC (read only).
+        crate::tdr::log();
         #[cfg(feature = "aftermath")]
         crate::aftermath::initialize(&device);
         // The runtime's background work (the driver compiling shaders again

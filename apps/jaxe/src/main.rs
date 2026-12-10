@@ -27,6 +27,40 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
 
+/// The process's allocator (feature `mimalloc`, on by default): mimalloc v3,
+/// whose per-thread heaps keep the translation and pipeline workers and the
+/// title's recording threads from queueing on the system heap's lock. Only
+/// what goes through Rust's global allocator comes from it (ours, and the
+/// blocks the runtime makes for the title with `std::alloc`, which it also
+/// releases); the title's own CRT `malloc`, `XMemVirtualAlloc`, D3D12, the
+/// driver and the C++ in our tree (D3D12MA) keep the system's heaps and
+/// `VirtualAlloc`, and no block is released by an allocator other than its
+/// own (the co-op live DLL is handed this allocator in its host table). It
+/// reserves its regions (1 GiB first, larger ones later) where the OS puts
+/// them, as the system's heap does with its segments, and the first is taken
+/// before the low bank (logging allocates first): with the executable's
+/// high-entropy ASLR that was above 4 GiB, and the low bank kept 4031 MiB
+/// with either allocator (`jaxe inspect`, six runs each).
+/// `--no-default-features`: the system's heap, as before.
+/// Ported from larp (`apps/larp/src/main.rs`, GPL-3.0-or-later),
+/// re-implemented here.
+#[cfg(all(feature = "mimalloc", not(feature = "diagnostics")))]
+#[global_allocator]
+static HEAP: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+/// In diagnostics builds every block of ours is counted on its way to the
+/// allocator (`jaxe_gpu` `copystat`'s memory lines). Only this binary's own
+/// `diagnostics` feature selects it: a build that turns on only
+/// `jaxe-gpu/diagnostics` keeps the plain allocator and those counters at
+/// zero.
+#[cfg(all(feature = "mimalloc", feature = "diagnostics"))]
+#[global_allocator]
+static HEAP: jaxe_gpu::Counting<mimalloc::MiMalloc> = jaxe_gpu::Counting(mimalloc::MiMalloc);
+
+#[cfg(all(not(feature = "mimalloc"), feature = "diagnostics"))]
+#[global_allocator]
+static HEAP: jaxe_gpu::Counting<std::alloc::System> = jaxe_gpu::Counting(std::alloc::System);
+
 #[derive(Parser)]
 #[command(
     name = "jaxe",
