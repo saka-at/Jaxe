@@ -15342,22 +15342,34 @@ impl<'a> Lower<'a> {
     /// of a loop holding the first join, whose value dominates that edge, so a condition
     /// names the same values on both edges; the control flow is reducible.) An edge the
     /// program's own rules name for the join's register (`by_hash::Unread`) is dead.
+    ///
+    /// The walk passes over a join reached with conditions that one reached before
+    /// [`known_covers`]: those say less of the lane now and after every step back, so nothing
+    /// new is live. Then what is live does not depend on the order of the walk, which starts
+    /// from the read joins in order and goes breadth first, so that a join is reached with its
+    /// fewest conditions first. (It started from them in the order of a `HashSet`, which
+    /// changes from run to run, deepest first, and passed over a join reached with more
+    /// conditions than before in any order of them: one pixel program, cbe258e224519eac, took
+    /// 1 to 70 s from run to run, nearly all of it here, for the same translation.)
     fn live_edges(&self) -> HashSet<(Value, usize)> {
-        const MAX_KNOWN: usize = 4;
         let (p, st) = (self.x.p, self.x.st);
-        let mut work: Vec<(Value, Vec<(Bool, bool)>)> =
-            self.read_phis.iter().map(|&v| (v, Vec::new())).collect();
+        let mut read: Vec<Value> = self.read_phis.iter().copied().collect();
+        read.sort_unstable();
+        let mut work: std::collections::VecDeque<(Value, Vec<(Bool, bool)>)> =
+            read.into_iter().map(|v| (v, Vec::new())).collect();
         let mut live = HashSet::new();
         let mut seen = HashMap::<Value, Vec<Vec<(Bool, bool)>>>::new();
-        while let Some((v, known)) = work.pop() {
+        while let Some((v, known)) = work.pop_front() {
             let Some(&(b, i)) = self.phi_at.get(&v) else {
                 continue;
             };
             let done = seen.entry(v).or_default();
-            // Known of fewer lanes than before: nothing new is live.
-            if done.iter().any(|d| d.iter().all(|c| known.contains(c))) {
+            // Known of fewer lanes than before, now and after every step back: nothing new is live.
+            if done.iter().any(|d| known_covers(&known, d)) {
                 continue;
             }
+            // (those this one covers in turn say nothing more)
+            done.retain(|d| !known_covers(d, &known));
             done.push(known.clone());
             for (n, &q) in p.blocks[b].preds.iter().enumerate() {
                 if self.tail[q].is_none() {
@@ -15393,7 +15405,7 @@ impl<'a> Lower<'a> {
                 {
                     k.clone_from(&known);
                     k.push((when, taken == b));
-                    k.drain(..k.len().saturating_sub(MAX_KNOWN));
+                    k.drain(..k.len().saturating_sub(MAX_KNOWN_EDGE_CONDITIONS));
                     if !st.bools.meet(&k) {
                         continue;
                     }
@@ -15403,7 +15415,7 @@ impl<'a> Lower<'a> {
                 live.insert((v, n));
                 let arg = p.blocks[b].phis[i].args[n];
                 if self.phi_at.contains_key(&arg) {
-                    work.push((arg, k));
+                    work.push_back((arg, k));
                 }
             }
         }
@@ -15806,6 +15818,69 @@ fn is_int_only_consumer(u: &Inst, regs: &[Reg]) -> bool {
                 && !data.is_some_and(|d| operand_has_reg(d, r))
         }),
         _ => false,
+    }
+}
+
+/// The branch conditions [`Lower::live_edges`] keeps of a lane's way back, the last ones.
+const MAX_KNOWN_EDGE_CONDITIONS: usize = 4;
+
+/// Whether `known`, the conditions [`Lower::live_edges`] knows of a lane on its way back to a
+/// join, says no more than `before`, known of a lane reached that join before, now and after
+/// every step back: each step adds at most one condition and keeps the last
+/// [`MAX_KNOWN_EDGE_CONDITIONS`], so each of `before`'s last `t` conditions must be among
+/// `known`'s last `t`, for every `t`. (A step back that forgets every condition forgets them
+/// for both.) Fewer conditions meet where more do, so `known`'s way back makes nothing live
+/// that `before`'s did not.
+fn known_covers<C: PartialEq>(known: &[C], before: &[C]) -> bool {
+    (1..=MAX_KNOWN_EDGE_CONDITIONS).all(|t| {
+        let last = &known[known.len().saturating_sub(t)..];
+        before[before.len().saturating_sub(t)..].iter().all(|c| last.contains(c))
+    })
+}
+
+#[cfg(test)]
+mod known_covers_tests {
+    use super::{MAX_KNOWN_EDGE_CONDITIONS, known_covers};
+
+    /// A condition: a lane function and whether it holds.
+    fn c(n: u32) -> (u32, bool) {
+        (n, n % 2 == 0)
+    }
+
+    /// Nothing known covers everything; the same conditions cover themselves, in any order
+    /// only while no step back can drop one of them.
+    #[test]
+    fn fewer_conditions_cover_more() {
+        assert!(known_covers(&[c(1), c(2)], &[]));
+        assert!(known_covers(&[c(1), c(2)], &[c(1), c(2)]));
+        assert!(known_covers(&[c(1), c(2), c(3)], &[c(2), c(3)]));
+        assert!(!known_covers(&[c(1)], &[c(1), c(2)]));
+    }
+
+    /// A condition known before that the window drops first from `known` is not covered:
+    /// after one step back `known` would have forgotten it while the other still holds it.
+    #[test]
+    fn a_condition_about_to_leave_the_window_does_not_cover() {
+        let known = [c(1), c(2), c(3), c(4)];
+        assert_eq!(known.len(), MAX_KNOWN_EDGE_CONDITIONS);
+        assert!(!known_covers(&known, &[c(1)]));
+        assert!(known_covers(&known, &[c(4)]));
+        assert!(known_covers(&known, &[c(3), c(4)]));
+        assert!(!known_covers(&known, &[c(4), c(3)]));
+        // After any step back, `before`'s window stays within `known`'s whenever it covers.
+        let step = c(9);
+        for before in [vec![c(4)], vec![c(3), c(4)], vec![c(2), c(3), c(4)], vec![]] {
+            assert!(known_covers(&known, &before));
+            let window = |v: &[(u32, bool)]| {
+                let mut w = v.to_vec();
+                w.push(step);
+                w.drain(..w.len().saturating_sub(MAX_KNOWN_EDGE_CONDITIONS));
+                w
+            };
+            let (k, b) = (window(&known), window(&before));
+            assert!(b.iter().all(|x| k.contains(x)));
+            assert!(known_covers(&k, &b));
+        }
     }
 }
 
