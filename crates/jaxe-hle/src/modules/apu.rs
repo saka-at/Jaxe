@@ -15,7 +15,8 @@
 //! result dequeued before its thread has run it is run at the dequeue (or,
 //! when its thread is running it, waited for): the title never sees a result
 //! pending, and gets the same samples, in the same order, as when each
-//! command is run as it is queued (`JAXE_AUDIO_ASYNC=0`). `1` to `4` set the
+//! command is run as it is queued (`JAXE_AUDIO_ASYNC=0`); each runs in the
+//! floating-point mode of the thread that queued it. `1` to `4` set the
 //! number of threads. Disconnecting finishes what they were given and joins
 //! them. The reverb (`dsp.rs`) stays on the title's thread: the title reads
 //! its status a block later and takes a late block as an overrun.
@@ -207,6 +208,9 @@ enum Entry {
 struct Pending {
     id: CommandId,
     command: Command,
+    /// The floating-point mode (flush to zero, rounding) of the thread that
+    /// queued it, which it runs in, as where queued.
+    mxcsr: u32,
     taken: AtomicBool,
     result: OnceLock<ApuResult>,
 }
@@ -310,16 +314,40 @@ fn settle(shared: &Shared, pending: &Pending, scratch: &mut Vec<f32>, running: i
     if pending.taken.swap(true, Ordering::Relaxed) {
         return;
     }
+    let mode = mxcsr();
+    set_mxcsr(pending.mxcsr);
     running();
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         run(shared, &mut slot, pending.id, &pending.command, scratch)
     }));
+    set_mxcsr(mode);
     let result = ran.unwrap_or_else(|_| {
         tracing::error!(stream = { pending.id.stream }, "audio decoder: a command panicked; its stream deactivated");
         *slot = None;
         ApuResult { error: E_FAIL, ..blank(pending.id) }
     });
     let _ = pending.result.set(result);
+}
+
+/// This thread's floating-point mode (SSE control and status).
+fn mxcsr() -> u32 {
+    let mut mode = 0u32;
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: stores this thread's MXCSR into a local.
+    unsafe {
+        std::arch::asm!("stmxcsr [{}]", in(reg) &raw mut mode, options(nostack, preserves_flags))
+    };
+    mode
+}
+
+fn set_mxcsr(mode: u32) {
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: loads an MXCSR read by `mxcsr`, so its reserved bits are clear.
+    unsafe {
+        std::arch::asm!("ldmxcsr [{}]", in(reg) &raw const mode, options(nostack, preserves_flags))
+    };
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = mode;
 }
 
 /// A result before its command has run.
@@ -497,11 +525,11 @@ pub extern "system" fn XApuEnqueueCommand(
     // held), and are run there in that order.
     let entry = match connection.workers.get(stream % connection.workers.len().max(1)) {
         Some(worker) => {
-            let pending = Arc::new(Pending { id, command, taken: AtomicBool::new(false), result: OnceLock::new() });
-            if worker.commands.send(Arc::clone(&pending)).is_err() {
-                // Its thread is gone: run here, as the dequeue would.
-                settle(&connection.shared, &pending, &mut state.scratch, || {});
-            }
+            let mxcsr = mxcsr();
+            let pending = Arc::new(Pending { id, command, mxcsr, taken: AtomicBool::new(false), result: OnceLock::new() });
+            // Its thread gone (it never is): the dequeue runs it, after the
+            // stream's commands before it.
+            let _ = worker.commands.send(Arc::clone(&pending));
             Entry::Queued(pending)
         }
         None => {
@@ -955,7 +983,7 @@ pub(crate) fn module() -> HleModule {
 mod tests {
     use super::*;
     use opus_pure::{Application, OpusEncoder};
-    use std::sync::atomic::{AtomicU64, AtomicUsize};
+    use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize};
 
     fn id(kind: u32, stream: u32) -> CommandId {
         CommandId {
@@ -1371,6 +1399,8 @@ mod tests {
         /// Commands the decoding threads took, and the threads that ended.
         ran: AtomicUsize,
         ended: AtomicUsize,
+        /// The floating-point mode the last command taken ran in.
+        mode: AtomicU32,
     }
 
     impl Hooks {
@@ -1389,6 +1419,7 @@ mod tests {
 
         pub(super) fn while_running(&self) {
             self.ran.fetch_add(1, Ordering::Relaxed);
+            self.mode.store(mxcsr(), Ordering::Relaxed);
             self.pause(&self.during);
         }
 
@@ -1398,6 +1429,14 @@ mod tests {
     }
 
     const ROUNDS: usize = 12;
+    /// The stream voice 1 moves to: on another decoding thread than 1's with
+    /// 2, 3 or 4 of them.
+    const MOVED: u32 = 6;
+
+    /// The voice a stream plays.
+    fn voice_of(stream: u32) -> usize {
+        if stream == MOVED { 1 } else { stream as usize }
+    }
     const MEMORY: u32 = 0x40_0000;
     /// Where packets go (a slot each) and outputs (one per command).
     const INPUTS: usize = 0x800;
@@ -1454,7 +1493,9 @@ mod tests {
     /// round (one at a time at some); voice 2 stops in the middle with a
     /// packet still queued, gets one while stopped and starts again (on the
     /// decoder it gave up); voice 0 seeks back (its decoder reset) and voice
-    /// 1 is reset whole; voice 3 gets a packet that is not Opus.
+    /// 1 is reset whole, then moves to another stream (its decoder given up
+    /// as the other's is made, on two threads); voice 3 gets a packet that is
+    /// not Opus.
     fn script(voices: &[Voice]) -> Vec<Step> {
         let whole = |stream, packet| Step::Process { stream, packet, first: 0, count: u32::MAX, pitch: 1.0, ramp: 0.0, options: 0 };
         let mut steps: Vec<Step> = (0..voices.len() as u32).map(Step::Activate).collect();
@@ -1462,7 +1503,7 @@ mod tests {
         let mut played = vec![0usize; voices.len()];
         for round in 0..ROUNDS {
             for (stream, voice) in voices.iter().enumerate() {
-                let s = stream as u32;
+                let s = if stream == 1 && round >= 9 { MOVED } else { stream as u32 };
                 match (round, stream) {
                     (5, 2) => {
                         steps.push(whole(s, Some(played[2])));
@@ -1479,6 +1520,10 @@ mod tests {
                         played[0] = 2;
                     }
                     (7, 1) => steps.push(Step::Reset(1, 0)),
+                    (9, 1) => {
+                        steps.push(Step::Deactivate(1));
+                        steps.push(Step::Activate(MOVED));
+                    }
                     (4, 3) => {
                         steps.push(whole(s, None));
                         continue;
@@ -1531,7 +1576,8 @@ mod tests {
         voices: &[Voice],
         steps: &[Step],
     ) -> (Vec<Seen>, Vec<u8>) {
-        let streams = voices.len() as u32;
+        assert!(voices.len() < MOVED as usize);
+        let streams = MOVED + 1;
         let options = DEINTERLEAVED_OUTPUT;
         let input = ConnectInput { process, streams, commands_per_stream: 8, memory: MEMORY, frames_per_output: chunk, options };
         let mut output = ConnectOutput { memory: std::ptr::null_mut(), result_event: std::ptr::null_mut() };
@@ -1586,7 +1632,7 @@ mod tests {
             };
             match step {
                 Step::Activate(stream) => {
-                    let mut a = activate(stream, voices[stream as usize].channels, 1.0);
+                    let mut a = activate(stream, voices[voice_of(stream)].channels, 1.0);
                     a.id = id(ACTIVATE, stream, 0);
                     queue((&raw const a).cast());
                 }
@@ -1595,7 +1641,7 @@ mod tests {
                 Step::Notify(stream) => queue(&id(NOTIFY, stream, SIGNAL)),
                 Step::Process { stream, packet, first, count, pitch, ramp, options } => {
                     let (at, length) = match packet {
-                        Some(p) => (slot(stream as usize, p), voices[stream as usize].packets[p].len()),
+                        Some(p) => (slot(voice_of(stream), p), voices[voice_of(stream)].packets[p].len()),
                         None => (not_opus, 64),
                     };
                     let command = Process {
@@ -1644,6 +1690,7 @@ mod tests {
             let (seen, memory) = play(process, chunk, 0, (0, 0), &voices, &steps);
             let results = seen.iter().filter(|s| matches!(s, Seen::Result { .. })).count();
             assert!(results > 60, "{results} results");
+            assert!(seen.iter().all(|s| !matches!(s, Seen::Queued(hr, _) if *hr != S_OK)), "{seen:?}");
             // Pending only once the queue is empty, past each "dequeue all".
             let all = steps.iter().filter(|s| matches!(s, Step::DequeueAll)).count();
             assert_eq!(seen.iter().filter(|s| matches!(s, Seen::Pending)).count(), all);
@@ -1659,6 +1706,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A command runs in the floating-point mode of the thread that queued it
+    /// (a title's audio thread may flush denormals to zero or round
+    /// otherwise), on whichever thread runs it: decoded so, the samples are
+    /// those decoding where queued gives in that mode.
+    #[test]
+    fn commands_run_in_the_floating_point_mode_they_were_queued_in() {
+        let voices = voices();
+        let steps = script(&voices);
+        let default = mxcsr();
+        // Flush to zero, denormals as zero, rounding toward zero.
+        let mode = default | 0x8000 | 0x0040 | 0x6000;
+        let (_, plain) = play(DECODE_OPUS, 0, 0, (0, 0), &voices, &steps);
+        set_mxcsr(mode);
+        let (seen, memory) = play(DECODE_OPUS, 0, 0, (0, 0), &voices, &steps);
+        let threads = [(1, (0, 0)), (2, (2000, 0)), (3, (0, 2000))].map(|(workers, slow)| play(DECODE_OPUS, 0, workers, slow, &voices, &steps));
+        set_mxcsr(default);
+        assert!(memory != plain, "the mode changes the samples");
+        for (seen_here, memory_here) in threads {
+            assert_eq!(seen_here, seen);
+            assert!(memory_here == memory, "samples differ");
+        }
+        // A command its thread runs (none dequeued before the disconnect).
+        let input =
+            ConnectInput { process: DECODE_OPUS, streams: 1, commands_per_stream: 1, memory: 0x1000, frames_per_output: 0, options: 0 };
+        let mut output = ConnectOutput { memory: std::ptr::null_mut(), result_event: std::ptr::null_mut() };
+        let mut handle = std::ptr::null_mut();
+        assert_eq!(connect_with_workers(&input, &mut output, &mut handle, 1), S_OK);
+        // SAFETY: a connection made above.
+        let shared = Arc::clone(&unsafe { &*handle }.shared);
+        let start = activate(0, 2, 1.0);
+        set_mxcsr(mode);
+        assert_eq!(XApuEnqueueCommand(handle, (&raw const start).cast(), std::ptr::null_mut()), S_OK);
+        set_mxcsr(default);
+        assert_eq!(XApuDisconnect(handle), S_OK);
+        assert_eq!(shared.test.ran.load(Ordering::Relaxed), 1);
+        assert_eq!(shared.test.mode.load(Ordering::Relaxed), mode, "run in the queueing thread's mode");
     }
 
     /// A stream activated after another was deactivated takes its decoder,
