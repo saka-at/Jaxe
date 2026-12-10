@@ -745,7 +745,10 @@ function Set-Vise($on) {
         New-Item -ItemType Directory -Force (Join-Path $Bin 'plugins'), (Join-Path $Bin 'scripts') | Out-Null
         foreach ($p in 'vise-luau.asi', 'vise-menu.asi', 'vise-vfs.asi') { Copy-Item -LiteralPath (Join-Path $ViseDir "plugins\$p") (Join-Path $Bin 'plugins') -Force -ErrorAction SilentlyContinue }
         # Its scripts (not the examples): the player's own in bin\scripts are never overwritten.
-        & robocopy (Join-Path $ViseDir 'scripts') (Join-Path $Bin 'scripts') /E /XD examples /XC /XN /XO /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
+        # Not its sample trainer (quick actions on F4-F11 and Page Up/Down, keys the game and the engine use: F10
+        # teleported to the waypoint) or its reminder (a log line a second); taken out where an earlier version put them.
+        & robocopy (Join-Path $ViseDir 'scripts') (Join-Path $Bin 'scripts') /E /XD examples /XF vise_trainer.luau reminder.luau /XC /XN /XO /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
+        foreach ($old in 'vise_trainer.luau', 'reminder.luau') { Remove-Item -LiteralPath (Join-Path $Bin "scripts\$old") -Force -ErrorAction SilentlyContinue }
         # Bundled community Luau mods (vise-scripts\): copied without overwriting player edits.
         $bundled = Join-Path $Root 'vise-scripts'
         if (Test-Path -LiteralPath $bundled) {
