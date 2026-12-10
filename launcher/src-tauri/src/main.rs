@@ -712,7 +712,9 @@ async fn update_go_back(handle: AppHandle) -> Reply<()> {
         match update::read_journal(&root).map(|j| j.state) {
             Some(s) if s == "started" || s == "rolling-back" => {}
             Some(_) => {
-                return Err("The update is still being put in place. Try again in a moment.".into());
+                return Err(
+                    "The update is still being put in place. Try again in a moment.".into(),
+                );
             }
             None => return Err("There is no previous version to go back to.".into()),
         }
