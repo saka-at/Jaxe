@@ -49,12 +49,15 @@ pub struct Compiled {
 const NOTHING: i32 = 3;
 
 /// The game's lists of what to build and when (in `pipelines\`): what runs
-/// met, not what was built of it. A rebuild keeps them.
-const LISTS: [&str; 4] = [
+/// met, not what was built of it. A rebuild keeps them, and the pipelines
+/// the driver's compiler faulted or hung on (`compile-quarantine.txt`, kept
+/// by translator and driver): built again, they would again.
+const LISTS: [&str; 5] = [
     "created-pipelines.bin",
     "created-shaders.bin",
     "quad-pipelines.txt",
     "slow-compute-keys.txt",
+    "compile-quarantine.txt",
 ];
 /// The compute pipelines the opening scene used (`.keys` files), kept too.
 const OPENING: &str = "opening-compute-v1";
@@ -354,6 +357,11 @@ mod tests {
             b"list",
         )
         .unwrap();
+        fs::write(
+            cache.join("pipelines").join("compile-quarantine.txt"),
+            b"bad",
+        )
+        .unwrap();
         fs::write(cache.join("pipelines").join("blobs").join("a"), b"blob").unwrap();
         fs::write(cache.join("minmax-equal-programs.txt"), b"x").unwrap();
         fs::create_dir_all(cache.join("pipelines").join("opening-compute-v1")).unwrap();
@@ -373,6 +381,10 @@ mod tests {
         assert_eq!(
             fs::read(cache.join("pipelines").join("created-pipelines.bin")).unwrap(),
             b"list"
+        );
+        assert_eq!(
+            fs::read(cache.join("pipelines").join("compile-quarantine.txt")).unwrap(),
+            b"bad"
         );
         assert!(!cache.join("pipelines").join("blobs").exists());
         assert!(!cache.join("shaders").exists());

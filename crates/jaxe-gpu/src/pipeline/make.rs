@@ -29,7 +29,7 @@
 //! made makes it itself, and a dispatch dropped meanwhile loses what later
 //! passes and frames read ([`Pending::lasting`]).
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -128,7 +128,9 @@ impl Pending {
         if self.made.get().is_some() {
             return;
         }
-        if let Some(why) = left_out(&self.shaders) {
+        if let Some(why) = left_out(&self.shaders)
+            .or_else(|| super::quarantine::skipped(&self.key).then_some(QUARANTINED))
+        {
             tracing::info!(pipeline = %self.key, reason = why, "pipeline: left out");
             let _ = self.made.set(None);
             let (lock, done) = &DONE;
@@ -156,6 +158,7 @@ impl Pending {
         // (two runs: 17 GB of blobs read). A draw asking for it
         // since makes it now; one asking later finds it released.
         let warming = !self.computes() && self.asked.load(Ordering::Relaxed) == u64::MAX;
+        let _ = super::blobs::take_fault();
         let (mut made, passed) = super::blobs::unless_on_disk(warming, host);
         if passed {
             let released = {
@@ -174,6 +177,12 @@ impl Pending {
                 return;
             }
             made = host();
+        }
+        // The driver's compiler faulted on it (and no other way of making it did instead): skipped by later runs.
+        if let Some(fault) = super::blobs::take_fault()
+            && made.is_none()
+        {
+            super::quarantine::record(&self.key, &format!("faulted: {fault}"));
         }
         let compute = made.is_some() && self.computes();
         let keep = made.is_none() || compute || {
@@ -213,6 +222,15 @@ impl Pending {
     /// Whether it is a compute pipeline.
     fn computes(&self) -> bool {
         matches!(self.shaders.as_slice(), [only] if only.stage == "compute")
+    }
+
+    /// Its shaders as the driver compiles them, for [`Queue::pop`]: a
+    /// quad mask variant's pixel program is a translation of its own.
+    fn shader_keys(&self) -> impl Iterator<Item = u64> + '_ {
+        let quad = self.base.is_some();
+        self.shaders
+            .iter()
+            .map(move |s| shader_key(&s.hash, quad && s.stage == "pixel"))
     }
 
     /// Whether what a draw or dispatch with it would have written can be
@@ -757,9 +775,12 @@ fn claim(p: &Pending) -> bool {
 /// and the last one made says the queue ran out as a worker would (in one run
 /// title threads made the last ones of world entry, and the "all
 /// made" line after it never came).
-fn make_here(p: &Pending) {
+fn make_here(p: &Arc<Pending>) {
     HERE_NOW.fetch_add(1, Ordering::Relaxed);
+    // Past the hang limit it is only put in quarantine (`super::hang`): the title's thread is not ours to replace.
+    let making = super::hang::begin(p, None);
     p.make();
+    making.end();
     HERE_NOW.fetch_sub(1, Ordering::Relaxed);
     MADE_HERE.fetch_add(1, Ordering::Relaxed);
     finished();
@@ -1087,13 +1108,17 @@ pub(crate) fn precompile() -> u64 {
     let total = WAITING.load(Ordering::Relaxed).max(1);
     let mut last = Instant::now();
     // The last few can be compiles the driver takes minutes over (or never ends): after 60 s without one finished,
-    // the rest is left to the game, and the count of those said.
+    // the rest is left to the game, and the count of those said. Not before the hang limit has given up on a hung
+    // one (`super::hang`), which puts it in quarantine and counts it finished.
+    let stall = super::hang::limit()
+        .map_or(Duration::ZERO, |l| l + Duration::from_secs(10))
+        .max(Duration::from_secs(60));
     let mut moved = (WAITING.load(Ordering::Relaxed), Instant::now());
     loop {
         let left = WAITING.load(Ordering::Relaxed);
         if left < moved.0 {
             moved = (left, Instant::now());
-        } else if left > 0 && moved.1.elapsed() > Duration::from_secs(60) {
+        } else if left > 0 && moved.1.elapsed() > stall {
             println!("compiling shaders: {left} left to the game (the driver is slow on them)");
             break;
         }
@@ -1267,7 +1292,7 @@ fn run_with_frame_budget(
     );
 }
 
-fn wait(p: &Pending, frame: u64) {
+fn wait(p: &Arc<Pending>, frame: u64) {
     let _zone = jaxe_tracy::zone!("pipeline: wait in the frame's budget");
     // The frame the budget belongs to, and what was waited of it (or is
     // taken by a thread waiting now).
@@ -1301,9 +1326,75 @@ const QUEUED: u8 = 1;
 const REQUESTED: u8 = 2;
 const MAKING: u8 = 3;
 
+/// How far into the queued [`Queue::pop`] looks for a pipeline none of
+/// whose new shaders another worker is compiling: a material's variants
+/// run to more than 64 in the world's load (in a fork's model of the queue
+/// over 22,882 pipelines, 441 such starts were left at 64, 4 at 256).
+const SKIP_SCAN: usize = 256;
+
+/// `JAXE_PIPELINE_SKIP_AHEAD` (on unless `0` or `off`): [`Queue::pop`]
+/// skips ahead of pipelines whose new shaders another worker is compiling.
+fn skip_ahead() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = !matches!(
+            std::env::var("JAXE_PIPELINE_SKIP_AHEAD").ok().as_deref().map(str::trim),
+            Some("0" | "off" | "false")
+        );
+        tracing::info!(on, "pipelines: the queue skips ahead of shaders another worker is compiling (JAXE_PIPELINE_SKIP_AHEAD)");
+        on
+    })
+}
+
+/// A shader as [`Queue::pop`] tells them apart: its hash, the quad mask
+/// variant of a pixel program apart.
+fn shader_key(hash: &str, quad: bool) -> u64 {
+    let key = u64::from_str_radix(hash, 16).unwrap_or_else(|_| {
+        u64::from_le_bytes(
+            blake3::hash(hash.as_bytes()).as_bytes()[..8]
+                .try_into()
+                .unwrap_or_default(),
+        )
+    });
+    if quad {
+        key ^ 0x9e37_79b9_7f4a_7c15
+    } else {
+        key
+    }
+}
+
+/// Where in the queued (`entries`: each one's shaders, `None` if it was
+/// taken meanwhile) the next is taken from: the first of the first
+/// [`SKIP_SCAN`] still queued none of whose shaders is in `compiling`, else
+/// the front.
+fn skip_to<K: IntoIterator<Item = u64>>(
+    entries: impl Iterator<Item = Option<K>>,
+    compiling: &[(usize, u64)],
+) -> usize {
+    if compiling.is_empty() {
+        return 0;
+    }
+    entries
+        .take(SKIP_SCAN)
+        .position(|keys| {
+            keys.is_some_and(|keys| {
+                !keys
+                    .into_iter()
+                    .any(|k| compiling.iter().any(|&(_, c)| c == k))
+            })
+        })
+        .unwrap_or(0)
+}
+
 struct Queue {
     queued: VecDeque<Arc<Pending>>,
     requested: VecDeque<Arc<Pending>>,
+    /// Every shader a popped pipeline had ([`Pending::shader_keys`]): the
+    /// first pipeline with one has the driver compile it.
+    started: BTreeSet<u64>,
+    /// Of those, the ones the first pipeline is still being made with, and
+    /// by which worker: until that worker pops again ([`Queue::done`]).
+    compiling: Vec<(usize, u64)>,
 }
 
 impl Queue {
@@ -1311,7 +1402,14 @@ impl Queue {
         Self {
             queued: VecDeque::new(),
             requested: VecDeque::new(),
+            started: BTreeSet::new(),
+            compiling: Vec::new(),
         }
+    }
+
+    /// Worker `worker` made what it popped last, or was given up on ([`given_up`]).
+    fn done(&mut self, worker: usize) {
+        self.compiling.retain(|&(w, _)| w != worker);
     }
 
     /// Queues a pipeline, or puts a queued one among those asked for.
@@ -1330,16 +1428,53 @@ impl Queue {
         Some(prev == NOT_QUEUED)
     }
 
-    fn pop(&mut self) -> Option<Arc<Pending>> {
+    /// The next pipeline for worker `worker` to make.
+    fn pop(&mut self, worker: usize) -> Option<Arc<Pending>> {
+        self.done(worker);
         // A requested entry can have been claimed by a title thread ([`claim`]).
         let requested = std::iter::from_fn(|| self.requested.pop_front())
             .find(|p| p.queue_state.load(Ordering::Relaxed) == REQUESTED);
-        // A queued entry can have been asked for since, and claimed.
-        let p = requested.or_else(|| {
-            std::iter::from_fn(|| self.queued.pop_front()).find(|p| p.queue_state.load(Ordering::Relaxed) == QUEUED)
-        })?;
+        let p = requested.or_else(|| self.pop_queued())?;
+        if skip_ahead() {
+            for key in p.shader_keys() {
+                if self.started.insert(key) {
+                    self.compiling.push((worker, key));
+                }
+            }
+        }
         p.queue_state.store(MAKING, Ordering::Relaxed);
         Some(p)
+    }
+
+    /// The next queued pipeline: the front one, or with
+    /// `JAXE_PIPELINE_SKIP_AHEAD` the first none of whose shaders another
+    /// worker is compiling for the first time ([`skip_to`]). The host driver
+    /// compiles a new shader with the pipeline it first comes with and reuses
+    /// it after, and the title creates a material's variants one after
+    /// another: taken in order, workers start pipelines whose shader another
+    /// is still compiling, and the driver compiles it again. A fork of this
+    /// layer measured the world load on NVIDIA (12 workers, 22,882
+    /// pipelines): 5,943 such starts and 8,354 s of process time in order,
+    /// 7 and 7,164 s (-14 %) so. Only the order changes, never what is made.
+    /// (Ported from a fork of this layer, GPL-3.0-or-later.)
+    fn pop_queued(&mut self) -> Option<Arc<Pending>> {
+        // A queued entry can have been asked for since, and claimed.
+        while self
+            .queued
+            .front()
+            .is_some_and(|p| p.queue_state.load(Ordering::Relaxed) != QUEUED)
+        {
+            self.queued.pop_front();
+        }
+        let at = if skip_ahead() {
+            let entries = self.queued.iter().map(|p| {
+                (p.queue_state.load(Ordering::Relaxed) == QUEUED).then(|| p.shader_keys())
+            });
+            skip_to(entries, &self.compiling)
+        } else {
+            0
+        };
+        self.queued.remove(at)
     }
 }
 
@@ -1369,10 +1504,10 @@ fn start(p: &Arc<Pending>, priority: u8) {
     }
 }
 
-fn next() -> Arc<Pending> {
+fn next(worker: usize) -> Arc<Pending> {
     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     loop {
-        if let Some(p) = queue.pop() {
+        if let Some(p) = queue.pop(worker) {
             return p;
         }
         queue = AVAILABLE.wait(queue).unwrap_or_else(|e| e.into_inner());
@@ -1419,38 +1554,110 @@ fn workers() -> bool {
     *RUNNING.get_or_init(|| {
         let mut running = false;
         let workers = worker_count();
+        NEXT_WORKER.store(workers, Ordering::Relaxed);
         for i in 0..workers {
-            let spawned = std::thread::Builder::new()
-                .name(format!("jaxe-pipelines-{i}"))
-                .spawn(|| {
-                    // Below the title's own threads (loading, recording).
-                    // SAFETY: a plain call on our own thread.
-                    unsafe {
-                        use windows::Win32::System::Threading::*;
-                        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
-                    }
-                    loop {
-                        let asked = Instant::now();
-                        let p = next();
-                        let began = Instant::now();
-                        BUSY.fetch_add(1, Ordering::Relaxed);
-                        p.make();
-                        BUSY.fetch_sub(1, Ordering::Relaxed);
-                        let ns = |d: Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
-                        WORKER_NS[0].fetch_add(ns(began - asked), Ordering::Relaxed);
-                        WORKER_NS[1].fetch_add(ns(began.elapsed()), Ordering::Relaxed);
-                        finished();
-                    }
-                });
-            if let Err(e) = spawned {
-                tracing::warn!(error = %e, "host pipeline workers: one not started");
-            } else {
-                WORKERS.fetch_add(1, Ordering::Relaxed);
-                running = true;
-            }
+            running |= spawn_worker(i);
         }
         running
     })
+}
+
+/// Index of the next worker started in place of one given up on ([`given_up`]).
+static NEXT_WORKER: AtomicUsize = AtomicUsize::new(0);
+
+/// Starts worker `i`; whether it started.
+fn spawn_worker(i: usize) -> bool {
+    let spawned = std::thread::Builder::new()
+        .name(format!("jaxe-pipelines-{i}"))
+        .spawn(move || {
+            // Below the title's own threads (loading, recording).
+            // SAFETY: a plain call on our own thread.
+            unsafe {
+                use windows::Win32::System::Threading::*;
+                let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+            }
+            loop {
+                let asked = Instant::now();
+                let p = next(i);
+                let began = Instant::now();
+                BUSY.fetch_add(1, Ordering::Relaxed);
+                let making = super::hang::begin(&p, Some(i));
+                p.make();
+                if !making.end() {
+                    // Given up on while it was in the driver: counted out and replaced then ([`given_up`]).
+                    return;
+                }
+                BUSY.fetch_sub(1, Ordering::Relaxed);
+                let ns = |d: Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
+                WORKER_NS[0].fetch_add(ns(began - asked), Ordering::Relaxed);
+                WORKER_NS[1].fetch_add(ns(began.elapsed()), Ordering::Relaxed);
+                finished();
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::warn!(error = %e, "host pipeline workers: one not started");
+        false
+    } else {
+        WORKERS.fetch_add(1, Ordering::Relaxed);
+        true
+    }
+}
+
+/// Workers given up on in a making ([`given_up`]), and how many of them a run replaces: each is left in the driver
+/// with what the driver holds for its compile (hundreds of MB).
+static GIVEN_UP: AtomicU64 = AtomicU64::new(0);
+const MAX_REPLACED: u64 = 4;
+
+/// Workers given up on in a making since the start ([`given_up`]).
+pub(crate) fn given_up_workers() -> u64 {
+    GIVEN_UP.load(Ordering::Relaxed)
+}
+
+/// The making of `p` ran past the hang limit (`super::hang`), on worker `worker` or a title thread (`None`), for
+/// `took`: put in quarantine if `blamed`, and given up on for the run. Draws and dispatches waiting for it go on
+/// without it. A worker is counted out and, up to [`MAX_REPLACED`] a run, replaced; its thread is left in the
+/// driver, and leaves if it returns. A title thread's making is waited for still, by that thread.
+pub(crate) fn given_up(p: &Arc<Pending>, worker: Option<usize>, took: Duration, blamed: bool) {
+    // (Made as the limit was reached: not hung.)
+    let blamed = blamed && !matches!(p.made.get(), Some(Some(_)));
+    if blamed {
+        super::quarantine::record(
+            &p.key,
+            &format!(
+                "hung: making it took over {} s: {:?}",
+                took.as_secs(),
+                p.shaders
+            ),
+        );
+    }
+    tracing::error!(
+        pipeline = %p.key,
+        shaders = ?p.shaders,
+        s = took.as_secs(),
+        on = if worker.is_some() { "a worker" } else { "a title thread" },
+        quarantined = blamed,
+        "pipelines: a making ran past the hang limit and is given up on for this run, its thread left in the driver \
+         (JAXE_COMPILE_HANG_S; not quarantined when the driver made nothing else meanwhile)"
+    );
+    if p.made.set(None).is_ok() {
+        let (lock, done) = &DONE;
+        let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
+        done.notify_all();
+    }
+    let Some(worker) = worker else { return };
+    QUEUE.lock().unwrap_or_else(|e| e.into_inner()).done(worker);
+    BUSY.fetch_sub(1, Ordering::Relaxed);
+    WORKERS.fetch_sub(1, Ordering::Relaxed);
+    finished();
+    if GIVEN_UP.fetch_add(1, Ordering::Relaxed) < MAX_REPLACED {
+        spawn_worker(NEXT_WORKER.fetch_add(1, Ordering::Relaxed));
+    } else {
+        tracing::warn!(
+            max = MAX_REPLACED,
+            workers = WORKERS.load(Ordering::Relaxed),
+            "pipelines: no worker takes this one's place, the run replaces this many"
+        );
+    }
 }
 
 /// The workers' time since the start, in ns: waiting for a pipeline to
@@ -1497,6 +1704,10 @@ fn say_drained() {
 /// shader compiler on RX 9060 XT / 9070 XT (RDNA 3/4). Skipped automatically
 /// on AMD GPUs unless `JAXE_AMD_GLASS_PREPASS=1`.
 const AMD_GLASS_PREPASS: &str = "cad3ecfdcdcf2a7d";
+
+/// Why a pipeline on the quarantine list is left out (`super::quarantine`).
+const QUARANTINED: &str = "the driver's compiler faulted or hung on it in an earlier run with this translator and driver \
+                           (compile-quarantine.txt; JAXE_COMPILE_QUARANTINE=off tries it)";
 
 /// Shader hashes whose pipelines are skipped via `JAXE_LEAVE_OUT=<hash>[,...]`.
 fn leave_out() -> &'static [String] {
@@ -1607,5 +1818,89 @@ mod tests {
         assert_eq!(parse_wait_budget(Some("invalid")), None);
         assert_eq!(parse_wait_budget(Some("8")), Some(Duration::from_millis(8)));
         assert_eq!(parse_wait_budget(Some(" 12 ")), Some(Duration::from_millis(12)));
+    }
+
+    #[test]
+    fn the_queue_skips_ahead_of_shaders_another_worker_compiles() {
+        let compiling = [(0usize, 1u64), (1, 2)];
+        // Nothing being compiled: the front.
+        assert_eq!(skip_to([Some(vec![1u64])].into_iter(), &[]), 0);
+        // The first still queued none of whose shaders is being compiled.
+        let entries = [
+            Some(vec![1, 5]),
+            None,
+            Some(vec![2]),
+            Some(vec![3, 4]),
+            Some(vec![6]),
+        ];
+        assert_eq!(skip_to(entries.into_iter(), &compiling), 3);
+        // One taken meanwhile is never the one.
+        assert_eq!(skip_to([Some(vec![1u64]), None].into_iter(), &compiling), 0);
+        // Not past the scan: the front then.
+        let edge = std::iter::repeat_n(Some(vec![1u64]), SKIP_SCAN - 1).chain([Some(vec![9])]);
+        assert_eq!(skip_to(edge, &compiling), SKIP_SCAN - 1);
+        let past = std::iter::repeat_n(Some(vec![1u64]), SKIP_SCAN).chain([Some(vec![9])]);
+        assert_eq!(skip_to(past, &compiling), 0);
+    }
+
+    #[test]
+    fn a_quad_variants_pixel_program_is_a_shader_of_its_own() {
+        assert_eq!(shader_key("00000000000000ff", false), 0xff);
+        assert_ne!(shader_key("00000000000000ff", true), 0xff);
+        assert_eq!(shader_key("0000000000000AbC", false), 0xabc);
+        assert_ne!(shader_key("not hex", false), shader_key("not hex!", false));
+    }
+
+    fn shader(stage: &'static str, hash: &str) -> Arc<Shader> {
+        Arc::new(Shader {
+            stage,
+            hash: hash.to_owned(),
+            container: Vec::new(),
+            translated: OnceLock::new(),
+            quad: OnceLock::new(),
+        })
+    }
+
+    #[test]
+    fn workers_take_pipelines_whose_shaders_no_other_worker_compiles() {
+        assert!(skip_ahead());
+        let [a, b, c, d, e] = [
+            "000000000000000a",
+            "000000000000000b",
+            "000000000000000c",
+            "000000000000000d",
+            "000000000000000e",
+        ];
+        let pipeline = |vs: &str, ps: &str| {
+            Arc::new(Pending::new(
+                vec![shader("vertex", vs), shader("pixel", ps)],
+                None,
+            ))
+        };
+        let p1 = pipeline(a, b);
+        let p2 = pipeline(a, c);
+        let p3 = Arc::new(Pending::new(vec![shader("compute", d)], None));
+        let p4 = pipeline(e, b);
+        let mut queue = Queue::new();
+        for p in [&p1, &p2, &p3, &p4] {
+            assert_eq!(queue.push(p, QUEUED), Some(true));
+        }
+        let popped = |p: Option<Arc<Pending>>| p.map(|p| p.key().to_owned());
+        // Worker 0 compiles a and b; worker 1 passes over p2 (a) for p3.
+        assert_eq!(popped(queue.pop(0)), Some(p1.key().to_owned()));
+        assert_eq!(popped(queue.pop(1)), Some(p3.key().to_owned()));
+        // p2 (a) and p4 (b) both wait on worker 0: the front, in order.
+        assert_eq!(popped(queue.pop(2)), Some(p2.key().to_owned()));
+        // Worker 0 made p1: b is no longer being compiled.
+        assert_eq!(popped(queue.pop(0)), Some(p4.key().to_owned()));
+        assert!(queue.pop(1).is_none());
+        // A pipeline taken by a title thread meanwhile is passed over.
+        let p5 = pipeline(c, d);
+        let p6 = pipeline(e, e);
+        queue.push(&p5, QUEUED);
+        queue.push(&p6, QUEUED);
+        p5.queue_state.store(MAKING, Ordering::Relaxed);
+        assert_eq!(popped(queue.pop(3)), Some(p6.key().to_owned()));
+        assert_eq!(p6.queue_state.load(Ordering::Relaxed), MAKING);
     }
 }
