@@ -530,14 +530,32 @@ pub(crate) fn saved_settings(inp: &Input) -> R<Settings> {
     Ok(s)
 }
 
+/// How a start differs from Play's (Tune's runs).
+#[derive(Default)]
+pub struct Opts<'a> {
+    /// Changes the saved settings for this start only (nothing is saved).
+    pub adjust: Option<&'a dyn Fn(&mut Settings)>,
+    /// A Tune run: no rolling save backup (Tune keeps a copy of the saves itself and puts them back, and six
+    /// starts would push the player's three backups out).
+    pub tune: bool,
+}
+
 /// Prepares and starts the game. `say` reports each step for the window.
 pub fn start(inp: &Input, say: &dyn Fn(&str)) -> R<(Started, Child)> {
+    start_with(inp, say, &Opts::default())
+}
+
+/// [`start`], with the settings changed for this start (see [`Opts`]).
+pub fn start_with(inp: &Input, say: &dyn Fn(&str), opts: &Opts) -> R<(Started, Child)> {
     let root = inp.root;
     let hw = inp.hw;
     let d = Dirs::new(root);
     let mut warnings: Vec<String> = Vec::new();
     let exe = engine_exe(&d, &mut warnings)?;
     let mut s = saved_settings(inp)?;
+    if let Some(f) = opts.adjust {
+        f(&mut s);
+    }
     let game_dir = PathBuf::from(s.get("GameDir"));
     let title = game::read_title(&game_dir)
         .filter(|t| !s.get("GameDir").is_empty() && game_dir.join(&t.exe).is_file())
@@ -686,7 +704,9 @@ pub fn start(inp: &Input, say: &dyn Fn(&str)) -> R<(Started, Child)> {
         root.join("logs").join(format!("settings-{st}.txt")),
         lines.iter().map(|l| format!("{l}\r\n")).collect::<String>(),
     );
-    backup_saves(root, &title.title_id);
+    if !opts.tune {
+        backup_saves(root, &title.title_id);
+    }
 
     say("Starting the game");
     let out = fs::File::create(&log).map_err(|e| format!("{}: {e}", log.display()))?;

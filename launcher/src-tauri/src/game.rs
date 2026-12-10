@@ -225,6 +225,55 @@ pub fn end_game() {
 #[cfg(not(windows))]
 pub fn end_game() {}
 
+/// Ends the process `pid` and waits up to 10 seconds for it to go.
+#[cfg(windows)]
+pub fn end_pid(pid: u32) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
+    };
+    // SAFETY: a handle opened for this process only, closed after use.
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, pid) else {
+            return;
+        };
+        let _ = TerminateProcess(h, 1);
+        let _ = WaitForSingleObject(h, 10_000);
+        let _ = CloseHandle(h);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn end_pid(_pid: u32) {}
+
+/// Asks the windows of process `pid` to close, as their close button does (`Process.CloseMainWindow`).
+#[cfg(windows)]
+pub fn close_windows(pid: u32) {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
+    };
+    use windows::core::BOOL;
+    unsafe extern "system" fn each(hwnd: HWND, lp: LPARAM) -> BOOL {
+        let mut owner = 0u32;
+        // SAFETY: a window handle EnumWindows gave, and a u32 to fill.
+        unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut owner));
+            if owner == lp.0 as u32 && IsWindowVisible(hwnd).as_bool() {
+                let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        }
+        BOOL(1)
+    }
+    // SAFETY: the callback only reads the handles it is given.
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(pid as isize));
+    }
+}
+
+#[cfg(not(windows))]
+pub fn close_windows(_pid: u32) {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

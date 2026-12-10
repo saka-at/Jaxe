@@ -1,0 +1,1734 @@
+//! Tune: the classic launcher's benchmark (`jaxe.ps1` `$TuneSteps`,
+//! `Measure-RunFps`, `Invoke-Tune`). The game runs once per step with less
+//! world detail each time, loads the player's save by itself (scripted pad
+//! presses) and turns the camera round the busiest view, uncapped; the step
+//! kept is the most detailed one that reaches the frame rate picked, else the
+//! one that came closest.
+//!
+//! Three parts:
+//! - the pure part: the steps, reading a run's log ([`measure`]), and what to
+//!   keep and recommend ([`decide`], [`recommend`]); unit tests feed it made-up
+//!   log lines in the engine's format;
+//! - [`Guard`]: a copy of everything a start can change (the settings, the
+//!   game's settings file, the saves, `bin\`, the mods, the add-ons' folders),
+//!   taken before the first run and put back after the last one, also after a
+//!   Stop, a crash of the game or of the launcher (the copy and its journal
+//!   stay in `data\vicity-tune` until they are put back: [`recover`]);
+//! - [`run`]: the runs themselves.
+//!
+//! Unlike the classic launcher, nothing is applied at the end: the result
+//! names the settings, and the player takes them or not.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Child;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+use crate::fetch::R;
+use crate::game;
+use crate::hardware::Hardware;
+use crate::launch::Settings;
+use crate::start;
+
+// ---------- the steps ----------
+
+/// The frame rates the player can tune for (the classic launcher's list).
+pub const TARGETS: [u32; 8] = [30, 40, 45, 50, 60, 75, 90, 120];
+
+/// One step: a name (for the report file; the window has its own words for each step, by number) and the
+/// settings it sets over the run's base.
+pub struct Step {
+    pub name: &'static str,
+    pub set: &'static [(&'static str, &'static str)],
+}
+
+/// `$TuneSteps`, in order: the most detail first.
+pub const STEPS: [Step; 6] = [
+    Step {
+        name: "the profile's detail",
+        set: &[],
+    },
+    Step {
+        name: "draw distance 0.75, grass 0.5",
+        set: &[("D_lod_scale", "0.75"), ("D_grass_lod", "0.5")],
+    },
+    Step {
+        name: "draw distance 0.75, grass 0.25, small objects 2",
+        set: &[
+            ("D_lod_scale", "0.75"),
+            ("D_grass_lod", "0.25"),
+            ("D_small_cull_threshold", "2"),
+        ],
+    },
+    Step {
+        name: "draw distance 0.5, grass 0.25, small objects 4",
+        set: &[
+            ("D_lod_scale", "0.5"),
+            ("D_grass_lod", "0.25"),
+            ("D_small_cull_threshold", "4"),
+        ],
+    },
+    Step {
+        name: "as above, shadows and reflections medium",
+        set: &[
+            ("D_lod_scale", "0.5"),
+            ("D_grass_lod", "0.25"),
+            ("D_small_cull_threshold", "4"),
+            ("D_directional_shadow_quality", "medium"),
+            ("D_reflection_quality", "medium"),
+        ],
+    },
+    Step {
+        name: "as above, upscaler Quality (renders at 2/3 size)",
+        set: &[
+            ("D_lod_scale", "0.5"),
+            ("D_grass_lod", "0.25"),
+            ("D_small_cull_threshold", "4"),
+            ("D_directional_shadow_quality", "medium"),
+            ("D_reflection_quality", "medium"),
+            ("UpscaleQuality", "Quality"),
+        ],
+    },
+];
+
+/// The world-detail settings a run starts from the profile's values for (the classic launcher set every `D_`
+/// setting to Profile; the picture and comfort ones, field of view, HDR, exposure, film grain, lens flares,
+/// sharpening and motion blur, stay the player's here, so what is measured is what is recommended).
+pub const DETAIL_KEYS: [&str; 14] = [
+    "DetailPreset",
+    "D_texture_detail",
+    "D_texture_streaming_quality",
+    "D_lod_scale",
+    "D_grass_lod",
+    "D_small_cull_threshold",
+    "D_directional_shadow_quality",
+    "D_reflection_quality",
+    "D_global_illumination_quality",
+    "D_volumetrics_quality",
+    "D_particle_quality",
+    "D_hair_gpu_memory_budget",
+    "D_rt_directional_shadows",
+    "D_rt_dynamic_shadows",
+];
+
+/// The scripted pad presses: A through the start screens (press to start, Continue: the save loads), then the
+/// right stick turns the camera. Seconds since the engine started (`jaxe-hle` gameinput script.rs).
+pub const INPUT_SCRIPT: &str =
+    "45s press A\r\n60s press A\r\n75s press A\r\n90s press A\r\n20s stick r 0.6 0\r\n";
+
+/// Up to this long to reach the world (a first start compiles shaders).
+pub const MAX_RUN: Duration = Duration::from_secs(7 * 60);
+/// This long in the world, then the game is closed.
+pub const IN_WORLD: Duration = Duration::from_secs(100);
+/// How often the log is looked at for the world.
+pub const LOOK_EVERY: Duration = Duration::from_secs(5);
+/// How long a closed game has to go before it is ended.
+pub const CLOSE_WAIT: Duration = Duration::from_secs(25);
+/// Draws a frame from which a log line is the world (the menus draw tens): `, (\d{4,}) draws/frame`.
+pub const WORLD_DRAWS: u64 = 1000;
+/// Draws a frame from which a line counts for the frame rate.
+pub const MEASURE_DRAWS: u64 = 1500;
+/// Seconds after the first such line before lines count (the world still streams in).
+pub const SETTLE_S: u32 = 40;
+/// Lines needed for a reading.
+pub const MIN_READINGS: usize = 8;
+
+/// The settings a run starts with: the player's, with the world detail from the profile, 1080p, DLSS on a GeForce
+/// RTX and FSR elsewhere at native size (anti-aliasing only), the step's own, no frame rate cap, no frame
+/// generation, and the pad presses (`Invoke-Tune`'s loop).
+pub fn run_settings(s: &mut Settings, rtx: bool, step: &Step, script: &Path) {
+    base(s, rtx);
+    s.set("FsrVersion", "Auto");
+    for (k, v) in step.set {
+        s.set(k, v);
+    }
+    s.set("FrameRate", "Uncapped");
+    s.set("FrameGen", "Off");
+    let extra: Vec<String> = [
+        s.get("Extra").to_owned(),
+        format!("JAXE_INPUT_SCRIPT={}", script.display()),
+    ]
+    .into_iter()
+    .filter(|e| !e.is_empty())
+    .collect();
+    s.set("Extra", &extra.join(";"));
+}
+
+fn base(s: &mut Settings, rtx: bool) {
+    for k in DETAIL_KEYS {
+        s.set(k, "Profile");
+    }
+    s.set("Resolution", "1080p");
+    s.set("Upscaler", if rtx { "DLSS" } else { "FSR" });
+    s.set("UpscaleQuality", "Native");
+}
+
+/// What the player is offered for the step kept: the settings the classic launcher saved by itself (the run's
+/// picture and the step's detail, with the frame rate capped at the target).
+pub fn recommend(rtx: bool, target: u32, step: usize) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = DETAIL_KEYS
+        .iter()
+        .map(|k| ((*k).to_owned(), "Profile".to_owned()))
+        .collect();
+    let mut put = |k: &str, v: &str| match out.iter_mut().find(|(ok, _)| ok == k) {
+        Some(slot) => slot.1 = v.to_owned(),
+        None => out.push((k.to_owned(), v.to_owned())),
+    };
+    put("Resolution", "1080p");
+    put("Upscaler", if rtx { "DLSS" } else { "FSR" });
+    put("UpscaleQuality", "Native");
+    if let Some(st) = STEPS.get(step) {
+        for (k, v) in st.set {
+            put(k, v);
+        }
+    }
+    put("FrameRate", &target.to_string());
+    out
+}
+
+// ---------- reading a run's log ----------
+
+/// A line without its colour codes (`ESC [ ... m`).
+pub fn strip_ansi(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut it = line.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '\u{1b}' && it.peek() == Some(&'[') {
+            let mut j = it.clone();
+            j.next();
+            let mut ok = false;
+            while let Some(&d) = j.peek() {
+                if d.is_ascii_digit() || d == ';' {
+                    j.next();
+                } else {
+                    ok = d == 'm';
+                    break;
+                }
+            }
+            if ok {
+                j.next();
+                it = j;
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The digits right before `at` in `s` (as many as there are).
+fn digits_before(s: &str, at: usize) -> &str {
+    let head = &s[..at];
+    let start = head
+        .char_indices()
+        .rev()
+        .find(|&(_, c)| !c.is_ascii_digit())
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    &head[start..]
+}
+
+/// The draws of a `, <n> draws/frame` in `s` (the first), if it has one.
+fn draws_in(s: &str) -> Option<(u64, usize)> {
+    let mut from = 0;
+    while let Some(i) = s[from..].find(" draws/frame") {
+        let at = from + i;
+        let d = digits_before(s, at);
+        if !d.is_empty() && s[..at - d.len()].ends_with(", ") {
+            return d.parse().ok().map(|n| (n, d.len()));
+        }
+        from = at + 1;
+    }
+    None
+}
+
+/// The first `hh:mm:ss.<digits>Z` of a line, as seconds of the day.
+fn time_of(s: &str) -> Option<(u32, usize)> {
+    let b = s.as_bytes();
+    let dig = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
+    for i in 0..b.len() {
+        if dig(i)
+            && dig(i + 1)
+            && b.get(i + 2) == Some(&b':')
+            && dig(i + 3)
+            && dig(i + 4)
+            && b.get(i + 5) == Some(&b':')
+            && dig(i + 6)
+            && dig(i + 7)
+            && b.get(i + 8) == Some(&b'.')
+            && dig(i + 9)
+        {
+            let mut j = i + 9;
+            while dig(j) {
+                j += 1;
+            }
+            if b.get(j) == Some(&b'Z') {
+                let n = |a: usize| u32::from(b[a] - b'0') * 10 + u32::from(b[a + 1] - b'0');
+                return Some((n(i) * 3600 + n(i + 3) * 60 + n(i + 6), j + 1));
+            }
+        }
+    }
+    None
+}
+
+/// The engine's frame line (jaxe-gpu host.rs, about every 5 s):
+/// `<date>T<hh:mm:ss.ffffff>Z  INFO jaxe_gpu::host: 57.3 fps, 17.5 ms/frame (...), 9654 draws/frame; ...`.
+/// Its time (seconds of the day), frame rate and draws, as `Measure-RunFps` reads it:
+/// `(\d\d:\d\d:\d\d)\.\d+Z.*host: ([\d.]+) fps, .*?, (\d+) draws/frame`.
+pub fn frame_line(line: &str) -> Option<(u32, f64, u64)> {
+    let (t, after_time) = time_of(line)?;
+    let rest = &line[after_time..];
+    // The last "host: <number> fps, " of the line (the regex's greedy `.*`).
+    let mut best = None;
+    let mut from = 0;
+    while let Some(i) = rest[from..].find("host: ") {
+        let at = from + i + "host: ".len();
+        let num_len = rest[at..]
+            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .unwrap_or(rest.len() - at);
+        if num_len > 0 && rest[at + num_len..].starts_with(" fps, ") {
+            best = Some((at, num_len));
+        }
+        from = at;
+    }
+    let (at, num_len) = best?;
+    // `[\d.]+` read as a number: "57.3", not "5.7.3".
+    let fps: f64 = rest[at..at + num_len].parse().ok()?;
+    let (draws, _) = draws_in(&rest[at + num_len + " fps, ".len()..])?;
+    Some((t, fps, draws))
+}
+
+/// Whether the log shows the world: a `, <4 or more digits> draws/frame` anywhere.
+pub fn in_world(text: &str) -> bool {
+    text.lines().any(|l| {
+        let l = strip_ansi(l);
+        draws_in(&l).is_some_and(|(n, len)| len >= 4 && n >= WORLD_DRAWS)
+    })
+}
+
+/// What a run's log gave.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Reading {
+    /// The median frame rate (the upper one of an even count, as the classic launcher took it), None below
+    /// [`MIN_READINGS`] lines.
+    pub fps: Option<f64>,
+    /// Frame lines counted.
+    pub lines: usize,
+}
+
+/// `Measure-RunFps`: the frame lines at [`MEASURE_DRAWS`] or more, from [`SETTLE_S`] seconds after the first of
+/// them, their median. A day turning over during the run counts on (the classic launcher lost those lines).
+pub fn measure(text: &str) -> Reading {
+    let mut v: Vec<f64> = Vec::new();
+    let mut from: Option<u32> = None;
+    let mut last = 0u32;
+    let mut days = 0u32;
+    for raw in text.lines() {
+        let line = strip_ansi(raw);
+        let Some((t, fps, draws)) = frame_line(&line) else {
+            continue;
+        };
+        if draws < MEASURE_DRAWS || !fps.is_finite() {
+            continue;
+        }
+        if from.is_some() && t + 3600 < last {
+            days += 1;
+        }
+        last = t;
+        let t = t + days * 86_400;
+        let f = *from.get_or_insert(t);
+        if t >= f && t - f >= SETTLE_S {
+            v.push(fps);
+        }
+    }
+    let lines = v.len();
+    if lines < MIN_READINGS {
+        return Reading { fps: None, lines };
+    }
+    v.sort_by(f64::total_cmp);
+    let m = v[lines / 2];
+    // `if ($fps)`: a reading of 0 is none.
+    Reading {
+        fps: (m > 0.0).then_some(m),
+        lines,
+    }
+}
+
+// ---------- deciding ----------
+
+/// One run of the game.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Run {
+    /// Its step (index into [`STEPS`]).
+    pub step: usize,
+    pub fps: Option<f64>,
+    pub lines: usize,
+    /// The log showed the world.
+    pub world: bool,
+    /// The game ended by itself before it was closed (a crash, or closed by hand).
+    pub ended_early: bool,
+    /// Seconds the game ran.
+    pub secs: u64,
+}
+
+/// What the runs come to.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Outcome {
+    /// The step to recommend: the first (most detailed) that reached the target, else the fastest one.
+    pub kept: Option<usize>,
+    /// Its frame rate.
+    pub fps: Option<f64>,
+    pub reached: bool,
+}
+
+/// Whether the runs can stop here: this run reached the target (`if ($fps -ge $target) { break }`).
+pub fn reached(target: u32, run: &Run) -> bool {
+    run.fps.is_some_and(|f| f >= f64::from(target))
+}
+
+/// `Invoke-Tune`'s choice: the most detailed step that reaches the target, else the step closest to it (the
+/// fastest; the earlier of two alike). No reading at all: nothing (the classic launcher then kept the first step).
+pub fn decide(target: u32, runs: &[Run]) -> Outcome {
+    if let Some(r) = runs.iter().find(|r| reached(target, r)) {
+        return Outcome {
+            kept: Some(r.step),
+            fps: r.fps,
+            reached: true,
+        };
+    }
+    let mut best: Option<&Run> = None;
+    for r in runs {
+        if let Some(f) = r.fps
+            && best.and_then(|b| b.fps).is_none_or(|bf| f > bf)
+        {
+            best = Some(r);
+        }
+    }
+    Outcome {
+        kept: best.map(|r| r.step),
+        fps: best.and_then(|r| r.fps),
+        reached: false,
+    }
+}
+
+/// The report file's text (`logs\tune-*.txt`, the classic launcher's format, in English).
+pub fn report_text(
+    target: u32,
+    runs: &[Run],
+    o: &Outcome,
+    stopped: bool,
+    failed: Option<&str>,
+) -> String {
+    let name = |i: usize| STEPS.get(i).map_or("?", |s| s.name);
+    let head = match (o.kept, o.reached) {
+        (Some(k), true) => format!("Recommended: {} (reaches {target} fps).", name(k)),
+        (Some(k), false) => format!(
+            "No step reached {target} fps; the closest: {} ({} fps).",
+            name(k),
+            o.fps.unwrap_or_default()
+        ),
+        (None, _) => "No run gave a frame rate reading: nothing to recommend.".to_owned(),
+    };
+    let mut lines = vec![head];
+    if stopped {
+        lines.push("Stopped before the end.".into());
+    }
+    if let Some(e) = failed {
+        lines.push(format!("The game did not start: {e}"));
+    }
+    lines.push("Nothing was changed: the launcher offers these settings to take.".into());
+    lines.push(String::new());
+    for r in runs {
+        lines.push(match r.fps {
+            Some(f) => format!("{}: {f} fps", name(r.step)),
+            None => format!("{}: no reading", name(r.step)),
+        });
+    }
+    lines.iter().map(|l| format!("{l}\r\n")).collect()
+}
+
+// ---------- putting everything back ----------
+
+/// What was at a guarded place before the runs.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    File,
+    Dir,
+    Absent,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Entry {
+    /// Under the install, `\`-separated.
+    pub rel: String,
+    pub kind: Kind,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+struct Journal {
+    entries: Vec<Entry>,
+    /// The game a run started, ended if it still runs when the copy is put back.
+    game_pid: Option<u32>,
+    /// The pad presses' file, deleted.
+    input: Option<String>,
+}
+
+/// The folder the copy and its journal are kept in until they are put back.
+pub fn work_dir(root: &Path) -> PathBuf {
+    root.join("data").join("vicity-tune")
+}
+
+/// Everything a start can change, under the install: the settings, the game's settings file and what the launcher
+/// last wrote into it, the saves and the game's storage, `bin\` (the engine's folder: the mod menu, OptiScaler,
+/// DLSS and XeSS are put there, an update of the engine takes its place), the mods folder and the add-ons' own
+/// folders. Not guarded: the logs (each run writes its own, kept), the shader cache (it only gains the shaders a
+/// run compiles) and the game folder (nothing writes there).
+pub fn guarded(title_id: &str) -> Vec<String> {
+    let mut v: Vec<String> = [
+        "jaxe.ini",
+        "profiles.json",
+        "bin",
+        "mods",
+        "vise",
+        "vise-scripts",
+        "sixm",
+        "ultrawide",
+        "menyoo",
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    if !title_id.is_empty() {
+        for p in ["settings.ini", "launcher-wrote.ini", "saves", "storage"] {
+            v.push(format!("data\\{title_id}\\{p}"));
+        }
+    }
+    v
+}
+
+fn rel_path(rel: &str) -> PathBuf {
+    rel.split('\\').collect()
+}
+
+/// A run's logs are left as it left them (a crash can still be reported).
+fn is_log(p: &Path) -> bool {
+    p.extension().is_some_and(|x| x.eq_ignore_ascii_case("log"))
+}
+
+fn modified(m: &fs::Metadata) -> Option<std::time::SystemTime> {
+    m.modified().ok()
+}
+
+/// The same file: size and time of the last write.
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(x), Ok(y)) => {
+            x.is_file() && y.is_file() && x.len() == y.len() && modified(&x) == modified(&y)
+        }
+        _ => false,
+    }
+}
+
+/// A copy with the source's time of the last write.
+fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
+    if let Some(p) = to.parent() {
+        fs::create_dir_all(p)?;
+    }
+    if let Ok(m) = fs::symlink_metadata(to)
+        && m.permissions().readonly()
+    {
+        let mut p = m.permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        p.set_readonly(false);
+        let _ = fs::set_permissions(to, p);
+    }
+    fs::copy(from, to)?;
+    let src = fs::metadata(from)?;
+    if let (Some(t), Ok(dst)) = (modified(&src), fs::metadata(to))
+        && modified(&dst) != Some(t)
+    {
+        // A read-only copy keeps the time fs::copy gave it (Windows copies it already).
+        if let Ok(f) = fs::OpenOptions::new().write(true).open(to) {
+            let _ = f.set_modified(t);
+        }
+    }
+    Ok(())
+}
+
+fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    for e in fs::read_dir(from)? {
+        let e = e?;
+        let ft = e.file_type()?;
+        let dest = to.join(e.file_name());
+        if ft.is_dir() {
+            copy_dir(&e.path(), &dest)?;
+        } else if ft.is_file() {
+            copy_file(&e.path(), &dest)?;
+        }
+    }
+    Ok(())
+}
+
+fn remove_any(p: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(p) {
+        Ok(m) if m.is_dir() => fs::remove_dir_all(p),
+        Ok(m) => {
+            if m.permissions().readonly() {
+                let mut perm = m.permissions();
+                #[allow(clippy::permissions_set_readonly_false)]
+                perm.set_readonly(false);
+                let _ = fs::set_permissions(p, perm);
+            }
+            fs::remove_file(p)
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// `cur` made as `bk` is: what is not in `bk` goes (a log stays), what differs is copied back.
+fn sync_dir(bk: &Path, cur: &Path, problems: &mut Vec<String>) {
+    if let Err(e) = fs::create_dir_all(cur) {
+        problems.push(format!("{}: {e}", cur.display()));
+        return;
+    }
+    let names = |d: &Path| -> Vec<std::ffi::OsString> {
+        fs::read_dir(d)
+            .map(|rd| rd.flatten().map(|e| e.file_name()).collect())
+            .unwrap_or_default()
+    };
+    for n in names(cur) {
+        let c = cur.join(&n);
+        let b = bk.join(&n);
+        if fs::symlink_metadata(&b).is_err() {
+            if c.is_file() && is_log(&c) {
+                continue;
+            }
+            if let Err(e) = remove_any(&c) {
+                problems.push(format!("{}: {e}", c.display()));
+            }
+        }
+    }
+    for n in names(bk) {
+        let c = cur.join(&n);
+        let b = bk.join(&n);
+        if b.is_dir() {
+            if c.exists()
+                && !c.is_dir()
+                && let Err(e) = remove_any(&c)
+            {
+                problems.push(format!("{}: {e}", c.display()));
+                continue;
+            }
+            sync_dir(&b, &c, problems);
+        } else if b.is_file() {
+            if c.is_file() && (is_log(&c) || same_file(&b, &c)) {
+                continue;
+            }
+            if c.is_dir()
+                && let Err(e) = remove_any(&c)
+            {
+                problems.push(format!("{}: {e}", c.display()));
+                continue;
+            }
+            if let Err(e) = copy_file(&b, &c) {
+                problems.push(format!("{}: {e}", c.display()));
+            }
+        }
+    }
+}
+
+/// The copy of the guarded places, and its journal.
+pub struct Guard {
+    root: PathBuf,
+    journal: Journal,
+}
+
+impl Guard {
+    fn dir(&self) -> PathBuf {
+        work_dir(&self.root)
+    }
+
+    /// Copies every guarded place into `data\vicity-tune\backup` and writes the journal last: with no journal,
+    /// nothing was changed yet. Fails (and leaves nothing) if a copy fails, or if an earlier copy is still there.
+    pub fn take(root: &Path, rels: &[String]) -> R<Guard> {
+        let dir = work_dir(root);
+        if dir.join("journal.json").exists() || dir.join("backup").exists() {
+            return Err(format!(
+                "An earlier Tune's copy of your files is still in {}: it is put back first (start the launcher again).",
+                dir.display()
+            ));
+        }
+        let bk = dir.join("backup");
+        let made = (|| -> io::Result<Vec<Entry>> {
+            fs::create_dir_all(&bk)?;
+            let mut entries = Vec::new();
+            for rel in rels {
+                let src = root.join(rel_path(rel));
+                let kind = match fs::metadata(&src) {
+                    Ok(m) if m.is_dir() => {
+                        copy_dir(&src, &bk.join(rel_path(rel)))?;
+                        Kind::Dir
+                    }
+                    Ok(_) => {
+                        copy_file(&src, &bk.join(rel_path(rel)))?;
+                        Kind::File
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => Kind::Absent,
+                    Err(e) => return Err(e),
+                };
+                entries.push(Entry {
+                    rel: rel.clone(),
+                    kind,
+                });
+            }
+            Ok(entries)
+        })();
+        let entries = match made {
+            Ok(e) => e,
+            Err(e) => {
+                let _ = fs::remove_dir_all(&bk);
+                return Err(format!(
+                    "A copy of your files could not be made, so Tune did not start ({e})."
+                ));
+            }
+        };
+        let g = Guard {
+            root: root.to_path_buf(),
+            journal: Journal {
+                entries,
+                ..Journal::default()
+            },
+        };
+        if let Err(e) = g.write() {
+            let _ = fs::remove_dir_all(&bk);
+            return Err(format!(
+                "A copy of your files could not be made, so Tune did not start ({e})."
+            ));
+        }
+        Ok(g)
+    }
+
+    /// The journal, written whole or not at all.
+    fn write(&self) -> io::Result<()> {
+        let dir = self.dir();
+        let tmp = dir.join("journal.tmp");
+        fs::write(
+            &tmp,
+            serde_json::to_vec_pretty(&self.journal).map_err(io::Error::other)?,
+        )?;
+        fs::rename(&tmp, dir.join("journal.json"))
+    }
+
+    /// Remembers the game a run started (and the pad presses' file), for [`recover`].
+    pub fn note(&mut self, game_pid: Option<u32>, input: Option<&Path>) {
+        self.journal.game_pid = game_pid;
+        if let Some(i) = input {
+            self.journal.input = Some(i.display().to_string());
+        }
+        let _ = self.write();
+    }
+
+    fn load(root: &Path) -> Option<Guard> {
+        let text = fs::read(work_dir(root).join("journal.json")).ok()?;
+        let journal: Journal = serde_json::from_slice(&text).ok()?;
+        Some(Guard {
+            root: root.to_path_buf(),
+            journal,
+        })
+    }
+
+    /// Puts every guarded place back as it was. The problems (a file still in use); with none, the copy goes.
+    pub fn restore(self) -> Vec<String> {
+        let bk = self.dir().join("backup");
+        let mut problems = Vec::new();
+        for e in &self.journal.entries {
+            let cur = self.root.join(rel_path(&e.rel));
+            let b = bk.join(rel_path(&e.rel));
+            match e.kind {
+                Kind::Absent => {
+                    if let Err(x) = remove_any(&cur) {
+                        problems.push(format!("{}: {x}", cur.display()));
+                    }
+                }
+                Kind::File => {
+                    if same_file(&b, &cur) {
+                        continue;
+                    }
+                    if cur.is_dir()
+                        && let Err(x) = remove_any(&cur)
+                    {
+                        problems.push(format!("{}: {x}", cur.display()));
+                        continue;
+                    }
+                    if let Err(x) = copy_file(&b, &cur) {
+                        problems.push(format!("{}: {x}", cur.display()));
+                    }
+                }
+                Kind::Dir => {
+                    if cur.exists()
+                        && !cur.is_dir()
+                        && let Err(x) = remove_any(&cur)
+                    {
+                        problems.push(format!("{}: {x}", cur.display()));
+                        continue;
+                    }
+                    sync_dir(&b, &cur, &mut problems);
+                }
+            }
+        }
+        if let Some(i) = &self.journal.input {
+            let _ = fs::remove_file(i);
+        }
+        if problems.is_empty() {
+            let dir = self.dir();
+            let _ = fs::remove_file(dir.join("journal.json"));
+            let _ = fs::remove_dir_all(dir.join("backup"));
+            // The lock of a Tune that runs stays until it is let go (`run` removes the folder then).
+            let _ = fs::remove_dir_all(&dir);
+        }
+        problems
+    }
+}
+
+/// Holds `data\vicity-tune\lock` open, unshared, while Tune runs: another launcher window then leaves the copy
+/// alone. Gone with the process.
+pub struct Lock(#[allow(dead_code)] fs::File);
+
+fn lock(root: &Path) -> io::Result<Lock> {
+    let dir = work_dir(root);
+    fs::create_dir_all(&dir)?;
+    let mut o = fs::OpenOptions::new();
+    o.write(true).create(true).truncate(false);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        o.share_mode(0);
+    }
+    o.open(dir.join("lock")).map(Lock)
+}
+
+/// Whether a Tune runs now (in this or another launcher).
+pub fn running_elsewhere(root: &Path) -> bool {
+    let dir = work_dir(root);
+    if !dir.join("lock").exists() {
+        return false;
+    }
+    let mut o = fs::OpenOptions::new();
+    o.write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        o.share_mode(0);
+    }
+    o.open(dir.join("lock")).is_err()
+}
+
+/// A Tune cut short (the launcher closed or crashed mid-run): its game ended, everything put back. None when there
+/// was nothing to do or another launcher's Tune still runs; Some(problems) else (empty: all put back).
+pub fn recover(root: &Path) -> Option<Vec<String>> {
+    let dir = work_dir(root);
+    if !dir.exists() || running_elsewhere(root) {
+        return None;
+    }
+    let Some(g) = Guard::load(root) else {
+        // The copy was being made when the launcher stopped: nothing was changed yet.
+        let _ = fs::remove_dir_all(&dir);
+        return None;
+    };
+    if let Some(pid) = g.journal.game_pid
+        && game::game_pids().contains(&pid)
+    {
+        game::end_pid(pid);
+    }
+    let _ = fs::remove_file(dir.join("lock"));
+    Some(g.restore())
+}
+
+// ---------- the runs ----------
+
+/// How far Tune is, for the window.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    pub target: u32,
+    /// The step running (index into [`STEPS`]).
+    pub step: usize,
+    pub steps: usize,
+    /// "copying" (the copy of the files), "preparing" (the start's steps), "loading" (the game starts and
+    /// loads into the world), "measuring" (in the world), "closing", "restoring" (putting things back), "stopping".
+    pub phase: &'static str,
+    /// Seconds in this phase ("loading": since the start; "measuring": in the world).
+    pub secs: u64,
+    pub runs: Vec<Run>,
+}
+
+/// Tune's answer.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Report {
+    pub target: u32,
+    pub steps: usize,
+    pub runs: Vec<Run>,
+    pub outcome: Outcome,
+    /// The settings to take (empty with no reading).
+    pub picks: Vec<(String, String)>,
+    pub stopped: bool,
+    /// Why a start failed, if one did (the runs end there).
+    pub failed: Option<String>,
+    /// What could not be put back (empty: all of it was).
+    pub restore_problems: Vec<String>,
+    /// The report file in logs\.
+    pub file: String,
+}
+
+/// What a run needs.
+pub struct Ctx<'a> {
+    pub root: &'a Path,
+    pub hw: &'a Hardware,
+    /// The settings file's lock (`App::io`).
+    pub io: &'a Mutex<()>,
+    pub stop: &'a AtomicBool,
+    /// The game a run started (so closing the launcher can end it).
+    pub game: &'a Mutex<Option<Child>>,
+}
+
+/// Runs Tune for `target` fps. Nothing is changed for good: everything a start changes is put back before this
+/// returns (see [`Guard`]).
+pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
+    if !TARGETS.contains(&target) {
+        return Err(format!("{target} fps is not one of Tune's frame rates."));
+    }
+    let root = cx.root;
+    if game::running() {
+        return Err("Close the game first.".into());
+    }
+    if !root.join("bin").join("jaxe.exe").is_file() {
+        return Err(format!(
+            "bin\\jaxe.exe is missing from {}.\nExtract the release zip again (some antivirus tools quarantine it).",
+            root.display()
+        ));
+    }
+    let choices = std::collections::BTreeMap::new();
+    let inp = start::Input {
+        root,
+        hw: cx.hw,
+        // None: a value changed in the game's F10 menu is not taken into the settings during a run.
+        detail_choices: &choices,
+        io: cx.io,
+    };
+    let saved = start::saved_settings(&inp)?;
+    let game_dir = PathBuf::from(saved.get("GameDir"));
+    let title = game::read_title(&game_dir)
+        .filter(|t| !saved.get("GameDir").is_empty() && game_dir.join(&t.exe).is_file())
+        .ok_or(
+            "Pick the game folder first (the one with MicrosoftGame.Config and the game's .exe).",
+        )?;
+    if let Some(p) = recover(root)
+        && !p.is_empty()
+    {
+        return Err(format!(
+            "An earlier Tune's files could not all be put back:\n{}",
+            p.join("\n")
+        ));
+    }
+    if running_elsewhere(root) {
+        return Err("Tune already runs in another ViCity window.".into());
+    }
+    cx.stop.store(false, Ordering::SeqCst);
+    let mut runs: Vec<Run> = Vec::new();
+    let say = |phase: &'static str, step: usize, secs: u64, runs: &[Run]| {
+        on(&Progress {
+            target,
+            step,
+            steps: STEPS.len(),
+            phase,
+            secs,
+            runs: runs.to_vec(),
+        });
+    };
+    say("copying", 0, 0, &runs);
+    // Held until everything is put back: another launcher window leaves the copy alone meanwhile.
+    let held = lock(root).map_err(|e| format!("Tune could not start ({e})."))?;
+    let mut guard = match Guard::take(root, &guarded(&title.title_id)) {
+        Ok(g) => g,
+        Err(e) => {
+            drop(held);
+            let _ = fs::remove_dir_all(work_dir(root));
+            return Err(e);
+        }
+    };
+    let script = std::env::temp_dir().join("vicity-tune-input.txt");
+    guard.note(None, Some(&script));
+    let mut stopped = false;
+    let mut failed = None;
+    let job = Job::new();
+    if let Err(e) = fs::write(&script, INPUT_SCRIPT) {
+        failed = Some(format!("{}: {e}", script.display()));
+    }
+    for (i, st) in STEPS.iter().enumerate() {
+        if failed.is_some() {
+            break;
+        }
+        if cx.stop.load(Ordering::SeqCst) {
+            stopped = true;
+            break;
+        }
+        say("preparing", i, 0, &runs);
+        let adjust = |s: &mut Settings| run_settings(s, cx.hw.rtx, st, &script);
+        let opts = start::Opts {
+            adjust: Some(&adjust),
+            tune: true,
+        };
+        let (started, child) = match start::start_with(&inp, &|_| {}, &opts) {
+            Ok(x) => x,
+            Err(e) => {
+                failed = Some(e);
+                break;
+            }
+        };
+        let pid = child.id();
+        job.add(&child);
+        guard.note(Some(pid), None);
+        if let Ok(mut g) = cx.game.lock() {
+            *g = Some(child);
+        }
+        let err_log = PathBuf::from(format!("{}.err", started.log));
+        let t0 = Instant::now();
+        let mut world_at: Option<Instant> = None;
+        let mut next_look = t0 + LOOK_EVERY;
+        let mut ended_early = false;
+        loop {
+            let exited = cx
+                .game
+                .lock()
+                .ok()
+                .and_then(|mut g| g.as_mut().map(|c| c.try_wait().ok().flatten().is_some()))
+                .unwrap_or(true);
+            if exited {
+                ended_early = true;
+                break;
+            }
+            if cx.stop.load(Ordering::SeqCst) {
+                stopped = true;
+                break;
+            }
+            if t0.elapsed() >= MAX_RUN {
+                break;
+            }
+            if world_at.is_some_and(|w| w.elapsed() >= IN_WORLD) {
+                break;
+            }
+            let now = Instant::now();
+            if world_at.is_none() && now >= next_look {
+                next_look = now + LOOK_EVERY;
+                if in_world(&read_log(&err_log)) {
+                    world_at = Some(now);
+                }
+            }
+            match world_at {
+                Some(w) => say("measuring", i, w.elapsed().as_secs(), &runs),
+                None => say("loading", i, t0.elapsed().as_secs(), &runs),
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let secs = t0.elapsed().as_secs();
+        say(if stopped { "stopping" } else { "closing" }, i, 0, &runs);
+        end_game(
+            cx.game,
+            pid,
+            if stopped {
+                Duration::from_secs(10)
+            } else {
+                CLOSE_WAIT
+            },
+        );
+        let text = read_log(&err_log);
+        let r = measure(&text);
+        let run = Run {
+            step: i,
+            fps: r.fps,
+            lines: r.lines,
+            world: in_world(&text),
+            ended_early,
+            secs,
+        };
+        let done = reached(target, &run);
+        runs.push(run);
+        if stopped || done {
+            break;
+        }
+    }
+    say("restoring", runs.last().map_or(0, |r| r.step), 0, &runs);
+    // The game of the last run is gone (closed above); one left by a panic above would hold files.
+    if let Ok(mut g) = cx.game.lock()
+        && let Some(mut c) = g.take()
+    {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+    drop(job);
+    let restore_problems = guard.restore();
+    drop(held);
+    if restore_problems.is_empty() {
+        let _ = fs::remove_dir_all(work_dir(root));
+    } else {
+        let _ = fs::remove_file(work_dir(root).join("lock"));
+    }
+    let _ = fs::remove_file(&script);
+    let outcome = decide(target, &runs);
+    let picks = outcome
+        .kept
+        .map(|k| recommend(cx.hw.rtx, target, k))
+        .unwrap_or_default();
+    let text = report_text(target, &runs, &outcome, stopped, failed.as_deref());
+    let file = root
+        .join("logs")
+        .join(format!("tune-{}.txt", start::stamp()));
+    let _ = fs::create_dir_all(root.join("logs"));
+    let _ = fs::write(&file, &text);
+    Ok(Report {
+        target,
+        steps: STEPS.len(),
+        runs,
+        outcome,
+        picks,
+        stopped,
+        failed,
+        restore_problems,
+        file: file.display().to_string(),
+    })
+}
+
+fn read_log(p: &Path) -> String {
+    fs::read(p)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default()
+}
+
+/// Closes the game as its window's close button would (`CloseMainWindow`), and ends it after `wait`.
+fn end_game(hold: &Mutex<Option<Child>>, pid: u32, wait: Duration) {
+    let Ok(mut g) = hold.lock() else { return };
+    let Some(mut c) = g.take() else { return };
+    if c.try_wait().ok().flatten().is_none() {
+        game::close_windows(pid);
+        let until = Instant::now() + wait;
+        while Instant::now() < until && c.try_wait().ok().flatten().is_none() {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        if c.try_wait().ok().flatten().is_none() {
+            let _ = c.kill();
+        }
+    }
+    let _ = c.wait();
+}
+
+/// The games of the runs, ended with the launcher however it ends (a Windows job object that kills what is in it
+/// once its last handle closes).
+struct Job(#[cfg(windows)] Option<windows::Win32::Foundation::HANDLE>);
+
+impl Job {
+    #[cfg(windows)]
+    fn new() -> Job {
+        use windows::Win32::System::JobObjects::{
+            CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            SetInformationJobObject,
+        };
+        // SAFETY: a new unnamed job, given its limit with a struct of the size passed.
+        unsafe {
+            let Ok(h) = CreateJobObjectW(None, windows::core::PCWSTR::null()) else {
+                return Job(None);
+            };
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let _ = SetInformationJobObject(
+                h,
+                JobObjectExtendedLimitInformation,
+                std::ptr::from_ref(&info).cast(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            Job(Some(h))
+        }
+    }
+    #[cfg(not(windows))]
+    fn new() -> Job {
+        Job()
+    }
+
+    #[cfg(windows)]
+    fn add(&self, c: &Child) {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::JobObjects::AssignProcessToJobObject;
+        if let Some(h) = self.0 {
+            // SAFETY: the child's own process handle, open while `c` lives.
+            unsafe {
+                let _ = AssignProcessToJobObject(h, HANDLE(c.as_raw_handle()));
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    fn add(&self, _c: &Child) {}
+}
+
+#[cfg(windows)]
+impl Drop for Job {
+    fn drop(&mut self) {
+        if let Some(h) = self.0.take() {
+            // SAFETY: the job's handle, closed once.
+            unsafe {
+                let _ = windows::Win32::Foundation::CloseHandle(h);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(t: &str, fps: f64, draws: u64) -> String {
+        format!(
+            "2026-12-10T{t}Z  INFO jaxe_gpu::host: {fps:.1} fps, {:.1} ms/frame (1.3 ms preparing: copies 0.0 ms 0.3 MB; \
+             9.5 ms on the GPU; 0.0 ms copying back 0.0 MB), {draws} draws/frame; dropped per frame: 0 without a host \
+             pipeline (0 being made), 0 indirect executions",
+            1000.0 / fps
+        )
+    }
+
+    /// Lines every 5 s from `h:m:s`, `n` of them, at `fps` (each next one 0.1 faster).
+    fn run_log(h: u32, m: u32, s: u32, n: u32, fps: f64, draws: u64) -> String {
+        (0..n)
+            .map(|i| {
+                let t = h * 3600 + m * 60 + s + i * 5;
+                let t = format!(
+                    "{:02}:{:02}:{:02}.123456",
+                    t / 3600 % 24,
+                    t / 60 % 60,
+                    t % 60
+                );
+                line(&t, fps + f64::from(i) * 0.1, draws) + "\n"
+            })
+            .collect()
+    }
+
+    #[test]
+    fn reads_the_frame_line() {
+        let l = line("20:26:21.371781", 57.3, 9654);
+        assert_eq!(frame_line(&l), Some((20 * 3600 + 26 * 60 + 21, 57.3, 9654)));
+        // Coloured as a terminal shows it.
+        let c = String::from(
+            "\u{1b}[2m2026-12-10T01:02:03.5Z\u{1b}[0m \u{1b}[32m INFO\u{1b}[0m \u{1b}[2mjaxe_gpu::host\u{1b}[0m\u{1b}[2m:\u{1b}[0m 44.0 fps, 22.7 ms/frame (x), 3000 draws/frame; y",
+        );
+        assert_eq!(frame_line(&c), None);
+        assert_eq!(frame_line(&strip_ansi(&c)), Some((3723, 44.0, 3000)));
+        // Not frame lines.
+        assert_eq!(
+            frame_line("2026-12-10T01:02:03.5Z INFO jaxe_hle: 5 fps, 10 draws/frame"),
+            None
+        );
+        assert_eq!(
+            frame_line("INFO jaxe_gpu::host: 60.0 fps, 16.7 ms/frame, 7 draws/frame"),
+            None
+        );
+        assert_eq!(
+            frame_line(
+                "2026-12-10T01:02:03.5Z INFO jaxe_gpu::host: NaN fps, 1 ms/frame, 4000 draws/frame"
+            ),
+            None
+        );
+        assert_eq!(
+            frame_line(
+                "2026-12-10T01:02:03.5Z INFO jaxe_gpu::host: 5.0.1 fps, 1 ms, 4000 draws/frame"
+            ),
+            None
+        );
+        assert_eq!(
+            frame_line("2026-12-10T01:02:03.5Z INFO jaxe_gpu::host: 50.0 fps, 1 ms/frame"),
+            None
+        );
+        assert_eq!(
+            frame_line(
+                "2026-12-10T01:02:03.5Z INFO jaxe_gpu::host: 50.0 fps, 1 ms/frame 4000 draws/frame"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn world_needs_four_digits() {
+        assert!(!in_world(&run_log(10, 0, 0, 30, 60.0, 999)));
+        assert!(in_world(
+            &(run_log(10, 0, 0, 3, 60.0, 7) + &run_log(10, 1, 0, 1, 40.0, 1000))
+        ));
+        assert!(!in_world("a line, 12000 draws\n"));
+        assert!(!in_world("a line 12000 draws/frame\n"));
+        assert!(in_world("whatever, 12000 draws/frame\n"));
+    }
+
+    #[test]
+    fn median_after_the_first_forty_seconds() {
+        // Menus (few draws), then 30 lines in the world: the first 8 (0-35 s) are left out, 22 count.
+        let log = run_log(10, 0, 0, 10, 60.0, 8) + &run_log(10, 1, 0, 30, 40.0, 5000);
+        let r = measure(&log);
+        assert_eq!(r.lines, 22);
+        // 40.8 .. 42.9: the upper median of 22 is the 12th, 40.8 + 1.1.
+        assert!((r.fps.unwrap() - 41.9).abs() < 1e-9, "{r:?}");
+        // Lines under 1500 draws neither start the clock nor count.
+        let log = run_log(10, 0, 0, 20, 30.0, 1499) + &run_log(10, 2, 0, 12, 50.0, 1500);
+        let r = measure(&log);
+        assert_eq!(r.lines, 4);
+        assert_eq!(r.fps, None);
+    }
+
+    #[test]
+    fn too_few_lines_or_odd_ones_are_no_reading() {
+        // A crash soon after loading in: 7 lines from 40 s on.
+        assert_eq!(measure(&run_log(10, 0, 0, 15, 50.0, 4000)).fps, None);
+        assert_eq!(measure(&run_log(10, 0, 0, 16, 50.0, 4000)).lines, 8);
+        assert!(measure(&run_log(10, 0, 0, 16, 50.0, 4000)).fps.is_some());
+        // Nothing at all, garbage, or every line at 0 fps.
+        assert_eq!(measure("").fps, None);
+        assert_eq!(
+            measure("\u{0}\u{1b}[\n random text 60 fps, 5000 draws/frame\n").fps,
+            None
+        );
+        let zero: String = (0..20)
+            .map(|i| line(&format!("10:00:{:02}.0", i * 3), 0.0, 5000) + "\n")
+            .collect();
+        assert_eq!(measure(&zero).fps, None);
+        // CRLF line ends and colour codes.
+        let crlf = run_log(10, 0, 0, 20, 45.0, 4000).replace('\n', "\r\n");
+        assert!(measure(&crlf).fps.is_some());
+    }
+
+    #[test]
+    fn a_run_past_midnight_counts_on() {
+        let log = run_log(23, 59, 0, 30, 50.0, 4000);
+        let r = measure(&log);
+        assert_eq!(r.lines, 22);
+    }
+
+    fn run(step: usize, fps: Option<f64>) -> Run {
+        Run {
+            step,
+            fps,
+            lines: 20,
+            world: true,
+            ended_early: false,
+            secs: 200,
+        }
+    }
+
+    #[test]
+    fn keeps_the_most_detail_that_reaches_the_target() {
+        let runs = [run(0, Some(48.0)), run(1, Some(55.2)), run(2, Some(61.0))];
+        assert!(!reached(60, &runs[1]));
+        assert!(reached(60, &runs[2]));
+        assert_eq!(
+            decide(60, &runs),
+            Outcome {
+                kept: Some(2),
+                fps: Some(61.0),
+                reached: true
+            }
+        );
+        // Exactly the target reaches it.
+        assert!(decide(60, &[run(0, Some(60.0))]).reached);
+    }
+
+    #[test]
+    fn none_reaching_keeps_the_closest() {
+        let runs = [
+            run(0, Some(30.0)),
+            run(1, None),
+            run(2, Some(41.5)),
+            run(3, Some(41.5)),
+            run(4, Some(39.0)),
+            run(5, None),
+        ];
+        assert_eq!(
+            decide(60, &runs),
+            Outcome {
+                kept: Some(2),
+                fps: Some(41.5),
+                reached: false
+            }
+        );
+        // No reading at all: nothing (the classic launcher kept the first step at "0 fps").
+        assert_eq!(
+            decide(60, &[run(0, None), run(1, None)]),
+            Outcome {
+                kept: None,
+                fps: None,
+                reached: false
+            }
+        );
+        assert_eq!(decide(60, &[]).kept, None);
+    }
+
+    #[test]
+    fn settings_for_a_run_and_the_recommendation() {
+        let mut s = Settings::from_entries(&vec![
+            ("D_lod_scale".into(), "1.5".into()),
+            ("D_fov_third_on_foot".into(), "90".into()),
+            ("DetailPreset".into(), "Ultra".into()),
+            ("FrameGen".into(), "FSR 2x".into()),
+            ("FrameRate".into(), "60".into()),
+            ("Extra".into(), "CAPTION=detail".into()),
+            ("UpscaleQuality".into(), "Balanced".into()),
+        ]);
+        run_settings(&mut s, false, &STEPS[5], Path::new("C:\\t\\in.txt"));
+        assert_eq!(s.get("D_lod_scale"), "0.5");
+        assert_eq!(s.get("D_reflection_quality"), "medium");
+        assert_eq!(s.get("D_texture_detail"), "Profile");
+        assert_eq!(s.get("DetailPreset"), "Profile");
+        // The picture and comfort ones stay the player's.
+        assert_eq!(s.get("D_fov_third_on_foot"), "90");
+        assert_eq!(s.get("Resolution"), "1080p");
+        assert_eq!(s.get("Upscaler"), "FSR");
+        assert_eq!(s.get("UpscaleQuality"), "Quality");
+        assert_eq!(s.get("FrameRate"), "Uncapped");
+        assert_eq!(s.get("FrameGen"), "Off");
+        assert_eq!(
+            s.get("Extra"),
+            "CAPTION=detail;JAXE_INPUT_SCRIPT=C:\\t\\in.txt"
+        );
+        let mut s = Settings::from_entries(&Vec::new());
+        run_settings(&mut s, true, &STEPS[0], Path::new("x"));
+        assert_eq!(s.get("Upscaler"), "DLSS");
+        assert_eq!(s.get("UpscaleQuality"), "Native");
+        assert_eq!(s.get("Extra"), "JAXE_INPUT_SCRIPT=x");
+
+        let r = recommend(true, 45, 3);
+        let get = |k: &str| r.iter().find(|(rk, _)| rk == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("FrameRate"), Some("45"));
+        assert_eq!(get("Upscaler"), Some("DLSS"));
+        assert_eq!(get("UpscaleQuality"), Some("Native"));
+        assert_eq!(get("D_small_cull_threshold"), Some("4"));
+        assert_eq!(get("D_texture_detail"), Some("Profile"));
+        assert_eq!(get("FrameGen"), None);
+        assert_eq!(get("FsrVersion"), None);
+        assert_eq!(get("D_fov_third_on_foot"), None);
+        assert_eq!(r.iter().filter(|(k, _)| k == "D_lod_scale").count(), 1);
+        assert_eq!(get("UpscaleQuality").unwrap(), "Native");
+        let r = recommend(false, 60, 5);
+        assert!(r.contains(&("UpscaleQuality".into(), "Quality".into())));
+        assert!(r.contains(&("Upscaler".into(), "FSR".into())));
+        // Every key is a setting the launcher knows.
+        for (k, _) in recommend(false, 30, 5) {
+            assert!(crate::launch::DEFAULTS.iter().any(|(d, _)| *d == k), "{k}");
+        }
+    }
+
+    #[test]
+    fn report_file_text() {
+        let runs = [run(0, Some(48.0)), run(1, None), run(2, Some(61.25))];
+        let o = decide(60, &runs);
+        let t = report_text(60, &runs, &o, false, None);
+        assert!(t.starts_with(
+            "Recommended: draw distance 0.75, grass 0.25, small objects 2 (reaches 60 fps).\r\n"
+        ));
+        assert!(t.contains("\r\nthe profile's detail: 48 fps\r\n"));
+        assert!(t.contains("\r\ndraw distance 0.75, grass 0.5: no reading\r\n"));
+        assert!(t.contains(": 61.25 fps\r\n"));
+        let t = report_text(90, &runs, &decide(90, &runs), true, Some("boom"));
+        assert!(t.starts_with("No step reached 90 fps; the closest: draw distance 0.75, grass 0.25, small objects 2 (61.25 fps).\r\nStopped before the end.\r\nThe game did not start: boom\r\n"));
+        let t = report_text(60, &[], &decide(60, &[]), false, None);
+        assert!(t.starts_with("No run gave a frame rate reading"));
+    }
+
+    // ---- putting back, on temporary folders ----
+
+    fn tmp(tag: &str) -> crate::fetch::TempDir {
+        crate::fetch::TempDir::new(tag).unwrap()
+    }
+
+    fn write(p: &Path, text: &str) {
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, text).unwrap();
+    }
+
+    /// Every file under `dir` with its contents and time of the last write (logs left out).
+    fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>, Option<std::time::SystemTime>)> {
+        fn walk(
+            base: &Path,
+            d: &Path,
+            out: &mut Vec<(String, Vec<u8>, Option<std::time::SystemTime>)>,
+        ) {
+            let Ok(rd) = fs::read_dir(d) else { return };
+            for e in rd.flatten() {
+                let p = e.path();
+                let rel = p.strip_prefix(base).unwrap().display().to_string();
+                if rel.starts_with("data\\vicity-tune") || rel.starts_with("logs") {
+                    continue;
+                }
+                if p.is_dir() {
+                    out.push((format!("{rel}\\"), Vec::new(), None));
+                    walk(base, &p, out);
+                } else {
+                    let m = fs::metadata(&p).unwrap();
+                    out.push((rel, fs::read(&p).unwrap(), m.modified().ok()));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(dir, dir, &mut out);
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    fn install(root: &Path) {
+        write(&root.join("jaxe.ini"), "Profile=Auto\r\nFrameRate=60\r\n");
+        write(&root.join("bin").join("jaxe.exe"), "engine");
+        write(&root.join("bin").join("xinput1_4.dll"), "vise proxy");
+        write(&root.join("bin").join("vise.ini"), "[vise]\r\n");
+        write(
+            &root.join("bin").join("scripts").join("mine.luau"),
+            "print(1)",
+        );
+        write(&root.join("bin").join("vise.log"), "old log");
+        write(&root.join("vise").join("vise_core.dll"), "core");
+        write(
+            &root.join("data").join("ABC").join("settings.ini"),
+            "lod_scale = 1\r\n",
+        );
+        write(
+            &root
+                .join("data")
+                .join("ABC")
+                .join("saves")
+                .join("0009")
+                .join("SARC0001~a")
+                .join("s.bin"),
+            "my save",
+        );
+        write(&root.join("data").join("ABC").join("crashes.log"), "");
+        fs::create_dir_all(root.join("data").join("ABC").join("saves").join("empty")).unwrap();
+    }
+
+    /// What starts and the game do: settings written, files added, changed, removed, replaced by folders.
+    fn mess_up(root: &Path) {
+        write(
+            &root.join("jaxe.ini"),
+            "Profile=Auto\r\nFrameRate=Uncapped\r\nExtra=JAXE_INPUT_SCRIPT=x\r\n",
+        );
+        fs::remove_file(root.join("bin").join("xinput1_4.dll")).unwrap();
+        write(&root.join("bin").join("winmm.dll"), "optiscaler");
+        write(
+            &root
+                .join("bin")
+                .join("OptiScaler")
+                .join("plugins")
+                .join("a.asi"),
+            "x",
+        );
+        write(
+            &root.join("bin").join("vise.ini"),
+            "[vise]\r\noverlay=1\r\n",
+        );
+        write(&root.join("bin").join("vise.log"), "old log\r\nnew run");
+        write(&root.join("bin").join("new.log"), "a run's log");
+        write(
+            &root.join("bin").join("dlss").join("nvngx_dlss.dll"),
+            "dlss",
+        );
+        fs::remove_dir_all(root.join("bin").join("scripts")).unwrap();
+        write(
+            &root.join("bin").join("scripts"),
+            "a file where a folder was",
+        );
+        write(&root.join("mods").join("sixm_host.dll"), "host");
+        write(&root.join("ultrawide").join("uw-options.ini"), "res_x = 1");
+        write(
+            &root.join("data").join("ABC").join("settings.ini"),
+            "lod_scale = 0.5\r\n",
+        );
+        write(
+            &root.join("data").join("ABC").join("launcher-wrote.ini"),
+            "lod_scale=0.5\r\n",
+        );
+        write(
+            &root
+                .join("data")
+                .join("ABC")
+                .join("saves")
+                .join("0009")
+                .join("SARC0001~a")
+                .join("s.bin"),
+            "autosaved over",
+        );
+        write(
+            &root
+                .join("data")
+                .join("ABC")
+                .join("saves")
+                .join("0009")
+                .join("SARC0002~b")
+                .join("s.bin"),
+            "new",
+        );
+        fs::remove_dir_all(root.join("data").join("ABC").join("saves").join("empty")).unwrap();
+        write(
+            &root.join("data").join("ABC").join("storage").join("x.bin"),
+            "storage",
+        );
+    }
+
+    #[test]
+    fn everything_is_put_back() {
+        let t = tmp("tune-guard");
+        let root = t.0.join("install");
+        install(&root);
+        // Times in the past, so a copy made now would differ.
+        let old = std::time::SystemTime::now() - Duration::from_secs(86_400 * 30);
+        for p in ["jaxe.ini", "bin\\vise.ini", "data\\ABC\\settings.ini"] {
+            fs::OpenOptions::new()
+                .write(true)
+                .open(root.join(p))
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+        let before = snapshot(&root);
+        let mut g = Guard::take(&root, &guarded("ABC")).unwrap();
+        assert!(work_dir(&root).join("journal.json").is_file());
+        let input = t.0.join("in.txt");
+        write(&input, INPUT_SCRIPT);
+        g.note(Some(1), Some(&input));
+        mess_up(&root);
+        assert_ne!(snapshot(&root), before);
+        let problems = g.restore();
+        assert!(problems.is_empty(), "{problems:?}");
+        let mut after = snapshot(&root);
+        // A run's logs stay: a new one, and one it wrote on.
+        assert_eq!(
+            fs::read_to_string(root.join("bin").join("vise.log")).unwrap(),
+            "old log\r\nnew run"
+        );
+        after.retain(|(p, _, _)| p != "bin\\new.log");
+        let fix = |v: &mut Vec<(String, Vec<u8>, Option<std::time::SystemTime>)>| {
+            for e in v.iter_mut().filter(|e| e.0 == "bin\\vise.log") {
+                e.1.clear();
+                e.2 = None;
+            }
+        };
+        let mut before = before;
+        fix(&mut before);
+        fix(&mut after);
+        assert_eq!(after, before);
+        assert!(!work_dir(&root).exists());
+        assert!(!input.exists());
+    }
+
+    #[test]
+    fn a_tune_cut_short_is_put_back_at_the_next_start() {
+        let t = tmp("tune-recover");
+        let root = t.0.join("install");
+        install(&root);
+        let before = snapshot(&root);
+        let mut g = Guard::take(&root, &guarded("ABC")).unwrap();
+        g.note(None, None);
+        mess_up(&root);
+        // The launcher stops here (closed, crashed): the guard is lost, the journal stays.
+        drop(g);
+        let problems = recover(&root).expect("there was something to put back");
+        assert!(problems.is_empty(), "{problems:?}");
+        let mut after = snapshot(&root);
+        after.retain(|(p, _, _)| !p.ends_with(".log"));
+        let mut before = before;
+        before.retain(|(p, _, _)| !p.ends_with(".log"));
+        assert_eq!(after, before);
+        assert!(recover(&root).is_none());
+    }
+
+    #[test]
+    fn a_copy_cut_short_changed_nothing() {
+        let t = tmp("tune-partial");
+        let root = t.0.join("install");
+        install(&root);
+        // A copy being made when the launcher stopped: no journal yet.
+        write(&work_dir(&root).join("backup").join("jaxe.ini"), "half");
+        let before = snapshot(&root);
+        assert!(recover(&root).is_none());
+        assert!(!work_dir(&root).exists());
+        assert_eq!(snapshot(&root), before);
+    }
+
+    #[test]
+    fn a_running_tune_is_left_alone_and_a_second_refused() {
+        let t = tmp("tune-lock");
+        let root = t.0.join("install");
+        install(&root);
+        let g = Guard::take(&root, &guarded("ABC")).unwrap();
+        let held = lock(&root).unwrap();
+        assert!(Guard::take(&root, &guarded("ABC")).is_err());
+        #[cfg(windows)]
+        {
+            assert!(running_elsewhere(&root));
+            assert!(recover(&root).is_none());
+            assert!(work_dir(&root).join("journal.json").is_file());
+        }
+        drop(held);
+        assert!(!running_elsewhere(&root));
+        assert!(g.restore().is_empty());
+    }
+
+    #[test]
+    fn a_file_in_use_keeps_the_copy_for_later() {
+        let t = tmp("tune-busy");
+        let root = t.0.join("install");
+        install(&root);
+        let before = snapshot(&root);
+        let g = Guard::take(&root, &guarded("ABC")).unwrap();
+        write(&root.join("bin").join("winmm.dll"), "optiscaler");
+        // Held open without sharing, as a game still running holds a file.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let f = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(root.join("bin").join("winmm.dll"))
+                .unwrap();
+            let problems = g.restore();
+            assert_eq!(problems.len(), 1, "{problems:?}");
+            assert!(work_dir(&root).join("journal.json").is_file());
+            drop(f);
+            assert_eq!(recover(&root), Some(Vec::new()));
+        }
+        #[cfg(not(windows))]
+        assert!(g.restore().is_empty());
+        let mut after = snapshot(&root);
+        after.retain(|(p, _, _)| !p.ends_with(".log"));
+        let mut before = before;
+        before.retain(|(p, _, _)| !p.ends_with(".log"));
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn guarded_places() {
+        let g = guarded("7952987A");
+        for want in [
+            "jaxe.ini",
+            "bin",
+            "mods",
+            "data\\7952987A\\saves",
+            "data\\7952987A\\settings.ini",
+        ] {
+            assert!(g.iter().any(|x| x == want), "{want}");
+        }
+        assert!(!g.iter().any(|x| x.contains("logs") || x.contains("cache")));
+        assert!(!guarded("").iter().any(|x| x.starts_with("data")));
+    }
+}

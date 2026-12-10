@@ -67,10 +67,32 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   Tools > Updates' check and shows it there). The window passes only a link's id; the address is fixed in
   `src-tauri/src/pcsetup.rs` (`link_target`). Support shows only once `SUPPORT_PAYPAL` there is filled in. A window
   under 680 pixels tall shows them in one row.
+- **Tune** (Home): the classic launcher's benchmark (`jaxe.ps1` `$TuneSteps`, `Measure-RunFps`, `Invoke-Tune`),
+  ported in `src-tauri/src/tune.rs`. The player picks a frame rate (30-120); the game runs once per step, up to six
+  steps from the profile's detail down to draw distance 0.5, grass 0.25, small objects 4, shadows and reflections
+  medium and the upscaler on Quality, each time at 1080p with DLSS (GeForce RTX) or FSR at native size, uncapped, no
+  frame generation, with scripted pad presses (`JAXE_INPUT_SCRIPT`: A at 45, 60, 75 and 90 s through the start
+  screens and Continue, the right stick turning the camera from 20 s). A run gets up to 7 minutes to reach the world
+  (a log line with 1000+ draws a frame), then 100 s in it, then the game is closed (ended after 25 s). Its frame
+  rate is the median of the engine's `fps, ... draws/frame` lines at 1500+ draws, from 40 s after the first, with 8
+  lines at least. Tune keeps the first (most detailed) step that reaches the target, else the fastest; with no
+  reading at all it suggests nothing. The window shows each step's frame rate against the target and the settings
+  taking it would change; nothing is saved until **Use these settings** (the classic launcher saved its pick by
+  itself). Before the first run it copies everything a start can change into `dataicity-tune` (`jaxe.ini`,
+  `profiles.json`, `bin\`, `mods\`, the add-ons' folders, the game's `settings.ini` and `launcher-wrote.ini`, the
+  saves and the game's storage) and puts it back after the last run, after Stop, a crash of the game, or (at the
+  launcher's next start) a crash or close of the launcher; a run's logs (`*.log`, `logs\`) and the shader cache are
+  kept. The runs' games are in a Windows job object, so they end with the launcher. The runs skip the rolling save
+  backup (Tune's copy covers the saves). Differences from the classic one: Stop; nothing applied by itself; field of
+  view, HDR, exposure, film grain, lens flares, sharpening and motion blur stay the player's (the classic one reset
+  every Detail row); no suggestion without a reading; a run past midnight still counts; everything put back.
 - `vicity.exe --info > info.json`: what the launcher detects (install, settings, PC, Auto), for bug reports.
 - `vicity.exe --plan`: what Play would hand the engine with the saved settings (environment, command line, the game's
   settings), as JSON; nothing is written or started.
 - `vicity.exe --play`: starts the game with the saved settings and no window (for a shortcut), as `jaxe.ps1 -NoGui`.
+- `vicity.exe --tune <fps> [--apply]`: Tune with no window (`jaxe.ps1 -Tune <fps>`); how far it is on the error
+  output, the report on the output. `--apply` saves the suggestion to `jaxe.ini` (without it nothing is saved).
+  Ctrl+C stops it; what it changed is put back either way.
 
 Keys: F5 or Ctrl+Enter plays, 1-8 switch pages, Esc closes a dialog or a list.
 
@@ -88,7 +110,8 @@ Put `vicity.exe` in the install folder, beside `jaxe.ps1` and `bin\`. It finds t
 `jaxe.ps1` in its own folder and the folders above it; `VICITY_ROOT` names another one.
 
 `pnpm dev` serves the UI alone at http://127.0.0.1:1420 with made-up data (no backend), for work on the look
-(`?support=0`: no PayPal link set; `?demo=files` game files that differ, `?demo=files&open=play` Play's warning);
+(`?support=0`: no PayPal link set; `?demo=files` game files that differ, `?demo=files&open=play` Play's warning;
+`?demo=tune-running`, `tune-done`, `tune-stopped`, `tune-none`, `tune-failed`: Tune's states);
 `pnpm tauri dev` runs the real window with hot reload.
 
 ## Checks
@@ -97,7 +120,9 @@ Put `vicity.exe` in the install folder, beside `jaxe.ps1` and `bin\`. It finds t
   OptiScaler's and VISE's ini files, the mods page (listing, turning off and on, adding, removing), the game files' check, the updater (versions, checksums, downloads cut short or changed, the package's
   entries, putting it in place and going back), the PC setup checks, and the Tools ports on temporary folders (both
   resets, settings export and import, profile slots, moving the shader cache and putting it back when a file fails,
-  save presets, another install's saves, sixm's checksums).
+  save presets, another install's saves, sixm's checksums), and Tune (`cargo test tune`: reading made-up log lines
+  in the engine's format, the choice and the suggestion, and on temporary folders putting everything back, after a
+  run, after the launcher stopped mid-run, with a file still in use, and with another window's Tune running).
 - `cargo test this_pc -- --ignored --nocapture`: this PC's setup checks as JSON (reads only).
 - `cargo test mods::tests::recycle_bin -- --ignored`: one small temporary file to the real recycle bin.
 - `cargo test --release verify::tests::game_folder -- --ignored --nocapture` (with `VICITY_ROOT` naming the
@@ -116,5 +141,5 @@ Put `vicity.exe` in the install folder, beside `jaxe.ps1` and `bin\`. It finds t
 
 1. Releases: publish `jaxe-v<version>.zip` with a `SHA256SUMS.txt` beside it (the updater installs nothing without
    it).
-2. Languages (the classic launcher's ten translations) and the Tune benchmark.
+2. Languages (the classic launcher's ten translations).
 3. Retire `jaxe.ps1` once nothing needs it.
