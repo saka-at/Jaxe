@@ -2097,6 +2097,45 @@ pub fn first_person(blake3_hex: &str, base: usize) {
     }
 }
 
+/// Redirects the call that makes the main viewport from the camera frame,
+/// if the image at `base` is a build we have it for: the four `fov_*`
+/// options (the settings file, the menu's rows) then widen the gameplay
+/// camera's field of view (`jaxe_hle::fov`; ported from larp,
+/// GPL-3.0-or-later, commit cd23ba3). Call before the title runs.
+pub fn field_of_view(blake3_hex: &str, base: usize) {
+    let Some(t) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.field_of_view.as_ref()) else {
+        tracing::warn!("hook: none for this build (field of view): the FOV options do nothing");
+        return;
+    };
+    // SAFETY: the table is for this exact image (its hash), mapped at `base`, and no title code runs yet; the
+    // call's bytes are compared before they are written.
+    match unsafe { jaxe_hle::fov::install(t, base) } {
+        Ok(()) => tracing::debug!("hook: the viewport's call at title+{:#x} (the FOV options)", t.viewport_call.rva),
+        Err(e) => tracing::warn!("hook: the viewport's call at title+{:#x} not placed: {e}; the FOV options do nothing", t.viewport_call.rva),
+    }
+}
+
+/// Redirects the call that builds the post-processing settings, if the
+/// image at `base` is a build we have it for: the `vignette`, `film_grain`
+/// and `lens_flares` options then leave those effects out while the title
+/// runs (`jaxe_hle::screenfx`; ported from larp, GPL-3.0-or-later, commits
+/// b55f492, be515ff and 0154d7f). Call before the title runs.
+pub fn screen_effects(blake3_hex: &str, base: usize) {
+    let Some(t) = jaxe_game::hooks::hooks(blake3_hex).and_then(|h| h.screen_effects.as_ref()) else {
+        tracing::warn!("hook: none for this build (screen effects): the vignette, film grain and lens flares options do nothing while the game runs");
+        return;
+    };
+    // SAFETY: the table is for this exact image (its hash), mapped at `base`, and no title code runs yet; the
+    // call's bytes are compared before they are written.
+    match unsafe { jaxe_hle::screenfx::install(t, base) } {
+        Ok(()) => tracing::debug!("hook: the post-processing build's call at title+{:#x} (vignette, film grain, lens flares)", t.build_call.rva),
+        Err(e) => tracing::warn!(
+            "hook: the post-processing build's call at title+{:#x} not placed: {e}; the vignette, film grain and lens flares options do nothing while the game runs",
+            t.build_call.rva
+        ),
+    }
+}
+
 /// Removes the title's per-frame camera turn clamp so motion vectors stay true in
 /// fast turns for upscalers and frame generation (`JAXE_TURN_LIMIT=1` restores
 /// it; ported from SAS 1.4.2, GPL-3.0-or-later).

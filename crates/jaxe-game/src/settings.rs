@@ -58,6 +58,25 @@ pub enum Target {
     /// Display language for the layer's menu, overlay and advisor
     /// (`jaxe_core::i18n`): index into `LANGUAGE_TAGS`, or `None` for auto.
     Language,
+    /// The gameplay camera's horizontal field of view at 16:9 in one view,
+    /// degrees (`jaxe_hle::fov`); default the title's own.
+    Fov(FovView),
+    /// The title's vignette (`jaxe_hle::screenfx`, and at start the final
+    /// pass's replacement, `jaxe_gpu::shader_replace`): 0 left out, 1 drawn.
+    Vignette,
+    /// The title's film grain (`jaxe_hle::screenfx`): 0 left out, 1 as the
+    /// title draws it.
+    FilmGrain,
+    /// The title's lens flares (`jaxe_hle::screenfx`): 0 left out, 1 as
+    /// the title draws them.
+    LensFlares,
+    /// HDR10 output (`jaxe_gpu::hdr`): 0 off, 1 on.
+    HdrOutput,
+    /// The SDR parts' brightness on an HDR10 output, nits (`jaxe_gpu::hdr`).
+    HdrPaperWhite,
+    /// The display's peak brightness as the title is told it, nits
+    /// (`jaxe_gpu::hdr`).
+    HdrPeakNits,
     /// A size, two u32 fields of the title's settings block: the width at
     /// `width_at`, the height at `height_at`. Its choices' values are
     /// [`size`]'s.
@@ -70,7 +89,8 @@ impl Target {
     /// title's value.
     pub const fn layer_default(self) -> Option<&'static str> {
         match self {
-            Target::Field { .. } | Target::OutputSize { .. } => None,
+            // The field of view's default is the title's own, as a field's is.
+            Target::Field { .. } | Target::OutputSize { .. } | Target::Fov(_) => None,
             Target::Upscaler => Some("DLSS where the card has it, else FSR"),
             Target::UpscalerScale => Some("performance"),
             Target::Sharpening => Some("off"),
@@ -82,6 +102,12 @@ impl Target {
             Target::TextureDetail => Some("full"),
             Target::Language => Some("English"),
             Target::FirstPerson => Some("off"),
+            // The launcher's Vignette switch (`JAXE_VIGNETTE`) decides: off unless it says on.
+            Target::Vignette => Some("as JAXE_VIGNETTE says, else off"),
+            Target::FilmGrain | Target::LensFlares => Some("on"),
+            Target::HdrOutput => Some("off"),
+            Target::HdrPaperWhite => Some("150"),
+            Target::HdrPeakNits => Some("the display's own"),
         }
     }
 
@@ -100,9 +126,25 @@ impl Target {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::FirstPerson
-            | Target::Language => false,
+            | Target::Language
+            | Target::Fov(_)
+            | Target::Vignette
+            | Target::FilmGrain
+            | Target::LensFlares
+            | Target::HdrOutput
+            | Target::HdrPaperWhite
+            | Target::HdrPeakNits => false,
         }
     }
+}
+
+/// The gameplay views that each have a field of view of their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FovView {
+    ThirdOnFoot,
+    ThirdVehicle,
+    FirstOnFoot,
+    FirstVehicle,
 }
 
 /// A size as one number, a [`Choice`]'s value for [`Target::OutputSize`]:
@@ -187,6 +229,50 @@ const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
 /// Custom 4 and Special 5, which are not offered).
 const QUALITY: &[Choice] = &[c("low", 0.0), c("medium", 1.0), c("high", 2.0), c("ultra", 3.0)];
 
+/// Horizontal degrees at 16:9, 80 to 120; `default` (the title's own,
+/// about 79 on foot in third person) is the narrowest.
+pub const FOV: &[Choice] = &[
+    c("80", 80.0),
+    c("85", 85.0),
+    c("90", 90.0),
+    c("95", 95.0),
+    c("100", 100.0),
+    c("105", 105.0),
+    c("110", 110.0),
+    c("115", 115.0),
+    c("120", 120.0),
+];
+
+/// The nits of the SDR parts on an HDR10 output: 200 is what both
+/// launchers' HDR switch sets, 150 the layer's default with nothing set.
+pub const PAPER_WHITE: &[Choice] = &[
+    c("80", 80.0),
+    c("100", 100.0),
+    c("120", 120.0),
+    c("150", 150.0),
+    c("200", 200.0),
+    c("250", 250.0),
+    c("300", 300.0),
+    c("350", 350.0),
+    c("400", 400.0),
+    c("500", 500.0),
+];
+
+/// Peak brightness told to the title, nits.
+pub const PEAK_NITS: &[Choice] = &[
+    c("400", 400.0),
+    c("600", 600.0),
+    c("800", 800.0),
+    c("1000", 1000.0),
+    c("1500", 1500.0),
+    c("2000", 2000.0),
+    c("4000", 4000.0),
+];
+
+const fn fov(key: &'static str, label: &'static str, about: &'static str, view: FovView) -> Setting {
+    Setting { key, page: Page::Picture, label, about, target: Target::Fov(view), choices: FOV, when: When::Now, env: None }
+}
+
 const fn field(at: usize, kind: Kind) -> Target {
     Target::Field { at, kind }
 }
@@ -207,8 +293,8 @@ const fn untested(
 /// title's graphics, advanced graphics and video parts: what the layer's
 /// presentation decides on this host (adapter and output, the other
 /// resolutions, refresh rate, the window, triple buffering) and the HDR
-/// fields (the layer presents HDR10 from `JAXE_HDR` and
-/// `JAXE_HDR_PAPER_WHITE`, and places SDR content at that white).
+/// fields (the layer presents HDR10 from its own `hdr`, `hdr_paper_white`
+/// and `hdr_peak_nits` options, and places SDR content at that white).
 pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "language",
@@ -396,6 +482,74 @@ pub const SETTINGS: &[Setting] = &[
         when: When::Now,
         env: Some("JAXE_FIRST_PERSON"),
     },
+    // Ported from larp (GPL-3.0-or-later), commit cd23ba3: the four views' fields of view.
+    fov("fov_third_on_foot", "FOV: third person, on foot", "Width of the view behind the character on foot, in horizontal degrees at 16:9. Default is the title's own. Game build 1.0.2.1 only. Exact for the title's normal view; where its camera is wider or tighter, so is yours.", FovView::ThirdOnFoot),
+    fov("fov_third_vehicle", "FOV: third person, vehicle", "Width of the view behind a vehicle you are in, in horizontal degrees at 16:9. Default is the title's own. Game build 1.0.2.1 only. Exact for the title's normal view; where its camera is wider or tighter, so is yours.", FovView::ThirdVehicle),
+    fov("fov_first_on_foot", "FOV: first person, on foot", "Width of the first-person view on foot, in horizontal degrees at 16:9. Default is the title's own. Game build 1.0.2.1 only. Exact for the title's normal view; where its camera is wider or tighter, so is yours.", FovView::FirstOnFoot),
+    fov("fov_first_vehicle", "FOV: first person, vehicle", "Width of the first-person view in a vehicle, in horizontal degrees at 16:9. Default is the title's own. Game build 1.0.2.1 only. Exact for the title's normal view; where its camera is wider or tighter, so is yours.", FovView::FirstVehicle),
+    // Ported from larp (GPL-3.0-or-later), commits b55f492, be515ff and 0154d7f: the screen effects.
+    Setting {
+        key: "vignette",
+        page: Page::Picture,
+        label: "Vignette",
+        about: "The darkened corners and edges of the picture. Off removes them at once; on draws the title's own (from the next start if this run started without). Default follows the launcher's Vignette switch (JAXE_VIGNETTE): off unless it says on.",
+        target: Target::Vignette,
+        choices: SWITCH,
+        when: When::Now,
+        // `JAXE_VIGNETTE` is the default's, not a value that fixes the row
+        // (`jaxe_hle::settings` `vignette_drawn`).
+        env: None,
+    },
+    Setting {
+        key: "film_grain",
+        page: Page::Picture,
+        label: "Film grain",
+        about: "Experimental: the noise the title lays over the picture. Off removes it. Not yet confirmed in game. Game build 1.0.2.1 only.",
+        target: Target::FilmGrain,
+        choices: SWITCH,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "lens_flares",
+        page: Page::Picture,
+        label: "Lens flares",
+        about: "Experimental: the flares bright lights and the sun leave on the lens. Off removes them. Not yet confirmed in game. Game build 1.0.2.1 only.",
+        target: Target::LensFlares,
+        choices: SWITCH,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "hdr",
+        page: Page::Picture,
+        label: "HDR10 output",
+        about: "The picture as HDR10 on a display Windows has in HDR mode; the title then makes its own HDR picture. Off is the SDR picture.",
+        target: Target::HdrOutput,
+        choices: SWITCH,
+        when: When::Start("the display is told to the title, and the swap chain's colour space chosen, once at start"),
+        env: Some("JAXE_HDR"),
+    },
+    Setting {
+        key: "hdr_paper_white",
+        page: Page::Picture,
+        label: "HDR paper white (nits)",
+        about: "How bright the SDR parts (the HUD and the menus) are on an HDR10 output. Works immediately without restarting. The launchers' HDR switch sets 200.",
+        target: Target::HdrPaperWhite,
+        choices: PAPER_WHITE,
+        when: When::Now,
+        env: Some("JAXE_HDR_PAPER_WHITE"),
+    },
+    Setting {
+        key: "hdr_peak_nits",
+        page: Page::Picture,
+        label: "HDR peak brightness (nits)",
+        about: "The display's peak brightness as the title is told it, which its HDR tone mapping aims at. Default is what the display reports.",
+        target: Target::HdrPeakNits,
+        choices: PEAK_NITS,
+        when: When::Start("the display is told to the title, and the swap chain's colour space chosen, once at start"),
+        env: Some("JAXE_HDR_MAX_NITS"),
+    },
     Setting {
         key: "scaling_mode",
         page: Page::Picture,
@@ -575,3 +729,84 @@ pub const SETTINGS: &[Setting] = &[
     untested("timecycle_quality", "Time-of-day quality", "Quality of the time-of-day effects.", 0x61c, Kind::I32, QUALITY, When::Now),
     untested("manual_mip_bias", "Texture level bias", "Texture level bias added by hand (below 0 sharper, above 0 blurrier).", 0x620, Kind::F32, &[c("-2", -2.0), c("-1", -1.0), c("-0.5", -0.5), c("0", 0.0), c("0.5", 0.5), c("1", 1.0)], When::Now),
 ];
+
+#[cfg(test)]
+mod picture_row_tests {
+    use super::*;
+
+    fn option(key: &str) -> &'static Setting {
+        SETTINGS.iter().find(|s| s.key == key).unwrap_or_else(|| panic!("no option {key}"))
+    }
+
+    #[test]
+    fn every_key_is_once_in_the_table() {
+        for (i, s) in SETTINGS.iter().enumerate() {
+            assert!(SETTINGS[i + 1..].iter().all(|o| o.key != s.key), "{} twice", s.key);
+        }
+    }
+
+    #[test]
+    fn the_four_fov_rows_are_80_to_120_degrees_live_with_the_titles_own_by_default() {
+        let views = [
+            ("fov_third_on_foot", FovView::ThirdOnFoot),
+            ("fov_third_vehicle", FovView::ThirdVehicle),
+            ("fov_first_on_foot", FovView::FirstOnFoot),
+            ("fov_first_vehicle", FovView::FirstVehicle),
+        ];
+        for (key, view) in views {
+            let s = option(key);
+            assert_eq!(s.target, Target::Fov(view));
+            assert_eq!(s.when, When::Now);
+            assert_eq!(s.env, None);
+            assert_eq!(s.target.layer_default(), None, "{key}: the title's own");
+            let values: Vec<f64> = s.choices.iter().map(|c| c.value).collect();
+            assert_eq!(values.first(), Some(&80.0));
+            assert_eq!(values.last(), Some(&120.0));
+            assert!(values.windows(2).all(|w| w[1] - w[0] == 5.0), "{key}: steps of 5");
+            for c in s.choices {
+                assert_eq!(c.text.parse::<f64>().ok(), Some(c.value), "{key}: {}", c.text);
+            }
+        }
+    }
+
+    #[test]
+    fn the_screen_effects_are_live_switches_drawn_unless_said_off() {
+        for (key, target) in
+            [("vignette", Target::Vignette), ("film_grain", Target::FilmGrain), ("lens_flares", Target::LensFlares)]
+        {
+            let s = option(key);
+            assert_eq!(s.target, target);
+            assert_eq!(s.when, When::Now);
+            // The menu and the file only: `JAXE_VIGNETTE` decides the
+            // vignette's default without fixing the row.
+            assert_eq!(s.env, None, "{key}");
+            assert_eq!(s.choices, SWITCH);
+            assert!(!target.in_block());
+        }
+        assert_eq!(Target::FilmGrain.layer_default(), Some("on"));
+        assert_eq!(Target::LensFlares.layer_default(), Some("on"));
+    }
+
+    #[test]
+    fn the_hdr_rows_take_their_variables_and_keep_the_paper_white_of_150_and_the_launchers_200() {
+        let hdr = option("hdr");
+        assert_eq!((hdr.target, hdr.env, hdr.choices), (Target::HdrOutput, Some("JAXE_HDR"), SWITCH));
+        assert!(matches!(hdr.when, When::Start(_)));
+        let white = option("hdr_paper_white");
+        assert_eq!((white.target, white.env, white.when), (Target::HdrPaperWhite, Some("JAXE_HDR_PAPER_WHITE"), When::Now));
+        assert_eq!(Target::HdrPaperWhite.layer_default(), Some("150"));
+        for nits in [150.0, 200.0] {
+            assert!(white.choices.iter().any(|c| c.value == nits), "{nits} is a choice");
+        }
+        assert!(white.choices.iter().all(|c| (80.0..=500.0).contains(&c.value)));
+        let peak = option("hdr_peak_nits");
+        assert_eq!((peak.target, peak.env), (Target::HdrPeakNits, Some("JAXE_HDR_MAX_NITS")));
+        assert!(matches!(peak.when, When::Start(_)));
+        assert!(peak.choices.iter().all(|c| (200.0..=10_000.0).contains(&c.value)));
+        for s in [white, peak] {
+            for c in s.choices {
+                assert_eq!(c.text.parse::<f64>().ok(), Some(c.value), "{}: {}", s.key, c.text);
+            }
+        }
+    }
+}

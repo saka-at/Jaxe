@@ -42,7 +42,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
 
 use jaxe_shader::emit::sites::{RTAS_VIEWS, SLOT_RT_COUNTS, SLOT_RTAS, USER_RTAS, is_rtas_slot};
 use jaxe_shader::emit::{
@@ -152,6 +152,76 @@ struct File {
 /// The usable files of the folder, or why the folder was not read.
 static FOLDER: OnceLock<Result<HashMap<(String, &'static str), File>, String>> = OnceLock::new();
 
+/// The variants in `vignette\` beside the folder's files, with the title's
+/// vignette, by the same key; their views and interface are their
+/// namesakes'.
+static VIGNETTE: OnceLock<HashMap<(String, &'static str), File>> = OnceLock::new();
+/// What the settings' `vignette` row asks of the final pass at start: 0
+/// nothing (`JAXE_VIGNETTE` decides), 1 none, 2 the title's.
+static VIGNETTE_ASKED: AtomicU8 = AtomicU8::new(0);
+/// Whether the variants with the vignette are used this run, fixed at the
+/// first use of a program that has one.
+static VIGNETTE_DRAWN: OnceLock<bool> = OnceLock::new();
+
+/// The settings' `vignette` row (`jaxe_hle::settings`): drawn, left out, or
+/// `None` for `JAXE_VIGNETTE`'s choice (`on` or `1` draws it; off by
+/// default). The final pass is made once, so what is asked before its
+/// first use is what this run draws.
+pub fn ask_vignette(drawn: Option<bool>) {
+    VIGNETTE_ASKED.store(
+        match drawn {
+            None => 0,
+            Some(false) => 1,
+            Some(true) => 2,
+        },
+        Relaxed,
+    );
+}
+
+/// Whether the vignette is drawn: the row's word, else the variable's.
+fn vignette_wanted(asked: u8, env_on: bool) -> bool {
+    match asked {
+        1 => false,
+        2 => true,
+        _ => env_on,
+    }
+}
+
+/// Whether the final pass of this run draws the title's vignette; `None`
+/// before it is first used.
+pub fn vignette_drawn() -> Option<bool> {
+    VIGNETTE_DRAWN.get().copied()
+}
+
+/// Whether a final pass made now would draw the vignette: the row as asked,
+/// else `JAXE_VIGNETTE`.
+pub fn vignette_would_draw() -> bool {
+    vignette_wanted(VIGNETTE_ASKED.load(Relaxed), vignette_env_on())
+}
+
+/// Whether the folder has the final pass with and without the vignette, so
+/// the row can choose between them at start.
+pub fn vignette_replaceable() -> bool {
+    VIGNETTE.get().is_some_and(|v| !v.is_empty())
+}
+
+fn vignette_env_on() -> bool {
+    std::env::var("JAXE_VIGNETTE").is_ok_and(|v| v == "on" || v == "1")
+}
+
+fn vignette_drawn_now() -> bool {
+    *VIGNETTE_DRAWN.get_or_init(|| {
+        let asked = VIGNETTE_ASKED.load(Relaxed);
+        let drawn = vignette_wanted(asked, vignette_env_on());
+        tracing::info!(
+            drawn,
+            by = if asked == 0 { "JAXE_VIGNETTE" } else { "the settings' vignette row" },
+            "shader replacements: the final pass's vignette"
+        );
+        drawn
+    })
+}
+
 /// Programs replaced; files refused (when the folder was read, or at a
 /// program's first use); files whose program does not translate.
 static REPLACED: AtomicU64 = AtomicU64::new(0);
@@ -183,7 +253,13 @@ struct Interface {
 /// The usable file for program `hash` of `stage`.
 fn file(hash: &str, stage: &str) -> Option<&'static File> {
     let stage = STAGES.iter().find(|s| s.0 == stage)?.0;
-    files().get(&(hash.to_owned(), stage))
+    let key = (hash.to_owned(), stage);
+    if let Some(variant) = VIGNETTE.get().and_then(|v| v.get(&key))
+        && vignette_drawn_now()
+    {
+        return Some(variant);
+    }
+    files().get(&key)
 }
 
 /// Reads the folder, once. Called at the start of `jaxe run` and
@@ -230,14 +306,22 @@ fn read(dir: &Path) -> Result<HashMap<(String, &'static str), File>, String> {
         paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "views"));
     let (interfaces, paths): (Vec<PathBuf>, Vec<PathBuf>) =
         paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "interface"));
-    // `JAXE_VIGNETTE=on`: the vignette is off by default (the final pass's replacement draws none); its variant
-    // with the title's vignette is in `vignette\` beside it and is read in its place.
-    let vignette = std::env::var("JAXE_VIGNETTE").is_ok_and(|v| v == "on" || v == "1");
+    // The vignette is off by default (the final pass's replacement draws none); its variant with the title's
+    // vignette is in `vignette\` beside it and is read too, used in its place when `JAXE_VIGNETTE=on` or the
+    // settings' `vignette` row says on ([`vignette_drawn_now`]).
+    let mut variants = HashMap::new();
     for path in paths {
-        let path = match path.file_name() {
-            Some(name) if vignette && dir.join("vignette").join(name).is_file() => dir.join("vignette").join(name),
-            _ => path,
-        };
+        if let Some(variant) = path.file_name().map(|name| dir.join("vignette").join(name)).filter(|v| v.is_file()) {
+            match load(&variant) {
+                Ok((key, file)) => {
+                    variants.insert(key, file);
+                }
+                Err(why) => {
+                    refused += 1;
+                    tracing::warn!(file = %variant.display(), "shader replacement refused: {why}; the one without the vignette is used");
+                }
+            }
+        }
         match load(&path) {
             Ok((key, file)) => {
                 files.insert(key, file);
@@ -299,6 +383,17 @@ fn read(dir: &Path) -> Result<HashMap<(String, &'static str), File>, String> {
             tracing::warn!(file = %path.display(), "shader replacement interface refused: {why}");
         }
     }
+    // A variant traces and is declared as its namesake; one without a usable namesake is not used.
+    variants.retain(|key, variant: &mut File| match files.get(key) {
+        Some(file) => {
+            variant.views = file.views.clone();
+            variant.heap = file.heap;
+            variant.interface = file.interface.clone();
+            true
+        }
+        None => false,
+    });
+    let _ = VIGNETTE.set(variants);
     REFUSED.fetch_add(refused, Relaxed);
     tracing::info!(
         folder = %dir.display(),
@@ -859,4 +954,19 @@ pub(crate) fn report() {
          from the layout), files refused (when the folder was read or at the program's first use), files for \
          programs that do not translate"
     );
+}
+
+#[cfg(test)]
+mod vignette_tests {
+    use super::vignette_wanted;
+
+    #[test]
+    fn the_row_decides_the_final_pass_and_its_default_is_jaxe_vignette() {
+        // Ported precedence (larp 0154d7f): what the row asks first, the
+        // variable with nothing asked.
+        assert!(!vignette_wanted(0, false), "off by default");
+        assert!(vignette_wanted(0, true), "JAXE_VIGNETTE=on, the launcher's switch");
+        assert!(vignette_wanted(2, false), "the row on");
+        assert!(!vignette_wanted(1, true), "the row off over the launcher's switch");
+    }
 }

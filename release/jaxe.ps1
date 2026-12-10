@@ -96,6 +96,7 @@ $Defaults = [ordered]@{
     CrashReports = 'Ask'; TesterKey = ''; AutoHideHelp = 'Off'; ShowUltraPill = 'Off'; Controls = 'Auto'; Overlay = 'Off'; Intro = 'Skip'; Ultrawide = 'Off'; Prompts = 'Auto'; FirstPerson = 'Off'; Hdr = 'Off'; FsrVersion = 'Auto'; RayTracing = 'Profile'; CrashData = 'Off'; Extra = ''; Shortcut = ''; CacheDir = ''; SmoothOnce = ''; Theme = 'Purple'; Language = 'English'; UiScale = 'Auto'; CrashSeen = ''; StreamBudget = 'Auto'; Vignette = 'Off'; CompileThreads = 'Auto'; Multiplayer = 'Off'; DepthOfField = 'Off'; Ultimate = 'On'; Mods = 'On'; ShaderOptSeen = ''
     D_texture_detail = 'Profile'; D_texture_streaming_quality = 'Profile'; D_lod_scale = 'Profile'; D_grass_lod = 'Profile'; D_small_cull_threshold = 'Profile'; D_directional_shadow_quality = 'Profile'; D_reflection_quality = 'Profile'; D_global_illumination_quality = 'Profile'; D_volumetrics_quality = 'Profile'; D_particle_quality = 'Profile'; D_hair_gpu_memory_budget = 'Profile'; D_rt_directional_shadows = 'Profile'; D_rt_dynamic_shadows = 'Profile'; D_motion_blur = 'Profile'; D_upscaler_sharpening = 'Profile'; D_exposure = 'Profile'
     DetailPreset = 'Profile'; RecommendSeen = ''
+    D_fov_third_on_foot = 'Profile'; D_fov_third_vehicle = 'Profile'; D_fov_first_on_foot = 'Profile'; D_fov_first_vehicle = 'Profile'; D_film_grain = 'Profile'; D_lens_flares = 'Profile'; D_hdr_paper_white = 'Profile'; D_hdr_peak_nits = 'Profile'
 }
 
 # Shader and pipeline cache: one shared folder for every jaxe install and version (%LOCALAPPDATA%\jaxe\cache, where
@@ -520,8 +521,10 @@ function Get-Launch($hw, $s) {
     if ($s.Vignette -eq 'On') { $e.JAXE_VIGNETTE = 'on' }
     # Depth of field: off by default (JAXE_DOF=on keeps the title's): a few programs translate again once.
     if ($s.DepthOfField -eq 'On') { $e.JAXE_DOF = 'on' }
-    # HDR10 output (needs Windows HDR on for the monitor; else the picture stays SDR). SDR menus/HUD at 200 nits.
-    if ($s.Hdr -eq 'On') { $e.JAXE_HDR = 1; $e.JAXE_HDR_PAPER_WHITE = 200 }
+    # HDR10 output (needs Windows HDR on for the monitor; else the picture stays SDR). SDR menus/HUD at 200 nits, in
+    # the game's settings file (its F10 row stays free to change it live); the Detail page's pick over it.
+    # Off is said too: the game's F10 HDR row would otherwise keep an 'on' from the settings file while the switch shows Off.
+    if ($s.Hdr -eq 'On') { $e.JAXE_HDR = 1; if (-not $game.ContainsKey('hdr_paper_white')) { $game['hdr_paper_white'] = '200' } } else { $e.JAXE_HDR = 0 }
     # Low end: fewer pipeline compile threads beside the game (less CPU and RAM at once).
     # (Only on smaller CPUs: on 12+ threads fewer workers only made the once-per-version compile slower.)
     if ($low -and $hw.Threads -lt 12) { $e.JAXE_PRELOAD_THREADS = 'medium' }
@@ -5453,7 +5456,7 @@ $help = @{
     RayTracing     = "The game's ray-traced lighting, reflections and shadows. Not a launcher choice: with it off the lighting turns black.`nOn: the game's own. Off: runs the Series S profile, the game's own mode without ray tracing (fastest, a little less detail).`nProfile: On with High end (Series X), Off with Low end (Series S)."
     CrashReports   = "After a crash, the launcher can send a crash report to the developers of this jaxe build: the newest logs and settings (what you were doing, why it crashed, this PC's graphics card, processor and memory), with your user name, the PC's name and network addresses taken out.`nAsk: asks at the next start after a crash. Always: sends without asking. Never: does not send; the launcher only offers to save the logs to your desktop."
     CrashData      = "Only when the game crashes ('device removed'): the driver keeps what the card was doing, so the log names the shader that crashed. A little slower. Turn it on, play until it crashes, then Tools > Save Logs and send the zip."
-    Hdr            = "HDR10 picture on an HDR monitor. Turn HDR on in Windows first (Settings > System > Display > Use HDR); without it the picture stays SDR.`nMenus and HUD sit at 200 nits (Advanced: JAXE_HDR_PAPER_WHITE=80..500). Frame generation works with it."
+    Hdr            = "HDR10 picture on an HDR monitor. Turn HDR on in Windows first (Settings > System > Display > Use HDR); without it the picture stays SDR.`nMenus and HUD sit at 200 nits (Detail > HDR paper white, or F10 in the game). Frame generation works with it."
     FirstPerson    = "Start in first-person view (the camera at the character's eyes). V (camera: near, far, first person) or the F10 menu switches it in the game."
     Prompts        = "Which button icons the game shows. Auto: PlayStation symbols with a DualSense/DualShock connected, key caps with Mouse and keyboard, else Xbox. Takes effect at the next start."
     Intro          = "Skip: straight into the game, past the startup videos. Play: shows them."
@@ -5461,6 +5464,14 @@ $help = @{
     StreamBudget   = "How much of the card's memory the game streams textures and buildings into. Auto: on 10 GB+ cards, the game's own pool (6236 MB Series X, 3977 MB Series S); on cards under 10 GB (e.g. 8 GB), keeps a fixed pool (2000 MB Series S / Low end, or up to a third of the card in Series X). Pick a 100 MB step (1600-6000 MB) to tune by hand. Blurry or late ground/walls: pick bigger. Frame rate halving after minutes: pick smaller."
     Mods           = "On: every .dll and .asi mod in the mods folder (Tools > Open Mods Folder) loads when the game starts, so mods can be shared without a build of their own. Off: none load (to test whether a mod causes a problem)."
     D_exposure     = "Brightness of the finished picture in steps (EV): below 0 darker, above 0 brighter. Drag the slider in 0.25 EV steps (-1.00 to +1.00). Profile: the profile's own. Also live in the game (F10 > Picture)."
+    D_film_grain   = "Experimental: the game's film grain (noise over the picture). Off removes it. Profile: as the game's settings file has it (on unless changed in F10). Also live in the game (F10 > Picture)."
+    D_lens_flares  = "Experimental: the flares bright lights and the sun leave on the lens. Off removes them. Profile: as the game's settings file has it (on unless changed in F10). Also live in the game (F10 > Picture)."
+    D_fov_third_on_foot = "Field of view behind the character on foot, in horizontal degrees at 16:9 (default: the game's own, about 79). Profile: as the game's settings file has it. Also live in the game (F10 > Picture)."
+    D_fov_third_vehicle = "Field of view behind a vehicle you are in, in horizontal degrees at 16:9 (default: the game's own). Profile: as the game's settings file has it. Also live in the game (F10 > Picture)."
+    D_fov_first_on_foot = "First-person field of view on foot, in horizontal degrees at 16:9 (default: the game's own). Profile: as the game's settings file has it. Also live in the game (F10 > Picture)."
+    D_fov_first_vehicle = "First-person field of view in a vehicle, in horizontal degrees at 16:9 (default: the game's own). Profile: as the game's settings file has it. Also live in the game (F10 > Picture)."
+    D_hdr_paper_white = "With HDR on: how bright menus and HUD are, in nits. Profile: 200 with HDR on; default: the game's own 150. Also live in the game (F10 > Picture)."
+    D_hdr_peak_nits = "With HDR on: the monitor's peak brightness as the game is told it, which its HDR tone mapping aims at (default: what the monitor reports). Profile: as the game's settings file has it. Takes effect at the next start."
     Extra          = "For testing: KEY=value pairs separated by ';' (only JAXE_ names), applied last over everything above. Leave empty unless told what to put here. Typing a JAXE_ name suggests switches; the Switches button lists them all."
 }
 
@@ -6293,6 +6304,14 @@ Add-Choice $pDe 'Vignette' 'Vignette' @('Off', 'On')
 Add-Choice $pDe 'Depth of field' 'DepthOfField' @('Off', 'On')
 Add-Slider $pDe 'Sharpening' 'D_upscaler_sharpening' @('Profile', 'off', '0.1', '0.2', '0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9', '1.0')
 Add-Slider $pDe 'Exposure (brightness)' 'D_exposure' @('Profile', '-1.0', '-0.75', '-0.5', '-0.25', '0.0', '+0.25', '+0.5', '+0.75', '+1.0')
+Add-Choice $pDe 'Film grain' 'D_film_grain' @('Profile', 'off', 'on')
+Add-Choice $pDe 'Lens flares' 'D_lens_flares' @('Profile', 'off', 'on')
+Add-Choice $pDe 'FOV: third person, on foot' 'D_fov_third_on_foot' @('Profile', 'default', '80', '85', '90', '95', '100', '105', '110', '115', '120')
+Add-Choice $pDe 'FOV: third person, vehicle' 'D_fov_third_vehicle' @('Profile', 'default', '80', '85', '90', '95', '100', '105', '110', '115', '120')
+Add-Choice $pDe 'FOV: first person, on foot' 'D_fov_first_on_foot' @('Profile', 'default', '80', '85', '90', '95', '100', '105', '110', '115', '120')
+Add-Choice $pDe 'FOV: first person, vehicle' 'D_fov_first_vehicle' @('Profile', 'default', '80', '85', '90', '95', '100', '105', '110', '115', '120')
+Add-Choice $pDe 'HDR paper white (nits)' 'D_hdr_paper_white' @('Profile', 'default', '80', '100', '120', '150', '200', '250', '300', '350', '400', '500')
+Add-Choice $pDe 'HDR peak brightness (nits)' 'D_hdr_peak_nits' @('Profile', 'default', '400', '600', '800', '1000', '1500', '2000', '4000')
 
 # ---- System ----
 $pSy = New-Page 'System' 'Window, controls and advanced switches.' 92

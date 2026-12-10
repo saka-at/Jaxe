@@ -13,10 +13,20 @@
 //! the chain's colour space and HDR10 metadata. HDR10 metadata carries
 //! Rec.2020/D65 and the display's mastering luminances.
 //!
+//! The settings' `hdr`, `hdr_paper_white` and `hdr_peak_nits` rows (F10 and
+//! `settings.ini`) ask for the same things as the variables. A variable
+//! wins over its row, and that is decided in one place for all three:
+//! `jaxe_hle::settings` gives the `ask_*` functions here the variable's
+//! value where one is set, else the row's. What was asked is then taken
+//! first for all three ([`hdr_wanted`], [`nits_wanted`]); the variable is
+//! read here only with nothing asked (a value the settings do not take).
+//! That rule is ported from larp (GPL-3.0-or-later), commits be515ff and
+//! 0154d7f.
+//!
 //! Ported from a GPL-3.0-or-later project.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
@@ -31,6 +41,88 @@ use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorF
 use windows::core::Interface;
 
 static HDR_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// What the settings ask of HDR10 output: 0 nothing, 1 off, 2 on.
+static HDR_ASKED: AtomicU8 = AtomicU8::new(0);
+/// The paper white the settings ask for, as an `f32`'s bits; 0 nothing.
+static PAPER_WHITE_ASKED: AtomicU32 = AtomicU32::new(0);
+/// The peak luminance the settings ask for, as an `f32`'s bits; 0 nothing
+/// (the display's own).
+static MAX_NITS_ASKED: AtomicU32 = AtomicU32::new(0);
+
+const PAPER_WHITE_RANGE: (f32, f32) = (80.0, 500.0);
+const MAX_NITS_RANGE: (f32, f32) = (200.0, 10_000.0);
+/// The paper white with nothing asked and no variable.
+const PAPER_WHITE_DEFAULT: f32 = 150.0;
+
+/// The settings' `hdr` row: on, off, or `None` for the default (the
+/// variable, else off). Read once, when the title asks for HDR mode
+/// ([`display_info`]), so it is for the next start; the settings ask before
+/// a title thread runs.
+pub fn ask_hdr(on: Option<bool>) {
+    HDR_ASKED.store(
+        match on {
+            None => 0,
+            Some(false) => 1,
+            Some(true) => 2,
+        },
+        Ordering::Relaxed,
+    );
+}
+
+/// The settings' `hdr_paper_white` row, in nits; `None` for the default
+/// (the variable, else 150). Live: read at every present.
+pub fn ask_paper_white(nits: Option<f32>) {
+    PAPER_WHITE_ASKED.store(asked_bits(nits, PAPER_WHITE_RANGE), Ordering::Relaxed);
+}
+
+/// The settings' `hdr_peak_nits` row: the peak luminance the title is told
+/// the display has, which its own tone mapping aims at; `None` for the
+/// display's own (the variable, else what DXGI reports). Read once
+/// ([`display_info`]), so it is for the next start.
+pub fn ask_max_nits(nits: Option<f32>) {
+    MAX_NITS_ASKED.store(asked_bits(nits, MAX_NITS_RANGE), Ordering::Relaxed);
+}
+
+/// A value asked for as kept in its atomic: within `range`, 0 for none or
+/// one that is not a number.
+fn asked_bits(nits: Option<f32>, range: (f32, f32)) -> u32 {
+    match nits {
+        Some(v) if v.is_finite() => v.clamp(range.0, range.1).to_bits(),
+        _ => 0,
+    }
+}
+
+/// What [`asked_bits`] kept.
+fn asked_nits(bits: u32) -> Option<f32> {
+    (bits != 0).then(|| f32::from_bits(bits))
+}
+
+/// A number of nits: what the settings ask (the variable's value where one
+/// is set, else the row's), else the variable as read here, as
+/// [`hdr_wanted`] decides on and off.
+fn nits_wanted(asked: Option<f32>, env: Option<f32>) -> Option<f32> {
+    asked.or(env)
+}
+
+/// Whether HDR10 output is on: what the settings ask (0 nothing, 1 off,
+/// 2 on), else the variable.
+fn hdr_wanted(asked: u8, env_on: bool) -> bool {
+    match asked {
+        1 => false,
+        2 => true,
+        _ => env_on,
+    }
+}
+
+/// A number of nits a variable gives: none for one that is not a number,
+/// else the number within `range`.
+fn env_nits(value: Option<&str>, range: (f32, f32)) -> Option<f32> {
+    value
+        .and_then(|s| s.trim().parse::<f32>().ok())
+        .filter(|v| v.is_finite())
+        .map(|n| n.clamp(range.0, range.1))
+}
 
 /// A plane colour space the title's present call did not give us (or one we
 /// could not read).
@@ -76,10 +168,13 @@ impl Display {
     }
 }
 
-/// Whether HDR10 output was opted in via `JAXE_HDR=1`.
+/// Whether HDR10 output was opted in, by the settings' `hdr` row or
+/// `JAXE_HDR=1` (the variable through the settings, or read here with
+/// nothing asked).
 pub fn hdr_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("JAXE_HDR").is_ok_and(|v| asked_on(&v)))
+    let env_on = *ON.get_or_init(|| std::env::var("JAXE_HDR").is_ok_and(|v| asked_on(&v)));
+    hdr_wanted(HDR_ASKED.load(Ordering::Relaxed), env_on)
 }
 
 /// Whether a `JAXE_HDR` value asks for HDR: `1`, with spaces around it left
@@ -93,17 +188,13 @@ pub fn hdr_active() -> bool {
     HDR_ACTIVE.load(Ordering::Relaxed)
 }
 
-/// SDR UI paper white brightness in nits on an HDR10 output (`JAXE_HDR_PAPER_WHITE`, 80..=500, default 150).
+/// SDR UI paper white brightness in nits on an HDR10 output: what the
+/// settings ask (the `hdr_paper_white` row, or `JAXE_HDR_PAPER_WHITE`
+/// through it), else the variable (80..=500), else 150.
 pub fn paper_white() -> f32 {
-    static NITS: OnceLock<f32> = OnceLock::new();
-    *NITS.get_or_init(|| {
-        std::env::var("JAXE_HDR_PAPER_WHITE")
-            .ok()
-            .and_then(|s| s.trim().parse::<f32>().ok())
-            .filter(|v| v.is_finite())
-            .unwrap_or(150.0)
-            .clamp(80.0, 500.0)
-    })
+    static NITS: OnceLock<Option<f32>> = OnceLock::new();
+    let env = *NITS.get_or_init(|| env_nits(std::env::var("JAXE_HDR_PAPER_WHITE").ok().as_deref(), PAPER_WHITE_RANGE));
+    nits_wanted(asked_nits(PAPER_WHITE_ASKED.load(Ordering::Relaxed)), env).unwrap_or(PAPER_WHITE_DEFAULT)
 }
 
 fn output_desc() -> Option<DXGI_OUTPUT_DESC1> {
@@ -135,6 +226,7 @@ pub fn display_info() -> Option<[f32; 3]> {
             return None;
         };
         tracing::info!(
+            asked_by = if HDR_ASKED.load(Ordering::Relaxed) == 2 { "the settings (the hdr row, or JAXE_HDR through it)" } else { "JAXE_HDR" },
             color_space = d.ColorSpace.0,
             min_nits = d.MinLuminance,
             max_nits = d.MaxLuminance,
@@ -148,10 +240,8 @@ pub fn display_info() -> Option<[f32; 3]> {
             );
             return None;
         }
-        let override_max = std::env::var("JAXE_HDR_MAX_NITS")
-            .ok()
-            .and_then(|v| v.trim().parse::<f32>().ok())
-            .map(|n| n.clamp(200.0, 10_000.0));
+        let env_max = env_nits(std::env::var("JAXE_HDR_MAX_NITS").ok().as_deref(), MAX_NITS_RANGE);
+        let override_max = nits_wanted(asked_nits(MAX_NITS_ASKED.load(Ordering::Relaxed)), env_max);
         let min = if d.MinLuminance > 0.0 && d.MinLuminance.is_finite() {
             d.MinLuminance
         } else {
@@ -460,6 +550,56 @@ mod tests {
     const R10: DXGI_FORMAT = DXGI_FORMAT_R10G10B10A2_UNORM;
     const R8: DXGI_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
     const R16F: DXGI_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
+
+    #[test]
+    fn on_off_paper_white_and_peak_are_decided_the_same_way() {
+        // What the settings ask goes first for each (they hand over the
+        // variable's value where one is set), the variable read here last.
+        assert_eq!(nits_wanted(Some(200.0), Some(150.0)), Some(200.0));
+        assert_eq!(nits_wanted(None, Some(150.0)), Some(150.0));
+        assert_eq!(nits_wanted(None, None), None);
+        assert!(!hdr_wanted(1, true), "the row's off over the variable read here");
+        assert!(hdr_wanted(2, false));
+        assert!(hdr_wanted(0, true) && !hdr_wanted(0, false), "nothing asked: the variable");
+    }
+
+    #[test]
+    fn a_value_asked_for_or_given_is_kept_within_its_range_and_none_is_none() {
+        assert_eq!(asked_nits(asked_bits(None, PAPER_WHITE_RANGE)), None);
+        assert_eq!(asked_nits(asked_bits(Some(f32::NAN), PAPER_WHITE_RANGE)), None);
+        assert_eq!(asked_nits(asked_bits(Some(200.0), PAPER_WHITE_RANGE)), Some(200.0));
+        assert_eq!(asked_nits(asked_bits(Some(20.0), PAPER_WHITE_RANGE)), Some(80.0));
+        assert_eq!(asked_nits(asked_bits(Some(99_999.0), MAX_NITS_RANGE)), Some(10_000.0));
+        assert_eq!(env_nits(None, MAX_NITS_RANGE), None);
+        assert_eq!(env_nits(Some("bright"), MAX_NITS_RANGE), None);
+        assert_eq!(env_nits(Some(" 1450 "), MAX_NITS_RANGE), Some(1450.0));
+        assert_eq!(env_nits(Some("50"), MAX_NITS_RANGE), Some(200.0));
+        assert_eq!(env_nits(Some("2000"), PAPER_WHITE_RANGE), Some(500.0));
+    }
+
+    #[test]
+    fn the_paper_white_is_150_with_nothing_asked_or_set_and_follows_the_row_at_once() {
+        // `JAXE_HDR_PAPER_WHITE` is not set in the tests.
+        if std::env::var_os("JAXE_HDR_PAPER_WHITE").is_some() {
+            return;
+        }
+        ask_paper_white(None);
+        assert_eq!(paper_white(), 150.0);
+        ask_paper_white(Some(250.0));
+        assert_eq!(paper_white(), 250.0);
+        ask_paper_white(None);
+        assert_eq!(paper_white(), 150.0);
+    }
+
+    #[test]
+    fn the_hdr_row_is_kept_as_asked() {
+        ask_hdr(Some(true));
+        assert_eq!(HDR_ASKED.load(Ordering::Relaxed), 2);
+        ask_hdr(Some(false));
+        assert_eq!(HDR_ASKED.load(Ordering::Relaxed), 1);
+        ask_hdr(None);
+        assert_eq!(HDR_ASKED.load(Ordering::Relaxed), 0);
+    }
 
     #[test]
     fn hdr_is_asked_for_by_1_with_spaces_around_it() {

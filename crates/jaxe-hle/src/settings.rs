@@ -100,6 +100,8 @@ impl Opt {
                     Target::Upscaler | Target::FrameGenerator => {
                         jaxe_core::i18n::text("menu.default.dlss_or_fsr").to_owned()
                     }
+                    Target::Vignette => jaxe_core::i18n::text("menu.default.vignette").to_owned(),
+                    Target::HdrPeakNits => jaxe_core::i18n::text("menu.default.display_peak").to_owned(),
                     _ => display_choice(self.def.target, ours),
                 };
                 format!("{default_word} ({ours_label})")
@@ -242,6 +244,15 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "2" if s.target == Target::TextureDetail => Some(2.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
+        // A switch: 0, off, false, no or 1, on, true, yes (`JAXE_HDR=1`, the launchers').
+        Target::HdrOutput => switch_value(&text),
+        // Nits, any number of the variable's range (as `jaxe_gpu::hdr` always took these variables).
+        Target::HdrPaperWhite => nits_value(&text, 80.0, 500.0),
+        Target::HdrPeakNits => nits_value(&text, 200.0, 10_000.0),
+        // No variable fixes these (`jaxe_game::settings`); by their text if one did.
+        Target::Fov(_) | Target::Vignette | Target::FilmGrain | Target::LensFlares => {
+            s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value)
+        }
         Target::Language => {
             let trimmed = text.trim();
             if trimmed.eq_ignore_ascii_case("auto") || trimmed.eq_ignore_ascii_case("system") {
@@ -262,8 +273,28 @@ fn env(s: &Setting) -> Option<(String, f64)> {
     }
 }
 
+/// A switch's value as a variable gives it: `0`, `off`, `false`, `no` or
+/// `1`, `on`, `true`, `yes`, any case, the spaces around it left out.
+fn switch_value(text: &str) -> Option<f64> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "0" | "off" | "false" | "no" => Some(0.0),
+        "1" | "on" | "true" | "yes" => Some(1.0),
+        _ => None,
+    }
+}
+
+/// A variable's number of nits, brought within `least` to `most`; none if
+/// it is no number.
+fn nits_value(text: &str, least: f64, most: f64) -> Option<f64> {
+    text.trim().parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(least, most))
+}
+
 /// Gives the layer the value of one of its own options that takes effect
 /// while the title runs (`None`: its default); nothing for the others.
+///
+/// The HDR rows are given the variable's value where one is set, else the
+/// row's ([`Opt::written`]), so a variable wins over its row the same way
+/// for all three (ported from larp, GPL-3.0-or-later, commit 0154d7f).
 fn ours(target: Target, value: Option<f64>) {
     use jaxe_gpu::reflex::{self, Mode};
     match target {
@@ -283,6 +314,17 @@ fn ours(target: Target, value: Option<f64>) {
         Target::FrameGenerator => jaxe_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => jaxe_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
+        Target::Fov(view) => crate::fov::set(view, value.map(|v| v as f32)),
+        Target::Vignette => {
+            crate::screenfx::set(crate::screenfx::Effect::Vignette, value == Some(0.0));
+            // The final pass's replacement, for the run's first use of it.
+            jaxe_gpu::shader_replace::ask_vignette(value.map(|v| v >= 0.5));
+        }
+        Target::FilmGrain => crate::screenfx::set(crate::screenfx::Effect::FilmGrain, value == Some(0.0)),
+        Target::LensFlares => crate::screenfx::set(crate::screenfx::Effect::LensFlares, value == Some(0.0)),
+        Target::HdrOutput => jaxe_gpu::hdr::ask_hdr(value.map(|v| v >= 0.5)),
+        Target::HdrPaperWhite => jaxe_gpu::hdr::ask_paper_white(value.map(|v| v as f32)),
+        Target::HdrPeakNits => jaxe_gpu::hdr::ask_max_nits(value.map(|v| v as f32)),
         Target::Language => {
             const LANG_TAGS: [&str; 7] = ["en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW"];
             let tag = match value {
@@ -321,9 +363,22 @@ fn display_choice(target: Target, text: &str) -> String {
 }
 
 /// How one of the layer's own options stands, where it can say: a line
-/// for the menu, empty with nothing to say.
-fn ours_status(target: Target) -> String {
+/// for the menu, empty with nothing to say. `value` is what this run puts
+/// in ([`Opt::written`]).
+fn ours_status(target: Target, value: Option<f64>) -> String {
+    use crate::screenfx;
+    let text = |key: &str| jaxe_core::i18n::text(key).to_owned();
     match target {
+        Target::Fov(_) if !crate::fov::hooked() => text("menu.status.not_hooked"),
+        Target::Vignette => vignette_status(value == Some(0.0)).map(text).unwrap_or_default(),
+        Target::FilmGrain | Target::LensFlares if !screenfx::hooked() => text("menu.status.not_hooked"),
+        Target::HdrPaperWhite if !jaxe_gpu::hdr::hdr_active() => text("menu.status.hdr_inactive"),
+        Target::Fov(_)
+        | Target::FilmGrain
+        | Target::LensFlares
+        | Target::HdrOutput
+        | Target::HdrPaperWhite
+        | Target::HdrPeakNits => String::new(),
         Target::Reflex => jaxe_gpu::reflex::status(),
         Target::FrameGeneration => jaxe_gpu::dlssfg::status(),
         Target::Upscaler | Target::UpscalerScale => jaxe_gpu::dlss::status(),
@@ -335,6 +390,29 @@ fn ours_status(target: Target) -> String {
         Target::Language | Target::FirstPerson | Target::Field { .. } | Target::OutputSize { .. } => {
             String::new()
         }
+    }
+}
+
+/// The vignette row's line: off is at once through the post-processing
+/// hook; otherwise the final pass, chosen at start, decides until the next
+/// start, and without that choice (no replacement folder) only the hook
+/// can take it away.
+fn vignette_status(off: bool) -> Option<&'static str> {
+    use jaxe_gpu::shader_replace as replace;
+    if off && crate::screenfx::hooked() {
+        return None;
+    }
+    if !replace::vignette_replaceable() {
+        return off.then_some("menu.status.not_hooked");
+    }
+    let wants = replace::vignette_would_draw();
+    match replace::vignette_drawn() {
+        Some(drawn) if drawn != wants => Some(if wants {
+            "menu.status.vignette_next_start"
+        } else {
+            "menu.status.vignette_gone_next_start"
+        }),
+        _ => None,
     }
 }
 
@@ -714,6 +792,13 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::FirstPerson
+            | Target::Fov(_)
+            | Target::Vignette
+            | Target::FilmGrain
+            | Target::LensFlares
+            | Target::HdrOutput
+            | Target::HdrPaperWhite
+            | Target::HdrPeakNits
             | Target::Language => None,
         }
     }
@@ -752,6 +837,13 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::FirstPerson
+            | Target::Fov(_)
+            | Target::Vignette
+            | Target::FilmGrain
+            | Target::LensFlares
+            | Target::HdrOutput
+            | Target::HdrPaperWhite
+            | Target::HdrPeakNits
             | Target::Language => {}
         }
     }
