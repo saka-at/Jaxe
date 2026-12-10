@@ -245,28 +245,63 @@ pub fn capacities(blake3_hex: &str, base: usize) {
             }
         }
     }
-    // SAFETY (every patch below): the table is for this exact image (its
-    // hash), mapped at `base`; each patch replaces bytes it compares
-    // first with as many, and no title code runs yet.
+    // SAFETY (every read and patch below): the table is for this exact
+    // image (its hash), mapped at `base`; each patch replaces bytes it
+    // compares first with as many, and no title code runs yet.
+    let site = |rva: usize, len: usize| unsafe { std::slice::from_raw_parts((base + rva) as *const u8, len) };
+    // The heap's size is a u64 of a table, all of it the value: only its
+    // bound is checked (the allocator's u32 offsets).
     let heap = c
         .wc_heap
         .iter()
-        .filter(|&&(rva, size)| match unsafe {
-            jaxe_loader::patch(base + rva, &size.to_le_bytes(), &WC_HEAP.to_le_bytes())
-        } {
-            Ok(()) => true,
-            Err(e) => {
+        .filter(|&&(rva, size)| {
+            let Some((found, wanted)) = capacity_in_place(site(rva, 8), &size.to_le_bytes(), 0..8, WC_HEAP, 1 << 32)
+            else {
+                let e = jaxe_loader::DetourError::OtherCode(base + rva);
                 tracing::warn!("hook: write-combined heap size at title+{rva:#x} not patched: {e}");
-                false
+                return false;
+            };
+            if found != size {
+                tracing::info!(
+                    "hook: write-combined heap size at title+{rva:#x} is {found:#x} in place of the console's {size:#x} (another patch's): {wanted:#x} now, the larger of it and ours ({WC_HEAP:#x})"
+                );
+            }
+            if found == wanted {
+                return true;
+            }
+            match unsafe { jaxe_loader::patch(base + rva, &found.to_le_bytes(), &wanted.to_le_bytes()) } {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::warn!("hook: write-combined heap size at title+{rva:#x} not patched: {e}");
+                    false
+                }
             }
         })
         .count();
     tracing::debug!(
-        "hook: write-combined heap of {WC_HEAP:#x} bytes in {heap} of {} rows of the title's sizes",
+        "hook: write-combined heap of at least {WC_HEAP:#x} bytes in {heap} of {} rows of the title's sizes",
         c.wc_heap.len()
     );
 
-    let table = match jaxe_loader::near_data(base + c.alias_page_table, ALIAS_PAGES as usize * 8) {
+    // The alias pool's count in place at each model's instruction, read
+    // before the table is sized: one count for both (the larger of ours
+    // and any in place), since the layer knows the pool by its count.
+    let code = |opcode: u8, n: u32| {
+        let mut code = [opcode; 5];
+        code[1..].copy_from_slice(&n.to_le_bytes());
+        code
+    };
+    let found: Vec<_> = c
+        .alias_pages
+        .iter()
+        .map(|&(rva, opcode, count)| {
+            capacity_in_place(site(rva, 5), &code(opcode, count), 1..5, ALIAS_PAGES.into(), 0x1_0000)
+        })
+        .collect();
+    // Under 0x10000 by the bound above.
+    let alias_pages = found.iter().flatten().map(|&(_, wanted)| wanted as u32).fold(ALIAS_PAGES, u32::max);
+
+    let table = match jaxe_loader::near_data(base + c.alias_page_table, alias_pages as usize * 8) {
         Ok(table) => table,
         Err(e) => {
             tracing::warn!("hook: alias pool not enlarged: {e}");
@@ -307,13 +342,24 @@ pub fn capacities(blake3_hex: &str, base: usize) {
     let pages = c
         .alias_pages
         .iter()
-        .filter(|&&(rva, opcode, count)| {
-            let code = |n: u32| {
-                let mut code = [opcode; 5];
-                code[1..].copy_from_slice(&n.to_le_bytes());
-                code
+        .zip(&found)
+        .filter(|&(&(rva, opcode, count), found)| {
+            let Some((found, _)) = *found else {
+                let e = jaxe_loader::DetourError::OtherCode(base + rva);
+                tracing::warn!("hook: alias pool page count at title+{rva:#x} not patched: {e}");
+                return false;
             };
-            match unsafe { jaxe_loader::patch(base + rva, &code(count), &code(ALIAS_PAGES)) } {
+            // Under 0x10000 by the bound above.
+            let found = found as u32;
+            if found != count {
+                tracing::info!(
+                    "hook: alias pool page count at title+{rva:#x} is {found:#x} in place of the console's {count:#x} (another patch's): {alias_pages:#x} now, the larger of it, the other model's and ours ({ALIAS_PAGES:#x})"
+                );
+            }
+            if found == alias_pages {
+                return true;
+            }
+            match unsafe { jaxe_loader::patch(base + rva, &code(opcode, found), &code(opcode, alias_pages)) } {
                 Ok(()) => true,
                 Err(e) => {
                     tracing::warn!("hook: alias pool page count at title+{rva:#x} not patched: {e}");
@@ -323,13 +369,79 @@ pub fn capacities(blake3_hex: &str, base: usize) {
         })
         .count();
     if pages > 0 {
-        jaxe_hle::alias_pool_pages(ALIAS_PAGES as usize);
+        jaxe_hle::alias_pool_pages(alias_pages as usize);
     }
     tracing::debug!(
-        "hook: alias pool of {ALIAS_PAGES:#x} pages ({} MiB) in {pages} of {} console models' counts, its page table moved to {table:#x}",
-        ALIAS_PAGES as usize >> 4,
+        "hook: alias pool of {alias_pages:#x} pages ({} MiB) in {pages} of {} console models' counts, its page table moved to {table:#x}",
+        alias_pages as usize >> 4,
         c.alias_pages.len()
     );
+}
+
+/// A capacity's site, `found`, against the bytes the hook was written for,
+/// `expected`: the same but for the little-endian immediate at `imm`
+/// (another patch of the title, the ultrawide mod's, may raise or lower a
+/// size before ours) gives the immediate in place and the larger of it and
+/// `ours`. Anything else, or an immediate of `limit` or more (more than the
+/// title's code that takes it holds), gives `None`: not patched.
+fn capacity_in_place(
+    found: &[u8],
+    expected: &[u8],
+    imm: std::ops::Range<usize>,
+    ours: u64,
+    limit: u64,
+) -> Option<(u64, u64)> {
+    if found.len() != expected.len() || imm.end > found.len() || imm.len() > 8 {
+        return None;
+    }
+    let same = |r: std::ops::Range<usize>| found[r.clone()] == expected[r];
+    if !same(0..imm.start) || !same(imm.end..found.len()) {
+        return None;
+    }
+    let mut value = [0u8; 8];
+    value[..imm.len()].copy_from_slice(&found[imm]);
+    let value = u64::from_le_bytes(value);
+    (value < limit).then_some((value, value.max(ours)))
+}
+
+#[cfg(test)]
+mod capacity_tests {
+    use super::capacity_in_place;
+
+    // `mov esi, 0x2c60`, as the hook was written for.
+    const MOV: [u8; 5] = [0xBE, 0x60, 0x2C, 0x00, 0x00];
+
+    #[test]
+    fn the_same_instruction_gives_ours_when_larger() {
+        assert_eq!(capacity_in_place(&MOV, &MOV, 1..5, 0x8000, 0x1_0000), Some((0x2C60, 0x8000)));
+    }
+
+    #[test]
+    fn another_immediate_is_accepted_smaller_or_larger() {
+        let smaller = [0xBE, 0x00, 0x40, 0x00, 0x00];
+        assert_eq!(capacity_in_place(&smaller, &MOV, 1..5, 0x8000, 0x1_0000), Some((0x4000, 0x8000)));
+        let larger = [0xBE, 0x00, 0xC0, 0x00, 0x00];
+        assert_eq!(capacity_in_place(&larger, &MOV, 1..5, 0x8000, 0x1_0000), Some((0xC000, 0xC000)));
+    }
+
+    #[test]
+    fn another_instruction_is_refused() {
+        // `mov eax, 0x2c60`, a jump over it, and too short a site.
+        assert_eq!(capacity_in_place(&[0xB8, 0x60, 0x2C, 0x00, 0x00], &MOV, 1..5, 0x8000, 0x1_0000), None);
+        assert_eq!(capacity_in_place(&[0xE9, 0x10, 0x20, 0x30, 0x40], &MOV, 1..5, 0x8000, 0x1_0000), None);
+        assert_eq!(capacity_in_place(&MOV[..4], &MOV, 1..5, 0x8000, 0x1_0000), None);
+    }
+
+    #[test]
+    fn an_immediate_past_the_limit_is_refused() {
+        let wraps = [0xBE, 0x00, 0x00, 0x01, 0x00];
+        assert_eq!(capacity_in_place(&wraps, &MOV, 1..5, 0x8000, 0x1_0000), None);
+        let heap = 0x4FD0_0000u64.to_le_bytes();
+        let found = 0x1_0000_0000u64.to_le_bytes();
+        assert_eq!(capacity_in_place(&found, &heap, 0..8, 0xF000_0000, 1 << 32), None);
+        let found = 0x6000_0000u64.to_le_bytes();
+        assert_eq!(capacity_in_place(&found, &heap, 0..8, 0xF000_0000, 1 << 32), Some((0x6000_0000, 0xF000_0000)));
+    }
 }
 
 /// The title's functions as they were, for the detours below, and where
