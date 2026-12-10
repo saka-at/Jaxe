@@ -84,6 +84,7 @@ $Defaults = [ordered]@{
     FrameRate = 'Profile'; FrameGen = 'Off'; AntiLag = 'Off'; CrashFix = 'Auto'; Compile = 'Smooth'; ModMenu = 'On'; Window = 'Borderless'
     CrashReports = 'Ask'; TesterKey = ''; AutoHideHelp = 'Off'; ShowUltraPill = 'Off'; Controls = 'Auto'; Overlay = 'Off'; Intro = 'Skip'; Ultrawide = 'Off'; Prompts = 'Auto'; FirstPerson = 'Off'; Hdr = 'Off'; FsrVersion = 'Auto'; RayTracing = 'Profile'; CrashData = 'Off'; Extra = ''; Shortcut = ''; CacheDir = ''; SmoothOnce = ''; Theme = 'Purple'; Language = 'English'; UiScale = 'Auto'; CrashSeen = ''; StreamBudget = 'Auto'; Vignette = 'Off'; CompileThreads = 'Auto'; Multiplayer = 'Off'; DepthOfField = 'Off'; Ultimate = 'On'; Mods = 'On'; ShaderOptSeen = ''
     D_texture_detail = 'Profile'; D_texture_streaming_quality = 'Profile'; D_lod_scale = 'Profile'; D_grass_lod = 'Profile'; D_small_cull_threshold = 'Profile'; D_directional_shadow_quality = 'Profile'; D_reflection_quality = 'Profile'; D_global_illumination_quality = 'Profile'; D_volumetrics_quality = 'Profile'; D_particle_quality = 'Profile'; D_hair_gpu_memory_budget = 'Profile'; D_rt_directional_shadows = 'Profile'; D_rt_dynamic_shadows = 'Profile'; D_motion_blur = 'Profile'; D_upscaler_sharpening = 'Profile'; D_exposure = 'Profile'
+    DetailPreset = 'Profile'; RecommendSeen = ''
 }
 
 # Shader and pipeline cache: one shared folder for every jaxe install and version (%LOCALAPPDATA%\jaxe\cache, where
@@ -194,6 +195,35 @@ $UltraGame = @{
     texture_streaming_quality = 'ultra'; directional_shadow_quality = 'ultra'; reflection_quality = 'ultra'
     volumetrics_quality = 'ultra'; particle_quality = 'ultra'; hair_gpu_memory_budget = 'ultra'; rt_directional_shadows = 'ultra'
     global_illumination_quality = 'high'
+}
+
+# Detail presets, potato to ultra (Detail > Detail preset; the launcher's launch.rs DETAIL_PRESETS): each the whole
+# set of the game's own settings in place of the profile's ('default' for a key it leaves out; every key is one of
+# $GameKeys, so leaving a preset writes the title's own back). Low is Low end's, Ultra is Ultra's, High the title's own
+# (High end). Ray-tracing structures at low from Potato to Medium and ray-traced sun shadows never below medium are
+# ported from larp DropItLikeItsHot (GPL-3.0-or-later; its 1.2.3: 32.8 fps and 3.2 long frames a minute against 28.8
+# and 10.3, RTX 5080 at 1440p); the five steps follow VIctory-xmem's presets (GPL-3.0-or-later).
+$PresetGame = @{
+    Potato = @{
+        texture_detail = '2 levels down'; lod_scale = '0.5'; grass_lod = '0.25'; small_cull_threshold = '4'
+        volumetrics_quality = 'low'; directional_shadow_quality = 'low'; reflection_quality = 'low'; particle_quality = 'low'
+        hair_gpu_memory_budget = 'low'; texture_streaming_quality = 'low'; global_illumination_quality = 'medium'
+        rt_directional_shadows = 'medium'; bvh_quality = 'low'
+    }
+    Low = @{
+        texture_detail = '1 level down'; lod_scale = '0.5'; grass_lod = '0.25'; small_cull_threshold = '2'
+        volumetrics_quality = 'low'; directional_shadow_quality = 'low'; reflection_quality = 'low'; particle_quality = 'low'
+        hair_gpu_memory_budget = 'low'; texture_streaming_quality = 'low'; global_illumination_quality = 'medium'
+        bvh_quality = 'low'
+    }
+    Medium = @{
+        texture_detail = 'full'; lod_scale = '0.75'; grass_lod = '0.5'; small_cull_threshold = '1'
+        volumetrics_quality = 'medium'; directional_shadow_quality = 'medium'; reflection_quality = 'medium'; particle_quality = 'medium'
+        hair_gpu_memory_budget = 'medium'; texture_streaming_quality = 'medium'; global_illumination_quality = 'medium'
+        bvh_quality = 'low'
+    }
+    High = @{}
+    Ultra = $UltraGame
 }
 
 # Auto: Low end below 12 GB of video memory or 24 GB of RAM.
@@ -335,7 +365,10 @@ function Get-Launch($hw, $s) {
     $low = $prof -eq 'Low end'
     $ultra = $prof -eq 'Ultra'
     $e = [ordered]@{}; $opti = $null
-    $game = @{}; foreach ($k in $GameKeys) { $game[$k] = if ($ultra -and $UltraGame[$k]) { $UltraGame[$k] } elseif ($low -and $LowGame[$k]) { $LowGame[$k] } elseif (-not $low -and $HighGame[$k]) { $HighGame[$k] } else { 'default' } }
+    # A Detail preset in place of the profile's detail.
+    $preset = Remove-Star $s.DetailPreset
+    $pg = if ($preset -and $PresetGame.ContainsKey($preset)) { $PresetGame[$preset] } else { $null }
+    $game = @{}; foreach ($k in $GameKeys) { $game[$k] = if ($null -ne $pg) { if ($pg[$k]) { $pg[$k] } else { 'default' } } elseif ($ultra -and $UltraGame[$k]) { $UltraGame[$k] } elseif ($low -and $LowGame[$k]) { $LowGame[$k] } elseif (-not $low -and $HighGame[$k]) { $HighGame[$k] } else { 'default' } }
     # The Detail page's picks over the profile's (each written to the game's settings file).
     # Motion blur off by default on both profiles (players asked; it smears at these frame rates).
     $game['motion_blur'] = 'off'
@@ -507,6 +540,7 @@ function Get-Launch($hw, $s) {
     # Testing: JAXE_CARD_BUDGET_MB=<MB> in Extra runs the game as if the card's budget were that (an 8 GB card's ~7000).
     if ($s.Extra -match 'JAXE_CARD_BUDGET_MB=(\d+)') { $cmd += @('--card-budget', $Matches[1]) }
     $sum = "$prof  |  $console, $(if ($res -eq 'Game') { "game's own size" } else { $res }), $(if ($up -eq 'Game') { "game's FSR" } else { "$up $uq" }), $rate fps"
+    if ($null -ne $pg) { $sum += ", $preset detail" }
     if ($fgPick -ne 'Off') { $sum += " + $($fgPick) frame gen" }
     if ($s.Compile -eq 'Smooth') { $sum += ', smooth compiles' }
     if ($s.ModMenu -eq 'On') { $sum += ', mod menu' }
@@ -1496,6 +1530,7 @@ lbl.AntiLag|Anti-Lag 2 (AMD)
 lbl.Hdr|HDR
 lbl.StreamBudget|Memoria de streaming
 lbl.CrashFix|Correcci\u00f3n de fallos AMD
+lbl.DetailPreset|Preajuste de detalle
 lbl.D_texture_detail|Texturas
 lbl.D_texture_streaming_quality|Streaming de texturas
 lbl.D_lod_scale|Detalle del mundo (LOD)
@@ -1556,6 +1591,7 @@ help.AutoHideHelp|Off (predeterminado): mantiene visible la barra de ayuda infer
 help.Language|El idioma de los textos del propio launcher: pesta\u00f1as, t\u00edtulos, etiquetas, ayuda y botones. Cambia al instante, sin reiniciar. Los textos que a\u00fan no tienen traducci\u00f3n siguen en ingl\u00e9s.
 help.ModMenu|Men\u00fa de mods VISE y extensor de scripts (de terceros, MIT; se descarga una vez). F4 o Insert lo abre. Incluye 3 mods Luau en bin\\scripts (Autosave cada 5 min, logros EarnedIt F5, Nap Mod en bancos/sillas; Herramientas > Abrir scripts de VISE). Solo un jugador sin conexi\u00f3n.\nOff: no se carga en absoluto.
 help.Ultrawide|Renderiza en tama\u00f1o ultrapanor\u00e1mico con el campo de visi\u00f3n y el HUD correctos (un mod gratuito de la comunidad, descargado una vez de su autor).\nAuto: el tama\u00f1o propio de este monitor (solo si es m\u00e1s ancho que 16:9). Off: 16:9 con barras negras a los lados. M\u00e1s pesado que 16:9: comb\u00ednalo con FSR o XeSS.\nPuede romper el mapa de pausa; ponlo en Off si algo se ve mal.
+help.DetailPreset|El detalle propio del juego en cinco pasos, en lugar del del perfil: Potato, Low (como Low end), Medium, High (el propio del juego), Ultra (como Ultra). Profile: el del perfil. Las filas de abajo siguen mandando sobre \u00e9l.
 help.D_texture_detail|Nitidez de las texturas. Menos ahorra memoria de v\u00eddeo (tarjetas de 8 GB: 1 nivel menos).
 help.D_texture_streaming_quality|Con qu\u00e9 rapidez y cantidad el juego carga texturas. M\u00e1s requiere m\u00e1s memoria de v\u00eddeo y velocidad de disco.
 help.D_lod_scale|A qu\u00e9 distancia los edificios y objetos conservan todo su detalle. Menos es m\u00e1s r\u00e1pido (0.5 = +2 a 3 fps).
@@ -1809,6 +1845,7 @@ lbl.AntiLag|Anti-Lag 2 (AMD)
 lbl.Hdr|HDR
 lbl.StreamBudget|M\u00e9moire de streaming
 lbl.CrashFix|Correctif plantages AMD
+lbl.DetailPreset|Pr\u00e9r\u00e9glage de d\u00e9tail
 lbl.D_texture_detail|Textures
 lbl.D_texture_streaming_quality|Streaming des textures
 lbl.D_lod_scale|D\u00e9tail du monde (LOD)
@@ -1869,6 +1906,7 @@ help.AutoHideHelp|Off (par d\u00e9faut) : garde la barre d'aide du bas visible s
 help.Language|La langue des textes du launcher lui-m\u00eame : onglets, titres, libell\u00e9s, aide et boutons. Elle change aussit\u00f4t, sans red\u00e9marrer. Les textes sans traduction restent en anglais.
 help.ModMenu|Menu de mods VISE et extension de scripts (tiers, MIT ; t\u00e9l\u00e9charg\u00e9 une fois). F4 ou Insert l'ouvre. Inclut 3 mods Luau dans bin\\scripts (Autosave toutes les 5 min, succ\u00e8s EarnedIt F5, Nap Mod sur bancs/chaises ; Outils > Ouvrir les scripts VISE). Solo hors ligne uniquement.\nOff : pas charg\u00e9 du tout.
 help.Ultrawide|Rend en taille ultra-large avec le bon champ de vision et le bon HUD (un mod communautaire gratuit, t\u00e9l\u00e9charg\u00e9 une fois depuis son auteur).\nAuto : la taille de cet \u00e9cran (seulement s'il est plus large que 16:9). Off : 16:9 avec bandes noires sur les c\u00f4t\u00e9s. Plus lourd que le 16:9 : \u00e0 associer \u00e0 FSR ou XeSS.\nPeut casser la carte de pause ; mettez Off si quelque chose semble anormal.
+help.DetailPreset|Le d\u00e9tail propre du jeu en cinq paliers, \u00e0 la place de celui du profil : Potato, Low (comme Low end), Medium, High (celui du jeu), Ultra (comme Ultra). Profile : celui du profil. Les lignes ci-dessous l'emportent toujours.
 help.D_texture_detail|Nettet\u00e9 des textures. Moins \u00e9conomise la m\u00e9moire vid\u00e9o (cartes 8 Go : 1 niveau en dessous).
 help.D_texture_streaming_quality|Vitesse et quantit\u00e9 de textures charg\u00e9es en continu. Plus exige plus de m\u00e9moire vid\u00e9o et de vitesse de disque.
 help.D_lod_scale|\u00c0 quelle distance les b\u00e2timents et objets gardent leur plein d\u00e9tail. Moins est plus rapide (0.5 = +2 \u00e0 3 FPS).
@@ -2122,6 +2160,7 @@ lbl.AntiLag|Anti-Lag 2 (AMD)
 lbl.Hdr|HDR
 lbl.StreamBudget|Mem\u00f3ria de streaming
 lbl.CrashFix|Corre\u00e7\u00e3o de falhas AMD
+lbl.DetailPreset|Predefini\u00e7\u00e3o de detalhe
 lbl.D_texture_detail|Texturas
 lbl.D_texture_streaming_quality|Streaming de texturas
 lbl.D_lod_scale|Detalhe do mundo (LOD)
@@ -2182,6 +2221,7 @@ help.AutoHideHelp|Off (padr\u00e3o): mant\u00e9m a barra de ajuda inferior vis\u
 help.Language|O idioma dos textos do pr\u00f3prio launcher: abas, t\u00edtulos, r\u00f3tulos, ajuda e bot\u00f5es. Muda na hora, sem reiniciar. Textos ainda sem tradu\u00e7\u00e3o continuam em ingl\u00eas.
 help.ModMenu|Menu de mods VISE e extensor de scripts (de terceiros, MIT; baixado uma vez). F4 ou Insert abre. Inclui 3 mods Luau em bin\\scripts (Autosave a cada 5 min, conquistas EarnedIt F5, Nap Mod em bancos/cadeiras; Ferramentas > Abrir scripts VISE). S\u00f3 single player offline.\nOff: n\u00e3o carrega de jeito nenhum.
 help.Ultrawide|Renderiza em tamanho ultrawide com o campo de vis\u00e3o e a HUD corretos (um mod gratuito da comunidade, baixado uma vez do autor).\nAuto: o tamanho deste monitor (s\u00f3 se for mais largo que 16:9). Off: 16:9 com barras pretas nas laterais. Mais pesado que 16:9: combine com FSR ou XeSS.\nPode quebrar o mapa de pausa; deixe em Off se algo parecer errado.
+help.DetailPreset|O detalhe do pr\u00f3prio jogo em cinco n\u00edveis, no lugar do perfil: Potato, Low (como Low end), Medium, High (o do jogo), Ultra (como Ultra). Profile: o do perfil. As linhas abaixo continuam valendo sobre ele.
 help.D_texture_detail|Nitidez das texturas. Menos economiza mem\u00f3ria de v\u00eddeo (placas de 8 GB: 1 n\u00edvel abaixo).
 help.D_texture_streaming_quality|Com que rapidez e quantidade o jogo carrega texturas. Mais exige mais mem\u00f3ria de v\u00eddeo e velocidade de disco.
 help.D_lod_scale|A que dist\u00e2ncia pr\u00e9dios e objetos mant\u00eam o detalhe total. Menos \u00e9 mais r\u00e1pido (0.5 = +2 a 3 FPS).
@@ -2435,6 +2475,7 @@ lbl.AntiLag|Anti-Lag 2 (AMD)
 lbl.Hdr|HDR
 lbl.StreamBudget|\u6d41\u5f0f\u5185\u5b58
 lbl.CrashFix|AMD \u5d29\u6e83\u4fee\u590d
+lbl.DetailPreset|\u7ec6\u8282\u9884\u8bbe
 lbl.D_texture_detail|\u7eb9\u7406
 lbl.D_texture_streaming_quality|\u7eb9\u7406\u6d41\u9001
 lbl.D_lod_scale|\u4e16\u754c\u7ec6\u8282 (LOD)
@@ -2509,6 +2550,7 @@ help.Language|\u542f\u52a8\u5668\u81ea\u8eab\u6587\u5b57\u7684\u8bed\u8a00\uff1a
 help.UiScale|\u7f29\u653e\u6574\u4e2a\u542f\u52a8\u5668\u754c\u9762\uff08\u5b57\u4f53\u3001\u884c\u9ad8\u3001\u4fa7\u8fb9\u680f\u3001\u5361\u7247\u548c\u6309\u94ae\uff09\uff0c\u9002\u914d 1080p\u30011440p \u6216 4K \u663e\u793a\u5668\u3002Auto \u4f1a\u968f\u7a97\u53e3\u5bbd\u5ea6\u5e73\u6ed1\u7f29\u653e\u3002
 help.ModMenu|VISE \u6a21\u7ec4\u83dc\u5355\u4e0e\u811a\u672c\u6269\u5c55\u5668\uff08\u7b2c\u4e09\u65b9\uff0cMIT \u534f\u8bae\uff1b\u4ec5\u4e0b\u8f7d\u4e00\u6b21\uff09\u3002\u6309 F4 \u6216 Insert \u6253\u5f00\u3002\u5185\u542b 3 \u4e2a\u6346\u7ed1\u7684 Luau \u6a21\u7ec4\uff0c\u4f4d\u4e8e bin\\scripts\uff08\u6bcf 5 \u5206\u949f Autosave\u3001EarnedIt F5 \u6210\u5c31\u3001\u957f\u6905/\u6905\u5b50\u4e0a\u7684 Nap Mod\uff1b\u5de5\u5177 > \u6253\u5f00 VISE \u811a\u672c\u6587\u4ef6\u5939\uff09\u3002\u4ec5\u9650\u79bb\u7ebf\u5355\u4eba\u6e38\u620f\u3002\nOff\uff1a\u5b8c\u5168\u4e0d\u52a0\u8f7d\u3002
 help.Ultrawide|\u4ee5\u8d85\u5bbd\u5c3a\u5bf8\u6e32\u67d3\uff0c\u5e76\u4f7f\u7528\u6b63\u786e\u7684\u89c6\u91ce\u548c HUD\uff08\u514d\u8d39\u7684\u793e\u533a\u6a21\u7ec4\uff0c\u4ece\u4f5c\u8005\u5904\u4e0b\u8f7d\u4e00\u6b21\uff09\u3002\nAuto\uff1a\u4f7f\u7528\u672c\u663e\u793a\u5668\u81ea\u8eab\u7684\u5c3a\u5bf8\uff08\u4ec5\u5f53\u6bd4 16:9 \u66f4\u5bbd\u65f6\uff09\u3002Off\uff1a16:9\uff0c\u4e24\u4fa7\u7559\u9ed1\u8fb9\u3002\u6bd4 16:9 \u66f4\u5403\u6027\u80fd\uff1a\u5efa\u8bae\u642d\u914d FSR \u6216 XeSS\u3002\n\u53ef\u80fd\u4f1a\u7834\u574f\u6682\u505c\u5730\u56fe\uff1b\u5982\u679c\u663e\u793a\u5f02\u5e38\u8bf7\u8bbe\u4e3a Off\u3002
+help.DetailPreset|\u6e38\u620f\u81ea\u8eab\u7ec6\u8282\u7684\u4e94\u6863\u9884\u8bbe\uff0c\u66ff\u4ee3\u914d\u7f6e\u6863\u7684\u7ec6\u8282\uff1aPotato\u3001Low\uff08\u540c Low end\uff09\u3001Medium\u3001High\uff08\u6e38\u620f\u81ea\u8eab\uff09\u3001Ultra\uff08\u540c Ultra\uff09\u3002Profile\uff1a\u4f7f\u7528\u914d\u7f6e\u6863\u7684\u3002\u4e0b\u65b9\u5404\u9879\u4ecd\u4f18\u5148\u4e8e\u5b83\u3002
 help.D_texture_detail|\u7eb9\u7406\u6e05\u6670\u5ea6\u3002\u8c03\u4f4e\u53ef\u8282\u7701\u663e\u5b58\uff088 GB \u663e\u5361\uff1a\u964d\u4e00\u7ea7\uff09\u3002
 help.D_texture_streaming_quality|\u6e38\u620f\u6d41\u9001\u7eb9\u7406\u7684\u901f\u5ea6\u548c\u6570\u91cf\u3002\u8d8a\u9ad8\u8d8a\u9700\u8981\u66f4\u591a\u663e\u5b58\u548c\u78c1\u76d8\u901f\u5ea6\u3002
 help.D_lod_scale|\u5efa\u7b51\u548c\u7269\u4f53\u5728\u591a\u8fdc\u5904\u4fdd\u6301\u5b8c\u6574\u7ec6\u8282\u3002\u8d8a\u4f4e\u8d8a\u5feb\uff080.5 = \u7ea6 +2 \u5230 3 fps\uff09\u3002
@@ -2751,6 +2793,7 @@ lbl.AntiLag|Anti-Lag 2 (AMD)
 lbl.Hdr|HDR
 lbl.StreamBudget|\u4e32\u6d41\u8a18\u61b6\u9ad4
 lbl.CrashFix|AMD \u5d29\u6f70\u4fee\u6b63
+lbl.DetailPreset|\u7d30\u7bc0\u9810\u8a2d
 lbl.D_texture_detail|\u6750\u8cea
 lbl.D_texture_streaming_quality|\u6750\u8cea\u4e32\u6d41
 lbl.D_lod_scale|\u4e16\u754c\u7d30\u7bc0 (LOD)
@@ -2825,6 +2868,7 @@ help.Language|\u555f\u52d5\u5668\u81ea\u8eab\u6587\u5b57\u7684\u8a9e\u8a00\uff1a
 help.UiScale|\u7e2e\u653e\u6574\u500b\u555f\u52d5\u5668\u4ecb\u9762\uff08\u5b57\u578b\u3001\u884c\u9ad8\u3001\u5074\u908a\u6b04\u3001\u5361\u7247\u548c\u6309\u9215\uff09\uff0c\u9069\u914d 1080p\u30011440p \u6216 4K \u87a2\u5e55\u3002Auto \u6703\u96a8\u8996\u7a97\u5bec\u5ea6\u5e73\u6ed1\u7e2e\u653e\u3002
 help.ModMenu|VISE \u6a21\u7d44\u9078\u55ae\u8207\u8173\u672c\u64f4\u5145\u5668\uff08\u7b2c\u4e09\u65b9\uff0cMIT \u6388\u6b0a\uff1b\u50c5\u4e0b\u8f09\u4e00\u6b21\uff09\u3002\u6309 F4 \u6216 Insert \u958b\u555f\u3002\u5167\u542b 3 \u500b\u6346\u7d81\u7684 Luau \u6a21\u7d44\uff0c\u4f4d\u65bc bin\\scripts\uff08\u6bcf 5 \u5206\u9418 Autosave\u3001EarnedIt F5 \u6210\u5c31\u3001\u9577\u6905/\u6905\u5b50\u4e0a\u7684 Nap Mod\uff1b\u5de5\u5177 > \u958b\u555f VISE \u8173\u672c\u8cc7\u6599\u593e\uff09\u3002\u50c5\u9650\u96e2\u7dda\u55ae\u4eba\u904a\u6232\u3002\nOff\uff1a\u5b8c\u5168\u4e0d\u8f09\u5165\u3002
 help.Ultrawide|\u4ee5\u8d85\u5bec\u5c3a\u5bf8\u6e32\u67d3\uff0c\u4e26\u4f7f\u7528\u6b63\u78ba\u7684\u8996\u91ce\u548c HUD\uff08\u514d\u8cbb\u7684\u793e\u7fa4\u6a21\u7d44\uff0c\u5f9e\u4f5c\u8005\u8655\u4e0b\u8f09\u4e00\u6b21\uff09\u3002\nAuto\uff1a\u4f7f\u7528\u672c\u87a2\u5e55\u81ea\u8eab\u7684\u5c3a\u5bf8\uff08\u50c5\u7576\u6bd4 16:9 \u66f4\u5bec\u6642\uff09\u3002Off\uff1a16:9\uff0c\u5169\u5074\u7559\u9ed1\u908a\u3002\u6bd4 16:9 \u66f4\u5403\u6548\u80fd\uff1a\u5efa\u8b70\u642d\u914d FSR \u6216 XeSS\u3002\n\u53ef\u80fd\u6703\u7834\u58de\u66ab\u505c\u5730\u5716\uff1b\u5982\u679c\u986f\u793a\u7570\u5e38\u8acb\u8a2d\u70ba Off\u3002
+help.DetailPreset|\u904a\u6232\u672c\u8eab\u7d30\u7bc0\u7684\u4e94\u6a94\u9810\u8a2d\uff0c\u53d6\u4ee3\u8a2d\u5b9a\u6a94\u7684\u7d30\u7bc0\uff1aPotato\u3001Low\uff08\u540c Low end\uff09\u3001Medium\u3001High\uff08\u904a\u6232\u672c\u8eab\uff09\u3001Ultra\uff08\u540c Ultra\uff09\u3002Profile\uff1a\u4f7f\u7528\u8a2d\u5b9a\u6a94\u7684\u3002\u4e0b\u65b9\u5404\u9805\u4ecd\u512a\u5148\u65bc\u5b83\u3002
 help.D_texture_detail|\u6750\u8cea\u6e05\u6670\u5ea6\u3002\u8abf\u4f4e\u53ef\u7bc0\u7701\u986f\u793a\u8a18\u61b6\u9ad4\uff088 GB \u986f\u793a\u5361\uff1a\u964d\u4e00\u7d1a\uff09\u3002
 help.D_texture_streaming_quality|\u904a\u6232\u4e32\u6d41\u6750\u8cea\u7684\u901f\u5ea6\u548c\u6578\u91cf\u3002\u8d8a\u9ad8\u8d8a\u9700\u8981\u66f4\u591a\u986f\u793a\u8a18\u61b6\u9ad4\u548c\u78c1\u789f\u901f\u5ea6\u3002
 help.D_lod_scale|\u5efa\u7bc9\u548c\u7269\u4ef6\u5728\u591a\u9060\u8655\u4fdd\u6301\u5b8c\u6574\u7d30\u7bc0\u3002\u8d8a\u4f4e\u8d8a\u5feb\uff080.5 = \u7d04 +2 \u5230 3 fps\uff09\u3002
@@ -3068,6 +3112,7 @@ lbl.AntiLag|Anti-Lag 2 (AMD)
 lbl.Hdr|HDR
 lbl.StreamBudget|\uc2a4\ud2b8\ub9ac\ubc0d \uba54\ubaa8\ub9ac
 lbl.CrashFix|AMD \ud06c\ub798\uc2dc \uc218\uc815
+lbl.DetailPreset|\ub514\ud14c\uc77c \ud504\ub9ac\uc14b
 lbl.D_texture_detail|\ud14d\uc2a4\ucc98
 lbl.D_texture_streaming_quality|\ud14d\uc2a4\ucc98 \uc2a4\ud2b8\ub9ac\ubc0d
 lbl.D_lod_scale|\uc6d4\ub4dc \ub514\ud14c\uc77c (LOD)
@@ -3142,6 +3187,7 @@ help.Language|\ub7f0\ucc98 \uc790\uccb4 \ud14d\uc2a4\ud2b8(\ud0ed, \uc81c\ubaa9,
 help.UiScale|1080p, 1440p, 4K \ub514\uc2a4\ud50c\ub808\uc774\uc5d0 \ub9de\uac8c \ub7f0\ucc98 UI \uc804\uccb4(\uae00\uaf34, \ud589 \ub192\uc774, \uc0ac\uc774\ub4dc\ubc14, \uce74\ub4dc, \ubc84\ud2bc)\uc758 \ud06c\uae30\ub97c \uc870\uc808\ud569\ub2c8\ub2e4. Auto\ub294 \ucc3d \ub108\ube44\uc5d0 \ub530\ub77c \ubd80\ub4dc\ub7fd\uac8c \uc870\uc808\ub429\ub2c8\ub2e4.
 help.ModMenu|VISE \ubaa8\ub4dc \uba54\ub274 \ubc0f \uc2a4\ud06c\ub9bd\ud2b8 \ud655\uc7a5\uae30\uc785\ub2c8\ub2e4(\uc11c\ub4dc\ud30c\ud2f0, MIT \ub77c\uc774\uc120\uc2a4. \ud55c \ubc88\ub9cc \ub2e4\uc6b4\ub85c\ub4dc). F4 \ub610\ub294 Insert\ub85c \uc5fd\ub2c8\ub2e4. bin\\scripts\uc5d0 Luau \ubaa8\ub4dc 3\uac1c\uac00 \ud3ec\ud568\ub418\uc5b4 \uc788\uc2b5\ub2c8\ub2e4(5\ubd84\ub9c8\ub2e4 Autosave, EarnedIt F5 \uc5c5\uc801, \ubca4\uce58/\uc758\uc790\uc5d0\uc11c \uc4f0\ub294 Nap Mod. \ub3c4\uad6c > VISE \uc2a4\ud06c\ub9bd\ud2b8 \ud3f4\ub354 \uc5f4\uae30). \uc624\ud504\ub77c\uc778 \uc2f1\uae00 \ud50c\ub808\uc774 \uc804\uc6a9\uc785\ub2c8\ub2e4.\nOff: \uc544\uc608 \ubd88\ub7ec\uc624\uc9c0 \uc54a\uc2b5\ub2c8\ub2e4.
 help.Ultrawide|\uc62c\ubc14\ub978 \uc2dc\uc57c\uac01\uacfc HUD\ub85c \uc6b8\ud2b8\ub77c\uc640\uc774\ub4dc \ud06c\uae30\uc5d0\uc11c \ub80c\ub354\ub9c1\ud569\ub2c8\ub2e4(\ubb34\ub8cc \ucee4\ubba4\ub2c8\ud2f0 \ubaa8\ub4dc\uc774\uba70 \uc81c\uc791\uc790 \uc0ac\uc774\ud2b8\uc5d0\uc11c \ud55c \ubc88 \ub2e4\uc6b4\ub85c\ub4dc).\nAuto: \uc774 \ubaa8\ub2c8\ud130 \uc790\uccb4 \ud06c\uae30\ub97c \uc0ac\uc6a9\ud569\ub2c8\ub2e4(16:9\ubcf4\ub2e4 \ub113\uc744 \ub54c\ub9cc). Off: 16:9, \uc591\uc606\uc5d0 \uac80\uc740 \ub760. 16:9\ubcf4\ub2e4 \ubd80\ub2f4\uc774 \ud06c\ubbc0\ub85c FSR \ub610\ub294 XeSS\uc640 \ud568\uaed8 \uc4f0\uc138\uc694.\n\uc77c\uc2dc\uc815\uc9c0 \uc9c0\ub3c4\uac00 \uae68\uc9c8 \uc218 \uc788\uc2b5\ub2c8\ub2e4. \uc774\uc0c1\ud558\uac8c \ubcf4\uc774\uba74 Off\ub85c \ubc14\uafb8\uc138\uc694.
+help.DetailPreset|\ud504\ub85c\ud544 \ub300\uc2e0 \uac8c\uc784 \uc790\uccb4 \ub514\ud14c\uc77c\uc744 \ub2e4\uc12f \ub2e8\uacc4\ub85c \uc124\uc815\ud569\ub2c8\ub2e4: Potato, Low(Low end\uc640 \uac19\uc74c), Medium, High(\uac8c\uc784 \uae30\ubcf8\uac12), Ultra(Ultra\uc640 \uac19\uc74c). Profile: \ud504\ub85c\ud544\uc758 \uac12. \uc544\ub798 \ud56d\ubaa9\uc774 \uc5ec\uc804\ud788 \uc6b0\uc120\ud569\ub2c8\ub2e4.
 help.D_texture_detail|\ud14d\uc2a4\ucc98 \uc120\uba85\ub3c4\uc785\ub2c8\ub2e4. \ub0ae\ucd9c\uc218\ub85d \ube44\ub514\uc624 \uba54\ubaa8\ub9ac\ub97c \uc544\ub08d\ub2c8\ub2e4(VRAM 8 GB \uadf8\ub798\ud53d\uce74\ub4dc: \ud55c \ub2e8\uacc4 \ub0ae\ucda4).
 help.D_texture_streaming_quality|\uac8c\uc784\uc774 \ud14d\uc2a4\ucc98\ub97c \uc5bc\ub9c8\ub098 \ube60\ub974\uac8c, \uc5bc\ub9c8\ub098 \ub9ce\uc774 \uc2a4\ud2b8\ub9ac\ubc0d\ud558\ub294\uc9c0 \uc815\ud569\ub2c8\ub2e4. \ub192\uc744\uc218\ub85d \ube44\ub514\uc624 \uba54\ubaa8\ub9ac\uc640 \ub514\uc2a4\ud06c \uc18d\ub3c4\uac00 \ub354 \ud544\uc694\ud569\ub2c8\ub2e4.
 help.D_lod_scale|\uac74\ubb3c\uacfc \uc624\ube0c\uc81d\ud2b8\uac00 \uc5b4\ub290 \uac70\ub9ac\uae4c\uc9c0 \uc804\uccb4 \ub514\ud14c\uc77c\uc744 \uc720\uc9c0\ud558\ub294\uc9c0 \uc815\ud569\ub2c8\ub2e4. \ub0ae\uc744\uc218\ub85d \ube60\ub985\ub2c8\ub2e4(0.5 = \uc57d +2~3 fps).
@@ -3384,6 +3430,7 @@ lbl.AntiLag|Anti-Lag 2 (AMD)
 lbl.Hdr|HDR
 lbl.StreamBudget|\u30b9\u30c8\u30ea\u30fc\u30df\u30f3\u30b0\u30e1\u30e2\u30ea
 lbl.CrashFix|AMD\u30af\u30e9\u30c3\u30b7\u30e5\u4fee\u6b63
+lbl.DetailPreset|\u30c7\u30a3\u30c6\u30fc\u30eb\u30d7\u30ea\u30bb\u30c3\u30c8
 lbl.D_texture_detail|\u30c6\u30af\u30b9\u30c1\u30e3
 lbl.D_texture_streaming_quality|\u30c6\u30af\u30b9\u30c1\u30e3\u30b9\u30c8\u30ea\u30fc\u30df\u30f3\u30b0
 lbl.D_lod_scale|\u30ef\u30fc\u30eb\u30c9\u8a73\u7d30 (LOD)
@@ -3458,6 +3505,7 @@ help.Language|\u30e9\u30f3\u30c1\u30e3\u30fc\u81ea\u8eab\u306e\u6587\u5b57\uff08
 help.UiScale|1080p\u30011440p\u30014K \u30c7\u30a3\u30b9\u30d7\u30ec\u30a4\u306b\u5408\u308f\u305b\u3066\u3001\u30e9\u30f3\u30c1\u30e3\u30fcUI\u5168\u4f53\uff08\u30d5\u30a9\u30f3\u30c8\u3001\u884c\u306e\u9ad8\u3055\u3001\u30b5\u30a4\u30c9\u30d0\u30fc\u3001\u30ab\u30fc\u30c9\u3001\u30dc\u30bf\u30f3\uff09\u3092\u62e1\u5927\u7e2e\u5c0f\u3057\u307e\u3059\u3002Auto \u306f\u30a6\u30a3\u30f3\u30c9\u30a6\u5e45\u306b\u5408\u308f\u305b\u3066\u6ed1\u3089\u304b\u306b\u62e1\u5927\u7e2e\u5c0f\u3057\u307e\u3059\u3002
 help.ModMenu|VISE Mod\u30e1\u30cb\u30e5\u30fc\u3068\u30b9\u30af\u30ea\u30d7\u30c8\u30a8\u30af\u30b9\u30c6\u30f3\u30c0\u30fc\u3067\u3059\uff08\u30b5\u30fc\u30c9\u30d1\u30fc\u30c6\u30a3\u88fd\u3001MIT \u30e9\u30a4\u30bb\u30f3\u30b9\u3002\u4e00\u5ea6\u3060\u3051\u30c0\u30a6\u30f3\u30ed\u30fc\u30c9\uff09\u3002F4 \u307e\u305f\u306f Insert \u3067\u958b\u304d\u307e\u3059\u3002bin\\scripts \u306b Luau Mod \u304c3\u3064\u4ed8\u5c5e\u3057\u3066\u3044\u307e\u3059\uff085\u5206\u3054\u3068\u306e Autosave\u3001EarnedIt F5 \u5b9f\u7e3e\u3001\u30d9\u30f3\u30c1\u3084\u6905\u5b50\u3067\u4f7f\u3046 Nap Mod\u3002\u30c4\u30fc\u30eb > VISE\u30b9\u30af\u30ea\u30d7\u30c8\uff09\u3002\u30aa\u30d5\u30e9\u30a4\u30f3\u306e\u30b7\u30f3\u30b0\u30eb\u30d7\u30ec\u30a4\u5c02\u7528\u3067\u3059\u3002\nOff: \u307e\u3063\u305f\u304f\u8aad\u307f\u8fbc\u307f\u307e\u305b\u3093\u3002
 help.Ultrawide|\u6b63\u3057\u3044\u8996\u91ce\u89d2\u3068HUD\u3067\u30a6\u30eb\u30c8\u30e9\u30ef\u30a4\u30c9\u30b5\u30a4\u30ba\u306b\u63cf\u753b\u3057\u307e\u3059\uff08\u7121\u6599\u306e\u30b3\u30df\u30e5\u30cb\u30c6\u30a3 Mod \u3067\u3001\u4f5c\u8005\u306e\u30b5\u30a4\u30c8\u304b\u3089\u4e00\u5ea6\u3060\u3051\u30c0\u30a6\u30f3\u30ed\u30fc\u30c9\uff09\u3002\nAuto: \u3053\u306e\u30e2\u30cb\u30bf\u30fc\u81ea\u8eab\u306e\u30b5\u30a4\u30ba\u3092\u4f7f\u7528\uff0816:9 \u3088\u308a\u6a2a\u9577\u306e\u5834\u5408\u306e\u307f\uff09\u3002Off: 16:9\u3001\u5de6\u53f3\u306b\u9ed2\u5e2f\u300216:9 \u3088\u308a\u8ca0\u8377\u304c\u9ad8\u3044\u305f\u3081\u3001FSR \u307e\u305f\u306f XeSS \u3068\u306e\u4f75\u7528\u3092\u304a\u3059\u3059\u3081\u3057\u307e\u3059\u3002\n\u30dd\u30fc\u30ba\u753b\u9762\u306e\u30de\u30c3\u30d7\u304c\u5d29\u308c\u308b\u3053\u3068\u304c\u3042\u308a\u307e\u3059\u3002\u304a\u304b\u3057\u3044\u5834\u5408\u306f Off \u306b\u3057\u3066\u304f\u3060\u3055\u3044\u3002
+help.DetailPreset|\u30d7\u30ed\u30d5\u30a1\u30a4\u30eb\u306e\u4ee3\u308f\u308a\u306b\u30b2\u30fc\u30e0\u672c\u6765\u306e\u30c7\u30a3\u30c6\u30fc\u30eb\u30925\u6bb5\u968e\u3067\u8a2d\u5b9a\u3057\u307e\u3059: Potato\u3001Low (Low end \u3068\u540c\u3058)\u3001Medium\u3001High (\u30b2\u30fc\u30e0\u672c\u6765)\u3001Ultra (Ultra \u3068\u540c\u3058)\u3002Profile: \u30d7\u30ed\u30d5\u30a1\u30a4\u30eb\u306e\u5024\u3002\u4e0b\u306e\u5404\u9805\u76ee\u304c\u5f15\u304d\u7d9a\u304d\u512a\u5148\u3055\u308c\u307e\u3059\u3002
 help.D_texture_detail|\u30c6\u30af\u30b9\u30c1\u30e3\u306e\u9bae\u660e\u3055\u3067\u3059\u3002\u4e0b\u3052\u308b\u3068\u30d3\u30c7\u30aa\u30e1\u30e2\u30ea\u3092\u7bc0\u7d04\u3067\u304d\u307e\u3059\uff08VRAM 8 GB \u306e\u30ab\u30fc\u30c9: 1\u6bb5\u968e\u4e0b\u3052\u308b\uff09\u3002
 help.D_texture_streaming_quality|\u30b2\u30fc\u30e0\u304c\u30c6\u30af\u30b9\u30c1\u30e3\u3092\u3069\u308c\u3060\u3051\u901f\u304f\u3001\u3069\u308c\u3060\u3051\u591a\u304f\u30b9\u30c8\u30ea\u30fc\u30df\u30f3\u30b0\u3059\u308b\u304b\u3092\u6c7a\u3081\u307e\u3059\u3002\u9ad8\u3044\u307b\u3069\u30d3\u30c7\u30aa\u30e1\u30e2\u30ea\u3068\u30c7\u30a3\u30b9\u30af\u901f\u5ea6\u304c\u5fc5\u8981\u3067\u3059\u3002
 help.D_lod_scale|\u5efa\u7269\u3084\u30aa\u30d6\u30b8\u30a7\u30af\u30c8\u304c\u3069\u306e\u8ddd\u96e2\u307e\u3067\u30d5\u30eb\u30c7\u30a3\u30c6\u30fc\u30eb\u3092\u4fdd\u3064\u304b\u3092\u6c7a\u3081\u307e\u3059\u3002\u4f4e\u3044\u307b\u3069\u9ad8\u901f\u3067\u3059\uff080.5 = \u7d04 +2\u301c3 fps\uff09\u3002
@@ -3701,6 +3749,7 @@ lbl.AntiLag|Anti-Lag 2 (AMD)
 lbl.Hdr|HDR
 lbl.StreamBudget|\u041f\u0430\u043c\u044f\u0442\u044c \u0441\u0442\u0440\u0438\u043c\u0438\u043d\u0433\u0430
 lbl.CrashFix|\u0424\u0438\u043a\u0441 \u0441\u0431\u043e\u0435\u0432 AMD
+lbl.DetailPreset|\u041f\u0440\u0435\u0441\u0435\u0442 \u0434\u0435\u0442\u0430\u043b\u0438\u0437\u0430\u0446\u0438\u0438
 lbl.D_texture_detail|\u0422\u0435\u043a\u0441\u0442\u0443\u0440\u044b
 lbl.D_texture_streaming_quality|\u0421\u0442\u0440\u0438\u043c\u0438\u043d\u0433 \u0442\u0435\u043a\u0441\u0442\u0443\u0440
 lbl.D_lod_scale|\u0414\u0435\u0442\u0430\u043b\u0438 \u043c\u0438\u0440\u0430 (LOD)
@@ -3775,6 +3824,7 @@ help.AutoHideHelp|Off (\u043f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u
 help.Language|\u042f\u0437\u044b\u043a \u0441\u043e\u0431\u0441\u0442\u0432\u0435\u043d\u043d\u044b\u0445 \u0442\u0435\u043a\u0441\u0442\u043e\u0432 \u043b\u0430\u0443\u043d\u0447\u0435\u0440\u0430: \u0432\u043a\u043b\u0430\u0434\u043a\u0438, \u0437\u0430\u0433\u043e\u043b\u043e\u0432\u043a\u0438, \u043f\u043e\u0434\u043f\u0438\u0441\u0438, \u043f\u043e\u0434\u0441\u043a\u0430\u0437\u043a\u0438 \u0438 \u043a\u043d\u043e\u043f\u043a\u0438. \u041c\u0435\u043d\u044f\u0435\u0442\u0441\u044f \u0441\u0440\u0430\u0437\u0443, \u0431\u0435\u0437 \u043f\u0435\u0440\u0435\u0437\u0430\u043f\u0443\u0441\u043a\u0430. \u0422\u0435\u043a\u0441\u0442\u044b, \u0443 \u043a\u043e\u0442\u043e\u0440\u044b\u0445 \u0435\u0449\u0451 \u043d\u0435\u0442 \u043f\u0435\u0440\u0435\u0432\u043e\u0434\u0430, \u043e\u0441\u0442\u0430\u044e\u0442\u0441\u044f \u043d\u0430 \u0430\u043d\u0433\u043b\u0438\u0439\u0441\u043a\u043e\u043c.
 help.ModMenu|\u041c\u043e\u0434-\u043c\u0435\u043d\u044e VISE \u0438 \u0440\u0430\u0441\u0448\u0438\u0440\u0438\u0442\u0435\u043b\u044c \u0441\u043a\u0440\u0438\u043f\u0442\u043e\u0432 (\u0441\u0442\u043e\u0440\u043e\u043d\u043d\u0438\u0439, MIT; \u0441\u043a\u0430\u0447\u0438\u0432\u0430\u0435\u0442\u0441\u044f \u043e\u0434\u0438\u043d \u0440\u0430\u0437). \u041e\u0442\u043a\u0440\u044b\u0432\u0430\u0435\u0442\u0441\u044f \u043f\u043e F4 \u0438\u043b\u0438 Insert. \u0412\u043a\u043b\u044e\u0447\u0430\u0435\u0442 3 \u0432\u0441\u0442\u0440\u043e\u0435\u043d\u043d\u044b\u0445 Luau-\u043c\u043e\u0434\u0430 \u0432 bin\\scripts (Autosave \u043a\u0430\u0436\u0434\u044b\u0435 5 \u043c\u0438\u043d, \u0434\u043e\u0441\u0442\u0438\u0436\u0435\u043d\u0438\u044f EarnedIt \u043d\u0430 F5, Nap Mod \u043d\u0430 \u0441\u043a\u0430\u043c\u0435\u0439\u043a\u0430\u0445/\u0441\u0442\u0443\u043b\u044c\u044f\u0445; \u0418\u043d\u0441\u0442\u0440\u0443\u043c\u0435\u043d\u0442\u044b > \u041e\u0442\u043a\u0440\u044b\u0442\u044c \u0441\u043a\u0440\u0438\u043f\u0442\u044b VISE). \u0422\u043e\u043b\u044c\u043a\u043e \u043e\u0444\u043b\u0430\u0439\u043d-\u043e\u0434\u0438\u043d\u043e\u0447\u043d\u0430\u044f \u0438\u0433\u0440\u0430.\nOff: \u043d\u0435 \u0437\u0430\u0433\u0440\u0443\u0436\u0430\u0435\u0442\u0441\u044f \u0432\u043e\u043e\u0431\u0449\u0435.
 help.Ultrawide|\u0420\u0435\u043d\u0434\u0435\u0440 \u0432 \u0443\u043b\u044c\u0442\u0440\u0430\u0448\u0438\u0440\u043e\u043a\u0438\u0439 \u0440\u0430\u0437\u043c\u0435\u0440 \u0441 \u043f\u0440\u0430\u0432\u0438\u043b\u044c\u043d\u044b\u043c \u043f\u043e\u043b\u0435\u043c \u0437\u0440\u0435\u043d\u0438\u044f \u0438 HUD (\u0431\u0435\u0441\u043f\u043b\u0430\u0442\u043d\u044b\u0439 \u043c\u043e\u0434 \u0441\u043e\u043e\u0431\u0449\u0435\u0441\u0442\u0432\u0430, \u0441\u043a\u0430\u0447\u0438\u0432\u0430\u0435\u0442\u0441\u044f \u043e\u0434\u0438\u043d \u0440\u0430\u0437 \u0443 \u0430\u0432\u0442\u043e\u0440\u0430).\nAuto: \u0441\u043e\u0431\u0441\u0442\u0432\u0435\u043d\u043d\u044b\u0439 \u0440\u0430\u0437\u043c\u0435\u0440 \u044d\u0442\u043e\u0433\u043e \u043c\u043e\u043d\u0438\u0442\u043e\u0440\u0430 (\u0442\u043e\u043b\u044c\u043a\u043e \u0435\u0441\u043b\u0438 \u0448\u0438\u0440\u0435 16:9). Off: 16:9 \u0441 \u0447\u0451\u0440\u043d\u044b\u043c\u0438 \u043f\u043e\u043b\u043e\u0441\u0430\u043c\u0438 \u043f\u043e \u0431\u043e\u043a\u0430\u043c. \u0422\u044f\u0436\u0435\u043b\u0435\u0435, \u0447\u0435\u043c 16:9: \u0438\u0441\u043f\u043e\u043b\u044c\u0437\u0443\u0439\u0442\u0435 \u0432\u043c\u0435\u0441\u0442\u0435 \u0441 FSR \u0438\u043b\u0438 XeSS.\n\u041c\u043e\u0436\u0435\u0442 \u043b\u043e\u043c\u0430\u0442\u044c \u043a\u0430\u0440\u0442\u0443 \u0432 \u043c\u0435\u043d\u044e \u043f\u0430\u0443\u0437\u044b; \u0435\u0441\u043b\u0438 \u0447\u0442\u043e-\u0442\u043e \u0432\u044b\u0433\u043b\u044f\u0434\u0438\u0442 \u043d\u0435\u0432\u0435\u0440\u043d\u043e, \u043f\u043e\u0441\u0442\u0430\u0432\u044c\u0442\u0435 Off.
+help.DetailPreset|\u0414\u0435\u0442\u0430\u043b\u0438\u0437\u0430\u0446\u0438\u044f \u0441\u0430\u043c\u043e\u0439 \u0438\u0433\u0440\u044b \u0432 \u043f\u044f\u0442\u0438 \u0441\u0442\u0443\u043f\u0435\u043d\u044f\u0445 \u0432\u043c\u0435\u0441\u0442\u043e \u043f\u0440\u043e\u0444\u0438\u043b\u044f: Potato, Low (\u043a\u0430\u043a Low end), Medium, High (\u0440\u043e\u0434\u043d\u0430\u044f \u0438\u0433\u0440\u044b), Ultra (\u043a\u0430\u043a Ultra). Profile: \u0438\u0437 \u043f\u0440\u043e\u0444\u0438\u043b\u044f. \u0421\u0442\u0440\u043e\u043a\u0438 \u043d\u0438\u0436\u0435 \u043f\u043e-\u043f\u0440\u0435\u0436\u043d\u0435\u043c\u0443 \u0432\u0430\u0436\u043d\u0435\u0435.
 help.D_texture_detail|\u0427\u0451\u0442\u043a\u043e\u0441\u0442\u044c \u0442\u0435\u043a\u0441\u0442\u0443\u0440. \u041d\u0438\u0436\u0435 \u2014 \u044d\u043a\u043e\u043d\u043e\u043c\u0438\u0442 \u0432\u0438\u0434\u0435\u043e\u043f\u0430\u043c\u044f\u0442\u044c (\u043a\u0430\u0440\u0442\u044b 8 \u0413\u0411: \u043d\u0430 1 \u0443\u0440\u043e\u0432\u0435\u043d\u044c \u043d\u0438\u0436\u0435).
 help.D_texture_streaming_quality|\u041a\u0430\u043a \u0431\u044b\u0441\u0442\u0440\u043e \u0438 \u0432 \u043a\u0430\u043a\u043e\u043c \u043e\u0431\u044a\u0451\u043c\u0435 \u0438\u0433\u0440\u0430 \u043f\u043e\u0434\u0433\u0440\u0443\u0436\u0430\u0435\u0442 \u0442\u0435\u043a\u0441\u0442\u0443\u0440\u044b. \u0412\u044b\u0448\u0435 \u2014 \u043d\u0443\u0436\u043d\u043e \u0431\u043e\u043b\u044c\u0448\u0435 \u0432\u0438\u0434\u0435\u043e\u043f\u0430\u043c\u044f\u0442\u0438 \u0438 \u0441\u043a\u043e\u0440\u043e\u0441\u0442\u0438 \u0434\u0438\u0441\u043a\u0430.
 help.D_lod_scale|\u041d\u0430 \u043a\u0430\u043a\u043e\u043c \u0440\u0430\u0441\u0441\u0442\u043e\u044f\u043d\u0438\u0438 \u0437\u0434\u0430\u043d\u0438\u044f \u0438 \u043e\u0431\u044a\u0435\u043a\u0442\u044b \u0441\u043e\u0445\u0440\u0430\u043d\u044f\u044e\u0442 \u043f\u043e\u043b\u043d\u0443\u044e \u0434\u0435\u0442\u0430\u043b\u0438\u0437\u0430\u0446\u0438\u044e. \u041d\u0438\u0436\u0435 \u2014 \u0431\u044b\u0441\u0442\u0440\u0435\u0435 (0.5 = +2\u20133 fps).
@@ -4017,6 +4067,7 @@ lbl.AntiLag|Anti-Lag 2 (AMD)
 lbl.Hdr|HDR
 lbl.StreamBudget|Streaming-Speicher
 lbl.CrashFix|AMD-Absturzfix
+lbl.DetailPreset|Detail-Voreinstellung
 lbl.D_texture_detail|Texturen
 lbl.D_texture_streaming_quality|Textur-Streaming
 lbl.D_lod_scale|Weltdetails (LOD)
@@ -4091,6 +4142,7 @@ help.AutoHideHelp|Off (Standard): Die untere Hilfeleiste bleibt auf den Einstell
 help.Language|Die Sprache der Launcher-Texte: Tabs, Titel, Beschriftungen, Hilfe und Buttons. Sie wechselt sofort, ohne Neustart. Texte ohne \u00dcbersetzung bleiben auf Englisch.
 help.ModMenu|VISE-Mod-Men\u00fc und Script-Extender (von Dritten, MIT; wird einmal geladen). F4 oder Einfg \u00f6ffnet es. Enth\u00e4lt 3 mitgelieferte Luau-Mods in bin\\scripts (Autosave alle 5 Min., EarnedIt-F5-Erfolge, Nap Mod auf B\u00e4nken/St\u00fchlen; Tools > VISE-Skripte \u00f6ffnen). Nur Offline-Einzelspieler.\nOff: wird gar nicht geladen.
 help.Ultrawide|Rendert in Ultrawide-Gr\u00f6\u00dfe mit passendem Sichtfeld und HUD (eine kostenlose Community-Mod, wird einmal vom Autor geladen).\nAuto: die eigene Gr\u00f6\u00dfe dieses Monitors (nur wenn breiter als 16:9). Off: 16:9 mit schwarzen Balken an den Seiten. Schwerer als 16:9: mit FSR oder XeSS kombinieren.\nKann die Pausenkarte kaputt machen; bei Auff\u00e4lligkeiten auf Off stellen.
+help.DetailPreset|Die Details des Spiels in f\u00fcnf Stufen statt der des Profils: Potato, Low (wie Low end), Medium, High (die des Spiels), Ultra (wie Ultra). Profile: die des Profils. Die Zeilen darunter haben weiter Vorrang.
 help.D_texture_detail|Textursch\u00e4rfe. Niedriger spart Videospeicher (8-GB-Karten: 1 Stufe runter).
 help.D_texture_streaming_quality|Wie schnell und wie viel das Spiel Texturen nachl\u00e4dt. H\u00f6her braucht mehr Videospeicher und Festplattentempo.
 help.D_lod_scale|Wie weit entfernt Geb\u00e4ude und Objekte ihre vollen Details behalten. Niedriger ist schneller (0.5 = +2 bis 3 fps).
@@ -4335,6 +4387,7 @@ lbl.AntiLag|Anti-Lag 2 (AMD)
 lbl.Hdr|HDR
 lbl.StreamBudget|Ak\u0131\u015f belle\u011fi
 lbl.CrashFix|AMD \u00e7\u00f6kme d\u00fczeltmesi
+lbl.DetailPreset|Ayr\u0131nt\u0131 \u00f6n ayar\u0131
 lbl.D_texture_detail|Dokular
 lbl.D_texture_streaming_quality|Doku ak\u0131\u015f\u0131
 lbl.D_lod_scale|D\u00fcnya ayr\u0131nt\u0131s\u0131 (LOD)
@@ -4398,6 +4451,7 @@ help.AutoHideHelp|Off (varsay\u0131lan): alttaki yard\u0131m \u00e7ubu\u011funu 
 help.Language|Ba\u015flat\u0131c\u0131n\u0131n kendi metinlerinin dili: sekmeler, ba\u015fl\u0131klar, etiketler, yard\u0131m ve d\u00fc\u011fmeler. Yeniden ba\u015flatmadan an\u0131nda de\u011fi\u015fir. Hen\u00fcz \u00e7evirisi olmayan metinler \u0130ngilizce kal\u0131r.
 help.ModMenu|VISE mod men\u00fcs\u00fc ve betik geni\u015fleticisi (\u00fc\u00e7\u00fcnc\u00fc taraf, MIT; bir kez indirilir). F4 veya Insert a\u00e7ar. bin\\scripts i\u00e7inde 3 haz\u0131r Luau modu i\u00e7erir (5 dakikada bir Autosave, EarnedIt F5 ba\u015far\u0131mlar\u0131, bank/sandalyelerde Nap Mod; Ara\u00e7lar > VISE Betik Klas\u00f6r\u00fc). Yaln\u0131zca \u00e7evrimd\u0131\u015f\u0131 tek oyunculu.\nOff: hi\u00e7 y\u00fcklenmez.
 help.Ultrawide|Do\u011fru g\u00f6r\u00fc\u015f alan\u0131 ve HUD ile ultra geni\u015f boyutta \u00e7izer (yazar\u0131ndan bir kez indirilen \u00fccretsiz topluluk modu).\nAuto: bu monit\u00f6r\u00fcn kendi boyutu (yaln\u0131zca 16:9'dan geni\u015fse). Off: yanlarda siyah bantl\u0131 16:9. 16:9'dan daha a\u011f\u0131rd\u0131r: FSR veya XeSS ile birlikte kullan.\nDuraklatma haritas\u0131n\u0131 bozabilir; bir \u015fey yanl\u0131\u015f g\u00f6r\u00fcn\u00fcrse Off yap.
+help.DetailPreset|Profilinki yerine oyunun kendi ayr\u0131nt\u0131s\u0131 be\u015f ad\u0131mda: Potato, Low (Low end gibi), Medium, High (oyunun kendi), Ultra (Ultra gibi). Profile: profilinki. A\u015fa\u011f\u0131daki sat\u0131rlar yine \u00f6nceliklidir.
 help.D_texture_detail|Doku keskinli\u011fi. D\u00fc\u015f\u00fcrmek video belle\u011finden tasarruf sa\u011flar (8 GB kartlar: 1 kademe a\u015fa\u011f\u0131).
 help.D_texture_streaming_quality|Oyunun dokular\u0131 ne kadar h\u0131zl\u0131 ve ne kadar ak\u0131tt\u0131\u011f\u0131. Y\u00fckse\u011fi daha fazla video belle\u011fi ve disk h\u0131z\u0131 ister.
 help.D_lod_scale|Binalar\u0131n ve nesnelerin ne kadar uza\u011fa kadar tam ayr\u0131nt\u0131y\u0131 korudu\u011fu. D\u00fc\u015f\u00fcrmek daha h\u0131zl\u0131d\u0131r (0.5 = +2 ila 3 fps).
@@ -5351,6 +5405,7 @@ $help = @{
     UiScale        = "Scales the entire launcher UI (fonts, row heights, sidebar, cards, and buttons) for 1080p, 1440p, or 4K displays. Auto scales smoothly with window width."
     ModMenu        = "VISE mod menu and script extender (third-party, MIT; downloaded once). F4 or Insert opens it. Includes 3 bundled Luau mods in bin\scripts (Autosave every 5 min, EarnedIt F5 achievements, Nap Mod on benches/chairs; Tools > Open VISE Scripts Folder). Offline single player only.`nOff: not loaded at all."
     Ultrawide      = "Renders at an ultrawide size with the right field of view and HUD (a free community mod, downloaded once from its author).`nAuto: this monitor's own size (only if wider than 16:9). Off: 16:9 with black bars at the sides. Heavier than 16:9: pair with FSR or XeSS.`nCan break the pause map; turn Off if something looks wrong."
+    DetailPreset = "The game's own detail settings in five steps, in place of the profile's: Potato (lowest, textures 2 levels down), Low (as Low end), Medium, High (the game's own, as High end), Ultra (as Ultra). Profile: the profile's. Each row below still wins over it."
     D_texture_detail = "Texture sharpness. Lower saves video memory (8 GB cards: 1 level down)."
     D_texture_streaming_quality = "How fast and how much the game streams textures in. Higher needs more video memory and disk speed."
     D_lod_scale = "How far away buildings and objects keep full detail. Lower is faster (0.5 = +2 to 3 fps)."
@@ -6191,6 +6246,7 @@ Add-Choice $pGr 'AMD crash fix' 'CrashFix' @('Auto', 'On (all AMD cards)', 'Off'
 
 # ---- Detail ----
 $pDe = New-Page 'Detail' "The game's own graphics settings, over the profile ('Profile' keeps the profile's)." 92
+Add-Choice $pDe 'Detail preset' 'DetailPreset' @('Profile', 'Potato', 'Low', 'Medium', 'High', ($Star + 'Ultra'))
 Add-Choice $pDe 'Textures' 'D_texture_detail' @('Profile', ($Star + 'full'), '1 level down', '2 levels down')
 Add-Choice $pDe 'Texture streaming' 'D_texture_streaming_quality' @('Profile', 'low', 'medium', 'high', ($Star + 'ultra'))
 Add-Choice $pDe 'World detail (LOD)' 'D_lod_scale' @('Profile', '0.5', '0.75', '1', ($Star + '1.5'))

@@ -679,7 +679,22 @@ pub struct SettingsManager {
     /// block otherwise. The title's menu pages change a setting so: a copy
     /// of the current block, the field changed, this call.
     pub set_slot: usize,
+    /// Where the title's apply of the settings (+0x22434a0, under `apply`)
+    /// copies the block's `lod_scale` (+0x524) into the global its LOD code
+    /// reads: `vmovss xmm0, [rsi+0D4h] ; vmovss [rip+disp32], xmm0`
+    /// ([`LOD_SCALE_STORE`], compared; the global is the displacement's).
+    /// The global holds the block's value only from one apply to the next:
+    /// the title's LOD start-up (+0x1df5040 in 1.0.2.1) stores a constant 1.0
+    /// over it with no read of the settings (`vbroadcastss` of 1.0 at
+    /// +0x5fc6ed8, `vmovups` to the global), so `jaxe_hle::settings` keeps an
+    /// eye on it (`watch_lod_scale`). The place is VIctory-xmem's
+    /// (detail.rs, GPL-3.0-or-later); the reading of the start-up is ours.
+    pub lod_scale_store: usize,
 }
+
+/// The code at [`SettingsManager::lod_scale_store`]: `vmovss xmm0, [rsi+0D4h]`
+/// and the opcode of `vmovss [rip+disp32], xmm0`, whose displacement follows.
+pub const LOD_SCALE_STORE: [u8; 12] = [0xC5, 0xFA, 0x10, 0x86, 0xD4, 0x00, 0x00, 0x00, 0xC5, 0xFA, 0x11, 0x05];
 
 /// The streaming pager's entry points, which the layer's allocator
 /// (`jaxe_gpu::pager`) replaces whole: every call the rest of the title
@@ -1676,6 +1691,8 @@ const HOOKS: &[Hooks] = &[Hooks {
         pending_flag_at: 0x2488,
         restart_flag_at: 0x248B,
         set_slot: 0x40,
+        // vmovss xmm0, [rsi+0D4h]; vmovss [rip+7F1ABE6h], xmm0 (the global at +0xa15e200).
+        lod_scale_store: 0x224_360A,
     }),
     copy_back: Some(CopyBack {
         // push rsi, rdi, rbx; sub rsp, 20h.

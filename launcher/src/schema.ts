@@ -49,6 +49,7 @@ export const DEFAULTS: Record<string, string> = {
   D_global_illumination_quality: "Profile", D_volumetrics_quality: "Profile", D_particle_quality: "Profile",
   D_hair_gpu_memory_budget: "Profile", D_rt_directional_shadows: "Profile", D_rt_dynamic_shadows: "Profile",
   D_motion_blur: "Profile", D_upscaler_sharpening: "Profile", D_exposure: "Profile",
+  DetailPreset: "Profile", RecommendSeen: "",
 };
 
 export const PROFILES = [
@@ -95,6 +96,9 @@ export const PAGES: Page[] = [
   {
     id: "detail", title: "Detail", sub: "The game's own graphics settings, over the profile.",
     groups: [
+      { title: "Preset", rows: [
+        { key: "DetailPreset", label: "Detail preset", choices: ["Profile", "Potato", "Low", "Medium", "High", "Ultra"], best: "Ultra" },
+      ] },
       { title: "World", rows: [
         { key: "D_texture_detail", label: "Textures", choices: ["Profile", "full", "1 level down", "2 levels down"], best: "full" },
         { key: "D_texture_streaming_quality", label: "Texture streaming", choices: q5, best: "ultra" },
