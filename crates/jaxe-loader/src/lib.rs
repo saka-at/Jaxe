@@ -25,6 +25,7 @@ mod console_insn;
 mod crash;
 mod detour;
 mod hooks;
+pub mod minidump;
 pub mod prepare;
 mod after;
 pub mod callhook;
@@ -44,11 +45,12 @@ pub use crash::{
     locate, log_crash, log_crashes_to, note_title_output, report_crashes, report_unhandled,
 };
 pub use after::call_after;
-pub use detour::{DetourError, call_site, call_stub, detour, near_data, patch, replace};
+pub use detour::{DetourError, call_site, call_stub, detour, jump_stub, near_data, patch, replace};
 pub use prepare::{PrepareError, PreparedImage, prepare};
 pub use relocate::{MoveError, Moved, function_ends, move_data};
 pub use replay::{MAX_ADDED, detour_found, replay_bytes, replay_dirty, replay_for, replay_install, replayed};
 pub use hooks::watchdog_heartbeat;
+pub use minidump::{hang_dump, write_dumps_to};
 pub use resolve::{ImportResolver, Provenance, Resolution};
 pub use stacks::{dump_stacks, dump_stacks_on_schedule};
 pub use threads::disable_thread_calls;

@@ -1157,6 +1157,142 @@ pub struct Speech {
     pub prepare_with_dsp: Function,
 }
 
+/// A place in the title's code a fix relies on without changing it, with
+/// its bytes (compared before the fix goes in).
+#[derive(Debug, Clone, Copy)]
+pub struct Code {
+    pub rva: usize,
+    pub bytes: &'static [u8],
+}
+
+/// The title's record sets, whose 16-bit capacity overflows (`apps/jaxe`
+/// `record_guard.rs`; ported from Darner, GPL-3.0-or-later, its
+/// `RecordSetGuard`: the same sites).
+///
+/// A set is 0x30 bytes: +8 its buffer, +0x24 its record count, +0x26 the
+/// bytes used, +0x28 the capacity (u16 each). Its records lie at the top of
+/// its buffer, the newest first (at `buffer + capacity - used`), each with
+/// its size and type in its bytes +0xE and +0xF (type 0 is a dead record).
+/// The generic push (`+0x4DA2D90`) makes room through the grow
+/// (`+0x4DA2E30`), which computes the new capacity in 32 bits but stores it
+/// in 16 ([`Self::grow_cap_store`]): a set whose records pass 0xFFE0 bytes
+/// gets a capacity of a few bytes and the next pushes write about 64 KiB
+/// below its buffer. The grow compacts first only when the set holds 0x41
+/// records or more, and the compaction's dedup never drops a type-0x1A
+/// record ([`Self::dedup_keep`]), so a set of those holds every one pushed
+/// since its last clear.
+#[derive(Debug, Clone, Copy)]
+pub struct RecordSetGuard {
+    /// The type-0x1A pusher `(set, a2, a3, a4) -> record` (rcx the set),
+    /// whose entry is hooked: `push r14, rsi, rdi, rbx; sub rsp, 28h`.
+    pub pusher: Function,
+    /// The rest of its start: `mov r14, r9; mov rbx, r8; mov r8b, 1Ah; mov
+    /// r9b, 20h; mov rsi, rcx; call` the generic push (0x20 bytes of
+    /// payload, 0x30 with the header).
+    pub pusher_body: Code,
+    /// Its only call site: `call` the pusher.
+    pub pusher_call: Code,
+    /// The title's record kill `(record)`: marks it dead (type 0), or
+    /// releases it first when its flag 0x1000 says so; its start in two
+    /// pieces, then the release branch's `mov rsi, rcx; call`.
+    pub kill: Code,
+    pub kill_clear: Code,
+    pub kill_release: Code,
+    /// The title's compaction `(set)`: drops the dead records and moves the
+    /// live ones together; its prologue.
+    pub compact: Code,
+    /// The grow's `mov [r14+8], rbx; mov [r14+28h], di`: the 16-bit store
+    /// of the new capacity (the bug).
+    pub grow_cap_store: Code,
+    /// The dedup's `cmp bl, 1Ah; je` (keep): type-0x1A records stay.
+    pub dedup_keep: Code,
+    /// In the set: the buffer (pointer), the record count, the bytes used
+    /// and the capacity (u16 each).
+    pub base_at: usize,
+    pub count_at: usize,
+    pub used_at: usize,
+    pub cap_at: usize,
+    /// In a record: its size and its type (u8 each).
+    pub record_size_at: usize,
+    pub record_type_at: usize,
+}
+
+/// The audio mixer's lock leak without an output stream (`apps/jaxe`
+/// `audio_lock.rs`; ported from Darner, GPL-3.0-or-later, its
+/// `AudioMixUnlock`: the same sites).
+///
+/// `aud_mix_output_streams_q(manager, params)` (title+0x526_7720) takes the
+/// stream manager's lock (`manager+0`, the title's recursive lock, entered
+/// by `+0x4B40`) and, when the manager has no output stream
+/// (`manager+0x52C` is 0), returns at once without giving it back. The
+/// manager has no stream when the title's setup of the default playback
+/// device failed; the engine then runs in its mode without an output
+/// (`aud_engine_set_no_output_q`). Its first update leaves the lock held by
+/// the job worker, the audio thread waits for it for good, nothing empties
+/// the effect command buffers the game thread fills, and the title breaks
+/// once one is full (about 15 s in). The early return is pointed at the
+/// function's own unlocking exit, whose epilogue is the same but for the
+/// unlock, so the frame is as that exit expects it.
+#[derive(Debug, Clone, Copy)]
+pub struct AudioMixUnlock {
+    /// Offset in the image of the early return's `je rel32` (after the
+    /// lock and `cmp dword [rdi+52Ch], 0`), with its bytes.
+    pub rva: usize,
+    pub bytes: [u8; 6],
+    /// Offset in the image of the function's unlocking exit (`mov rcx,
+    /// rdi`, the epilogue, `vzeroupper` and a jump to the unlock; `rdi`
+    /// holds the manager from before the lock on), with all its bytes.
+    pub tail: usize,
+    pub tail_bytes: [u8; 30],
+    /// `aud_engine_set_no_output_q(engine, on)`: `on` (dl) 1 when the title
+    /// gives up on an output, 0 when it has one again; hooked to say so,
+    /// every register kept.
+    pub no_output: Function,
+}
+
+impl AudioMixUnlock {
+    /// The `je rel32` that goes to [`Self::tail`] in place of
+    /// [`Self::bytes`]; `None` if the distance does not fit.
+    pub fn patched(&self) -> Option<[u8; 6]> {
+        let rel = i32::try_from(self.tail as i64 - (self.rva as i64 + 6)).ok()?;
+        let mut code = [0x0F, 0x84, 0, 0, 0, 0];
+        code[2..].copy_from_slice(&rel.to_le_bytes());
+        Some(code)
+    }
+}
+
+/// The per-object tint lookup that never gives up on a missing key
+/// (`apps/jaxe` `tint_lookup.rs`; ported from ReVIctory, GPL-3.0-or-later,
+/// its `tint_lookup`: the same step and exit).
+///
+/// The lookup (title+0x50E_B750) probes the tint table group by group: each
+/// group is 16 one-byte tags (a full slot's tag has bit 7 clear, an empty
+/// slot is 0x80) and 16 eight-byte records, 0x90 bytes, at `[rdx + group *
+/// 0x90]`. A group without the key's tag, or whose matching tags hold
+/// other keys, steps on to the next group ([`Self::step`]) without ever
+/// stopping at a group with an empty slot, so a key that is not in the
+/// table (an object still in a view's draw list after its entry was
+/// removed, as when the house-repairs task completes) spins its render
+/// worker for good and no frame begins again. The title's own insert
+/// (title+0x554_F82A) stops at a group with an empty slot with `vpsignb
+/// xmm, xmm, xmm; vpmovmskb`, which picks out exactly the 0x80 tags.
+#[derive(Debug, Clone, Copy)]
+pub struct TintLookup {
+    /// The probe's step on to the next group: `inc eax; jmp` the loop head.
+    /// Reached from the loop head's `je` (no tag matched) and from the
+    /// match loop's end; `eax` is the probed group's index there.
+    pub step: Code,
+    /// The loop head, which the stock step jumps to: `and eax, r10d; lea
+    /// rbx, [rax+rax*8]; shl rbx, 4; vpcmpeqb xmm1, xmm0, [rdx+rbx];
+    /// vpmovmskb r11d, xmm1`. It sets `rbx`, `xmm1` and `r11` before any
+    /// read of them, so code run at the step may use them.
+    pub loop_head: Code,
+    /// The function's own exit: its epilogue (`add rsp, 28h`, eight pops,
+    /// `ret`). Nothing between the prologue and the probe moves the stack,
+    /// and the one caller (title+0x3195D) ignores the return value.
+    pub exit: Code,
+}
+
 /// The hooks of one build.
 #[derive(Debug, Clone, Copy)]
 pub struct Hooks {
@@ -1248,6 +1384,15 @@ pub struct Hooks {
     pub screen_effects: Option<ScreenEffects>,
     /// Limit on camera turn rate between frames; removing it keeps motion vectors accurate during fast turns.
     pub camera_turn_limit: Option<Load>,
+    /// The record sets' 16-bit capacity overflow, kept from happening
+    /// (`apps/jaxe` `record_guard.rs`).
+    pub record_set_guard: Option<RecordSetGuard>,
+    /// The audio mix's early return without an output stream sent to the
+    /// exit that unlocks (`apps/jaxe` `audio_lock.rs`).
+    pub audio_mix_unlock: Option<AudioMixUnlock>,
+    /// The tint lookup's probe stopped at a group with an empty slot
+    /// (`apps/jaxe` `tint_lookup.rs`).
+    pub tint_lookup: Option<TintLookup>,
     /// Offsets in the image of `mov r8d, 10h` (`41 B8 10 00 00 00`), the
     /// alignment each function that uploads a constant buffer passes to
     /// the transient pool's allocator for it: the deferred uploads
@@ -2102,6 +2247,81 @@ const HOOKS: &[Hooks] = &[Hooks {
         old: &[0x0F, 0x87, 0x26, 0x03, 0, 0],
         new: &[0x90; 6],
     }),
+    // Ported from Darner (GPL-3.0-or-later), `RecordSetGuard`; every site
+    // read back from this build's image.
+    record_set_guard: Some(RecordSetGuard {
+        // push r14, rsi, rdi, rbx; sub rsp, 28h.
+        pusher: Function { rva: 0x4E4_E010, entry: &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28], rip_relative: &[] },
+        pusher_body: Code {
+            rva: 0x4E4_E019,
+            bytes: &[
+                0x4D, 0x89, 0xCE, 0x4C, 0x89, 0xC3, 0x41, 0xB0, 0x1A, 0x41, 0xB1, 0x20, 0x48, 0x89, 0xCE, 0xE8, 0x63, 0x4D, 0xF5, 0xFF,
+            ],
+        },
+        pusher_call: Code { rva: 0x4E4_DF49, bytes: &[0xE8, 0xC2, 0x00, 0x00, 0x00] },
+        // push rsi; sub rsp, 20h; movzx eax, word [rcx+0Ch]; test eax, 1000h;
+        // jne (release); and eax, 0EFFFh.
+        kill: Code {
+            rva: 0x4E4_E790,
+            bytes: &[
+                0x56, 0x48, 0x83, 0xEC, 0x20, 0x0F, 0xB7, 0x41, 0x0C, 0xA9, 0x00, 0x10, 0x00, 0x00, 0x75, 0x1A, 0x25, 0xFF, 0xEF, 0x00, 0x00,
+            ],
+        },
+        // mov dword [rcx+8], 0; mov byte [rcx+0Fh], 0; mov [rcx+0Ch], ax.
+        kill_clear: Code {
+            rva: 0x4E4_E7A5,
+            bytes: &[0xC7, 0x41, 0x08, 0x00, 0x00, 0x00, 0x00, 0xC6, 0x41, 0x0F, 0x00, 0x66, 0x89, 0x41, 0x0C],
+        },
+        kill_release: Code { rva: 0x4E4_E7BA, bytes: &[0x48, 0x89, 0xCE, 0xE8, 0xDE, 0x34, 0xF8, 0xFF] },
+        // push rbp, r15, r14, r13, r12, rsi, rdi, rbx; sub rsp, 18h.
+        compact: Code {
+            rva: 0x529_6600,
+            bytes: &[0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x18],
+        },
+        grow_cap_store: Code { rva: 0x4DA_2EAC, bytes: &[0x49, 0x89, 0x5E, 0x08, 0x66, 0x41, 0x89, 0x7E, 0x28] },
+        dedup_keep: Code { rva: 0x4E4_E59E, bytes: &[0x80, 0xFB, 0x1A, 0x74, 0xB8] },
+        base_at: 8,
+        count_at: 0x24,
+        used_at: 0x26,
+        cap_at: 0x28,
+        record_size_at: 0xE,
+        record_type_at: 0xF,
+    }),
+    // Ported from Darner (GPL-3.0-or-later), `AudioMixUnlock`; every site
+    // read back from this build's image.
+    audio_mix_unlock: Some(AudioMixUnlock {
+        // je title+0x526_7CFB (the epilogue and ret that skip the unlock).
+        rva: 0x526_7747,
+        bytes: [0x0F, 0x84, 0xAE, 0x05, 0x00, 0x00],
+        // mov rcx, rdi; add rsp, 468h; pop rbx, rbp, rdi, rsi, r12, r13,
+        // r14, r15; vzeroupper; jmp title+0x4D9_DAB0 (the unlock).
+        tail: 0x526_7C7F,
+        tail_bytes: [
+            0x48, 0x89, 0xF9, 0x48, 0x81, 0xC4, 0x68, 0x04, 0x00, 0x00, 0x5B, 0x5D, 0x5F, 0x5E, 0x41, 0x5C, 0x41, 0x5D,
+            0x41, 0x5E, 0x41, 0x5F, 0xC5, 0xF8, 0x77, 0xE9, 0x13, 0x5E, 0xB3, 0xFF,
+        ],
+        // push rsi, rdi, rbx; sub rsp, 20h.
+        no_output: Function { rva: 0x5A6_5430, entry: &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20], rip_relative: &[] },
+    }),
+    // Ported from ReVIctory (GPL-3.0-or-later), `tint_lookup`; every site
+    // read back from this build's image.
+    tint_lookup: Some(TintLookup {
+        // inc eax; jmp title+0x50E_B80F.
+        step: Code { rva: 0x50E_B9D1, bytes: &[0xFF, 0xC0, 0xE9, 0x37, 0xFE, 0xFF, 0xFF] },
+        // and eax, r10d; lea rbx, [rax+rax*8]; shl rbx, 4; vpcmpeqb xmm1,
+        // xmm0, [rdx+rbx]; vpmovmskb r11d, xmm1.
+        loop_head: Code {
+            rva: 0x50E_B80F,
+            bytes: &[
+                0x44, 0x21, 0xD0, 0x48, 0x8D, 0x1C, 0xC0, 0x48, 0xC1, 0xE3, 0x04, 0xC5, 0xF9, 0x74, 0x0C, 0x1A, 0xC5, 0x79, 0xD7, 0xD9,
+            ],
+        },
+        // add rsp, 28h; pop rbx, rbp, rdi, rsi, r12, r13, r14, r15; ret.
+        exit: Code {
+            rva: 0x50E_B910,
+            bytes: &[0x48, 0x83, 0xC4, 0x28, 0x5B, 0x5D, 0x5F, 0x5E, 0x41, 0x5C, 0x41, 0x5D, 0x41, 0x5E, 0x41, 0x5F, 0xC3],
+        },
+    }),
 }];
 
 /// The title's first-person view, which no control of its reaches
@@ -2284,5 +2504,63 @@ mod weather_tests {
             let rel = i32::from_le_bytes(site.bytes[1..5].try_into().unwrap()) as isize;
             assert_eq!((site.rva + 5).wrapping_add_signed(rel), target, "call at {:#x}", site.rva);
         }
+    }
+}
+
+#[cfg(test)]
+mod fix_tests {
+    use super::*;
+
+    const BUILD: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
+
+    /// The record guard's places hang together: the one call site calls the
+    /// hooked pusher, the pusher's body follows its entry, the kill's two
+    /// pieces are one run of bytes, and its `jne` leads to the release.
+    #[test]
+    fn the_record_guard_places_hang_together() {
+        let r = hooks(BUILD)
+            .and_then(|h| h.record_set_guard)
+            .expect("the build's entry");
+        assert_eq!(r.pusher_call.bytes.len(), 5);
+        assert_eq!(r.pusher_call.bytes[0], 0xE8);
+        let rel = i32::from_le_bytes(r.pusher_call.bytes[1..5].try_into().unwrap()) as i64;
+        assert_eq!((r.pusher_call.rva + 5) as i64 + rel, r.pusher.rva as i64);
+        assert_eq!(r.pusher_body.rva, r.pusher.rva + r.pusher.entry.len());
+        assert_eq!(r.kill_clear.rva, r.kill.rva + r.kill.bytes.len());
+        // `jne short` at kill+0xE.
+        assert_eq!(r.kill.bytes[0xE], 0x75);
+        assert_eq!(
+            r.kill.rva + 0x10 + r.kill.bytes[0xF] as usize,
+            r.kill_release.rva
+        );
+        assert!(r.pusher.rip_relative.is_empty() && (5..=19).contains(&r.pusher.entry.len()));
+        // The header's three u16 fields side by side after the buffer.
+        assert_eq!(
+            [r.base_at, r.count_at, r.used_at, r.cap_at],
+            [8, 0x24, 0x26, 0x28]
+        );
+    }
+
+    /// The early return's `je` is retargeted from the plain epilogue to the
+    /// unlocking exit, and nothing else about the instruction changes; the
+    /// exit ends in a jump to the title's unlock, the one the range
+    /// allocator's fix calls.
+    #[test]
+    fn the_audio_mix_early_return_goes_to_the_unlocking_exit() {
+        let h = hooks(BUILD).expect("the build");
+        let p = h.audio_mix_unlock.expect("the build's entry");
+        let next = p.rva as i64 + 6;
+        let old = i32::from_le_bytes(p.bytes[2..].try_into().unwrap()) as i64;
+        assert_eq!(p.bytes[..2], [0x0F, 0x84], "a je rel32");
+        assert!(next + old > p.tail as i64, "the plain epilogue follows the unlocking exit");
+        let new = p.patched().expect("in reach");
+        assert_eq!(new[..2], [0x0F, 0x84]);
+        let rel = i32::from_le_bytes(new[2..].try_into().unwrap()) as i64;
+        assert_eq!(next + rel, p.tail as i64);
+        let jump = p.tail_bytes.len() - 5;
+        assert_eq!(p.tail_bytes[jump], 0xE9);
+        let rel = i32::from_le_bytes(p.tail_bytes[jump + 1..].try_into().unwrap()) as i64;
+        let unlock = (p.tail + p.tail_bytes.len()) as i64 + rel;
+        assert_eq!(unlock, h.range_allocator.unwrap().unlock_fn as i64);
     }
 }

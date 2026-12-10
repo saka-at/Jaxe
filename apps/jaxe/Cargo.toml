@@ -27,6 +27,10 @@ tracing.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
 mimalloc = { workspace = true, optional = true }
 
+[dev-dependencies]
+# Decodes the code the tint lookup's fix writes (`tint_lookup.rs` tests).
+iced-x86.workspace = true
+
 [features]
 default = ["mimalloc"]
 # The process's global allocator is mimalloc (`main.rs`). Chosen when the
