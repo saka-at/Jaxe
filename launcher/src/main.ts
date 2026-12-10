@@ -773,7 +773,7 @@ function playPage(): string {
   // Only with the game closed, and once a run has listed the game's shaders.
   const canCompile = ready() && !running && !starting() && !!cache?.hasPipelines;
   const cacheBtns = compiling
-    ? `<button class="btn" data-stop-compile ${compiling.say === "Stopping" ? "disabled" : ""}>${ICON_STOP}${esc(t("ui.common.stop"))}</button>`
+    ? `<button class="btn" data-stop-compile ${compiling.say === t("ui.compile.stopping") ? "disabled" : ""}>${ICON_STOP}${esc(t("ui.common.stop"))}</button>`
     : `<button class="btn" data-compile="0" ${canCompile ? "" : "disabled"}>${ICON_BOLT}${esc(t("ui.cache.compile"))}</button><button class="btn" data-compile="1" ${canCompile ? "" : "disabled"}>${ICON_RESTART}${esc(t("ui.cache.rebuild"))}</button>`;
   const dir = values.GameDir;
   const folder = dir ? (dir.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? dir) : "";
@@ -950,8 +950,6 @@ const ICON_NEWS = '<path d="M5 4h11a2 2 0 0 1 2 2v13a1 1 0 0 0 2 0V9"/><path d="
 const ICON_FILE_OUT = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 18v-6M9.5 14.5L12 12l2.5 2.5"/>';
 const ICON_FILE_IN = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 12v6M9.5 15.5L12 18l2.5-2.5"/>';
 const svg = (paths: string) => `<svg viewBox="0 0 24 24">${paths}</svg>`;
-
-/** `text` with `{0}`, `{1}`... replaced: whole sentences stay whole, for translation later. */
 const fmt = (text: string, ...args: (string | number)[]) => text.replace(/\{(\d+)\}/g, (_, i) => String(args[+i] ?? ""));
 
 /** The settings a settings file and a slot carry (every one with a list of choices). */
@@ -1607,14 +1605,14 @@ async function checkUpdates(quiet = false) {
 
 async function installUpdate() {
   if (!upd?.newer || updStep || modalOpen) return;
-  if (!upd.checksum) { toast(t("ui.upd.no_checksum"), true); return; }
+  if (!upd.checksum) { toast(t("ui.upd.no_checksum_toast"), true); return; }
   if (running || starting() || compiling) { toast(t("ui.upd.close_game"), true); return; }
   const a = await modal({
     icon: ICON_DOWN,
     title: t("ui.upd.install_title", { version: upd.latest }),
     body: `<p>${esc(t("ui.upd.install_body", { size: mb(upd.size) }))}</p>
       <p class="fine">${esc(t("ui.upd.install_fine"))}</p>`,
-    buttons: [{ id: "cancel", label: t("ui.upd.not_now") }, { id: "go", label: t("ui.upd.install"), kind: "acc" }],
+    buttons: [{ id: "cancel", label: t("ui.upd.not_now") }, { id: "go", label: t("ui.upd.install_go"), kind: "acc" }],
   });
   if (a !== "go" || updStep || running || starting() || compiling) return;
   await flush();

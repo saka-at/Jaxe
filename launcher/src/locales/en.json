@@ -903,5 +903,7 @@
   "ui.compile.done.other": "{n} shaders compiled in {time}. The game starts without compiling now, until the next update or driver.",
   "ui.compile.done_slow.one": "{n} shaders compiled in {time}. The driver was slow on {slow}: the game builds those. The game starts without compiling now, until the next update or driver.",
   "ui.compile.done_slow.other": "{n} shaders compiled in {time}. The driver was slow on {slow}: the game builds those. The game starts without compiling now, until the next update or driver.",
-  "ui.compile.stopping": "Stopping"
+  "ui.compile.stopping": "Stopping",
+  "ui.upd.no_checksum_toast": "This release publishes no checksum, so it is not installed from here. Its page has the download.",
+  "ui.upd.install_go": "Download and install"
 }
