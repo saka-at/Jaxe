@@ -121,7 +121,7 @@ for this PC**; nothing changes until you take it.
 
 | Page | What it is for |
 |---|---|
-| **Home** | Your PC, the profile cards with four profile slots, quick settings, the game folder with its file check, and Play. |
+| **Home** | Your PC, the profile cards with four profile slots, quick settings, the game folder with its file check, **Tune** and Play. |
 | **Graphics** | Console profile, ray tracing, resolution, ultrawide, HDR, upscaler and its quality, FSR version, frame rate cap, frame generation, Anti-Lag 2, streaming memory, the AMD crash fix. |
 | **Detail** | The Detail preset and every single detail setting: textures, shadows, reflections, particles, motion blur, field of view, HDR brightness. |
 | **Saves** | Your saves, the backups made before each Play, bringing a save in from or out to another PC or another install, and the shipped save presets. |
@@ -134,6 +134,13 @@ Point at a row to read what it does. A dot marks a setting you changed from its 
 themselves. Keys: **F5** or **Ctrl+Enter** plays, **1** to **8** switch pages.
 
 Above Play, on every page, are **Join Fluxer**, **Support ViCity**, and the build's version with **Check updates**.
+
+**Tune** (Home) finds the most world detail that holds a frame rate you pick (30 to 120 fps) on your PC. It runs the
+game as a test, not to play: the game starts and closes by itself up to six times (up to 25 minutes), each time
+loading your save and turning the camera, with less detail each time. Don't touch the mouse, keyboard or controller
+meanwhile; **Stop** ends it. Your settings, saves and the files a start changes are copied first and put back
+afterwards, also after a Stop or a crash. The result shows each step's frame rate and what it suggests; nothing
+changes until you press **Use these settings**.
 
 More about the launcher, its command line and its tests: [launcher/README.md](launcher/README.md).
 

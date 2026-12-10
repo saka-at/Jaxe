@@ -16,6 +16,7 @@ mod settings;
 mod shaders;
 mod start;
 mod tools;
+mod tune;
 mod update;
 mod verify;
 
@@ -62,6 +63,18 @@ struct App {
     moving_cache: AtomicBool,
     /// XeSS, Apex ANR or multiplayer is being downloaded from Tools (`get_download`).
     fetching: AtomicBool,
+    /// Tune runs (`tune_start`; it holds `preparing` too, so everything that waits for Play waits for it).
+    tuning: AtomicBool,
+    /// Stop was pressed for Tune (or the window is closing).
+    tune_stop: AtomicBool,
+    /// The game a Tune run started.
+    tune_game: Mutex<Option<std::process::Child>>,
+    /// How far Tune is, for a window that comes back (`tune_state`).
+    tune_progress: Mutex<Option<tune::Progress>>,
+    /// The last Tune's answer, until it is dismissed.
+    tune_last: Mutex<Option<tune::Report>>,
+    /// A Tune cut short (the launcher closed mid-run) put back at this start: what could not be.
+    tune_recovered: Mutex<Option<Vec<String>>>,
 }
 
 /// Clears `preparing` (or `compiling`) however Play (or the compile) ends.
@@ -120,7 +133,8 @@ fn boot(app: State<'_, App>) -> Boot {
     // An older install's settings: the one-time changes jaxe.ps1 makes at its first start, made and saved now.
     // Best effort: a file that cannot be written (read-only, a protected folder) still opens; jaxe.ps1 then
     // makes the changes itself, and saving a pick shows the write error.
-    if let (Ok(ini), Ok(_lock)) = (app.ini(), app.io.lock())
+    if tune_quiet(&app)
+        && let (Ok(ini), Ok(_lock)) = (app.ini(), app.io.lock())
         && let Ok(entries) = settings::load(&ini)
     {
         let up = settings::migrate(&entries);
@@ -176,6 +190,7 @@ fn boot_of(app: &App) -> Boot {
 /// an old install's and put several back to defaults.
 #[tauri::command]
 fn save_settings(app: State<'_, App>, values: BTreeMap<String, String>) -> Reply<()> {
+    tune_free(&app, app.install()?, false)?;
     let ini = app.ini()?;
     let _lock = app.io.lock().map_err(err)?;
     let mut values = values;
@@ -197,6 +212,44 @@ fn check_game_dir(dir: String) -> Reply<game::Title> {
     Ok(t)
 }
 
+/// Tune runs (in this window or another), or an earlier Tune's copy of the files still waits to be put back: what
+/// Tune puts back would undo a change made now, so nothing that it guards is changed meanwhile. With `retry` the
+/// put-back is tried again here (the commands that run off the window's thread; the others only refuse).
+fn tune_free(app: &App, root: &Path, retry: bool) -> Reply<()> {
+    if app.tuning.load(Ordering::SeqCst) || tune::running_elsewhere(root) {
+        return Err("Tune is running. Wait for its result, or stop it first.".into());
+    }
+    if tune::pending(root) {
+        let problems = if retry {
+            tune::recover(root).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if tune::pending(root) {
+            return Err(if problems.is_empty() {
+                "An earlier Tune's changes are not all undone yet, so nothing is changed now (it would be undone \
+                 with them). Press Play to try again, or start ViCity again."
+                    .to_owned()
+            } else {
+                format!(
+                    "An earlier Tune's changes could not all be undone yet, so nothing is changed now (it would be \
+                     undone with them). Close what holds these files, then try again:\n{}",
+                    problems.join("\n")
+                )
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Nothing Tune guards is written by the launcher by itself (a migration, the crash mark) while Tune runs or its copy
+/// waits to be put back.
+fn tune_quiet(app: &App) -> bool {
+    app.install().is_ok_and(|r| {
+        !app.tuning.load(Ordering::SeqCst) && !tune::running_elsewhere(r) && !tune::pending(r)
+    })
+}
+
 /// Play: prepares and starts the game (see `start`), telling the window each
 /// step (`play-progress`). The game already running: the answer is the error
 /// "running" unless `force`, which ends it first (as the classic launcher's
@@ -209,6 +262,7 @@ async fn play(
 ) -> Reply<start::Started> {
     let app = handle.state::<App>();
     let root = app.install()?.to_path_buf();
+    tune_free(&app, &root, true)?;
     if app
         .preparing
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -298,7 +352,9 @@ async fn play(
 /// "idle".
 #[tauri::command]
 fn status(app: State<'_, App>) -> &'static str {
-    if app.compiling.load(Ordering::SeqCst) {
+    if app.tuning.load(Ordering::SeqCst) {
+        "tuning"
+    } else if app.compiling.load(Ordering::SeqCst) {
         "compiling"
     } else if app.preparing.load(Ordering::SeqCst) {
         "preparing"
@@ -315,6 +371,7 @@ fn status(app: State<'_, App>) -> &'static str {
 async fn compile_shaders(handle: AppHandle, fresh: bool) -> Reply<shaders::Compiled> {
     let app = handle.state::<App>();
     let root = app.install()?.to_path_buf();
+    tune_free(&app, &root, true)?;
     if app
         .compiling
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -406,6 +463,10 @@ async fn crash_check(handle: AppHandle) -> Option<reports::Crash> {
 }
 
 fn crash_check_now(app: &App) -> Option<reports::Crash> {
+    // A Tune run's crash is in its report; the mark it would save would be put back.
+    if !tune_quiet(app) {
+        return None;
+    }
     let root = app.install().ok()?;
     let (s, tid) = saved(root);
     let ini = root.join("jaxe.ini");
@@ -478,6 +539,7 @@ fn save_place(app: &App) -> Reply<(PathBuf, String)> {
 /// Saves change only with the game closed (it writes them while it runs) and not while Play prepares (it backs
 /// them up).
 fn saves_free(app: &App) -> Reply<()> {
+    tune_free(app, app.install()?, true)?;
     if app.preparing.load(Ordering::SeqCst) {
         return Err("The game is starting. Change saves with the game closed.".into());
     }
@@ -636,6 +698,7 @@ fn update_page(app: State<'_, App>) -> Reply<()> {
 
 /// Not while the game runs or starts, shaders compile or another update runs: takes `updating`.
 fn update_free(app: &App) -> Reply<()> {
+    tune_free(app, app.install()?, true)?;
     // Taken first, then the others looked at: Play and Compile take theirs first and then look at this one, so
     // one of two clicks at once always sees the other.
     if app
@@ -788,6 +851,7 @@ async fn update_go_back(handle: AppHandle) -> Reply<()> {
 /// Called with `mods_io` held: Play sets `preparing` first and then looks at that lock, so one of the two waits. A
 /// compile (`jaxe.exe precompile` loads no mods) and an update (it keeps mods\) do not look at the lock.
 fn mods_free(app: &App) -> Reply<()> {
+    tune_free(app, app.install()?, true)?;
     if app.preparing.load(Ordering::SeqCst) {
         return Err("The game is starting. Change mods with the game closed.".into());
     }
@@ -1054,6 +1118,7 @@ async fn reset_game_settings(handle: AppHandle) -> Reply<bool> {
         // The saves' lock, as a save action: Play sets `preparing` first and then looks at this lock (it writes
         // this file), so one of two clicks at once waits.
         let _lock = app.saves_io.lock().map_err(err)?;
+        tune_free(&app, &root, true)?;
         if app.preparing.load(Ordering::SeqCst) {
             return Err("The game is starting. Reset its settings with the game closed.".into());
         }
@@ -1070,6 +1135,7 @@ async fn reset_game_settings(handle: AppHandle) -> Reply<bool> {
 /// launcher's theme and language and the one-time marks stay).
 #[tauri::command]
 fn reset_all_settings(app: State<'_, App>) -> Reply<()> {
+    tune_free(&app, app.install()?, false)?;
     let ini = app.ini()?;
     let _lock = app.io.lock().map_err(err)?;
     tools::reset_all(&ini).map_err(err)
@@ -1099,6 +1165,7 @@ fn slots_list(app: State<'_, App>) -> Reply<Vec<Option<tools::SlotInfo>>> {
 #[tauri::command]
 fn slot_save(app: State<'_, App>, num: u8, keys: Vec<String>) -> Reply<()> {
     let root = app.install()?;
+    tune_free(&app, root, false)?;
     let _lock = app.io.lock().map_err(err)?;
     tools::slot_save(root, num, &keys)
 }
@@ -1148,6 +1215,7 @@ async fn cache_move_plan(handle: AppHandle, picked: String) -> Reply<tools::Cach
 async fn cache_move(handle: AppHandle, picked: String) -> Reply<String> {
     let app = handle.state::<App>();
     let root = app.install()?.to_path_buf();
+    tune_free(&app, &root, true)?;
     if app
         .moving_cache
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -1214,6 +1282,7 @@ async fn downloads_state(handle: AppHandle) -> Reply<tools::Downloads> {
 async fn get_download(handle: AppHandle, what: String) -> Reply<String> {
     let app = handle.state::<App>();
     let root = app.install()?.to_path_buf();
+    tune_free(&app, &root, true)?;
     if !["xess", "anr", "sixm"].contains(&what.as_str()) {
         return Err(format!("unknown download {what}"));
     }
@@ -1322,6 +1391,221 @@ async fn setup_fix(handle: AppHandle, id: String) -> Reply<String> {
         .map_err(err)?
 }
 
+// ---- Tune (see `tune`) ----
+
+/// Where Tune is: running (and how far), the last answer, and a Tune cut short put back at this start.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TuneState {
+    running: bool,
+    progress: Option<tune::Progress>,
+    last: Option<tune::Report>,
+    /// Some: a Tune cut short was put back at this start; the list is what could not be.
+    recovered: Option<Vec<String>>,
+}
+
+#[tauri::command]
+fn tune_state(app: State<'_, App>) -> TuneState {
+    TuneState {
+        running: app.tuning.load(Ordering::SeqCst),
+        progress: app.tune_progress.lock().ok().and_then(|p| p.clone()),
+        last: app.tune_last.lock().ok().and_then(|l| l.clone()),
+        recovered: app.tune_recovered.lock().ok().and_then(|mut r| r.take()),
+    }
+}
+
+/// Tune for `target` fps: runs the game up to six times (`tune::run`), telling the window how far it is
+/// (`tune-progress`). Its answer names the settings to take; nothing is saved here.
+#[tauri::command]
+async fn tune_start(handle: AppHandle, target: u32) -> Reply<tune::Report> {
+    let app = handle.state::<App>();
+    let root = app.install()?.to_path_buf();
+    if app
+        .tuning
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("Tune is already running.".into());
+    }
+    // Held for the whole run: Play, the compile, the saves', mods' and Tools' actions wait as they do for Play.
+    if app
+        .preparing
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        app.tuning.store(false, Ordering::SeqCst);
+        return Err("The game is starting. Tune once it has closed.".into());
+    }
+    let busy = if app.updating.load(Ordering::SeqCst) {
+        Some("An update is being installed. Tune once it is done.")
+    } else if app.moving_cache.load(Ordering::SeqCst) {
+        Some("The shader cache is being moved. Tune once that is done.")
+    } else if app.fetching.load(Ordering::SeqCst) {
+        Some("A download from Tools is running. Tune once it is done.")
+    } else if app.compiling.load(Ordering::SeqCst) {
+        Some("Shaders are compiling. Tune once they are done.")
+    } else if app.verifying.load(Ordering::SeqCst) {
+        Some("The game files are being checked. Tune once that is done.")
+    } else if matches!(
+        app.saves_io.try_lock(),
+        Err(std::sync::TryLockError::WouldBlock)
+    ) {
+        Some("The saves are being copied. Tune once that is done.")
+    } else if matches!(
+        app.mods_io.try_lock(),
+        Err(std::sync::TryLockError::WouldBlock)
+    ) {
+        Some("A mod is being changed. Tune once that is done.")
+    } else {
+        None
+    };
+    if let Some(why) = busy {
+        app.preparing.store(false, Ordering::SeqCst);
+        app.tuning.store(false, Ordering::SeqCst);
+        return Err(why.into());
+    }
+    if let Ok(mut l) = app.tune_last.lock() {
+        *l = None;
+    }
+    // Cleared here, not in the run: a Stop pressed while it still prepares counts.
+    app.tune_stop.store(false, Ordering::SeqCst);
+    let h = handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = h.state::<App>();
+        let _preparing = Preparing(&app.preparing);
+        let _tuning = Preparing(&app.tuning);
+        let cx = tune::Ctx {
+            root: &root,
+            hw: &app.hardware,
+            io: &app.io,
+            stop: &app.tune_stop,
+            game: &app.tune_game,
+        };
+        let on = |p: &tune::Progress| {
+            if let Ok(mut l) = app.tune_progress.lock() {
+                *l = Some(p.clone());
+            }
+            let _ = h.emit("tune-progress", p);
+        };
+        let r = tune::run(&cx, target, &on);
+        if let Ok(mut l) = app.tune_progress.lock() {
+            *l = None;
+        }
+        if let (Ok(rep), Ok(mut l)) = (&r, app.tune_last.lock()) {
+            *l = Some(rep.clone());
+        }
+        app.tune_stop.store(false, Ordering::SeqCst);
+        r
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Stops Tune: the game of the run closes, everything is put back, and the answer has the runs so far.
+#[tauri::command]
+fn tune_stop(app: State<'_, App>) {
+    if app.tuning.load(Ordering::SeqCst) {
+        app.tune_stop.store(true, Ordering::SeqCst);
+    }
+}
+
+/// The last Tune's answer is dismissed.
+#[tauri::command]
+fn tune_forget(app: State<'_, App>) {
+    if let Ok(mut l) = app.tune_last.lock() {
+        *l = None;
+    }
+}
+
+/// `vicity.exe --tune <fps>`: Tune with no window (the classic launcher's `-Tune <fps>`); the report on the
+/// output, how far it is on the error output. `--apply` saves the recommended settings (without it nothing is
+/// saved). Ctrl+C stops it; what it changed is put back either way.
+fn tune_cli(app: &App, root: &Path, args: &[String]) -> i32 {
+    static STOP: AtomicBool = AtomicBool::new(false);
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Console::SetConsoleCtrlHandler;
+        unsafe extern "system" fn ctrl(_kind: u32) -> windows::core::BOOL {
+            STOP.store(true, Ordering::SeqCst);
+            windows::core::BOOL(1)
+        }
+        // SAFETY: a handler that only sets a flag.
+        unsafe {
+            let _ = SetConsoleCtrlHandler(Some(ctrl), true);
+        }
+    }
+    let Some(target) = args
+        .iter()
+        .position(|a| a == "--tune")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|v| v.parse::<u32>().ok())
+    else {
+        eprintln!("Give the frame rate to tune for: --tune <fps> (for example --tune 60).");
+        return 2;
+    };
+    let game = Mutex::new(None);
+    let cx = tune::Ctx {
+        root,
+        hw: &app.hardware,
+        io: &app.io,
+        stop: &STOP,
+        game: &game,
+    };
+    let last = Mutex::new((usize::MAX, ""));
+    let on = |p: &tune::Progress| {
+        if let Ok(mut l) = last.lock()
+            && *l != (p.step, p.phase)
+        {
+            *l = (p.step, p.phase);
+            eprintln!("step {} of {}: {}", p.step + 1, p.steps, p.phase);
+        }
+    };
+    match tune::run(&cx, target, &on) {
+        Ok(r) => {
+            print!(
+                "{}",
+                tune::report_text(
+                    r.target,
+                    &r.runs,
+                    &r.outcome,
+                    r.stopped,
+                    r.failed.as_deref()
+                )
+            );
+            for p in &r.restore_problems {
+                eprintln!("not put back: {p}");
+            }
+            if args.iter().any(|a| a == "--apply") && !r.picks.is_empty() && tune::pending(root) {
+                // Saved now, it would be undone with the rest once that is put back.
+                eprintln!("Not saved: Tune's changes are not all undone yet.");
+            } else if args.iter().any(|a| a == "--apply") && !r.picks.is_empty() {
+                let map: BTreeMap<String, String> = r.picks.iter().cloned().collect();
+                match app
+                    .io
+                    .lock()
+                    .map_err(err)
+                    .and_then(|_l| settings::save(&root.join("jaxe.ini"), &map).map_err(err))
+                {
+                    Ok(_) => println!("Saved to jaxe.ini."),
+                    Err(e) => eprintln!("jaxe.ini: {e}"),
+                }
+            }
+            println!("Report: {}", r.file);
+            if !r.restore_problems.is_empty() {
+                4
+            } else if r.outcome.kept.is_some() {
+                0
+            } else {
+                1
+            }
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
 fn main() {
     let app = App {
         root: game::find_root(),
@@ -1342,6 +1626,12 @@ fn main() {
         verify_stop: AtomicBool::new(false),
         moving_cache: AtomicBool::new(false),
         fetching: AtomicBool::new(false),
+        tuning: AtomicBool::new(false),
+        tune_stop: AtomicBool::new(false),
+        tune_game: Mutex::new(None),
+        tune_progress: Mutex::new(None),
+        tune_last: Mutex::new(None),
+        tune_recovered: Mutex::new(None),
     };
     // `vicity.exe --info`: what the launcher sees (install, settings, PC, Auto), as JSON, for bug reports.
     if std::env::args().any(|a| a == "--info") {
@@ -1366,9 +1656,35 @@ fn main() {
         );
         return;
     }
-    // An update cut short is undone; what one left behind goes.
+    // An update cut short is undone; what one left behind goes. A Tune cut short (the launcher closed or crashed
+    // mid-run) is put back.
     if let Ok(root) = app.install() {
-        update::tidy(root);
+        // Not while another window's Tune holds its copy (that copy has bin\ as it was).
+        if !tune::running_elsewhere(root) {
+            update::tidy(root);
+        }
+        if let Some(p) = tune::recover(root)
+            && let Ok(mut r) = app.tune_recovered.lock()
+        {
+            *r = Some(p);
+        }
+    }
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--tune") {
+        let Ok(root) = app.install().map(Path::to_path_buf) else {
+            eprintln!("The install folder could not be found.");
+            std::process::exit(2);
+        };
+        if let Ok(Some(p)) = app.tune_recovered.lock().map(|r| r.clone())
+            && !p.is_empty()
+        {
+            eprintln!(
+                "An earlier Tune's files could not all be put back:\n{}",
+                p.join("\n")
+            );
+            std::process::exit(4);
+        }
+        std::process::exit(tune_cli(&app, &root, &args));
     }
     // `vicity.exe --play`: starts the game with the saved settings and no window (for a shortcut), as the classic
     // launcher's -NoGui. Its warnings go to the error output.
@@ -1379,6 +1695,12 @@ fn main() {
         };
         if game::running() {
             eprintln!("The game is already running.");
+            std::process::exit(1);
+        }
+        if tune::running_elsewhere(&root) || tune::pending(&root) {
+            eprintln!(
+                "Tune is running, or an earlier Tune's files could not all be put back. Open ViCity to see it."
+            );
             std::process::exit(1);
         }
         // Missing or differing game files: only once the player has acknowledged exactly them in the window.
@@ -1474,11 +1796,39 @@ fn main() {
             downloads_state,
             get_download,
             open_amd_software,
-            open_bindings
+            open_bindings,
+            tune_state,
+            tune_start,
+            tune_stop,
+            tune_forget
         ])
         .build(tauri::generate_context!())
         .expect("the launcher window could not start")
         .run(|h, e| {
+            // Closing while Tune runs: it is stopped first (its game closes, everything is put back), then the
+            // launcher closes.
+            if let tauri::RunEvent::WindowEvent {
+                event: tauri::WindowEvent::CloseRequested { api, .. },
+                ..
+            } = &e
+            {
+                let app = h.state::<App>();
+                if app.tuning.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    app.tune_stop.store(true, Ordering::SeqCst);
+                    let h = h.clone();
+                    std::thread::spawn(move || {
+                        let app = h.state::<App>();
+                        // The run's game gets up to 10 s to close; putting back takes seconds.
+                        let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+                        while app.tuning.load(Ordering::SeqCst) && std::time::Instant::now() < until
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(200));
+                        }
+                        h.exit(0);
+                    });
+                }
+            }
             // A compile left running with no window would hold jaxe.exe (the next launcher would see the game).
             if let tauri::RunEvent::Exit = e {
                 let app = h.state::<App>();
