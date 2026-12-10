@@ -2132,7 +2132,12 @@ async function doPlay() {
         if (String(e) !== "game-files") throw e;
         asking = true;
         const go = await filesGate().finally(() => (asking = false));
-        return go ? call<Started>("play", { force: f, detailChoices: detailChoices() }) : false;
+        if (!go) return false;
+        try {
+          return await call<Started>("play", { force: f, detailChoices: detailChoices() });
+        } catch (e2) {
+          throw String(e2) === "game-files" ? "The game files changed again while Play was starting. Press Play once more." : e2;
+        }
       }
     };
     let started: Started | false;

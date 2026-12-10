@@ -984,8 +984,7 @@ async fn verify_ack(handle: AppHandle, signature: String) -> Reply<()> {
             game_dir: &dir,
             lock: &app.verify_io,
         };
-        verify::acknowledge(&cx, &signature);
-        Ok(())
+        verify::acknowledge(&cx, &signature)
     })
     .await
     .map_err(err)?
@@ -1092,9 +1091,8 @@ fn main() {
             && r.needs_ack()
         {
             let text = format!(
-                "{}
-
-The game was not started. Open ViCity and press Play to see the files and confirm that you                  understand the risk; after that this shortcut starts the game while the files stay the same.",
+                "{}\n\nThe game was not started. Open ViCity and press Play to see the files and confirm that you \
+                 understand the risk; after that this shortcut starts the game while the files stay the same.",
                 verify::warning(&r)
             );
             eprintln!("{text}");

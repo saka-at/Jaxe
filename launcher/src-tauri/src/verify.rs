@@ -169,7 +169,17 @@ pub struct Seen {
     pub written: u64,
     /// Created, in 100 ns steps (a file replaced by a copy with the old date is new).
     pub created: u64,
+    /// The NTFS change time, in 100 ns steps: any write, rename or attribute change moves it, and a copy that keeps
+    /// the old dates (or a file put back under a deleted one's name) does not keep it. 0 where it cannot be read.
+    #[serde(default)]
+    pub changed: u64,
     pub sha256: String,
+}
+
+impl Seen {
+    fn stamp(&self) -> Stamp {
+        (self.size, self.written, self.created, self.changed)
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -214,7 +224,8 @@ fn save(root: &Path, s: &Store) -> io::Result<()> {
     if let Some(d) = p.parent() {
         fs::create_dir_all(d)?;
     }
-    let tmp = p.with_extension("json.part");
+    // One temporary file per process: the window and a `--play` may write at once.
+    let tmp = p.with_extension(format!("json.{}.part", std::process::id()));
     fs::write(
         &tmp,
         serde_json::to_vec_pretty(s).map_err(io::Error::other)?,
@@ -223,29 +234,78 @@ fn save(root: &Path, s: &Store) -> io::Result<()> {
 }
 
 /// Changes the store under `lock` (the quick check, the full check and an acknowledgement may run at once).
-fn update_store(root: &Path, lock: &Mutex<()>, f: impl FnOnce(&mut Store)) {
+fn update_store(root: &Path, lock: &Mutex<()>, f: impl FnOnce(&mut Store)) -> io::Result<()> {
     let _g = lock.lock();
     let mut s = load(root);
     f(&mut s);
-    let _ = save(root, &s);
+    save(root, &s)
 }
 
-/// A file's size and times.
-fn stamp(m: &fs::Metadata) -> (u64, u64, u64) {
+/// A file's size, last write, creation and change time.
+type Stamp = (u64, u64, u64, u64);
+
+/// The stamp of the file `p` (None: no such file).
+fn stamp(p: &Path) -> Option<Stamp> {
+    let m = fs::metadata(p).ok().filter(|m| m.is_file())?;
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        (m.len(), m.last_write_time(), m.creation_time())
+        Some((
+            m.len(),
+            m.last_write_time(),
+            m.creation_time(),
+            change_time(p).unwrap_or(0),
+        ))
     }
     #[cfg(not(windows))]
     {
+        use std::os::unix::fs::MetadataExt;
         let ns = |t: io::Result<std::time::SystemTime>| {
             t.ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |d| d.as_nanos() as u64 / 100)
         };
-        (m.len(), ns(m.modified()), ns(m.created()))
+        Some((
+            m.len(),
+            ns(m.modified()),
+            ns(m.created()),
+            (m.ctime() as u64) * 10_000_000 + m.ctime_nsec() as u64 / 100,
+        ))
     }
+}
+
+/// The NTFS change time of `p` (opened for its attributes only, every kind of sharing allowed).
+#[cfg(windows)]
+fn change_time(p: &Path) -> Option<u64> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        FILE_BASIC_INFO, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, FileBasicInfo, GetFileInformationByHandleEx,
+    };
+    let f = fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES.0)
+        .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).0)
+        .open(p)
+        .ok()?;
+    let mut info = FILE_BASIC_INFO::default();
+    // SAFETY: the handle is open for the call; the buffer is a FILE_BASIC_INFO of the size passed.
+    unsafe {
+        GetFileInformationByHandleEx(
+            HANDLE(f.as_raw_handle()),
+            FileBasicInfo,
+            (&raw mut info).cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    }
+    .ok()?;
+    Some(info.ChangeTime as u64)
+}
+
+/// What a differing file that was not hashed is known by in an acknowledgement: its stamp, which any change moves.
+fn stamp_id(st: Stamp) -> String {
+    format!("t{}.{}.{}", st.1, st.2, st.3)
 }
 
 // ---------- the check ----------
@@ -389,9 +449,15 @@ pub fn check(
 ) -> Report {
     let version = read_version(cx.game_dir);
     let title = game::read_title(cx.game_dir);
-    let known = title
-        .as_ref()
-        .and_then(|t| known_for(&t.title_id, &version));
+    // A list by the title id, else by the executable's name: a changed `<TitleId>` must not turn the check off.
+    let known = title.as_ref().and_then(|t| {
+        known_for(&t.title_id, &version).or_else(|| {
+            let exe = t.exe.replace('\\', "/");
+            builds()
+                .iter()
+                .find(|k| k.files.iter().any(|f| f.path.eq_ignore_ascii_case(&exe)))
+        })
+    });
     match (title, known) {
         (Some(t), Some(k)) => check_with(cx, &t.exe, k, version, full, cancel, progress),
         _ => Report {
@@ -415,33 +481,33 @@ fn check_with(
     let remembered = load(cx.root).games.get(&key).cloned().unwrap_or_default();
     let exe = exe.to_ascii_lowercase();
 
-    // What each listed file is now, and which ones must be hashed.
-    let mut states: Vec<(State, u64)> = Vec::with_capacity(known.files.len());
-    let mut jobs: Vec<(usize, (u64, u64, u64))> = Vec::new();
+    // What each listed file is now (its state, size and, when it differs, what identifies the difference in an
+    // acknowledgement: its SHA-256 or its stamp), and which ones must be hashed.
+    let mut states: Vec<(State, u64, String)> = Vec::with_capacity(known.files.len());
+    let mut jobs: Vec<(usize, Stamp)> = Vec::new();
     for (i, k) in known.files.iter().enumerate() {
         let lower = k.path.to_ascii_lowercase();
-        let meta = fs::metadata(rel_path(cx.game_dir, &k.path))
-            .ok()
-            .filter(|m| m.is_file());
-        let Some(m) = meta else {
-            states.push((State::Missing, 0));
+        let Some(st) = stamp(&rel_path(cx.game_dir, &k.path)) else {
+            states.push((State::Missing, 0, String::new()));
             continue;
         };
-        let st = stamp(&m);
         if st.0 != k.size {
-            states.push((State::Different, st.0));
+            states.push((State::Different, st.0, stamp_id(st)));
             continue;
         }
-        let seen = remembered
-            .files
-            .get(&lower)
-            .filter(|s| (s.size, s.written, s.created) == st);
-        match seen {
-            Some(s) if s.sha256 == k.sha256 => states.push((State::Verified, st.0)),
-            Some(_) => states.push((State::Different, st.0)),
+        let before = remembered.files.get(&lower);
+        match before.filter(|s| s.stamp() == st) {
+            Some(s) if s.sha256 == k.sha256 => states.push((State::Verified, st.0, String::new())),
+            Some(s) => states.push((State::Different, st.0, s.sha256.clone())),
             None => {
                 let small = k.size <= QUICK_MAX || lower == exe || lower == "microsoftgame.config";
-                states.push((State::Unchecked, st.0));
+                // Found different before and changed since: still different until it is hashed again (a large
+                // file by the full check), so a touched file does not turn into "not checked yet".
+                if before.is_some_and(|s| s.sha256 != k.sha256) {
+                    states.push((State::Different, st.0, stamp_id(st)));
+                } else {
+                    states.push((State::Unchecked, st.0, String::new()));
+                }
                 if full || small {
                     jobs.push((i, st));
                 }
@@ -455,7 +521,8 @@ fn check_with(
     let done = AtomicU64::new(0);
     let files_done = AtomicUsize::new(0);
     let next = AtomicUsize::new(0);
-    let results: Mutex<HashMap<usize, State>> = Mutex::new(HashMap::new());
+    // Only a definite answer replaces the state above (a stopped hash leaves it).
+    let results: Mutex<HashMap<usize, (State, String)>> = Mutex::new(HashMap::new());
     let last = Mutex::new(Instant::now() - Duration::from_secs(1));
     let current = Mutex::new(String::new());
     let tell = |force: bool| {
@@ -494,39 +561,43 @@ fn check_with(
                         done.fetch_add(n, Ordering::Relaxed);
                         tell(false);
                     };
-                    let state = match hash_file(&p, cancel, &read) {
-                        Ok(Some(sha)) => {
-                            // Kept only when the file did not change while it was read.
-                            let after = fs::metadata(&p).map(|m| stamp(&m)).ok();
-                            if after == Some(st) {
-                                let lower = k.path.to_ascii_lowercase();
-                                let seen = Seen {
-                                    size: st.0,
-                                    written: st.1,
-                                    created: st.2,
-                                    sha256: sha.clone(),
-                                };
-                                update_store(cx.root, cx.lock, |s| {
-                                    s.games
-                                        .entry(key.clone())
-                                        .or_default()
-                                        .files
-                                        .insert(lower, seen);
-                                });
-                                if sha == k.sha256 {
-                                    State::Verified
-                                } else {
-                                    State::Different
-                                }
+                    let lower = k.path.to_ascii_lowercase();
+                    let answer = match hash_file(&p, cancel, &read) {
+                        // Counted (and kept) only when the file did not change while it was read.
+                        Ok(Some(sha)) if stamp(&p) == Some(st) => {
+                            let seen = Seen {
+                                size: st.0,
+                                written: st.1,
+                                created: st.2,
+                                changed: st.3,
+                                sha256: sha.clone(),
+                            };
+                            // Not kept (a read-only data folder): hashed again next time, the answer stands.
+                            let _ = update_store(cx.root, cx.lock, |s| {
+                                s.games
+                                    .entry(key.clone())
+                                    .or_default()
+                                    .files
+                                    .insert(lower, seen);
+                            });
+                            Some(if sha == k.sha256 {
+                                (State::Verified, String::new())
                             } else {
-                                State::Unchecked
-                            }
+                                (State::Different, sha)
+                            })
                         }
-                        Ok(None) => State::Unchecked,
-                        Err(_) => State::Missing,
+                        // Changed while it was read: a file the quick check must hash counts as different.
+                        Ok(Some(_)) => {
+                            (k.size <= QUICK_MAX || lower == exe || lower == "microsoftgame.config")
+                                .then(|| (State::Different, "changing".to_owned()))
+                        }
+                        // Stopped.
+                        Ok(None) => None,
+                        // There but not readable (locked, no access): it cannot be the known file.
+                        Err(_) => Some((State::Different, format!("unreadable {}", stamp_id(st)))),
                     };
-                    if let Ok(mut r) = results.lock() {
-                        r.insert(i, state);
+                    if let (Some(a), Ok(mut r)) = (answer, results.lock()) {
+                        r.insert(i, a);
                     }
                     files_done.fetch_add(1, Ordering::Relaxed);
                     tell(false);
@@ -535,8 +606,9 @@ fn check_with(
         }
     });
     tell(true);
-    for (i, st) in results.into_inner().unwrap_or_default() {
+    for (i, (st, id)) in results.into_inner().unwrap_or_default() {
         states[i].0 = st;
+        states[i].2 = id;
     }
 
     // The report.
@@ -548,8 +620,7 @@ fn check_with(
     };
     let mut sig = Sha256::new();
     let mut any = false;
-    let remembered = load(cx.root).games.get(&key).cloned().unwrap_or_default();
-    for (k, (state, size)) in known.files.iter().zip(&states) {
+    for (k, (state, size, id)) in known.files.iter().zip(&states) {
         match state {
             State::Verified => r.verified += 1,
             State::Missing => r.missing += 1,
@@ -559,13 +630,8 @@ fn check_with(
         }
         if matches!(state, State::Missing | State::Different) {
             any = true;
-            let sha = remembered
-                .files
-                .get(&k.path.to_ascii_lowercase())
-                .filter(|s| s.size == *size)
-                .map_or("", |s| s.sha256.as_str());
             sig.update(format!(
-                "{}|{state:?}|{size}|{sha}\n",
+                "{}|{state:?}|{size}|{id}\n",
                 k.path.to_ascii_lowercase()
             ));
         }
@@ -611,18 +677,27 @@ fn check_with(
                 .map(|b| format!("{b:02x}"))
                 .collect::<String>()
         );
-        r.acknowledged = remembered.ack == r.signature;
+        r.acknowledged = load(cx.root)
+            .games
+            .get(&key)
+            .is_some_and(|g| g.ack == r.signature);
     }
     r
 }
 
 /// Remembers that the player understood the risk of exactly this set of differing files (`signature` from the
 /// report they were shown). A later check with another set asks again.
-pub fn acknowledge(cx: &Ctx, signature: &str) {
+pub fn acknowledge(cx: &Ctx, signature: &str) -> R<()> {
     let key = game_key(cx.game_dir);
     update_store(cx.root, cx.lock, |s| {
         s.games.entry(key).or_default().ack = signature.to_owned();
-    });
+    })
+    .map_err(|e| {
+        format!(
+            "The answer could not be kept in {}: {e}",
+            store_path(cx.root).display()
+        )
+    })
 }
 
 /// The warning Play shows (and `--play` prints): the files, and what it means.
@@ -808,7 +883,7 @@ mod tests {
             game_dir: &g,
             lock: &f.lock,
         };
-        acknowledge(&cx, &r.signature);
+        acknowledge(&cx, &r.signature).unwrap();
         let again = run(&f, false);
         assert_eq!(again.signature, r.signature);
         assert!(again.acknowledged && !again.needs_ack());
@@ -817,7 +892,7 @@ mod tests {
         fs::write(g.join("a.dll"), b"ABA").unwrap();
         let r2 = run(&f, false);
         assert!(r2.needs_ack());
-        acknowledge(&cx, &r2.signature);
+        acknowledge(&cx, &r2.signature).unwrap();
         // Another file goes missing: asked again.
         fs::remove_file(g.join("b.dll")).unwrap();
         let r3 = run(&f, false);
@@ -838,6 +913,83 @@ mod tests {
             ["MicrosoftGame.Config", "a.dll", "b.dll", "game.exe"]
         );
         assert!(root.join("data").join(STORE).is_file());
+    }
+
+    #[test]
+    fn a_differing_file_is_not_forgotten() {
+        let big = vec![3u8; (QUICK_MAX + 1) as usize];
+        let f = Fake::new(&[("game.exe", b"exe"), ("big.rpf", &big), ("a.dll", b"aaa")]);
+        let (root, g) = f.cx();
+        let cx = Ctx {
+            root: &root,
+            game_dir: &g,
+            lock: &f.lock,
+        };
+        #[cfg(windows)]
+        assert!(change_time(&g.join("a.dll")).is_some_and(|t| t > 0));
+        let state = |r: &Report, p: &str| r.files.iter().find(|x| x.path == p).unwrap().state;
+        // A large file found different by the full check, then touched (same content, new times): the quick check
+        // does not hash it, and it stays different rather than "not checked yet".
+        let mut other = big.clone();
+        other[9] = 4;
+        fs::write(g.join("big.rpf"), &other).unwrap();
+        assert_eq!(state(&run(&f, true), "big.rpf"), State::Different);
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(g.join("big.rpf"), &other).unwrap();
+        let r = run(&f, false);
+        assert_eq!(state(&r, "big.rpf"), State::Different);
+        assert!(r.needs_ack());
+        // Put right and checked in full: verified again.
+        fs::write(g.join("big.rpf"), &big).unwrap();
+        let r = run(&f, true);
+        assert_eq!(state(&r, "big.rpf"), State::Verified);
+        assert!(!r.needs_ack());
+
+        // A file of the wrong size (not hashed) acknowledged, then replaced by other content of that same size:
+        // asked again.
+        fs::write(g.join("a.dll"), b"AAAA").unwrap();
+        let r = run(&f, false);
+        assert!(r.needs_ack());
+        acknowledge(&cx, &r.signature).unwrap();
+        assert!(!run(&f, false).needs_ack());
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(g.join("a.dll"), b"BBBB").unwrap();
+        assert!(run(&f, false).needs_ack());
+
+        // An acknowledgement that cannot be kept says so (and Play keeps asking).
+        let r = run(&f, false);
+        fs::remove_dir_all(root.join("data")).unwrap();
+        fs::write(root.join("data"), "a file where the folder goes").unwrap();
+        assert!(acknowledge(&cx, &r.signature).is_err());
+        assert!(run(&f, false).needs_ack());
+    }
+
+    #[test]
+    fn a_changed_title_id_does_not_turn_the_check_off() {
+        let t = TempDir::new("verifytitle").unwrap();
+        let g = t.join("game");
+        fs::create_dir_all(&g).unwrap();
+        fs::write(
+            g.join("MicrosoftGame.Config"),
+            "<Game><Identity Name=\"x\" Version=\"1.0.2.1\" /><ExecutableList><Executable Name=\"game_scarlett_master.exe\"/></ExecutableList><TitleId>00000000</TitleId></Game>",
+        )
+        .unwrap();
+        fs::write(g.join("game_scarlett_master.exe"), "not the game").unwrap();
+        let lock = Mutex::new(());
+        let root = t.join("install");
+        let cx = Ctx {
+            root: &root,
+            game_dir: &g,
+            lock: &lock,
+        };
+        let r = check(&cx, false, &AtomicBool::new(false), &|_| {});
+        assert_eq!(r.build, "7952987A 1.0.2.1");
+        assert!(
+            r.needs_ack() && r.missing > 100 && r.different == 2,
+            "{} {}",
+            r.missing,
+            r.different
+        );
     }
 
     #[test]
