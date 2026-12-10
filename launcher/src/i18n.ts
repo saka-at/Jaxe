@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 // The launcher's texts in the classic launcher's eleven languages, picked by the Language setting both launchers
 // share (jaxe.ini). The texts are in src/locales/<code>.json, one flat table per language; the backend reads the same
 // files (src-tauri/src/i18n.rs), so a text has one key wherever it is made. English is the source and the fallback: a
@@ -9,32 +10,26 @@
 // text and puts in its placeholders as given, for markup around a value (escape what goes in).
 
 import en from "./locales/en.json";
-import es from "./locales/es.json";
-import pt from "./locales/pt.json";
-import fr from "./locales/fr.json";
-import ru from "./locales/ru.json";
-import de from "./locales/de.json";
-import tr from "./locales/tr.json";
-import zhHans from "./locales/zh-Hans.json";
-import zhHant from "./locales/zh-Hant.json";
-import ko from "./locales/ko.json";
-import ja from "./locales/ja.json";
 
 type Table = Record<string, string>;
 
+// English is in the bundle; another language's table is its own chunk, loaded when it is picked.
+const LOADERS = import.meta.glob<Table>(["./locales/*.json", "!./locales/en.json"], { import: "default" });
+const loaded: Record<string, Table> = { en };
+
 /** The languages in the classic launcher's order: what jaxe.ini stores (`name`), the file, and the picker's label. */
-export const LANGUAGES: { name: string; code: string; english: string; table: Table }[] = [
-  { name: "English", code: "en", english: "English", table: en },
-  { name: "Español", code: "es", english: "Spanish", table: es },
-  { name: "Português", code: "pt", english: "Portuguese", table: pt },
-  { name: "Français", code: "fr", english: "French", table: fr },
-  { name: "Русский", code: "ru", english: "Russian", table: ru },
-  { name: "Deutsch", code: "de", english: "German", table: de },
-  { name: "Türkçe", code: "tr", english: "Turkish", table: tr },
-  { name: "简体中文", code: "zh-Hans", english: "Chinese Simplified", table: zhHans },
-  { name: "繁體中文", code: "zh-Hant", english: "Chinese Traditional", table: zhHant },
-  { name: "한국어", code: "ko", english: "Korean", table: ko },
-  { name: "日本語", code: "ja", english: "Japanese", table: ja },
+export const LANGUAGES: { name: string; code: string; english: string }[] = [
+  { name: "English", code: "en", english: "English" },
+  { name: "Español", code: "es", english: "Spanish" },
+  { name: "Português", code: "pt", english: "Portuguese" },
+  { name: "Français", code: "fr", english: "French" },
+  { name: "Русский", code: "ru", english: "Russian" },
+  { name: "Deutsch", code: "de", english: "German" },
+  { name: "Türkçe", code: "tr", english: "Turkish" },
+  { name: "简体中文", code: "zh-Hans", english: "Chinese Simplified" },
+  { name: "繁體中文", code: "zh-Hant", english: "Chinese Traditional" },
+  { name: "한국어", code: "ko", english: "Korean" },
+  { name: "日本語", code: "ja", english: "Japanese" },
 ];
 
 /** The picker's label, as the classic launcher shows it: "Español (Spanish)". */
@@ -48,20 +43,35 @@ export const languageName = (v: string) => (v ?? "").replace(/\s*\([^)]+\)$/, ""
 
 const EN = LANGUAGES[0];
 let cur = EN;
+let table: Table = en;
+let picks = 0;
 
-/** Picks the language by its saved name (jaxe.ini's `Language`); an unknown one is English, as in jaxe.ps1. */
-export function setLanguage(name: string): void {
-  cur = LANGUAGES.find((l) => l.name === languageName(name)) ?? EN;
-  document.documentElement.lang = cur.code;
+/** Picks the language by its saved name (jaxe.ini's `Language`); an unknown one is English, as in jaxe.ps1. A table that
+ * cannot be loaded leaves English. */
+export async function setLanguage(name: string): Promise<void> {
+  const l = LANGUAGES.find((x) => x.name === languageName(name)) ?? EN;
+  const pick = ++picks;
+  if (!loaded[l.code]) {
+    try {
+      loaded[l.code] = await LOADERS[`./locales/${l.code}.json`]();
+    } catch {
+      loaded[l.code] = {};
+    }
+  }
+  // A later pick that loaded first stays.
+  if (pick !== picks) return;
+  cur = l;
+  table = loaded[l.code];
+  document.documentElement.lang = l.code;
 }
 
 /** The language picked now (its code, as in `lang`). */
 export const languageCode = () => cur.code;
 
 function look(key: string): string {
-  const v = cur.table[key];
+  const v = table[key];
   if (v) return v;
-  const e = (EN.table as Table)[key];
+  const e = (en as Table)[key];
   // English has every key the code asks for (the backend's i18n tests check it); the key itself is the last resort.
   return e || key;
 }
@@ -99,8 +109,8 @@ export function plural(code: string, n: number): "one" | "few" | "many" | "other
 /** The text of `key` for the number `n` (passed as {n}): `key.one`, `key.few`, `key.many` or `key.other`. */
 export function tn(key: string, n: number, params?: Record<string, string | number>): string {
   const p = { n, ...params };
-  const own = cur.table[`${key}.${plural(cur.code, n)}`] || cur.table[`${key}.other`];
-  const text = own || (EN.table as Table)[`${key}.${plural("en", n)}`] || (EN.table as Table)[`${key}.other`] || key;
+  const own = table[`${key}.${plural(cur.code, n)}`] || table[`${key}.other`];
+  const text = own || (en as Table)[`${key}.${plural("en", n)}`] || (en as Table)[`${key}.other`] || key;
   return fill(text, p, (v) => v);
 }
 

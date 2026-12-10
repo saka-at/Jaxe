@@ -293,7 +293,7 @@
   "ui.rail.support.where": "Abre PayPal en tu navegador",
   "ui.rail.link_aria": "{head}: {line}",
   "ui.rail.build": "Build {version}",
-  "ui.rail.check": "Buscar actualizaciones",
+  "ui.rail.check": "Actualizaciones",
   "ui.rail.check.title": "Buscar actualizaciones (Herramientas)",
   "ui.play.no_install": "Instalación no encontrada",
   "ui.play.pick_first": "Elige primero la carpeta del juego",

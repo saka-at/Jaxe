@@ -51,7 +51,7 @@ const demoState = demo ? (new URLSearchParams(location.search).get("demo") ?? ""
 // The preview speaks the language of ?lang= (a saved name, e.g. ?lang=Deutsch); its made-up backend texts use the
 // backend's own keys, so they follow it too.
 const demoLang = demo ? (new URLSearchParams(location.search).get("lang") ?? "") : "";
-if (demoLang) setLanguage(demoLang);
+if (demoLang) await setLanguage(demoLang);
 const demoBoot = (): Boot => ({
   root: "D:\\Games\\ViCity", rootOk: true, rootProblem: null, version: "2026.12.09.3", launcherVersion: "0.1.0",
   settings: { GameDir: demoState === "nofolder" ? "" : "D:\\Games\\Title", ...(demoLang ? { Language: demoLang } : {}) }, title: demoState === "nofolder" ? null : { exe: "game.exe", titleId: "1A2B3C4D" },
@@ -91,7 +91,7 @@ function demoSaves() {
     slots,
     backups: [
       { id: `save-${stamp(1300)}`, kind: "play", note: "", stamp: stamp(1300), slots: slots.slice(1) },
-      { id: stamp(3 * 3600), kind: "own", note: "Before restoring", stamp: stamp(3 * 3600), slots: slots.slice(0, 2) },
+      { id: stamp(3 * 3600), kind: "own", note: t("saves.note.restoring"), stamp: stamp(3 * 3600), slots: slots.slice(0, 2) },
       { id: `save-${stamp(86400)}`, kind: "play", note: "", stamp: stamp(86400), slots: slots.slice(1) },
       { id: stamp(5 * 86400), kind: "own", note: "", stamp: stamp(5 * 86400), slots: slots.slice(2) },
     ],
@@ -176,7 +176,7 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
     other_install: { from: "D:\\Games\\jaxe-old\\data\\1A2B3C4D", slots: demoSaves().slots, storage: true }, import_other: "D:\\Games\\jaxe-old\\data\\1A2B3C4D",
     cache_move_plan: { from: "C:\\Users\\you\\AppData\\Local\\jaxe\\cache", to: "D:\\Games\\jaxe-cache", bytes: 2.3e9, files: 41000, same: false, existing: 0 },
     cache_move: "D:\\Games\\jaxe-cache",
-    downloads_state: { xess: true, anr: false, sixm: "p11.34" }, get_download: "Multiplayer (sixm) is up to date: p11.34.",
+    downloads_state: { xess: true, anr: false, sixm: "p11.34" }, get_download: t("main.download.sixm_done", { version: "p11.34" }),
     launch_info: "", open_amd_software: null, open_bindings: null,
     tune_state: demoState.startsWith("tune-") ? {
       running: demoState === "tune-running",
@@ -666,7 +666,8 @@ function upscaleLine(): string {
   return up === "Off" ? t("ui.play.no_upscaling") : `${up} ${qualityNow()}`;
 }
 
-const num = (n: number) => n.toLocaleString("en-US");
+const numLocale = () => (languageCode() === "en" ? "en-US" : languageCode());
+const num = (n: number) => n.toLocaleString(numLocale());
 /** The compile's share done, 0 to 100. */
 const compPct = () => (compiling && compiling.total ? Math.min(100, Math.floor((compiling.done / compiling.total) * 100)) : 0);
 /** How long the compile still takes, from its pace so far. */
@@ -1669,7 +1670,7 @@ const ICON_BACK = '<svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4
 
 /** The mission, without the "(Autosave) " the game puts before an autosave's (in the game's language). */
 const mission = (s: Slot) => (s.autosave ? s.title.replace(/^\s*\([^)]*\)\s*/, "") : s.title).trim() || t("ui.saves.untitled");
-const pctText = (p: number) => `${(Math.round(p * 100) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })} %`;
+const pctText = (p: number) => `${(Math.round(p * 100) / 100).toLocaleString(numLocale(), { maximumFractionDigits: 2 })} %`;
 const slotName = (s: Slot) => (s.autosave ? t("ui.saves.autosave") : t("ui.saves.slot", { n: s.index + 1 }));
 const newest = (list: Slot[]) => list.reduce<Slot | null>((a, s) => (!a || s.saved > a.saved ? s : a), null);
 
@@ -1956,7 +1957,7 @@ async function loadMods() {
 function modRow(m: Mod): string {
   const lock = modsLocked() || !!modsWork;
   const when = new Date(m.modified * 1000);
-  const meta = [m.product, size(m.size), m.modified ? when.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "", m.place !== "install" || !m.enabled ? m.folder : ""].filter(Boolean).join(" · ");
+  const meta = [m.product, size(m.size), m.modified ? when.toLocaleDateString(dateLocale(), { day: "numeric", month: "short", year: "numeric" }) : "", m.place !== "install" || !m.enabled ? m.folder : ""].filter(Boolean).join(" · ");
   const notes = [
     m.managed ? `<p class="mnote">${ICON_LOCK}${esc(m.managed)}</p>` : "",
     m.shadowed ? `<p class="mnote warn">${esc(m.shadowed)}</p>` : "",
@@ -3208,7 +3209,7 @@ async function poll() {
 /** A new language: the window's texts at once, and the backend's (Auto's reasons, the PC setup checks, the mods' notes)
  * asked for again. No restart. */
 async function changeLanguage(name: string) {
-  setLanguage(name);
+  await setLanguage(name);
   try {
     await call("set_language", { name });
     const fresh = await call<Boot>("boot");
@@ -3227,7 +3228,7 @@ async function changeLanguage(name: string) {
 async function start() {
   boot = await call<Boot>("boot");
   for (const [k, v] of Object.entries(boot.settings)) values[k] = v;
-  setLanguage(values.Language ?? "English");
+  await setLanguage(values.Language ?? "English");
   if (!demo) await call("set_language", { name: values.Language ?? "English" }).catch(() => {});
   // Tune aims at the frame rate cap set, when it is one of Tune's.
   if (TUNE_TARGETS.includes(values.FrameRate)) tuneTarget = values.FrameRate;
