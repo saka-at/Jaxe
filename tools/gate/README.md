@@ -1,0 +1,146 @@
+# The gate
+
+One command runs the game through a scenario with nobody at the PC, stops it, and says whether the run was good:
+PASS, FAIL or ERROR, with the numbers, as text and as JSON.
+
+```powershell
+tools\gate\gate.ps1 -Install D:\games\vicity -Scenario spin
+tools\gate\gate.ps1 -Install D:\games\vicity -Scenario spin -DryRun   # what it would do; starts nothing
+```
+
+There are two parts:
+
+- `tools\gate\gate.ps1` drives a run: it puts the scenario's save in, starts the game through the install's own
+  `jaxe.ps1 -NoGui`, presses through the menus, runs the scenario's segments, stops the game and puts the install
+  back as it was.
+- `tools\jaxe-gate` (Rust, no dependencies, its own workspace) reads the run's log and judges it
+  (`jaxe-gate report`), and compares runs of two builds (`jaxe-gate compare`). `gate.ps1` builds it before each run.
+
+The engine is not changed: the driver reads the layer's log as it grows and plays the pad through
+`JAXE_INPUT_LIVE`, so a build of upstream's can be measured the same way.
+
+## What a run needs
+
+- An install whose `jaxe.ps1` is this tree's `release\jaxe.ps1` (it has the hook gate runs use,
+  `VICITY_GATE_SETTINGS`), started once so that `jaxe.ini` names the game folder.
+- No game running. Nobody touching mouse, keyboard or controller.
+- `cargo`, the first time (to build `tools\jaxe-gate`), or `-Reporter <jaxe-gate.exe>`.
+
+## What a run leaves alone
+
+The run's settings are the install's `jaxe.ini` with the run's own on top, given to the launcher in a file for
+this start only: `jaxe.ini` is not written. A copy of the player's save is set aside and checked before the run
+changes anything (`data\<title>\saves.gate-keep`), and put back over the run's save after it. With `-Exe`, the
+install's `bin\jaxe.exe` is kept the same way (`jaxe.exe.gate-keep`). The game's settings file is copied and
+restored. The launcher's rolling save backup is skipped for gate runs.
+
+A run that died (the PC stopped, the gate was killed) leaves its save in place and the copy beside it. The next
+run puts the copy back first and says so in capitals; what was in place, with anything played on it since, is
+kept as `saves.gate-left-<time>`. If the game is played before that next run, it is played on the run's save.
+
+A scenario with a `save` keeps the player's profile (the part of the save that remembers the accepted first-start
+screens) and replaces the story's slots with the preset's. An install that never ran the game has no profile: the
+game then opens with its warnings and boxes to tick, which the gate cannot answer. Start it by hand once.
+
+A run with world steps turns the mod menu on, and the launcher then puts VISE's files into `bin\`; they stay
+until the next start with the mod menu off.
+
+Everything of a run goes to its own folder under `%LOCALAPPDATA%\vicity\jaxe-gate` (`-Out`), never into a source tree:
+
+| File | |
+| --- | --- |
+| `report.txt` | the verdict and numbers |
+| `summary.json` | the same for programs (`vicity-gate-summary/1`) |
+| `jaxe.log` | the layer's log, then the gate's own lines |
+| `settings.txt` | every setting the launcher gave the run |
+| `gate-lines.txt` | the gate's lines, written as the run goes |
+
+The exit code is the verdict: 0 PASS, 2 FAIL, 3 ERROR (3 also when something of the install could not be put
+back: the lines above it say what and where its copy is). 1: the gate itself failed.
+
+## Scenarios
+
+A scenario is a text file in `tools\gate\scenarios` (`-Scenario <name>`) or anywhere (`-Scenario <file>`).
+`#` starts a comment.
+
+```
+name city
+save progress-70            # a preset in the install's saves\presets, or a zip or folder
+set FrameGen=Off            # a launcher setting (jaxe.ini's name) for this run
+env JAXE_PERF_LOG=1         # a switch for this run
+menu press A every 3        # what gets through the menus (this is the default)
+warmup 10                   # seconds in the world before the first segment
+
+segment coast-noon 60       # a name and the seconds measured
+teleport -1102.213 789.837 5.5 0    # x y z and a heading in degrees
+time 12 0
+weather CLEAR               # EXTRASUNNY CLEAR CLOUDS OVERCAST RAIN THUNDER FOGGY BLIZZARD
+settle 10                   # seconds after the world step, before the segment's clock starts
+0 stick r 0.6 0             # pad steps: seconds from the segment's start, then the step
+30 stick r -0.6 0
+```
+
+Pad steps are the layer's (`crates\jaxe-hle\src\modules\gameinput\script.rs`): `press <button> [<ms>]`,
+`down <button>`, `up <button>`, `stick <l|r> <x> <y>`, `trigger <l|r> <v>`, in small letters. The pad is put back at rest when a
+segment ends. Without a `save`, the run plays the save in place (a copy is set aside first and put back after). Without a scenario, the run is one
+segment of `-Seconds`.
+
+The run goes: menus (the menu button every few seconds) until the world is drawn, which is two frame lines in a
+row at 1000 draws or more; the play clock starts there. Then the warm-up, then each segment: its world step, the
+settle time, the measured seconds.
+
+### World steps
+
+`teleport`, `time` and `weather` are made inside the game by a Luau script the gate writes for the mod menu
+(VISE) to load (`bin\scripts\vicity_gate.luau`, removed after the run); a run with world steps turns the mod menu
+on and multiplayer off for itself. The script answers in VISE's log and the gate waits for the answer. A step
+that is not confirmed fails the run (`-AllowUnconfirmedWorld` to judge it anyway), because its numbers would be
+of another place.
+
+Seen in the game once (10 December 2026, title 1.0.2.1, `city.scenario`): the script answered `done` for both
+steps and the gate confirmed them. `done` means every native the step needs was called without an error; nobody
+looked at the picture, so check the place, the light and the weather by eye before trusting a new scenario's
+coordinates. The natives' signatures are the ones VISE's own examples use for this title version.
+
+## The verdict
+
+FAIL when the run did not reach the world (the boot timeout, counted from the game's start), did not get its seconds of play, stalled, lost the GPU device,
+panicked or crashed, ran out of memory, ended by itself, exited with an error, drew nothing for longer than
+`--max-gap-s`, fell under `-MinP5Fps`, or a world step was not confirmed. ERROR when the run could not be started
+or judged. Otherwise PASS, with fps (median, the 5th percentile, the lowest line), frame time, draws, pacing
+(the times between presents) and memory, for the whole measurement and for each segment.
+
+A log of a run made by hand can be judged too: `jaxe-gate report <logs\run-....log.err> --allow-unrequested-exit --min-play-s 60` (without `--min-play-s` it asks for 300 seconds of play).
+
+## Comparing two builds
+
+Run each build several times, taking turns, so that what drifts (heat, the shader cache, background work) falls
+on both. (Not seen in the game yet: `-Exe` and `compare` are tested on a made-up install and on unit tests.)
+
+```powershell
+foreach ($i in 1..3) {
+    tools\gate\gate.ps1 -Install D:\games\vicity -Scenario spin -Label "a$i"
+    tools\gate\gate.ps1 -Install D:\games\vicity -Scenario spin -Label "b$i" -Exe D:\builds\b\jaxe.exe
+}
+$g = "$env:LOCALAPPDATA\vicity\jaxe-gate"
+tools\jaxe-gate\target\release\jaxe-gate.exe compare `
+    (Get-Item $g\*-a1\summary.json) (Get-Item $g\*-b1\summary.json) `
+    (Get-Item $g\*-a2\summary.json) (Get-Item $g\*-b2\summary.json) `
+    (Get-Item $g\*-a3\summary.json) (Get-Item $g\*-b3\summary.json) --intended build
+```
+
+The summaries are given in pairs: a, b, a, b. `compare` refuses when the runs differ in anything but what
+`--intended` names (the build, a setting by name), by content: the title, the launcher, the scenario, the save,
+every setting, the adapter. It refuses runs that failed. Then it gives the difference of each pair and whether
+the pairs agree in direction, for the whole run and per segment.
+
+## Limits
+
+- What the game does in a segment is what the pad does there. The save decides where the player stands and
+  whether on foot or in a car; a scenario that drives needs a save that loads in a car.
+- The menus are passed by pressing one button. A save prompt or a first-start screen that wants another button
+  needs `menu press ...` changed, or the boot timeout ends the run and it fails as one that did not reach the world.
+- The fps numbers are the layer's own frame lines, one every 5 seconds or so: a 60 second segment has about
+  twelve. Use the pacing lines (99th percentile, longest) for stutter, and longer segments for small differences.
+- Frame generation and a frame cap shape the numbers: for a comparison of builds, `set FrameRate=Uncapped` and
+  `set FrameGen=Off` in the scenario.

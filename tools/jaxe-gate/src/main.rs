@@ -1,0 +1,183 @@
+//! `jaxe-gate`: a run's log judged (`report`) and runs compared (`compare`).
+//! `tools/gate/gate.ps1` makes the runs; tools/gate/README.md.
+//!
+//! ```text
+//! jaxe-gate report <log> [--json <out>] [--min-play-s <n>] [--skip-s <n>] [--max-gap-s <n>]
+//!                        [--min-p5-fps <n>] [--allow-unrequested-exit] [--allow-memory-stop]
+//!                        [--allow-unconfirmed-world]
+//! jaxe-gate compare <a1.json> <b1.json> [<a2.json> <b2.json> ...] [--json <out>]
+//!                        [--intended <build|NAME,...>] [--allow-fail] [--allow-other-adapters] [--force]
+//! ```
+//!
+//! `report` ends with 0 for PASS, 2 for FAIL, 3 for ERROR; `compare` with 0,
+//! or 2 when it refuses. 1: the command itself failed (a file that cannot be
+//! read, a bad argument).
+
+mod compare;
+mod json;
+mod report;
+
+use std::path::{Path, PathBuf};
+
+const USAGE: &str = "\
+jaxe-gate report <log> [--json <out>] [--min-play-s <n>] [--skip-s <n>] [--max-gap-s <n>] [--min-p5-fps <n>]
+                 [--allow-unrequested-exit] [--allow-memory-stop] [--allow-unconfirmed-world]
+jaxe-gate compare <a1.json> <b1.json> [<a2.json> <b2.json> ...] [--json <out>] [--intended <build|NAME,...>]
+                 [--allow-fail] [--allow-other-adapters] [--force]
+report: PASS 0, FAIL 2, ERROR 3. compare: 0, or 2 when the runs are not comparable. tools/gate/README.md";
+
+/// The source tree's marker (jaxe-core policy.rs): nothing that holds game
+/// data, a run's log or its summary among it, is written below it.
+const ROOT_MARKER: &str = ".jaxe-root";
+
+/// Refuses a path inside the source tree: a summary names the run's files
+/// and settings and quotes its log.
+fn outside_repo(path: &Path) -> Result<(), String> {
+    let full = std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    match full.ancestors().skip(1).find(|d| d.join(ROOT_MARKER).is_file()) {
+        Some(root) => Err(format!(
+            "{} is inside the source tree ({}): a run's summary is not written there",
+            path.display(),
+            root.display()
+        )),
+        None => Ok(()),
+    }
+}
+
+fn write_json(path: &Path, value: &json::Json) -> Result<(), String> {
+    outside_repo(path)?;
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+    }
+    std::fs::write(path, value.pretty()).map_err(|e| format!("writing {}: {e}", path.display()))
+}
+
+/// The command line after the subcommand: the files, `--name` switches and
+/// `--name value` (or `--name=value`) options.
+struct Args {
+    files: Vec<PathBuf>,
+    switches: Vec<String>,
+    options: Vec<(String, String)>,
+}
+
+impl Args {
+    fn read(args: &[String], switches: &[&str], options: &[&str]) -> Result<Args, String> {
+        let mut out = Args { files: Vec::new(), switches: Vec::new(), options: Vec::new() };
+        let mut it = args.iter();
+        while let Some(a) = it.next() {
+            let Some(name) = a.strip_prefix("--") else {
+                out.files.push(PathBuf::from(a));
+                continue;
+            };
+            let (name, inline) = match name.split_once('=') {
+                Some((n, v)) => (n, Some(v.to_owned())),
+                None => (name, None),
+            };
+            if switches.contains(&name) && inline.is_none() {
+                out.switches.push(name.to_owned());
+            } else if options.contains(&name) {
+                let value = match inline {
+                    Some(v) => v,
+                    None => it.next().ok_or(format!("--{name} needs a value"))?.clone(),
+                };
+                out.options.push((name.to_owned(), value));
+            } else {
+                return Err(format!("unknown argument --{name}"));
+            }
+        }
+        Ok(out)
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.switches.iter().any(|s| s == name)
+    }
+
+    fn option(&self, name: &str) -> Option<&str> {
+        self.options.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    }
+
+    /// A number that is finite and not below `least`.
+    fn number(&self, name: &str, least: f64) -> Result<Option<f64>, String> {
+        let Some(text) = self.option(name) else { return Ok(None) };
+        match text.trim().parse::<f64>() {
+            Ok(v) if v.is_finite() && v >= least => Ok(Some(v)),
+            _ => Err(format!("--{name} {text}: a number, at least {least}")),
+        }
+    }
+}
+
+fn run_report(args: &[String]) -> Result<i32, String> {
+    let a = Args::read(
+        args,
+        &["allow-unrequested-exit", "allow-memory-stop", "allow-unconfirmed-world"],
+        &["json", "min-play-s", "skip-s", "max-gap-s", "min-p5-fps"],
+    )?;
+    let [log] = a.files.as_slice() else {
+        return Err(format!("report takes one log ({} given)", a.files.len()));
+    };
+    let min_p5_fps = a.number("min-p5-fps", 0.0)?;
+    if min_p5_fps == Some(0.0) {
+        return Err("--min-p5-fps 0: a frame rate above 0".into());
+    }
+    let thresholds = report::Thresholds {
+        min_play_s: a.number("min-play-s", 0.0)?.unwrap_or(report::MIN_PLAY_S),
+        min_p5_fps,
+        skip_s: a.number("skip-s", 0.0)?.unwrap_or(0.0),
+        max_gap_s: a.number("max-gap-s", 0.0)?.unwrap_or(report::MAX_FRAME_GAP_S),
+        require_gate_stop: !a.has("allow-unrequested-exit"),
+        fail_on_memory_stop: !a.has("allow-memory-stop"),
+        fail_on_unconfirmed_world: !a.has("allow-unconfirmed-world"),
+    };
+    let bytes = std::fs::read(log).map_err(|e| format!("reading {}: {e}", log.display()))?;
+    let text = String::from_utf8_lossy(&bytes);
+    let summary = report::summarise(&log.display().to_string(), &text, &thresholds);
+    print!("{}", summary.text());
+    if let Some(out) = a.option("json") {
+        write_json(Path::new(out), &summary.to_json())?;
+        println!("summary      {out}");
+    }
+    Ok(summary.verdict.exit_code())
+}
+
+fn run_compare(args: &[String]) -> Result<i32, String> {
+    let a = Args::read(args, &["allow-fail", "allow-other-adapters", "force"], &["json", "intended"])?;
+    let mut summaries = Vec::new();
+    for f in &a.files {
+        let text = std::fs::read_to_string(f).map_err(|e| format!("reading {}: {e}", f.display()))?;
+        // (PowerShell 5 writes its files with a byte-order mark.)
+        let value = json::Json::parse(text.trim_start_matches('\u{feff}')).map_err(|e| format!("{}: {e}", f.display()))?;
+        summaries.push((f.display().to_string(), value));
+    }
+    let options = compare::Options {
+        intended: a.option("intended").map(str::to_owned),
+        allow_fail: a.has("allow-fail"),
+        force: a.has("force"),
+        allow_other_adapters: a.has("allow-other-adapters"),
+    };
+    let outcome = compare::compare(&summaries, &options)?;
+    print!("{}", outcome.text);
+    if let Some(out) = a.option("json") {
+        write_json(Path::new(out), &outcome.json)?;
+    }
+    Ok(if outcome.refused { 2 } else { 0 })
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.split_first() {
+        Some((cmd, rest)) if cmd == "report" => run_report(rest),
+        Some((cmd, rest)) if cmd == "compare" => run_compare(rest),
+        Some((cmd, _)) if matches!(cmd.as_str(), "-h" | "--help" | "help") => {
+            println!("{USAGE}");
+            Ok(0)
+        }
+        _ => Err(format!("usage:\n{USAGE}")),
+    };
+    match result {
+        Ok(code) => std::process::exit(code),
+        Err(e) => {
+            eprintln!("jaxe-gate: {e}");
+            std::process::exit(1);
+        }
+    }
+}
