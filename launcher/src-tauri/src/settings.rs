@@ -8,6 +8,8 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use crate::i18n::tr;
+
 /// The file's entries in their order.
 pub type Entries = Vec<(String, String)>;
 
@@ -51,7 +53,7 @@ pub fn save(path: &Path, updates: &BTreeMap<String, String>) -> io::Result<Entri
         if !is_key(k) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("not a settings key: {k:?}"),
+                tr!("settings.bad_key", key = format!("{k:?}")),
             ));
         }
         // One line per key: a line break in a value would split it in two.

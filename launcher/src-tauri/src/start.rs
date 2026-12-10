@@ -19,6 +19,7 @@ use crate::addons::{self, Dirs, OptiState};
 use crate::fetch::R;
 use crate::game;
 use crate::hardware::Hardware;
+use crate::i18n::tr;
 use crate::launch::{self, Ctx, Plan, Settings};
 use crate::settings;
 
@@ -184,7 +185,7 @@ pub(crate) fn initialize_cache(inp: &Input, s: &mut Settings, say: &dyn Fn(&str)
         s.set("CacheDir", &v);
         save_keys(inp, &[("CacheDir", &v)]);
     } else if !shared && old.exists() {
-        say("Moving the shader cache (once)");
+        say(&tr!("start.moving_cache"));
         merge_tree(&old, &cache, true);
     }
     let pack = inp.root.join("cache-pack");
@@ -193,7 +194,7 @@ pub(crate) fn initialize_cache(inp: &Input, s: &mut Settings, say: &dyn Fn(&str)
         game::release_version(inp.root)
     ));
     if pack.exists() && !stamp.exists() {
-        say("Adding the release's shaders (once)");
+        say(&tr!("start.adding_pack"));
         if merge_tree(&pack, &cache, false) {
             let _ = fs::write(&stamp, format!("{}\r\n", sortable_now()));
         }
@@ -479,15 +480,10 @@ pub(crate) fn engine_exe(d: &Dirs, warnings: &mut Vec<String>) -> R<PathBuf> {
     if new.is_file()
         && let Err(e) = fs::rename(&new, &exe)
     {
-        warnings.push(format!(
-            "The engine's update (bin\\jaxe.exe.new) could not replace jaxe.exe ({e}). This start uses the one there."
-        ));
+        warnings.push(tr!("start.engine_update_failed", error = e));
     }
     if !exe.is_file() {
-        return Err(format!(
-            "bin\\jaxe.exe is missing from {}.\nExtract the release zip again (some antivirus tools quarantine it).",
-            d.root.display()
-        ));
+        return Err(tr!("start.no_engine", path = d.root.display()));
     }
     Ok(exe)
 }
@@ -559,37 +555,33 @@ pub fn start_with(inp: &Input, say: &dyn Fn(&str), opts: &Opts) -> R<(Started, C
     let game_dir = PathBuf::from(s.get("GameDir"));
     let title = game::read_title(&game_dir)
         .filter(|t| !s.get("GameDir").is_empty() && game_dir.join(&t.exe).is_file())
-        .ok_or(
-            "Pick the game folder first (the one with MicrosoftGame.Config and the game's .exe).",
-        )?;
+        .ok_or_else(|| tr!("start.pick_game_dir"))?;
     let on = |k: &str| s.get(k).eq_ignore_ascii_case("On");
 
-    say("Checking mods");
+    say(&tr!("start.checking_mods"));
     addons::remove_old_mods(&d);
     // The mod menu and multiplayer together crashed at start: with multiplayer on the mod menu stays out.
     let vise_on = on("ModMenu") && !on("Multiplayer");
     if vise_on {
-        say("Setting up the mod menu (VISE)");
+        say(&tr!("start.vise"));
         if !addons::set_vise(&d, true) {
-            warnings.push("The mod menu (VISE) could not be downloaded (offline?). The game starts without it.".into());
+            warnings.push(tr!("start.vise_failed"));
         }
     } else {
         addons::set_vise(&d, false);
     }
     if on("Multiplayer") && s.get("Mods").eq_ignore_ascii_case("Off") {
-        warnings.push(
-            "Multiplayer needs System > Mods (mods folder) On. The game starts without it.".into(),
-        );
+        warnings.push(tr!("start.sixm_needs_mods"));
     } else if on("Multiplayer") {
-        say("Setting up multiplayer (sixm)");
+        say(&tr!("start.sixm"));
         if !addons::set_sixm(&d, true) {
-            warnings.push("Multiplayer (sixm) could not be downloaded (offline?). The game starts without it.".into());
+            warnings.push(tr!("start.sixm_failed"));
         }
     }
     if !on("Multiplayer") {
         addons::set_sixm(&d, false);
     }
-    say("Preparing the shader cache");
+    say(&tr!("start.preparing_cache"));
     let cache = initialize_cache(inp, &mut s, say);
     let _ = install_bundled_save(root, &title.title_id);
 
@@ -598,17 +590,17 @@ pub fn start_with(inp: &Input, say: &dyn Fn(&str), opts: &Opts) -> R<(Started, C
         .get("JAXE_ULTRAWIDE_DLL")
         .is_some_and(|v| !v.is_empty())
     {
-        say("Fetching the ultrawide mod");
+        say(&tr!("start.ultrawide"));
         let size = launch::ultrawide_size(s.get("Ultrawide"), &ctx(root, hw)).unwrap_or_default();
         if !addons::get_ultrawide(&d, &size) {
-            warnings.push("The ultrawide mod could not be downloaded (offline?). The game starts at the profile's own size, with bars.".into());
+            warnings.push(tr!("start.ultrawide_failed"));
             p.env.remove("JAXE_ULTRAWIDE_DLL");
         }
     }
     if p.env.val("JAXE_UPSCALER").eq_ignore_ascii_case("dlss") {
-        say("Fetching NVIDIA DLSS");
+        say(&tr!("start.dlss"));
         if !addons::get_dlss(&d) {
-            warnings.push("NVIDIA's DLSS file could not be downloaded (offline?). FSR is used instead this time.".into());
+            warnings.push(tr!("start.dlss_failed"));
             p.env.set("JAXE_UPSCALER", "fsr");
             p.summary = replace_word(&p.summary, "DLSS", "FSR");
         }
@@ -618,9 +610,9 @@ pub fn start_with(inp: &Input, say: &dyn Fn(&str), opts: &Opts) -> R<(Started, C
         || !p.env.val("JAXE_XESS_FG").is_empty()
         || xefg;
     if need_xess {
-        say("Fetching Intel XeSS");
+        say(&tr!("start.xess"));
         if !addons::get_xess(&d) {
-            warnings.push("Intel's XeSS files could not be downloaded (offline?). FSR is used instead this time.".into());
+            warnings.push(tr!("start.xess_failed"));
             if p.env.val("JAXE_UPSCALER").eq_ignore_ascii_case("xess") {
                 p.env.set("JAXE_UPSCALER", "fsr");
                 if let Some(o) = p.opti.as_mut() {
@@ -637,19 +629,16 @@ pub fn start_with(inp: &Input, say: &dyn Fn(&str), opts: &Opts) -> R<(Started, C
         }
     }
     if p.opti.as_ref().is_some_and(|o| o.mode == "anr") {
-        say("Fetching Apex ANR frame generation");
+        say(&tr!("start.anr"));
         if !addons::get_anr(&d) {
-            warnings.push(
-                "Apex ANR FG could not be downloaded (offline?). FSR 2x is used instead this time."
-                    .into(),
-            );
+            warnings.push(tr!("start.anr_failed"));
             p.opti = None;
             fall_back_fsr_fg(&mut p, hw);
         }
     }
     match (addons::set_optiscaler(&d, p.opti.as_ref()), &p.opti) {
         (OptiState::Theirs, Some(_)) => {
-            warnings.push("Your own OptiScaler is installed in bin\\ (winmm.dll and OptiScaler.ini). The launcher leaves it as it is, so the launcher's frame generation is off this time: your OptiScaler's own menu (Insert) sets it. Remove your files (winmm.dll, OptiScaler.ini) to use the launcher's picks instead.".into());
+            warnings.push(tr!("start.own_optiscaler"));
             for k in [
                 "JAXE_XESS_FG",
                 "JAXE_XESS_FG_UNCAPPED",
@@ -662,23 +651,26 @@ pub fn start_with(inp: &Input, say: &dyn Fn(&str), opts: &Opts) -> R<(Started, C
         }
         (OptiState::Off, Some(o)) => {
             if o.mode == "xefg" {
-                warnings.push("OptiScaler is missing from this install (optiscaler\\). XeSS 2x is used instead this time.".into());
+                warnings.push(tr!("start.no_optiscaler_xess"));
                 p.env.set("JAXE_XESS_FG", "2");
             } else {
-                warnings.push("OptiScaler is missing from this install (optiscaler\\). FSR 2x is used instead this time.".into());
+                warnings.push(tr!("start.no_optiscaler_fsr"));
                 fall_back_fsr_fg(&mut p, hw);
             }
         }
         _ => {}
     }
-    say("Writing the game's settings");
+    say(&tr!("start.game_settings"));
     match set_game_settings(root, &title.title_id, &mut p.game, &s, inp.detail_choices) {
         Ok(taken) if !taken.is_empty() => {
-            let pairs: Vec<(&str, &str)> = taken.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            let pairs: Vec<(&str, &str)> = taken
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
             save_keys(inp, &pairs);
         }
         Ok(_) => {}
-        Err(e) => warnings.push(format!("The game's settings file could not be written ({e}). The game starts with the settings it has.")),
+        Err(e) => warnings.push(tr!("start.game_settings_failed", error = e)),
     }
 
     let env = engine_env(root, &d, &s, &cache, &p.env);
@@ -708,7 +700,7 @@ pub fn start_with(inp: &Input, say: &dyn Fn(&str), opts: &Opts) -> R<(Started, C
         backup_saves(root, &title.title_id);
     }
 
-    say("Starting the game");
+    say(&tr!("start.starting"));
     let out = fs::File::create(&log).map_err(|e| format!("{}: {e}", log.display()))?;
     let err_log = PathBuf::from(format!("{}.err", log.display()));
     let err = fs::File::create(&err_log).map_err(|e| format!("{}: {e}", err_log.display()))?;
@@ -729,9 +721,9 @@ pub fn start_with(inp: &Input, say: &dyn Fn(&str), opts: &Opts) -> R<(Started, C
         .stderr(err);
     #[cfg(windows)]
     cmd.creation_flags(game::CREATE_NO_WINDOW);
-    let child = cmd.spawn().map_err(|e| {
-        format!("Windows did not let jaxe.exe start ({e}). If a security prompt or your antivirus asked about jaxe.exe, allow it, then press Play again.")
-    })?;
+    let child = cmd
+        .spawn()
+        .map_err(|e| tr!("start.spawn_failed", error = e))?;
     Ok((
         Started {
             summary: p.summary,

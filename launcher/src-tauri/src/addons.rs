@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::fetch::{self, Existing, R, TempDir};
+use crate::i18n::tr;
 use crate::launch::Opti;
 
 pub struct Dirs {
@@ -83,7 +84,9 @@ static VISE_CHECKED: AtomicBool = AtomicBool::new(false);
 
 /// Copies the folder that has `vise_core.dll` in the unpacked zip into vise\.
 fn put_vise(x: &Path, vise: &Path) -> R<()> {
+    // i18n-ignore-start: never shown (getting VISE answers only whether it worked)
     let src = fetch::find_dir_with(x, "vise_core.dll").ok_or("the zip has no vise_core.dll")?;
+    // i18n-ignore-end
     fetch::copy_tree(&src, vise, Existing::Replace, &[]).map_err(|e| e.to_string())?;
     fetch::unblock(vise);
     Ok(())
@@ -138,7 +141,7 @@ fn update_vise(d: &Dirs) {
                 (h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()) && file == zip_name)
                     .then(|| h.to_owned())
             })
-            .ok_or("no checksum for the zip")?;
+            .ok_or("no checksum for the zip")?; // i18n-ignore: never shown, as above
         if !fetch::sha256(&zip).eq_ignore_ascii_case(&want) {
             return Err("checksum mismatch".into());
         }
@@ -325,8 +328,11 @@ fn check_sixm_file(file: &Path, name: &str, digest: Option<&str>, sums: Option<&
         .chain(sums.and_then(|t| crate::update::parse_sums(t, name)));
     for want in wants {
         if !have.eq_ignore_ascii_case(&want) {
-            return Err(format!(
-                "{name} is not the file the release lists (SHA-256 {have}, listed {want})"
+            return Err(tr!(
+                "addons.sixm_hash",
+                name = name,
+                have = have,
+                want = want
             ));
         }
     }
@@ -369,7 +375,7 @@ fn sixm_standalone(d: &Dirs) -> bool {
 fn sixm_client<'a>(rels: &[&'a serde_json::Value]) -> R<(&'a serde_json::Value, SixmAsset)> {
     rels.iter()
         .find_map(|r| Some((*r, sixm_asset(r, &|n| n == "sixm.dll")?)))
-        .ok_or_else(|| "no sixm release found".into())
+        .ok_or_else(|| tr!("addons.sixm_none"))
 }
 
 /// A folder renamed, tried for a second: a scanner that has a file of it open for a moment denies the rename.
@@ -470,7 +476,7 @@ fn fetch_sixm_with(d: &Dirs, have: bool, zip_url: &str) -> R<bool> {
                 return Ok(true);
             }
             let Some(a) = sixm_asset(client, &|n| n == "sixm_host.dll") else {
-                return Err(format!("{e}; and sixm {tag} has no sixm_host.dll"));
+                return Err(tr!("addons.sixm_no_host", error = e, tag = tag));
             };
             let _ = fs::remove_dir_all(t.join("x"));
             fs::create_dir_all(&x).map_err(|e| e.to_string())?;
@@ -480,7 +486,7 @@ fn fetch_sixm_with(d: &Dirs, have: bool, zip_url: &str) -> R<bool> {
     fs::create_dir_all(x.join("sixm")).map_err(|e| e.to_string())?;
     sixm_download(client, &dll, &x.join("sixm").join("sixm.dll"), &t)?;
     if let Some(f) = SIXM_NEED.iter().find(|f| !x.join(f).is_file()) {
-        return Err(format!("the download has no {f}"));
+        return Err(tr!("addons.sixm_missing_file", file = f));
     }
     sixm_swap(&x, &dir)?;
     write_line(&dir.join("version.txt"), tag).map_err(|e| e.to_string())?;
@@ -507,12 +513,13 @@ pub fn update_sixm(d: &Dirs, on: bool) -> R<String> {
     SIXM_CHECKED.store(true, Ordering::SeqCst);
     if let Err(e) = fetch_sixm(d, have) {
         return Err(if sixm_have(d) {
-            format!(
-                "Multiplayer (sixm) could not be updated ({e}). The version you have ({}) stays.",
-                sixm_version(d)
+            tr!(
+                "addons.sixm_update_failed",
+                error = e,
+                version = sixm_version(d)
             )
         } else {
-            format!("sixm could not be downloaded ({e}). Try again later.")
+            tr!("addons.sixm_failed", error = e)
         });
     }
     refresh_live_sixm(d)?;
@@ -536,9 +543,10 @@ fn refresh_live_sixm(d: &Dirs) -> R<()> {
         return Ok(());
     }
     fs::copy(&fresh, &live).map(drop).map_err(|e| {
-        format!(
-            "sixm was downloaded, but {} could not be replaced ({e}). Close what uses it and try again.",
-            live.display()
+        tr!(
+            "addons.sixm_replace_failed",
+            path = live.display(),
+            error = e
         )
     })
 }
@@ -661,7 +669,7 @@ pub fn set_optiscaler(d: &Dirs, opti: Option<&Opti>) -> OptiState {
                     ("Enabled", "true"),
                     ("FGInput", "nvngxfg"),
                     ("FGOutput", "auto"),
-                    ("FGNvngxReplacement", "Apex Neural Rendering FG"),
+                    ("FGNvngxReplacement", "Apex Neural Rendering FG"), // i18n-ignore: a folder's name
                     ("DisableHudless", "false"),
                 ],
             );
@@ -910,7 +918,7 @@ fn anr_dir(d: &Dirs) -> PathBuf {
     d.bin
         .join("OptiScaler")
         .join("custom")
-        .join("Apex Neural Rendering FG")
+        .join("Apex Neural Rendering FG") // i18n-ignore: a folder's name
 }
 
 /// Apex ANR frame generation is in bin\OptiScaler\custom.
@@ -931,7 +939,7 @@ pub fn get_anr(d: &Dirs) -> bool {
         let zip = t.join("anr.zip");
         fetch::download_checked(ANR_URL, &zip, ANR_SHA, 900)?;
         fetch::unzip(&zip, &t.join("x"))?;
-        let src = t.join("x").join("Apex Neural Rendering FG");
+        let src = t.join("x").join("Apex Neural Rendering FG"); // i18n-ignore: a folder's name
         if !have(&src) {
             return Err("unexpected archive layout".into());
         }

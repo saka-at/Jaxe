@@ -29,6 +29,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::i18n::tr;
+
 struct App {
     root: Option<PathBuf>,
     hardware: hardware::Hardware,
@@ -99,11 +101,8 @@ impl App {
     fn install(&self) -> Reply<&Path> {
         match &self.root {
             Some(r) if r.join("jaxe.ps1").is_file() => Ok(r),
-            Some(r) => Err(format!(
-                "jaxe.ps1 is not in {}. Put ViCity.exe in the install folder, beside jaxe.ps1.",
-                r.display()
-            )),
-            None => Err("The install folder could not be found.".to_owned()),
+            Some(r) => Err(tr!("main.no_jaxe_ps1", path = r.display())),
+            None => Err(tr!("main.no_install")),
         }
     }
     fn ini(&self) -> Reply<PathBuf> {
@@ -212,9 +211,9 @@ fn set_language(name: String) {
 #[tauri::command]
 fn check_game_dir(dir: String) -> Reply<game::Title> {
     let d = Path::new(&dir);
-    let t = game::read_title(d).ok_or("This folder has no MicrosoftGame.Config: pick the game's own folder (the one with the game's .exe).")?;
+    let t = game::read_title(d).ok_or_else(|| tr!("main.not_game_dir"))?;
     if !d.join(&t.exe).is_file() {
-        return Err(format!("{} is missing from this folder.", t.exe));
+        return Err(tr!("main.exe_missing", exe = t.exe));
     }
     Ok(t)
 }
@@ -224,7 +223,7 @@ fn check_game_dir(dir: String) -> Reply<game::Title> {
 /// put-back is tried again here (the commands that run off the window's thread; the others only refuse).
 fn tune_free(app: &App, root: &Path, retry: bool) -> Reply<()> {
     if app.tuning.load(Ordering::SeqCst) || tune::running_elsewhere(root) {
-        return Err("Tune is running. Wait for its result, or stop it first.".into());
+        return Err(tr!("main.tune_running"));
     }
     if tune::pending(root) {
         let problems = if retry {
@@ -234,15 +233,9 @@ fn tune_free(app: &App, root: &Path, retry: bool) -> Reply<()> {
         };
         if tune::pending(root) {
             return Err(if problems.is_empty() {
-                "An earlier Tune's changes are not all undone yet, so nothing is changed now (it would be undone \
-                 with them). Press Play to try again, or start ViCity again."
-                    .to_owned()
+                tr!("main.tune_pending")
             } else {
-                format!(
-                    "An earlier Tune's changes could not all be undone yet, so nothing is changed now (it would be \
-                     undone with them). Close what holds these files, then try again:\n{}",
-                    problems.join("\n")
-                )
+                tr!("main.tune_pending_problems", problems = problems.join("\n"))
             });
         }
     }
@@ -275,28 +268,26 @@ async fn play(
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
-        return Err("The game is already starting.".into());
+        return Err(tr!("main.play.starting"));
     }
     if app.updating.load(Ordering::SeqCst) {
         app.preparing.store(false, Ordering::SeqCst);
-        return Err("An update is being installed. Play once it is done.".into());
+        return Err(tr!("main.play.updating"));
     }
     // The shader cache being moved, or Tools downloading what Play would put in place: checked after `preparing`
     // is set, which those set first and then look at, so one of two clicks at once always sees the other.
     if app.moving_cache.load(Ordering::SeqCst) {
         app.preparing.store(false, Ordering::SeqCst);
-        return Err("The shader cache is being moved. Play once that is done.".into());
+        return Err(tr!("main.play.moving_cache"));
     }
     if app.fetching.load(Ordering::SeqCst) {
         app.preparing.store(false, Ordering::SeqCst);
-        return Err("A download from Tools is running. Play once it is done.".into());
+        return Err(tr!("main.play.fetching"));
     }
     // Shaders being compiled: jaxe.exe already runs (and Restart would end the compile).
     if app.compiling.load(Ordering::SeqCst) {
         app.preparing.store(false, Ordering::SeqCst);
-        return Err(
-            "Shaders are compiling. Wait until they are done, or stop the compile on Home.".into(),
-        );
+        return Err(tr!("main.play.compiling"));
     }
     // A save action copying the saves (Back up, Export, Restore...): the game would write them meanwhile. Checked
     // after `preparing` is set, which a save action checks after it takes the lock: one of the two waits.
@@ -305,7 +296,7 @@ async fn play(
         Err(std::sync::TryLockError::WouldBlock)
     ) {
         app.preparing.store(false, Ordering::SeqCst);
-        return Err("The saves are being copied. Start the game once that is done.".into());
+        return Err(tr!("main.play.saves"));
     }
     // The same for a mod being turned on or off, added or removed (see `mods_free`).
     if matches!(
@@ -313,7 +304,7 @@ async fn play(
         Err(std::sync::TryLockError::WouldBlock)
     ) {
         app.preparing.store(false, Ordering::SeqCst);
-        return Err("A mod is being changed. Start the game once that is done.".into());
+        return Err(tr!("main.play.mods"));
     }
     let h = handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -331,7 +322,7 @@ async fn play(
             if !force {
                 return Err("running".to_owned());
             }
-            let _ = h.emit("play-progress", "Ending the running game");
+            let _ = h.emit("play-progress", tr!("main.play.ending"));
             game::end_game();
         }
         let say = |m: &str| {
@@ -384,25 +375,25 @@ async fn compile_shaders(handle: AppHandle, fresh: bool) -> Reply<shaders::Compi
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
-        return Err("Shaders are already compiling.".into());
+        return Err(tr!("main.compile.running"));
     }
     let busy = if app.updating.load(Ordering::SeqCst) {
-        Some("An update is being installed. Compile once it is done.")
+        Some(tr!("main.compile.updating"))
     } else if app.moving_cache.load(Ordering::SeqCst) {
-        Some("The shader cache is being moved. Compile once that is done.")
+        Some(tr!("main.compile.moving_cache"))
     } else if app.fetching.load(Ordering::SeqCst) {
-        Some("A download from Tools is running. Compile once it is done.")
+        Some(tr!("main.compile.fetching"))
     } else if app.preparing.load(Ordering::SeqCst) {
-        Some("The game is starting. Compile after it, with the game closed.")
+        Some(tr!("main.compile.starting"))
     } else if game::running() {
-        Some("Close the game first, then compile the shaders.")
+        Some(tr!("main.compile.game"))
     } else {
         None
     };
     if let Some(why) = busy {
         app.stop.store(false, Ordering::SeqCst);
         app.compiling.store(false, Ordering::SeqCst);
-        return Err(why.into());
+        return Err(why);
     }
     let h = handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -537,9 +528,7 @@ async fn save_logs(app: State<'_, App>) -> Reply<String> {
 /// The install and the title its saves are kept under.
 fn save_place(app: &App) -> Reply<(PathBuf, String)> {
     let root = app.install()?.to_path_buf();
-    let tid = saved(&root).1.ok_or(
-        "Pick the game folder first (the one with MicrosoftGame.Config and the game's .exe).",
-    )?;
+    let tid = saved(&root).1.ok_or_else(|| tr!("start.pick_game_dir"))?;
     Ok((root, tid))
 }
 
@@ -548,10 +537,10 @@ fn save_place(app: &App) -> Reply<(PathBuf, String)> {
 fn saves_free(app: &App) -> Reply<()> {
     tune_free(app, app.install()?, true)?;
     if app.preparing.load(Ordering::SeqCst) {
-        return Err("The game is starting. Change saves with the game closed.".into());
+        return Err(tr!("main.saves.starting"));
     }
     if game::running() && !app.compiling.load(Ordering::SeqCst) {
-        return Err("Close the game first: it writes the saves while it runs.".into());
+        return Err(tr!("main.saves.game"));
     }
     Ok(())
 }
@@ -653,7 +642,7 @@ fn open_folder(app: State<'_, App>, which: String, extra: Option<String>) -> Rep
         "game" => PathBuf::from(
             extra
                 .filter(|d| !d.is_empty())
-                .ok_or("No game folder picked yet.")?,
+                .ok_or_else(|| tr!("main.no_game_dir"))?,
         ),
         "cache" => game::cache_dir(extra.as_deref().unwrap_or_default()),
         _ => return Err(format!("unknown folder {which}")),
@@ -713,22 +702,20 @@ fn update_free(app: &App) -> Reply<()> {
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
-        return Err("An update is already being installed.".into());
+        return Err(tr!("main.update.running"));
     }
     let busy = if app.preparing.load(Ordering::SeqCst) || app.compiling.load(Ordering::SeqCst) {
-        Some(
-            "Wait until the game has started or the shaders are compiled, then close the game and update.",
-        )
+        Some(tr!("main.update.busy"))
     } else if app.fetching.load(Ordering::SeqCst) {
-        Some("A download from Tools is running. Update once it is done.")
+        Some(tr!("main.update.fetching"))
     } else if game::running() {
-        Some("Close the game first, then update.")
+        Some(tr!("main.update.game"))
     } else {
         None
     };
     if let Some(why) = busy {
         app.updating.store(false, Ordering::SeqCst);
-        return Err(why.into());
+        return Err(why);
     }
     Ok(())
 }
@@ -755,10 +742,10 @@ async fn update_install(handle: AppHandle) -> Reply<String> {
         .lock()
         .map_err(err)?
         .clone()
-        .ok_or("Check for updates first.")?;
+        .ok_or_else(|| tr!("main.update.check_first"))?;
     let current = game::version(&root);
     if !update::newer(&current, &release.version) {
-        return Err(format!("You have the newest version ({current})."));
+        return Err(tr!("main.update.newest", current = current));
     }
     update_free(&app)?;
     let own = std::env::current_exe().ok();
@@ -771,17 +758,17 @@ async fn update_install(handle: AppHandle) -> Reply<String> {
         };
         // Held until the new launcher is up (or the previous version is back): no other launcher touches the
         // update meanwhile.
-        let lock = update::Lock::take(&root).ok_or("Another update is running.")?;
+        let lock = update::Lock::take(&root).ok_or_else(|| tr!("main.update.another"))?;
         let j = update::install(&root, &current, &release, &step, &lock)?;
         step(update::Step {
-            say: "Starting the new version".into(),
+            say: tr!("main.update.starting_new"),
             done: 1,
             total: 1,
         });
         let back = |why: String| -> String {
             match update::rollback(&root) {
-                Ok(()) => format!("{why} The previous version ({current}) is back."),
-                Err(e) => format!("{why} Going back failed too: {e}"),
+                Ok(()) => tr!("main.update.back", why = why, current = current),
+                Err(e) => tr!("main.update.back_failed", why = why, error = e),
             }
         };
         let own = if update::replaced_launcher(&j) {
@@ -790,26 +777,26 @@ async fn update_install(handle: AppHandle) -> Reply<String> {
             own
         };
         let Some(exe) = launcher_after(&root, own) else {
-            return Err(back("The new launcher could not be found.".into()));
+            return Err(back(tr!("main.update.no_launcher")));
         };
         let mut child = match std::process::Command::new(&exe).current_dir(&root).spawn() {
             Ok(c) => c,
-            Err(e) => return Err(back(format!("The new launcher did not start ({e})."))),
+            Err(e) => return Err(back(tr!("main.update.launcher_failed", error = e))),
         };
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
         loop {
             if update::read_journal(&root).is_some_and(|j| j.state == "started") {
                 drop(lock);
                 h.exit(0);
-                return Ok(format!("Updated to {}.", release.version));
+                return Ok(tr!("main.update.done", version = release.version));
             }
             let ended = child.try_wait().ok().flatten().is_some();
             if ended || std::time::Instant::now() > deadline {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(back(format!(
-                    "The new version ({}) did not start.",
-                    release.version
+                return Err(back(tr!(
+                    "main.update.not_started",
+                    version = release.version
                 )));
             }
             std::thread::sleep(std::time::Duration::from_millis(250));
@@ -830,15 +817,13 @@ async fn update_go_back(handle: AppHandle) -> Reply<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let app = h.state::<App>();
         let _updating = Preparing(&app.updating);
-        let _lock = update::Lock::take(&root).ok_or("An update is running in another window.")?;
+        let _lock = update::Lock::take(&root).ok_or_else(|| tr!("main.update.other_window"))?;
         match update::read_journal(&root).map(|j| j.state) {
             Some(s) if s == "started" || s == "rolling-back" => {}
             Some(_) => {
-                return Err(
-                    "The update is still being put in place. Try again in a moment.".into(),
-                );
+                return Err(tr!("main.update.in_place"));
             }
-            None => return Err("There is no previous version to go back to.".into()),
+            None => return Err(tr!("main.update.no_previous")),
         }
         update::rollback(&root)?;
         if let Some(exe) = launcher_after(&root, own) {
@@ -860,19 +845,16 @@ async fn update_go_back(handle: AppHandle) -> Reply<()> {
 fn mods_free(app: &App) -> Reply<()> {
     tune_free(app, app.install()?, true)?;
     if app.preparing.load(Ordering::SeqCst) {
-        return Err("The game is starting. Change mods with the game closed.".into());
+        return Err(tr!("main.mods.starting"));
     }
     if app.compiling.load(Ordering::SeqCst) {
-        return Err("Shaders are compiling. Change mods once that is done.".into());
+        return Err(tr!("main.mods.compiling"));
     }
     if app.updating.load(Ordering::SeqCst) {
-        return Err("An update is being installed. Change mods once it is done.".into());
+        return Err(tr!("main.mods.updating"));
     }
     if game::running() {
-        return Err(
-            "Close the game first: it loads the mods as it starts and holds them while it runs."
-                .into(),
-        );
+        return Err(tr!("main.mods.game"));
     }
     Ok(())
 }
@@ -970,7 +952,7 @@ async fn mods_add(
         let mut slot = app.mod_stage.lock().map_err(err)?;
         let st = slot
             .take_if(|s| s.plan.token == token)
-            .ok_or("Pick the mod again: the one shown is no longer at hand.")?;
+            .ok_or_else(|| tr!("main.mods.pick_again"))?;
         let r = mods::commit(&st, d, enable, replace, &mods::to_recycle_bin);
         // A refusal that may be answered (tick Replace) keeps the copy for a second try.
         if r.is_err() {
@@ -1032,14 +1014,14 @@ async fn verify_full(handle: AppHandle) -> Reply<Option<verify::Report>> {
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
-        return Err("The game files are already being checked.".into());
+        return Err(tr!("main.verify.running"));
     }
     app.verify_stop.store(false, Ordering::SeqCst);
     let h = handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let app = h.state::<App>();
         let _verifying = Preparing(&app.verifying);
-        let dir = game_dir_of(&root).ok_or("Pick the game folder first.")?;
+        let dir = game_dir_of(&root).ok_or_else(|| tr!("main.verify.pick_game_dir"))?;
         let cx = verify::Ctx {
             root: &root,
             game_dir: &dir,
@@ -1067,7 +1049,7 @@ async fn verify_ack(handle: AppHandle, signature: String) -> Reply<()> {
     let root = handle.state::<App>().install()?.to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let app = handle.state::<App>();
-        let dir = game_dir_of(&root).ok_or("Pick the game folder first.")?;
+        let dir = game_dir_of(&root).ok_or_else(|| tr!("main.verify.pick_game_dir"))?;
         let cx = verify::Ctx {
             root: &root,
             game_dir: &dir,
@@ -1127,10 +1109,10 @@ async fn reset_game_settings(handle: AppHandle) -> Reply<bool> {
         let _lock = app.saves_io.lock().map_err(err)?;
         tune_free(&app, &root, true)?;
         if app.preparing.load(Ordering::SeqCst) {
-            return Err("The game is starting. Reset its settings with the game closed.".into());
+            return Err(tr!("main.reset.starting"));
         }
         if game::running() {
-            return Err("Close the game first.".into());
+            return Err(tr!("main.close_game"));
         }
         tools::reset_game_settings(&root, &tid)
     })
@@ -1228,20 +1210,20 @@ async fn cache_move(handle: AppHandle, picked: String) -> Reply<String> {
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
-        return Err("The shader cache is already being moved.".into());
+        return Err(tr!("main.cache.running"));
     }
     let busy = if app.preparing.load(Ordering::SeqCst) {
-        Some("The game is starting. Move the cache with the game closed.")
+        Some(tr!("main.cache.starting"))
     } else if app.compiling.load(Ordering::SeqCst) {
-        Some("Shaders are compiling. Move the cache once that is done.")
+        Some(tr!("main.cache.compiling"))
     } else if game::running() {
-        Some("Close the game first.")
+        Some(tr!("main.close_game"))
     } else {
         None
     };
     if let Some(why) = busy {
         app.moving_cache.store(false, Ordering::SeqCst);
-        return Err(why.into());
+        return Err(why);
     }
     let h = handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -1262,12 +1244,7 @@ async fn cache_move(handle: AppHandle, picked: String) -> Reply<String> {
             &root.join("jaxe.ini"),
             &BTreeMap::from([("CacheDir".to_owned(), plan.to.clone())]),
         )
-        .map_err(|e| {
-            format!(
-                "The cache was moved to {}, but the setting could not be saved ({e}). Pick that folder again under Tools.",
-                plan.to
-            )
-        })?;
+        .map_err(|e| tr!("main.cache.not_saved", path = plan.to, error = e))?;
         Ok(plan.to)
     })
     .await
@@ -1298,26 +1275,26 @@ async fn get_download(handle: AppHandle, what: String) -> Reply<String> {
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
-        return Err("Another download is running.".into());
+        return Err(tr!("main.download.running"));
     }
     let busy = if app.preparing.load(Ordering::SeqCst) {
-        Some("The game is starting. Download with the game closed.")
+        Some(tr!("main.download.starting"))
     } else if app.compiling.load(Ordering::SeqCst) {
-        Some("Shaders are compiling. Download once that is done.")
+        Some(tr!("main.download.compiling"))
     } else if app.updating.load(Ordering::SeqCst) {
-        Some("An update is being installed. Download once it is done.")
+        Some(tr!("main.download.updating"))
     } else if game::running() {
         Some(if what == "sixm" {
-            "Close the game first, then update multiplayer."
+            tr!("main.download.game_sixm")
         } else {
-            "Close the game first: it holds these files while it runs."
+            tr!("main.download.game")
         })
     } else {
         None
     };
     if let Some(why) = busy {
         app.fetching.store(false, Ordering::SeqCst);
-        return Err(why.into());
+        return Err(why);
     }
     let h = handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -1325,21 +1302,25 @@ async fn get_download(handle: AppHandle, what: String) -> Reply<String> {
         let _fetching = Preparing(&app.fetching);
         let d = addons::Dirs::new(&root);
         match what.as_str() {
-            "xess" => if addons::get_xess(&d) {
-                Ok("Intel XeSS is set up in bin\\xess. Pick XeSS under Graphics › Upscaler or Frame generation.".to_owned())
-            } else {
-                Err("XeSS could not be downloaded (offline?). Try again later.".to_owned())
-            },
-            "anr" => if addons::get_anr(&d) {
-                Ok("Apex ANR FG (V.B20) is set up in bin\\OptiScaler\\custom. Pick ANR 2x/3x/4x (OptiScaler) under Graphics › Frame generation.".to_owned())
-            } else {
-                Err("Apex ANR FG could not be downloaded (offline?). Try again later.".to_owned())
-            },
+            "xess" => {
+                if addons::get_xess(&d) {
+                    Ok(tr!("main.download.xess_done"))
+                } else {
+                    Err(tr!("main.download.xess_failed"))
+                }
+            }
+            "anr" => {
+                if addons::get_anr(&d) {
+                    Ok(tr!("main.download.anr_done"))
+                } else {
+                    Err(tr!("main.download.anr_failed"))
+                }
+            }
             _ => {
                 // It writes into mods\: one change of the mods folders at a time.
                 let _lock = app.mods_io.lock().map_err(err)?;
                 let on = saved(&root).0.get("Multiplayer").eq_ignore_ascii_case("On");
-                addons::update_sixm(&d, on).map(|v| format!("Multiplayer (sixm) updated to {v}."))
+                addons::update_sixm(&d, on).map(|v| tr!("main.download.sixm_done", version = v))
             }
         }
     })
@@ -1432,7 +1413,7 @@ async fn tune_start(handle: AppHandle, target: u32) -> Reply<tune::Report> {
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
-        return Err("Tune is already running.".into());
+        return Err(tr!("main.tune.running"));
     }
     // Held for the whole run: Play, the compile, the saves', mods' and Tools' actions wait as they do for Play.
     if app
@@ -1441,35 +1422,35 @@ async fn tune_start(handle: AppHandle, target: u32) -> Reply<tune::Report> {
         .is_err()
     {
         app.tuning.store(false, Ordering::SeqCst);
-        return Err("The game is starting. Tune once it has closed.".into());
+        return Err(tr!("main.tune.starting"));
     }
     let busy = if app.updating.load(Ordering::SeqCst) {
-        Some("An update is being installed. Tune once it is done.")
+        Some(tr!("main.tune.updating"))
     } else if app.moving_cache.load(Ordering::SeqCst) {
-        Some("The shader cache is being moved. Tune once that is done.")
+        Some(tr!("main.tune.moving_cache"))
     } else if app.fetching.load(Ordering::SeqCst) {
-        Some("A download from Tools is running. Tune once it is done.")
+        Some(tr!("main.tune.fetching"))
     } else if app.compiling.load(Ordering::SeqCst) {
-        Some("Shaders are compiling. Tune once they are done.")
+        Some(tr!("main.tune.compiling"))
     } else if app.verifying.load(Ordering::SeqCst) {
-        Some("The game files are being checked. Tune once that is done.")
+        Some(tr!("main.tune.verifying"))
     } else if matches!(
         app.saves_io.try_lock(),
         Err(std::sync::TryLockError::WouldBlock)
     ) {
-        Some("The saves are being copied. Tune once that is done.")
+        Some(tr!("main.tune.saves"))
     } else if matches!(
         app.mods_io.try_lock(),
         Err(std::sync::TryLockError::WouldBlock)
     ) {
-        Some("A mod is being changed. Tune once that is done.")
+        Some(tr!("main.tune.mods"))
     } else {
         None
     };
     if let Some(why) = busy {
         app.preparing.store(false, Ordering::SeqCst);
         app.tuning.store(false, Ordering::SeqCst);
-        return Err(why.into());
+        return Err(why);
     }
     if let Ok(mut l) = app.tune_last.lock() {
         *l = None;
@@ -1547,7 +1528,7 @@ fn tune_cli(app: &App, root: &Path, args: &[String]) -> i32 {
         .and_then(|i| args.get(i + 1))
         .and_then(|v| v.parse::<u32>().ok())
     else {
-        eprintln!("Give the frame rate to tune for: --tune <fps> (for example --tune 60).");
+        eprintln!("{}", tr!("main.tune_cli.no_target"));
         return 2;
     };
     let game = Mutex::new(None);
@@ -1564,14 +1545,33 @@ fn tune_cli(app: &App, root: &Path, args: &[String]) -> i32 {
             && *l != (p.step, p.phase)
         {
             *l = (p.step, p.phase);
-            eprintln!("step {} of {}: {}", p.step + 1, p.steps, p.phase);
+            // The phase's code in the player's words (English: the code itself).
+            let phase = match p.phase {
+                "copying" => tr!("main.tune_cli.copying"),
+                "preparing" => tr!("main.tune_cli.preparing"),
+                "loading" => tr!("main.tune_cli.loading"),
+                "measuring" => tr!("main.tune_cli.measuring"),
+                "closing" => tr!("main.tune_cli.closing"),
+                "restoring" => tr!("main.tune_cli.restoring"),
+                "stopping" => tr!("main.tune_cli.stopping"),
+                other => other.to_owned(),
+            };
+            eprintln!(
+                "{}",
+                tr!(
+                    "main.tune_cli.step",
+                    step = p.step + 1,
+                    steps = p.steps,
+                    phase = phase
+                )
+            );
         }
     };
     match tune::run(&cx, target, &on) {
         Ok(r) => {
             print!(
                 "{}",
-                tune::report_text(
+                tune::report_shown(
                     r.target,
                     &r.runs,
                     &r.outcome,
@@ -1580,11 +1580,11 @@ fn tune_cli(app: &App, root: &Path, args: &[String]) -> i32 {
                 )
             );
             for p in &r.restore_problems {
-                eprintln!("not put back: {p}");
+                eprintln!("{}", tr!("main.tune_cli.not_put_back", problem = p));
             }
             if args.iter().any(|a| a == "--apply") && !r.picks.is_empty() && tune::pending(root) {
                 // Saved now, it would be undone with the rest once that is put back.
-                eprintln!("Not saved: Tune's changes are not all undone yet.");
+                eprintln!("{}", tr!("main.tune_cli.not_saved"));
             } else if args.iter().any(|a| a == "--apply") && !r.picks.is_empty() {
                 let map: BTreeMap<String, String> = r.picks.iter().cloned().collect();
                 match app
@@ -1593,11 +1593,11 @@ fn tune_cli(app: &App, root: &Path, args: &[String]) -> i32 {
                     .map_err(err)
                     .and_then(|_l| settings::save(&root.join("jaxe.ini"), &map).map_err(err))
                 {
-                    Ok(_) => println!("Saved to jaxe.ini."),
+                    Ok(_) => println!("{}", tr!("main.tune_cli.saved")),
                     Err(e) => eprintln!("jaxe.ini: {e}"),
                 }
             }
-            println!("Report: {}", r.file);
+            println!("{}", tr!("main.tune_cli.report", file = r.file));
             if !r.restore_problems.is_empty() {
                 4
             } else if r.outcome.kept.is_some() {
@@ -1653,7 +1653,7 @@ fn main() {
     // the game's settings), as JSON. Nothing is written or started.
     if std::env::args().any(|a| a == "--plan") {
         let Some(root) = app.root.as_deref() else {
-            eprintln!("The install folder could not be found.");
+            eprintln!("{}", tr!("main.no_install"));
             return;
         };
         let plan = start::plan_for(root, &app.hardware);
@@ -1687,16 +1687,13 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--tune") {
         let Ok(root) = app.install().map(Path::to_path_buf) else {
-            eprintln!("The install folder could not be found.");
+            eprintln!("{}", tr!("main.no_install"));
             std::process::exit(2);
         };
         if let Ok(Some(p)) = app.tune_recovered.lock().map(|r| r.clone())
             && !p.is_empty()
         {
-            eprintln!(
-                "An earlier Tune's files could not all be put back:\n{}",
-                p.join("\n")
-            );
+            eprintln!("{}", tr!("tune.not_all_put_back", problems = p.join("\n")));
             std::process::exit(4);
         }
         std::process::exit(tune_cli(&app, &root, &args));
@@ -1705,30 +1702,24 @@ fn main() {
     // launcher's -NoGui. Its warnings go to the error output.
     if std::env::args().any(|a| a == "--play") {
         let Ok(root) = app.install().map(Path::to_path_buf) else {
-            eprintln!("The install folder could not be found.");
+            eprintln!("{}", tr!("main.no_install"));
             std::process::exit(2);
         };
         if game::running() {
-            eprintln!("The game is already running.");
+            eprintln!("{}", tr!("main.play_cli.running"));
             std::process::exit(1);
         }
         if tune::running_elsewhere(&root) || tune::pending(&root) {
-            eprintln!(
-                "Tune is running, or an earlier Tune's files could not all be put back. Open ViCity to see it."
-            );
+            eprintln!("{}", tr!("main.play_cli.tune"));
             std::process::exit(1);
         }
         // Missing or differing game files: only once the player has acknowledged exactly them in the window.
         if let Some(r) = quick_check(&app, &root)
             && r.needs_ack()
         {
-            let text = format!(
-                "{}\n\nThe game was not started. Open ViCity and press Play to see the files and confirm that you \
-                 understand the risk; after that this shortcut starts the game while the files stay the same.",
-                verify::warning(&r)
-            );
+            let text = tr!("main.play_cli.files", warning = verify::warning(&r));
             eprintln!("{text}");
-            game::message("ViCity: the game files differ", &text);
+            game::message(&tr!("main.play_cli.files_title"), &text);
             std::process::exit(3);
         }
         let choices = BTreeMap::new();
@@ -1742,7 +1733,7 @@ fn main() {
             Ok((started, _)) => {
                 update::game_started(&root);
                 for w in &started.warnings {
-                    eprintln!("warning: {w}");
+                    eprintln!("{}", tr!("main.play_cli.warning", warning = w));
                 }
                 println!("{}", started.summary);
                 return;
@@ -1819,7 +1810,7 @@ fn main() {
             tune_forget
         ])
         .build(tauri::generate_context!())
-        .expect("the launcher window could not start")
+        .expect("the launcher window could not start") // i18n-ignore: a panic's message, no window to show it
         .run(|h, e| {
             // Closing while Tune runs: it is stopped first (its game closes, everything is put back), then the
             // launcher closes.
