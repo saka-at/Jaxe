@@ -18,6 +18,14 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
 - **Graphics, Detail, System:** every setting of the classic launcher's tabs of the same name, with its help text
   (point at a row). Rows that do nothing on this card are hidden (Anti-Lag 2, FSR version and the AMD crash fix on
   NVIDIA). A dot marks a setting changed from its default. Changes save by themselves.
+- **Mods:** every `.dll` and `.asi` mod the engine loads at its start (the top of `mods\`, `bin\mods\` and
+  `%LOCALAPPDATA%\jaxe\mods\`, as `apps/jaxe/src/mods.rs` reads them), with its size, date, version and product name
+  (from its version resource) and SHA-256, and the `Mods` setting as the master switch. A mod is turned off by moving
+  it, with its companion files (`Foo.ini`, a `Foo\` folder), into `disabled\` beside it, which the engine does not
+  load from, and on by moving it back; `jaxe.ps1` sees the same. Remove moves it to the recycle bin after asking.
+  Add takes a `.dll`, `.asi` or `.zip` (picked or dropped on the page; a zip is unpacked with the updater's checks)
+  and shows its SHA-256 and a warning first: nothing is added or turned on without a tick and a click, and nothing
+  changes while the game runs. Multiplayer's files (sixm) are the launcher's own and shown as managed.
 - **PC setup:** read-only checks of the graphics driver (against a known minimum), hardware-accelerated GPU
   scheduling, Game Mode, the pagefile against the RAM, free space for the shader cache, the GPU timeout (TDR), long
   paths and Controlled folder access, each with what to do and a link to the Windows setting. One fix button: the
@@ -36,7 +44,7 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   settings), as JSON; nothing is written or started.
 - `vicity.exe --play`: starts the game with the saved settings and no window (for a shortcut), as `jaxe.ps1 -NoGui`.
 
-Keys: F5 or Ctrl+Enter plays, 1-7 switch pages.
+Keys: F5 or Ctrl+Enter plays, 1-8 switch pages.
 
 ## Build
 
@@ -58,9 +66,10 @@ Put `vicity.exe` in the install folder, beside `jaxe.ps1` and `bin\`. It finds t
 ## Checks
 
 - `cargo test` (in `src-tauri`): unit tests of the settings file, the launch plan, the game settings file, saves,
-  OptiScaler's and VISE's ini files, the updater (versions, checksums, downloads cut short or changed, the package's
+  OptiScaler's and VISE's ini files, the mods page (listing, turning off and on, adding, removing), the updater (versions, checksums, downloads cut short or changed, the package's
   entries, putting it in place and going back) and the PC setup checks.
 - `cargo test this_pc -- --ignored --nocapture`: this PC's setup checks as JSON (reads only).
+- `cargo test mods::tests::recycle_bin -- --ignored`: one small temporary file to the real recycle bin.
 - `powershell -File tools\parity.ps1`, then `$env:VICITY_PARITY="$env:TEMP\vicity-parity"; cargo test parity`: the
   launch plan against `jaxe.ps1`'s own Get-Launch for 3000 random settings and PCs (environment, command line, game
   settings, summary, OptiScaler pick).
