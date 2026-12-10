@@ -2125,16 +2125,21 @@ fn create() -> windows::core::Result<Host> {
                 || options[1] == 0
         };
         jaxe_shader::emit::set_host_rdna2(rdna2);
+        // Under Wine the AMD workarounds for AMD's Windows driver alone stay off
+        // (`jaxe_shader::emit::no_live_quads`, `coherent_views`).
+        jaxe_shader::emit::set_host_wine(on_wine());
         if is_amd {
             tracing::info!(
                 bvh_fences = jaxe_shader::emit::bvh_fences_enabled(),
                 rdna2,
                 heap_first_lane = jaxe_shader::emit::heap_first_lane(),
+                no_live_quads = jaxe_shader::emit::no_live_quads(),
+                coherent_views = jaxe_shader::emit::coherent_views(),
                 heap_nonuniform = ?jaxe_shader::emit::heap_nonuniform_programs()
                     .iter()
                     .map(|h| format!("{h:016x}"))
                     .collect::<Vec<_>>(),
-                "host device: AMD GPU detected (AMD workarounds active; NVIDIA unaffected); RDNA 2 (no byte offset views): heap indices read as one value for the wave (JAXE_HEAP_FIRST_LANE)"
+                "host device: AMD GPU detected (AMD workarounds active; NVIDIA unaffected): heap indices read as one value for the wave (JAXE_HEAP_FIRST_LANE), killed pixels leave at the kill (JAXE_NO_LIVE_QUADS), views of compute programs that share data across barriers globally coherent (JAXE_COHERENT_VIEWS)"
             );
         }
         tracing::info!(dynamic_depth_bias, "host device: D3D12 device made");
