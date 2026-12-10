@@ -2042,6 +2042,8 @@ fn create() -> windows::core::Result<Host> {
         let (device, dynamic_depth_bias) = create_host_device()?;
         // Whether a GPU hang ends the run or freezes the PC (read only).
         crate::tdr::log();
+        // A frame capture (`JAXE_FRAME_CAPTURE`) hooks the device before anything is made of it.
+        crate::replay::record::from_env(&device);
         #[cfg(feature = "aftermath")]
         crate::aftermath::initialize(&device);
         // The runtime's background work (the driver compiling shaders again
@@ -14506,6 +14508,7 @@ impl Host {
                 let _zone = jaxe_tracy::zone!("swap chain Present");
                 let called = std::time::Instant::now();
                 crate::xefg::before_present();
+                crate::replay::record::present(&back, D3D12_RESOURCE_STATE_PRESENT);
                 let result = p.swap_chain.Present(0, present_flags());
                 presented(result);
                 crate::xefg::after_present(result.0 == 0);
