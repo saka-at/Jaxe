@@ -504,6 +504,75 @@ pub fn hooked(manager: &'static SettingsManager, live: bool) {
     }
 }
 
+/// Keeps an eye on the title's LOD scale global at `global` (an f32 in its
+/// image's data, `jaxe_game::hooks::SettingsManager::lod_scale_store`) while
+/// this run puts a `lod_scale` of its own into the settings blocks.
+///
+/// Ours reaches the global only through the title's apply, which copies the
+/// block's value into it; its LOD start-up later stores a constant 1.0 there
+/// without reading the settings (VIctory-xmem saw it some 40 s into a run),
+/// and nothing puts ours back before the next apply. Twice a second, after
+/// the title's first apply: a global that differs from ours is said in the
+/// log (the first 16 times, with the time into the run) and put back to ours
+/// (`JAXE_LOD_HOLD=0`: said only). The first look that finds ours there is
+/// said once, so a run's log shows the route works before anything changes
+/// it. Only the scale is kept: the distance the apply makes of it
+/// (`clamp(scale, 0, 1) * 950 + 50` m, +0x6b520b0) is left as the apply
+/// made it. The idea of holding the global is VIctory-xmem's (detail.rs,
+/// GPL-3.0-or-later).
+pub fn watch_lod_scale(global: usize) {
+    let hold = std::env::var("JAXE_LOD_HOLD").ok().as_deref() != Some("0");
+    let spawned = std::thread::Builder::new().name("jaxe-lod".into()).spawn(move || {
+        let start = std::time::Instant::now();
+        let (mut said, mut seen, mut looks) = (0u32, false, 0u32);
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let ours = {
+                let guard = state();
+                match guard.as_ref() {
+                    Some(s) if s.applied => s.opts.iter().find(|o| o.def.key == "lod_scale").and_then(Opt::written),
+                    _ => continue,
+                }
+            };
+            // The first look after the first apply may come while the title's
+            // apply still runs (ours is in the block, not yet in the global).
+            looks += 1;
+            if looks < 2 {
+                continue;
+            }
+            // The title's own (no lod_scale of ours): nothing to keep.
+            let Some(ours) = ours.map(|v| v as f32) else { continue };
+            let at = global as *mut u32;
+            // SAFETY: an aligned f32 global in the data of the title's image,
+            // which stays mapped; the title reads and writes it with plain
+            // 32-bit loads and stores as well.
+            let was = f32::from_bits(unsafe { at.read_volatile() });
+            if was == ours {
+                if !seen {
+                    seen = true;
+                    println!("lod scale      the title's LOD global holds this run's lod_scale {ours} ({:.1} s into the run)", start.elapsed().as_secs_f32());
+                }
+                continue;
+            }
+            if hold {
+                // SAFETY: as above.
+                unsafe { at.write_volatile(ours.to_bits()) };
+            }
+            if said < 16 {
+                said += 1;
+                println!(
+                    "lod scale      the title's LOD global held {was}, not this run's lod_scale {ours}, {:.1} s into the run: {}",
+                    start.elapsed().as_secs_f32(),
+                    if hold { "put back" } else { "left (JAXE_LOD_HOLD=0)" }
+                );
+            }
+        }
+    });
+    if let Err(e) = spawned {
+        tracing::warn!("settings: no thread to watch the LOD scale ({e})");
+    }
+}
+
 /// Diagnostics: what the hooks of the manager's update and of its condition
 /// saw since the last report, so a run's log says whether a change made in
 /// the menu was given, held by a flag of the manager ([`asking`] gives

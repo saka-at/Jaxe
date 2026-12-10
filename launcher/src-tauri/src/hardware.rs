@@ -119,6 +119,227 @@ pub fn auto(hw: &Hardware) -> Auto {
     }
 }
 
+/// One recommended setting: the `jaxe.ini` key, the value proposed and why, in one line.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Pick {
+    pub key: &'static str,
+    pub value: String,
+    pub why: String,
+}
+
+/// Settings recommended for this PC: shown on the Play page for the player to
+/// take or leave, never written by themselves. `signature` names the PC and the
+/// rules (`RecommendSeen` keeps it once taken or hidden, so a new card asks again);
+/// `notes` are cautions with nothing to set.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Recommendation {
+    pub signature: String,
+    pub picks: Vec<Pick>,
+    pub notes: Vec<String>,
+}
+
+/// The Detail presets by step, as `DetailPreset` names them (`launch::DETAIL_PRESETS`).
+const STEPS: [&str; 5] = ["Potato", "Low", "Medium", "High", "Ultra"];
+
+/// The GeForce RTX series, 20 to 50: the first two of the four digits after "RTX".
+fn rtx_series(name: &str) -> Option<u32> {
+    let up = name.to_ascii_uppercase();
+    let i = up.find("RTX")?;
+    let digits: String = up[i + 3..]
+        .trim_start()
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    (digits.len() == 4)
+        .then(|| digits[..2].parse().ok())
+        .flatten()
+}
+
+/// The recommendation for this PC. Pure: the same PC gives the same picks.
+///
+/// The rules, by the card's memory first, then what holds it back:
+/// - Detail preset: under 8 GB Potato, 8-9 GB Low, 10-15 GB Medium, 16-19 GB
+///   High, 20 GB and more Ultra; at most Medium with 16 GB of RAM, Low under 16
+///   GB, High under 32 GB; at most Medium under 12 processor threads, Low under 8.
+///   RAM is read as the whole GB the system reports, a little under the modules'
+///   (graphics on the processor reserve some): 15 counts as 16, 22 as 24, 30 as 32.
+/// - Console profile: Series X from 16 GB of card memory and 24 GB of RAM, else
+///   Series S (12 GB cards and less ran at 10-25 fps on High end).
+/// - Upscaler: DLSS on GeForce RTX, XeSS on Intel, FSR on every other card;
+///   Performance under 8 GB, Balanced at 8-9 GB, Quality from 10 GB (never Ultra
+///   Performance).
+/// - Frame generation: FSR 2x from 12 GB on Radeon RX 6000 and newer and on
+///   GeForce RTX 40 and 50, with 8 threads or more; else off.
+/// - Streaming memory: Auto, never a number below (or above) the automatic one.
+///
+/// Ported from larp-amd's `larp recommend` and docs/recommended-settings.md
+/// and VIctory-xmem's launcher recommendations (both GPL-3.0-or-later):
+/// their tiers by card memory, the console and upscaler mode per tier, frame
+/// generation on RTX 40/50 and Radeon from 12 GB, and their cautions for
+/// Radeon (no stream budget below the automatic one, global illumination ultra
+/// on RX 9000, never OptiScaler).
+pub fn recommend(hw: &Hardware) -> Recommendation {
+    let mut picks = Vec::new();
+    let mut notes = Vec::new();
+    let mut pick = |key: &'static str, value: &str, why: String| {
+        picks.push(Pick {
+            key,
+            value: value.to_owned(),
+            why,
+        })
+    };
+    let amd = hw.vendor == "AMD";
+    let known = hw.vram_gb > 0;
+    // The preset: the card's memory, then capped by RAM and the processor.
+    let (mut step, base) = match hw.vram_gb {
+        0 => (1, "graphics memory not read".to_owned()),
+        v @ 1..=7 => (0, format!("{v} GB graphics memory")),
+        v @ 8..=9 => (1, format!("{v} GB graphics memory")),
+        v @ 10..=15 => (2, format!("{v} GB graphics memory")),
+        v @ 16..=19 => (3, format!("{v} GB graphics memory")),
+        v => (4, format!("{v} GB graphics memory")),
+    };
+    let mut why = base;
+    let caps = [
+        (
+            hw.ram_gb > 0 && hw.ram_gb < 14,
+            1,
+            format!("{} GB RAM", hw.ram_gb),
+        ),
+        (
+            hw.ram_gb > 0 && hw.ram_gb < 22,
+            2,
+            format!("{} GB RAM", hw.ram_gb),
+        ),
+        (
+            hw.ram_gb > 0 && hw.ram_gb < 30,
+            3,
+            format!("{} GB RAM", hw.ram_gb),
+        ),
+        (
+            hw.threads > 0 && hw.threads < 8,
+            1,
+            format!("{} processor threads", hw.threads),
+        ),
+        (
+            hw.threads > 0 && hw.threads < 12,
+            2,
+            format!("{} processor threads", hw.threads),
+        ),
+    ];
+    for (holds, cap, what) in caps {
+        if holds && step > cap {
+            step = cap;
+            why = format!("{why}, held at {} by {what}", STEPS[cap]);
+        }
+    }
+    pick(
+        "DetailPreset",
+        STEPS[step],
+        format!("{}: {why}", STEPS[step]),
+    );
+    // The console: Series X needs the memory on the card and in the PC.
+    let series_x = hw.vram_gb >= 16 && hw.ram_gb >= 22;
+    pick(
+        "Console",
+        if series_x { "Series X" } else { "Series S" },
+        if series_x {
+            format!(
+                "Series X: {} GB graphics memory and {} GB RAM hold the full console detail",
+                hw.vram_gb, hw.ram_gb
+            )
+        } else if !known {
+            "Series S: graphics memory not read, the smaller memory pools are safe".to_owned()
+        } else if hw.vram_gb < 16 {
+            format!(
+                "Series S: {} GB graphics memory (Series X needs 16 GB+; 12 GB cards ran at 10-25 fps on it)",
+                hw.vram_gb
+            )
+        } else {
+            format!("Series S: {} GB RAM (Series X needs 24 GB+)", hw.ram_gb)
+        },
+    );
+    // The upscaler and how much it renders.
+    let (up, up_why) = if hw.rtx {
+        ("DLSS", "GeForce RTX: DLSS")
+    } else if hw.vendor == "Intel" {
+        ("XeSS", "Intel graphics: XeSS")
+    } else if hw.family == "RDNA4" {
+        ("FSR", "RX 9000: FSR 4")
+    } else {
+        ("FSR", "FSR, which runs on every card")
+    };
+    pick("Upscaler", up, up_why.to_owned());
+    let (q, q_why) = match hw.vram_gb {
+        1..=7 => ("Performance", "renders at half size to fit a small card"),
+        // Unread: as the Low preset it gets.
+        0 | 8..=9 => (
+            "Balanced",
+            "renders at 0.58 of the size, the mode most reported on 8 GB cards",
+        ),
+        _ => (
+            "Quality",
+            "renders at 2/3 of the size: the mode barely moves the frame rate, the processor is the limit",
+        ),
+    };
+    pick("UpscaleQuality", q, format!("{q}: {q_why}"));
+    // Frame generation, where the base rate carries it.
+    let series = rtx_series(&hw.gpu);
+    let radeon_fg = amd && matches!(hw.family.as_str(), "RDNA2" | "RDNA3" | "RDNA3.5" | "RDNA4");
+    let nvidia_fg = hw.rtx && series.is_some_and(|n| n >= 40);
+    let (fg, fg_why) = if hw.threads > 0 && hw.threads < 8 {
+        (
+            "Off",
+            format!(
+                "Off: {} processor threads give too low a base rate to double",
+                hw.threads
+            ),
+        )
+    } else if hw.vram_gb < 12 {
+        (
+            "Off",
+            "Off: on cards under 12 GB it lowered the base rate".to_owned(),
+        )
+    } else if radeon_fg || nvidia_fg {
+        (
+            "FSR 2x",
+            "FSR 2x: one generated picture to each frame, smoother motion on this card".to_owned(),
+        )
+    } else if hw.rtx {
+        (
+            "Off",
+            "Off: on RTX 20 and 30 the built-in 2x was poor at their base rate".to_owned(),
+        )
+    } else {
+        (
+            "Off",
+            "Off: no reports of frame generation on this card".to_owned(),
+        )
+    };
+    pick("FrameGen", fg, fg_why);
+    pick(
+        "StreamBudget",
+        "Auto",
+        "Auto: below it streaming starves (stuck menus, a crash under about 2500 MB), above it the card evicts".to_owned(),
+    );
+    if amd {
+        notes.push("OptiScaler is not proposed on Radeon: crashes right after loading and black flicker beside the built-in frame generation".to_owned());
+    }
+    if hw.family == "RDNA4" {
+        notes.push(
+            "Global illumination stays at high at most: ultra draws artifacts on RX 9000"
+                .to_owned(),
+        );
+    }
+    Recommendation {
+        signature: format!("1|{}|{}|{}|{}", hw.gpu, hw.vram_gb, hw.ram_gb, hw.threads),
+        picks,
+        notes,
+    }
+}
+
 #[cfg(windows)]
 pub fn detect() -> Hardware {
     use windows::Win32::Graphics::Dxgi::{
@@ -262,5 +483,155 @@ mod tests {
         let a = auto(&hw);
         assert_eq!(a.profile, "High end");
         assert_eq!(a.upscaler, "FSR Quality");
+    }
+
+    fn pc(gpu: &str, vendor: &str, family: &str, vram: u32, ram: u32, threads: u32) -> Hardware {
+        Hardware {
+            gpu: gpu.into(),
+            vendor: vendor.into(),
+            family: family.into(),
+            rtx: is_rtx(gpu),
+            vram_gb: vram,
+            ram_gb: ram,
+            threads,
+            ..Default::default()
+        }
+    }
+
+    /// The picks as `key=value`, in order.
+    fn picks(hw: &Hardware) -> Vec<String> {
+        recommend(hw)
+            .picks
+            .iter()
+            .map(|p| format!("{}={}", p.key, p.value))
+            .collect()
+    }
+
+    /// A PC (card, vendor, family, VRAM, RAM, threads) and the five picks it gets.
+    type Case = (
+        &'static str,
+        &'static str,
+        &'static str,
+        u32,
+        u32,
+        u32,
+        [&'static str; 5],
+    );
+
+    #[test]
+    fn recommendation_table() {
+        // (card, vendor, family, VRAM, RAM, threads) -> preset, console, upscaler, mode, frame generation.
+        #[rustfmt::skip]
+        let cases: &[Case] = &[
+            ("AMD Radeon RX 7600", "AMD", "RDNA3", 8, 16, 12, ["Low", "Series S", "FSR", "Balanced", "Off"]),
+            ("AMD Radeon RX 7600", "AMD", "RDNA3", 8, 32, 12, ["Low", "Series S", "FSR", "Balanced", "Off"]),
+            ("NVIDIA GeForce RTX 4060", "NVIDIA", "Other", 8, 16, 12, ["Low", "Series S", "DLSS", "Balanced", "Off"]),
+            ("NVIDIA GeForce RTX 4060", "NVIDIA", "Other", 8, 32, 16, ["Low", "Series S", "DLSS", "Balanced", "Off"]),
+            ("AMD Radeon RX 6700 XT", "AMD", "RDNA2", 12, 16, 12, ["Medium", "Series S", "FSR", "Quality", "FSR 2x"]),
+            ("AMD Radeon RX 6700 XT", "AMD", "RDNA2", 12, 32, 12, ["Medium", "Series S", "FSR", "Quality", "FSR 2x"]),
+            ("NVIDIA GeForce RTX 3060", "NVIDIA", "Other", 12, 32, 12, ["Medium", "Series S", "DLSS", "Quality", "Off"]),
+            ("NVIDIA GeForce RTX 4070 SUPER", "NVIDIA", "Other", 12, 16, 16, ["Medium", "Series S", "DLSS", "Quality", "FSR 2x"]),
+            ("AMD Radeon RX 9070 XT", "AMD", "RDNA4", 16, 16, 16, ["Medium", "Series S", "FSR", "Quality", "FSR 2x"]),
+            ("AMD Radeon RX 9070 XT", "AMD", "RDNA4", 16, 32, 16, ["High", "Series X", "FSR", "Quality", "FSR 2x"]),
+            ("NVIDIA GeForce RTX 5080", "NVIDIA", "Other", 16, 32, 24, ["High", "Series X", "DLSS", "Quality", "FSR 2x"]),
+            ("NVIDIA GeForce RTX 5080", "NVIDIA", "Other", 16, 16, 24, ["Medium", "Series S", "DLSS", "Quality", "FSR 2x"]),
+            ("AMD Radeon RX 7900 XTX", "AMD", "RDNA3", 24, 32, 24, ["Ultra", "Series X", "FSR", "Quality", "FSR 2x"]),
+            ("AMD Radeon RX 7900 XTX", "AMD", "RDNA3", 24, 16, 24, ["Medium", "Series S", "FSR", "Quality", "FSR 2x"]),
+            ("NVIDIA GeForce RTX 4090", "NVIDIA", "Other", 24, 32, 32, ["Ultra", "Series X", "DLSS", "Quality", "FSR 2x"]),
+            ("NVIDIA GeForce RTX 4090", "NVIDIA", "Other", 24, 24, 32, ["High", "Series X", "DLSS", "Quality", "FSR 2x"]),
+            ("NVIDIA GeForce RTX 3090", "NVIDIA", "Other", 24, 32, 16, ["Ultra", "Series X", "DLSS", "Quality", "Off"]),
+            // The processor holds the preset back, and frame generation with few threads.
+            ("AMD Radeon RX 7900 XTX", "AMD", "RDNA3", 24, 32, 8, ["Medium", "Series X", "FSR", "Quality", "FSR 2x"]),
+            ("AMD Radeon RX 9070 XT", "AMD", "RDNA4", 16, 32, 6, ["Low", "Series X", "FSR", "Quality", "Off"]),
+            ("NVIDIA GeForce RTX 3050", "NVIDIA", "Other", 6, 16, 8, ["Potato", "Series S", "DLSS", "Performance", "Off"]),
+            ("NVIDIA GeForce GTX 1660 SUPER", "NVIDIA", "Other", 6, 16, 12, ["Potato", "Series S", "FSR", "Performance", "Off"]),
+            ("Intel(R) Arc(TM) B580 Graphics", "Intel", "Other", 12, 32, 16, ["Medium", "Series S", "XeSS", "Quality", "Off"]),
+            // RAM as the system reports it, under the modules' size.
+            ("AMD Radeon RX 9070 XT", "AMD", "RDNA4", 16, 15, 16, ["Medium", "Series S", "FSR", "Quality", "FSR 2x"]),
+            ("AMD Radeon RX 7900 XTX", "AMD", "RDNA3", 24, 31, 24, ["Ultra", "Series X", "FSR", "Quality", "FSR 2x"]),
+            ("AMD Radeon RX 7900 XTX", "AMD", "RDNA3", 24, 23, 24, ["High", "Series X", "FSR", "Quality", "FSR 2x"]),
+            ("AMD Radeon RX 7600", "AMD", "RDNA3", 8, 12, 12, ["Low", "Series S", "FSR", "Balanced", "Off"]),
+            ("AMD Radeon RX 9070 XT", "AMD", "RDNA4", 16, 12, 16, ["Low", "Series S", "FSR", "Quality", "FSR 2x"]),
+        ];
+        for (gpu, vendor, family, vram, ram, threads, want) in cases {
+            let hw = pc(gpu, vendor, family, *vram, *ram, *threads);
+            let got = picks(&hw);
+            let want: Vec<String> = [
+                "DetailPreset",
+                "Console",
+                "Upscaler",
+                "UpscaleQuality",
+                "FrameGen",
+            ]
+            .iter()
+            .zip(want)
+            .map(|(k, v)| format!("{k}={v}"))
+            .chain(["StreamBudget=Auto".to_owned()])
+            .collect();
+            assert_eq!(
+                got, want,
+                "{gpu} {vram} GB, {ram} GB RAM, {threads} threads"
+            );
+            // Every pick says why, in one line.
+            for p in recommend(&hw).picks {
+                assert!(
+                    !p.why.is_empty() && !p.why.contains('\n'),
+                    "{}: {:?}",
+                    p.key,
+                    p.why
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn radeon_cautions() {
+        for (gpu, family, vram) in [
+            ("AMD Radeon RX 9070 XT", "RDNA4", 16),
+            ("AMD Radeon RX 7600", "RDNA3", 8),
+        ] {
+            let r = recommend(&pc(gpu, "AMD", family, vram, 32, 16));
+            // Never OptiScaler, never a streaming budget other than the automatic one.
+            assert!(r.picks.iter().all(|p| !p.value.contains("OptiScaler")));
+            assert!(
+                r.picks
+                    .iter()
+                    .any(|p| p.key == "StreamBudget" && p.value == "Auto")
+            );
+            assert!(r.notes.iter().any(|n| n.contains("OptiScaler")));
+            assert_eq!(
+                r.notes.iter().any(|n| n.contains("RX 9000")),
+                family == "RDNA4"
+            );
+        }
+        let n = recommend(&pc(
+            "NVIDIA GeForce RTX 5080",
+            "NVIDIA",
+            "Other",
+            16,
+            32,
+            24,
+        ));
+        assert!(n.notes.is_empty());
+    }
+
+    #[test]
+    fn unread_card_and_signature() {
+        let hw = pc("", "", "Other", 0, 0, 0);
+        assert_eq!(
+            picks(&hw)[..4],
+            [
+                "DetailPreset=Low",
+                "Console=Series S",
+                "Upscaler=FSR",
+                "UpscaleQuality=Balanced"
+            ]
+        );
+        let a = recommend(&pc("AMD Radeon RX 7600", "AMD", "RDNA3", 8, 16, 12));
+        let b = recommend(&pc("AMD Radeon RX 7600", "AMD", "RDNA3", 8, 32, 12));
+        assert_ne!(a.signature, b.signature);
+        assert_eq!(rtx_series("NVIDIA GeForce RTX 4070 Ti SUPER"), Some(40));
+        assert_eq!(rtx_series("NVIDIA GeForce RTX 5060 Laptop GPU"), Some(50));
+        assert_eq!(rtx_series("NVIDIA RTX A4000"), None);
     }
 }

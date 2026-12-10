@@ -86,6 +86,8 @@ struct Boot {
     title: Option<game::Title>,
     hardware: hardware::Hardware,
     auto: hardware::Auto,
+    /// Settings recommended for this PC, for the player to take or leave.
+    recommend: hardware::Recommendation,
 }
 
 #[tauri::command]
@@ -134,6 +136,7 @@ fn boot_of(app: &App) -> Boot {
         settings,
         title,
         auto: hardware::auto(&app.hardware),
+        recommend: hardware::recommend(&app.hardware),
         hardware: app.hardware.clone(),
     }
 }

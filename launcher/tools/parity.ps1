@@ -16,7 +16,7 @@ foreach ($f in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.F
     . ([scriptblock]::Create($f.Extent.Text))
 }
 foreach ($a in $ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.AssignmentStatementAst] }) {
-    if ($a.Left.Extent.Text -in '$GameKeys', '$HighGame', '$LowGame', '$UltraGame', '$Defaults') { . ([scriptblock]::Create($a.Extent.Text)) }
+    if ($a.Left.Extent.Text -in '$GameKeys', '$HighGame', '$LowGame', '$UltraGame', '$PresetGame', '$Defaults') { . ([scriptblock]::Create($a.Extent.Text)) }
 }
 $Root = $out
 $UwDll = 'C:\vicity\ultrawide\ultrawide-mod.dll'
@@ -60,6 +60,7 @@ $opts = [ordered]@{
     D_global_illumination_quality = 'Profile', 'low', 'high'
     D_motion_blur = 'Profile', 'off', 'on'
     D_exposure = 'Profile', '-0.25', '+0.5'
+    DetailPreset = 'Profile', 'Profile', 'Potato', 'Low', 'Medium', 'High', 'Ultra', ([char]0x2605 + ' Ultra'), 'medium', 'Nope'
 }
 $gpus = @(
     @{ Gpu = 'AMD Radeon RX 9070 XT'; Gen = 'RDNA4'; Rtx = $false }
