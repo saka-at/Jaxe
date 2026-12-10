@@ -1657,31 +1657,32 @@ pub(crate) fn given_up_workers() -> u64 {
     GIVEN_UP.load(Ordering::Relaxed)
 }
 
-/// The making of `p` ran past the hang limit (`super::hang`), on worker `worker` or a title thread (`None`), for
-/// `took`: put in quarantine if `blamed`, and given up on for the run. Draws and dispatches waiting for it go on
-/// without it. A worker is counted out and, up to [`MAX_REPLACED`] a run, replaced; its thread is left in the
-/// driver, and leaves if it returns. A title thread's making is waited for still, by that thread.
-pub(crate) fn given_up(p: &Arc<Pending>, worker: Option<usize>, took: Duration, blamed: bool) {
+/// The making `o.what` ran past the hang limit (`super::hang`), on worker `o.worker` or a title thread (`None`), for
+/// `o.took`, in the phase `o.phase`: put in quarantine if `o.blamed`, with the phase that was slow, and given up on
+/// for the run. Draws and dispatches waiting for it go on without it. A worker is counted out and, up to
+/// [`MAX_REPLACED`] a run, replaced; its thread is left where it is (our translator or the driver), and leaves if
+/// it returns. A title thread's making is waited for still, by that thread.
+pub(crate) fn given_up(o: &super::hang::Overdue<Arc<Pending>>) {
+    let (p, worker) = (&o.what, o.worker);
     // (Made as the limit was reached: not hung.)
-    let blamed = blamed && !matches!(p.made.get(), Some(Some(_)));
+    let blamed = o.blamed && !matches!(p.made.get(), Some(Some(_)));
     if blamed {
-        super::quarantine::record(
-            &p.key,
-            &format!(
-                "hung: making it took over {} s: {:?}",
-                took.as_secs(),
-                p.shaders
-            ),
-        );
+        super::quarantine::record(&p.key, &o.why(&format!("{:?}", p.shaders)));
     }
     tracing::error!(
         pipeline = %p.key,
         shaders = ?p.shaders,
-        s = took.as_secs(),
+        s = o.took.as_secs(),
+        translating_s = o.translating.as_secs(),
+        phase = match o.phase {
+            super::hang::Phase::Translator => "our translator",
+            super::hang::Phase::Driver => "the driver",
+        },
         on = if worker.is_some() { "a worker" } else { "a title thread" },
         quarantined = blamed,
-        "pipelines: a making ran past the hang limit and is given up on for this run, its thread left in the driver \
-         (JAXE_COMPILE_HANG_S; not quarantined when the driver made nothing else meanwhile)"
+        "pipelines: a making ran past the hang limit and is given up on for this run, its thread left where it is \
+         (JAXE_COMPILE_HANG_S; in the driver, not quarantined when the driver made nothing else meanwhile while \
+         other makings waited in it)"
     );
     if p.made.set(None).is_ok() {
         let (lock, done) = &DONE;
@@ -1750,8 +1751,9 @@ fn say_drained() {
 const AMD_GLASS_PREPASS: &str = "cad3ecfdcdcf2a7d";
 
 /// Why a pipeline on the quarantine list is left out (`super::quarantine`).
-const QUARANTINED: &str = "the driver's compiler faulted or hung on it in an earlier run with this translator and driver \
-                           (compile-quarantine.txt; JAXE_COMPILE_QUARANTINE=off tries it)";
+const QUARANTINED: &str = "the driver's compiler faulted or hung on it, or our translator was too slow on it, in an \
+                           earlier run with this translator and driver (compile-quarantine.txt; \
+                           JAXE_COMPILE_QUARANTINE=off tries it)";
 
 /// Shader hashes whose pipelines are skipped via `JAXE_LEAVE_OUT=<hash>[,...]`.
 fn leave_out() -> &'static [String] {
