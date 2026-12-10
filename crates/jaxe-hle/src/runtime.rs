@@ -280,4 +280,57 @@ pub fn use_console_timers() {
             }
         }
     }
+    ahead_of_other_programs();
+}
+
+/// `JAXE_PROCESS_PRIORITY`: whether the process runs above normal priority.
+/// Unset (or any other value): yes; `normal`, `0` or `off`: it keeps the
+/// priority it was started with.
+fn above_normal_from(value: Option<&str>) -> bool {
+    !matches!(
+        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("normal" | "0" | "off")
+    )
+}
+
+/// The title's streaming thread runs below normal priority (on the console
+/// nobody else wants its core) and does the title's loading, so a program
+/// keeping the processors busy at normal priority (a build, a virus scan)
+/// starves it: loading took 40 to 60 s instead of 28 to 33 (the source
+/// project's measurement under Proton, not ours). The process runs above normal for as long as it runs; its
+/// threads keep their levels relative to that (the pipeline workers at
+/// lowest land on a normal process's normal level). A process it starts
+/// does not inherit the class (Windows passes on only idle and below
+/// normal). Ported from VIctory-xmem (`ahead_of_other_programs`,
+/// GPL-3.0-or-later), re-implemented here.
+fn ahead_of_other_programs() {
+    use windows_sys::Win32::System::Threading::{
+        ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, SetPriorityClass,
+    };
+    if !above_normal_from(std::env::var("JAXE_PROCESS_PRIORITY").ok().as_deref()) {
+        tracing::info!("process priority: as started (JAXE_PROCESS_PRIORITY=normal)");
+        return;
+    }
+    // SAFETY: a plain setting of our own process.
+    let set = unsafe { SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS) } != 0;
+    tracing::info!(
+        set,
+        "process priority: above normal (JAXE_PROCESS_PRIORITY=normal leaves it as started)"
+    );
+}
+
+#[cfg(test)]
+mod priority_tests {
+    use super::above_normal_from;
+
+    /// Above normal unless the switch says `normal` (or `0`, `off`).
+    #[test]
+    fn above_normal_unless_switched_off() {
+        for on in [None, Some(""), Some("1"), Some("above"), Some("high")] {
+            assert!(above_normal_from(on), "{on:?}");
+        }
+        for off in ["normal", " Normal ", "0", "off", "OFF"] {
+            assert!(!above_normal_from(Some(off)), "{off:?}");
+        }
+    }
 }
