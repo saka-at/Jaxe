@@ -1,6 +1,6 @@
 //! What frame generation adds to the screen, and the cap it needs there.
 //!
-//! The window's caption ([`caption`]) and a line every five seconds tell the title's own rate (its presents,
+//! The window's caption ([`rate`]) and a line every five seconds tell the title's own rate (its presents,
 //! counted by `host`'s meter) and, while frame generation runs, the rate with the generated pictures: [`generated`]
 //! counts each generated picture whose present succeeded (FSR's and DLSS's frame generation present one each,
 //! [`crate::dlssfg`]; XeSS's swap chain says how many pictures a present showed, [`crate::xefg`]). Nothing is
@@ -171,15 +171,14 @@ impl Second {
     }
 }
 
-/// The text the caption gets after the window's own: the title's frame rate, and with frame generation on, the rate
-/// with the generated pictures presented; without it, as short as it always was.
-pub(crate) fn caption(fps: f64, ms: f64, draws: f64, fg: &Second) -> String {
-    let tail = format!("{ms:.1} ms/frame {draws:.0} draws/frame");
+/// The caption's frame rate ([`crate::caption`]): the title's, and with frame generation on, the rate with the
+/// generated pictures presented; without it, as short as it always was.
+pub(crate) fn rate(fps: f64, fg: &Second) -> String {
     if !fg.on() {
-        return format!(" | jaxe {fps:.0} fps {tail}");
+        return format!("{fps:.0} fps");
     }
     if fg.generated <= 0.0 {
-        return format!(" | jaxe {fps:.0} fps (frame generation on, none generated) {tail}");
+        return format!("{fps:.0} fps (frame generation on, none generated)");
     }
     let shown = fps + fg.generated;
     let note = match fg.refresh_hz {
@@ -187,7 +186,14 @@ pub(crate) fn caption(fps: f64, ms: f64, draws: f64, fg: &Second) -> String {
         Some(hz) if shown > hz * 1.03 => format!(", over the {hz:.0} Hz display"),
         _ => String::new(),
     };
-    format!(" | jaxe {fps:.0} fps ({shown:.0} with frame generation{note}) {tail}")
+    format!("{fps:.0} fps ({shown:.0} with frame generation{note})")
+}
+
+/// The text the caption's short form (`JAXE_CAPTION=short`) puts after the window's own: [`rate`], the milliseconds
+/// and draws a frame.
+#[cfg(test)]
+pub(crate) fn caption(fps: f64, ms: f64, draws: f64, fg: &Second) -> String {
+    format!(" | jaxe {} {ms:.1} ms/frame {draws:.0} draws/frame", rate(fps, fg))
 }
 
 #[cfg(test)]

@@ -131,6 +131,12 @@ pub fn version() -> Option<String> {
     running.or_else(|| if ready() { ffx::versions(ffx::CREATE_UPSCALE).into_iter().next().map(|v| v.1) } else { None })
 }
 
+/// The version the last context made runs, as the runtime names it; `None` before one is made or if the runtime did
+/// not say (unlike [`version`], never the one it would pick).
+pub(crate) fn running_version() -> Option<String> {
+    RUNNING.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// The runtime's context. Destroyed when the last share goes: the title's
 /// context's, and each host list's that recorded a dispatch of it
 /// ([`crate::host::HostList::hold`]), let go once it has run: the runtime

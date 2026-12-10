@@ -13975,8 +13975,19 @@ impl Meter {
             self.caption = Some(buffer);
         }
         let Some(caption) = &self.caption else { return };
-        let text = crate::fgrate::caption(fps, ms, draws, &fg);
-        let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
+        let facts = crate::caption::Facts {
+            console: crate::console::current(),
+            rt: crate::rt::state(),
+            upscaler: crate::caption::upscaler_now(),
+            note: crate::caption::note_of_run().to_owned(),
+            fps,
+            ms,
+            draws,
+            fg,
+        };
+        let own = String::from_utf16_lossy(caption);
+        let Some(text) = crate::caption::text(crate::caption::Form::of_run(), &own, &facts) else { return };
+        let mut text: Vec<u16> = text.encode_utf16().collect();
         text.push(0);
         // Setting the text waits for the window's thread (a title thread,
         // which may not pump for a while), so a thread of ours does it and

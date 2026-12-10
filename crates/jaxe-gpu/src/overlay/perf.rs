@@ -693,15 +693,7 @@ fn chase_ns() -> f64 {
             let ratio = f64::from(ow) / f64::from(rw);
             let mode = match crate::dlss::upscaler() {
                 crate::dlss::XESS => crate::xess::mode().unwrap_or("?").to_ascii_uppercase(),
-                _ => match ratio {
-                    r if r >= 2.8 => "ULTRA PERFORMANCE",
-                    r if r >= 1.9 => "PERFORMANCE",
-                    r if r >= 1.62 => "BALANCED",
-                    r if r >= 1.42 => "QUALITY",
-                    r if r >= 1.15 => "ULTRA QUALITY",
-                    _ => "NATIVE AA",
-                }
-                .to_owned(),
+                _ => crate::caption::mode_by_ratio(ratio).to_ascii_uppercase(),
             };
             rows.push(line("MODE", format!("{mode} {ratio:.2}x"), Tone::Value));
             rows.push(line("RESOLUTION", format!("{rw}x{rh} > {ow}x{oh}"), Tone::Value));

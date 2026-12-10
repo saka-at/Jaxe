@@ -843,6 +843,27 @@ static SIZES: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
 pub(crate) fn sizes() -> [u32; 4] {
     SIZES.each_ref().map(|s| s.load(Relaxed))
 }
+
+/// The context whose last dispatch answered (recorded the upscale), its address with its upscaler in the low bits
+/// ([`DLSS`], [`FSR`] or [`XESS`]); 0 while none has, or once the title destroyed it (the window's caption,
+/// `crate::caption`).
+static ANSWERING: AtomicUsize = AtomicUsize::new(0);
+const _: () = assert!(align_of::<Context>() >= 4);
+
+/// `ctx`'s dispatch answered, by `upscaler`.
+fn answered(ctx: &Context, upscaler: u32) {
+    ANSWERING.store(std::ptr::from_ref(ctx) as usize | upscaler as usize, Relaxed);
+}
+
+/// The upscaler that answers the title's live context: the one whose dispatch last recorded the upscale, until the
+/// title destroys that context (switching to its own upscaler at a frame reset, say); `None` before.
+pub(crate) fn answering() -> Option<u32> {
+    match ANSWERING.load(Relaxed) {
+        0 => None,
+        v => Some((v & 3) as u32),
+    }
+}
+
 /// The jitter passed since the last report: x and y, least and most.
 static JITTER: Mutex<Option<[f32; 4]>> = Mutex::new(None);
 /// Diagnostics: the pre-exposure passed since the last report, least and
@@ -979,6 +1000,7 @@ pub extern "system" fn destroy_context(context: *mut *mut c_void, _alloc: *const
     if ctx.is_null() {
         return FFX_PARAMETER;
     }
+    let _ = ANSWERING.fetch_update(Relaxed, Relaxed, |v| (v & !3 == ctx as usize).then_some(0));
     // SAFETY: made by `create_context`; the title destroys it once.
     drop(unsafe { Box::from_raw(ctx.cast::<Context>()) });
     // SAFETY: the title's slot.
@@ -1315,10 +1337,18 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
         frame_ms,
     );
     if let Some(fsr) = &ctx.fsr {
-        return crate::fsr::dispatch(fsr, ctx.flags, desc, title_list);
+        let code = crate::fsr::dispatch(fsr, ctx.flags, desc, title_list);
+        if code == FFX_OK {
+            answered(ctx, FSR);
+        }
+        return code;
     }
     if let Some(xess) = &ctx.xess {
-        return crate::xess::dispatch(xess, desc, title_list);
+        let code = crate::xess::dispatch(xess, desc, title_list);
+        if code == FFX_OK {
+            answered(ctx, XESS);
+        }
+        return code;
     }
     let Some(ngx) = NGX.get() else { return FFX_ERROR };
     let mut code = FFX_ERROR;
@@ -1420,6 +1450,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             EVALUATED.fetch_add(1, Relaxed);
             RESETS.fetch_add(u64::from(reset), Relaxed);
             code = FFX_OK;
+            answered(ctx, DLSS);
             crate::sharpen::record(list, state, out, ctx.flags & FFX_HDR != 0);
             // The frame's depth, motion vectors and camera, for the frame
             // generated at its present.
