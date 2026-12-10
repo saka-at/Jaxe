@@ -1352,7 +1352,14 @@ mod tests {
     /// long, all but the last with a reset. With `ctrl`, BC7's control lane
     /// only codes pairs that name a control code. The lanes' bytes are
     /// interleaved by running the scalar lanes on them.
-    fn random_stream(t: &Tables, widths: &[u8], per: usize, blocks: usize, ctrl: bool, rng: &mut Rng) -> (Vec<u8>, Vec<u8>) {
+    fn random_stream(
+        t: &Tables,
+        widths: &[u8],
+        per: usize,
+        blocks: usize,
+        ctrl: bool,
+        rng: &mut Rng,
+    ) -> (Vec<u8>, Vec<u8>) {
         let stride = widths.len() * per;
         let mut records = vec![0u8; blocks * stride];
         let mut queues = Vec::new();
@@ -1531,8 +1538,10 @@ mod tests {
                 let mut next = std::hint::black_box(&src).iter().copied();
                 lanes(&t, widths, per, blocks, |_| next.next(), &mut records).unwrap();
             });
-            // SAFETY: the CPU has AVX2 (asserted above).
-            let fast = best(&mut || unsafe { avx2::lanes(&t, widths, per, blocks, std::hint::black_box(&src), &mut records) }.unwrap());
+            let fast = best(&mut || {
+                // SAFETY: the CPU has AVX2 (asserted above).
+                unsafe { avx2::lanes(&t, widths, per, blocks, std::hint::black_box(&src), &mut records) }.unwrap()
+            });
             let mut out = vec![0u8; blocks * block];
             // The block stage gives some streams' BC6H modes or BC7 codes an error; it runs as far as the first.
             let whole_scalar = best(&mut || {
@@ -1545,7 +1554,8 @@ mod tests {
             all_avx2 += fast;
             let mb = |s: f64| src.len() as f64 / s / 1e6;
             println!(
-                "BC{bc}: {blocks} blocks, {} KB in; lanes scalar {:.0} MB/s, AVX2 {:.0} MB/s ({:.2}x); decode scalar {:.0} MB/s, AVX2 {:.0} MB/s ({:.2}x)",
+                "BC{bc}: {blocks} blocks, {} KB in; lanes scalar {:.0} MB/s, AVX2 {:.0} MB/s ({:.2}x); \
+                 decode scalar {:.0} MB/s, AVX2 {:.0} MB/s ({:.2}x)",
                 src.len() / 1000,
                 mb(scalar),
                 mb(fast),
