@@ -17,6 +17,9 @@ jaxe-formats.workspace = true
 jaxe-game.workspace = true
 opus-pure.workspace = true
 zlib-rs.workspace = true
+libdeflater.workspace = true
+# Only to hold libdeflater's C build at a version MSVC builds (the workspace's note).
+libdeflate-sys.workspace = true
 blake3.workspace = true
 tracing.workspace = true
 jaxe-tracy.workspace = true
