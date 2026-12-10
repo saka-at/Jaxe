@@ -384,6 +384,72 @@ pub unsafe fn call_stub(target: usize, old: &[u8], stub: &[u8]) -> Result<(), De
     unsafe { patch(target, old, &new) }
 }
 
+/// Puts code of ours in a page near `target` and writes a `jmp` to it over
+/// the instructions `old` there (whole instructions, five bytes or more;
+/// what is left of them becomes `int3`). `stub` is given the address its
+/// code will lie at, for the 32-bit displacements of its jumps back into
+/// the title, and returns that code: at most one slot's bytes, ending in
+/// jumps (it is jumped to, not called, so it runs on the title's frame). The
+/// bytes at `target` are compared before any room is taken. On an error the
+/// code is as it was. Returns where the stub lies.
+///
+/// # Safety
+/// `target` is mapped code whose bytes `old` are whole instructions that no
+/// branch enters but at their first; the stub may run in their place with
+/// the registers and stack they had; no thread is executing those bytes
+/// (stubs go in before the title runs).
+pub unsafe fn jump_stub(
+    target: usize,
+    old: &[u8],
+    stub: impl FnOnce(usize) -> Vec<u8>,
+) -> Result<usize, DetourError> {
+    if !(5..=MAX_DISPLACED).contains(&old.len()) {
+        return Err(DetourError::Length(old.len()));
+    }
+    // SAFETY: mapped code, by contract.
+    if unsafe { std::slice::from_raw_parts(target as *const u8, old.len()) } != old {
+        return Err(DetourError::OtherCode(target));
+    }
+    let mut pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
+    let serves =
+        |&(page, used): &(usize, usize)| page.abs_diff(target) <= REACH && used + SLOT <= PAGE;
+    let index = match pages.iter().position(serves) {
+        Some(index) => index,
+        None => {
+            let page = crate::tls::near(target, 0).map_err(|_| DetourError::NoRoom(target))?;
+            pages.push((page as usize, 0));
+            pages.len() - 1
+        }
+    };
+    let (page, used) = pages[index];
+    let at = page + used;
+    let code = stub(at);
+    if code.is_empty() || code.len() > SLOT {
+        return Err(DetourError::Length(code.len()));
+    }
+    let to = i32::try_from(at as i64 - (target + 5) as i64).map_err(|_| DetourError::Reach(at))?;
+    let mut new = vec![0xCCu8; old.len()];
+    new[0] = 0xE9;
+    new[1..5].copy_from_slice(&to.to_le_bytes());
+    // SAFETY: our page, executable whenever code in it can run.
+    unsafe {
+        let mut was = 0u32;
+        if VirtualProtect(page as *const _, PAGE, PAGE_EXECUTE_READWRITE, &mut was) == 0 {
+            return Err(DetourError::Protect(page));
+        }
+        std::ptr::copy_nonoverlapping(code.as_ptr(), at as *mut u8, code.len());
+        VirtualProtect(page as *const _, PAGE, PAGE_EXECUTE_READ, &mut was);
+        FlushInstructionCache(GetCurrentProcess(), at as *const _, code.len());
+    }
+    // The slot is the stub's from here on, written or not below: nothing
+    // jumps to it until the jump is.
+    pages[index].1 = used + SLOT;
+    drop(pages);
+    // SAFETY: as this function's contract; `patch` compares `old` again.
+    unsafe { patch(target, old, &new) }?;
+    Ok(at)
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
@@ -508,6 +574,69 @@ mod tests {
             assert_ne!(ORIG.load(Ordering::Acquire), 0);
             assert_eq!(func(5), 147);
 
+            assert_ne!(VirtualFree(mem, 0, MEM_RELEASE), 0);
+        }
+    }
+
+    #[test]
+    fn jump_stub_runs_ours_in_place_of_the_compared_bytes_only() {
+        // A function in a page of its own:
+        //   0x00: 8d 41 01   lea eax, [rcx+1]
+        //   0x03: 01 c0      add eax, eax
+        //   0x05: 90         nop
+        //   0x06: c3         ret
+        let old = [0x8d, 0x41, 0x01, 0x01, 0xc0, 0x90];
+        // SAFETY: a private executable page of ours, called as the function
+        // it holds, patched while no other thread runs it, then freed.
+        unsafe {
+            let mem = VirtualAlloc(
+                std::ptr::null(),
+                PAGE,
+                MEM_COMMIT | MEM_RESERVE,
+                PAGE_READWRITE,
+            );
+            assert!(!mem.is_null());
+            let at = mem as usize;
+            std::ptr::copy_nonoverlapping(old.as_ptr(), mem.cast::<u8>(), old.len());
+            *mem.cast::<u8>().add(old.len()) = 0xc3;
+            let mut was = 0u32;
+            assert_ne!(VirtualProtect(mem, PAGE, PAGE_EXECUTE_READ, &mut was), 0);
+            FlushInstructionCache(GetCurrentProcess(), mem, 8);
+            let func: extern "system" fn(u32) -> u32 = std::mem::transmute(mem);
+            assert_eq!(func(5), 12);
+
+            // Other bytes: refused before any room is taken (the stub is only
+            // asked for once a slot is), nothing written.
+            let mut asked = false;
+            let other = [0x8d, 0x41, 0x02, 0x01, 0xc0, 0x90];
+            assert!(matches!(
+                jump_stub(at, &other, |_| {
+                    asked = true;
+                    vec![0xc3]
+                }),
+                Err(DetourError::OtherCode(_))
+            ));
+            assert!(!asked);
+            assert_eq!(std::slice::from_raw_parts(at as *const u8, 6), &old);
+
+            // The stub: the replaced instructions, `add eax, 100`, back after them.
+            let stub = jump_stub(at, &old, |here| {
+                let mut c = vec![0x8d, 0x41, 0x01, 0x01, 0xc0, 0x05, 100, 0, 0, 0, 0xe9];
+                let back = (at + old.len()) as i64 - (here + c.len() + 4) as i64;
+                c.extend_from_slice(&i32::try_from(back).unwrap().to_le_bytes());
+                c
+            })
+            .expect("over the compared bytes");
+            assert_eq!(func(5), 112);
+            let code = std::slice::from_raw_parts(at as *const u8, 6);
+            assert_eq!(code[0], 0xe9);
+            assert_eq!(
+                (at + 5) as i64 + i64::from(i32::from_le_bytes(code[1..5].try_into().unwrap())),
+                stub as i64
+            );
+            assert_eq!(code[5], 0xcc, "the rest of the replaced bytes are traps");
+            // Ours now: refused again.
+            assert!(jump_stub(at, &old, |_| vec![0xc3]).is_err());
             assert_ne!(VirtualFree(mem, 0, MEM_RELEASE), 0);
         }
     }

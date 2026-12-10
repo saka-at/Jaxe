@@ -1246,6 +1246,38 @@ impl AudioMixUnlock {
     }
 }
 
+/// The per-object tint lookup that never gives up on a missing key
+/// (`apps/jaxe` `tint_lookup.rs`; ported from ReVIctory, GPL-3.0-or-later,
+/// its `tint_lookup`: the same step and exit).
+///
+/// The lookup (title+0x50E_B750) probes the tint table group by group: each
+/// group is 16 one-byte tags (a full slot's tag has bit 7 clear, an empty
+/// slot is 0x80) and 16 eight-byte records, 0x90 bytes, at `[rdx + group *
+/// 0x90]`. A group without the key's tag, or whose matching tags hold
+/// other keys, steps on to the next group ([`Self::step`]) without ever
+/// stopping at a group with an empty slot, so a key that is not in the
+/// table (an object still in a view's draw list after its entry was
+/// removed, as when the house-repairs task completes) spins its render
+/// worker for good and no frame begins again. The title's own insert
+/// (title+0x554_F82A) stops at a group with an empty slot with `vpsignb
+/// xmm, xmm, xmm; vpmovmskb`, which picks out exactly the 0x80 tags.
+#[derive(Debug, Clone, Copy)]
+pub struct TintLookup {
+    /// The probe's step on to the next group: `inc eax; jmp` the loop head.
+    /// Reached from the loop head's `je` (no tag matched) and from the
+    /// match loop's end; `eax` is the probed group's index there.
+    pub step: Code,
+    /// The loop head, which the stock step jumps to: `and eax, r10d; lea
+    /// rbx, [rax+rax*8]; shl rbx, 4; vpcmpeqb xmm1, xmm0, [rdx+rbx];
+    /// vpmovmskb r11d, xmm1`. It sets `rbx`, `xmm1` and `r11` before any
+    /// read of them, so code run at the step may use them.
+    pub loop_head: Code,
+    /// The function's own exit: its epilogue (`add rsp, 28h`, eight pops,
+    /// `ret`). Nothing between the prologue and the probe moves the stack,
+    /// and the one caller (title+0x3195D) ignores the return value.
+    pub exit: Code,
+}
+
 /// The hooks of one build.
 #[derive(Debug, Clone, Copy)]
 pub struct Hooks {
@@ -1339,6 +1371,9 @@ pub struct Hooks {
     /// The audio mix's early return without an output stream sent to the
     /// exit that unlocks (`apps/jaxe` `audio_lock.rs`).
     pub audio_mix_unlock: Option<AudioMixUnlock>,
+    /// The tint lookup's probe stopped at a group with an empty slot
+    /// (`apps/jaxe` `tint_lookup.rs`).
+    pub tint_lookup: Option<TintLookup>,
     /// Offsets in the image of `mov r8d, 10h` (`41 B8 10 00 00 00`), the
     /// alignment each function that uploads a constant buffer passes to
     /// the transient pool's allocator for it: the deferred uploads
@@ -2226,6 +2261,25 @@ const HOOKS: &[Hooks] = &[Hooks {
         ],
         // push rsi, rdi, rbx; sub rsp, 20h.
         no_output: Function { rva: 0x5A6_5430, entry: &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20], rip_relative: &[] },
+    }),
+    // Ported from ReVIctory (GPL-3.0-or-later), `tint_lookup`; every site
+    // read back from this build's image.
+    tint_lookup: Some(TintLookup {
+        // inc eax; jmp title+0x50E_B80F.
+        step: Code { rva: 0x50E_B9D1, bytes: &[0xFF, 0xC0, 0xE9, 0x37, 0xFE, 0xFF, 0xFF] },
+        // and eax, r10d; lea rbx, [rax+rax*8]; shl rbx, 4; vpcmpeqb xmm1,
+        // xmm0, [rdx+rbx]; vpmovmskb r11d, xmm1.
+        loop_head: Code {
+            rva: 0x50E_B80F,
+            bytes: &[
+                0x44, 0x21, 0xD0, 0x48, 0x8D, 0x1C, 0xC0, 0x48, 0xC1, 0xE3, 0x04, 0xC5, 0xF9, 0x74, 0x0C, 0x1A, 0xC5, 0x79, 0xD7, 0xD9,
+            ],
+        },
+        // add rsp, 28h; pop rbx, rbp, rdi, rsi, r12, r13, r14, r15; ret.
+        exit: Code {
+            rva: 0x50E_B910,
+            bytes: &[0x48, 0x83, 0xC4, 0x28, 0x5B, 0x5D, 0x5F, 0x5E, 0x41, 0x5C, 0x41, 0x5D, 0x41, 0x5E, 0x41, 0x5F, 0xC3],
+        },
     }),
 }];
 

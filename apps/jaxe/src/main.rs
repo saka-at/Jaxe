@@ -21,6 +21,7 @@ mod record_guard;
 mod run;
 mod shader;
 mod subrender;
+mod tint_lookup;
 mod translate;
 mod ziplogs;
 
