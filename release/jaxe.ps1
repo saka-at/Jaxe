@@ -780,15 +780,16 @@ function Set-Vise($on) {
 # the old built-in co-op. Fetched on first use into sixm\, not shipped: the mods tree of its "standalone" package (a
 # host DLL the mods folder loader loads, which runs mods\sixm\*.dll), with sixm.dll from its newest release. The last
 # release with that package is $SixmHostTag: its tree (the host, and larp_freemode.dll for a world with no mission
-# running) is what multiplayer has run on with this engine, so it is asked for by its tag, and its zip checked
-# against a known SHA-256, once it is no longer among the newest releases. sixm's later releases have another host
-# (sixm_host.dll, a file of each release from p11.90) and no larp_freemode.dll: not seen working here, taken only
-# when the standalone package cannot be had. In mods\ only
+# running) is what multiplayer has run on with this engine, so that one is fetched, its zip checked against a known
+# SHA-256. sixm's later releases have another host (sixm_host.dll, a file of each release from p11.90) and no
+# larp_freemode.dll: not seen working here, so only what an install with no sixm gets when the standalone package
+# cannot be had (it is moved to the standalone tree the next time that can be). In mods\ only
 # while the option is on. sixm updates itself in game (F8, update now); Tools > Update Multiplayer fetches the newest.
 $SixmRepo = 'traidy2222/sixm'
 $SixmDir = Join-Path $Root 'sixm'
 $SixmNeed = @('sixm_host.dll', 'sixm\sixm.dll')
 $SixmHostTag = 'p11.34'
+$SixmHostZip = 'sixm-standalone-p11.zip'
 $SixmHostSha = '75c9a20d72ddf57edd34805b72463fe44e326fe577ec9b2982c3973d3d92950f'
 function Get-Sixm([bool]$fresh = $false) {
     $have = -not @($SixmNeed | Where-Object { -not (Test-Path -LiteralPath (Join-Path $SixmDir "mods\$_")) })
@@ -800,51 +801,57 @@ function Get-Sixm([bool]$fresh = $false) {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         $ProgressPreference = 'SilentlyContinue'
         $h = @{ 'User-Agent' = 'jaxe-launcher' }
-        # One file of a release, checked against the SHA-256 GitHub gives for it (and $sha, a known one, if given).
+        # One file of a release, checked against the SHA-256 GitHub gives for it.
         $get = {
-            param($asset, $to, $sha)
+            param($asset, $to)
             Invoke-WebRequest $asset.browser_download_url -OutFile $to -UseBasicParsing -Headers $h -TimeoutSec 300
-            $is = (Get-FileHash -LiteralPath $to -Algorithm SHA256).Hash
-            $wants = @($sha; if ("$($asset.digest)" -match '^sha256:([0-9a-fA-F]{64})$') { $Matches[1] }) | Where-Object { $_ }
-            foreach ($w in $wants) { if ($is -ne $w) { Remove-Item -LiteralPath $to -Force; throw "$($asset.name) is not the file the release lists (SHA-256 $is, listed $w)" } }
+            if ("$($asset.digest)" -match '^sha256:([0-9a-fA-F]{64})$') {
+                $want = $Matches[1]
+                $is = (Get-FileHash -LiteralPath $to -Algorithm SHA256).Hash
+                if ($is -ne $want) { Remove-Item -LiteralPath $to -Force; throw "$($asset.name) is not the file the release lists (SHA-256 $is, listed $want)" }
+            }
         }
         # Windows PowerShell sends a JSON array down the pipe as one object: kept in a variable first.
         $all = Invoke-RestMethod "https://api.github.com/repos/$SixmRepo/releases?per_page=40" -Headers $h -TimeoutSec 20
-        $rels = @($all | Where-Object { -not $_.prerelease -and -not $_.draft })
-        $client = $rels | Where-Object { $_.assets.name -contains 'sixm.dll' } | Select-Object -First 1
+        $client = @($all | Where-Object { -not $_.prerelease -and -not $_.draft -and $_.assets.name -contains 'sixm.dll' }) | Select-Object -First 1
         if (-not $client) { throw 'no sixm release found' }
-        $standalone = $rels | Where-Object { $_.assets.name -like 'sixm-standalone-*.zip' } | Select-Object -First 1
-        if (-not $standalone) {
-            # sixm publishes many releases a day: the pinned one is soon not among the newest.
-            try { $pin = Invoke-RestMethod "https://api.github.com/repos/$SixmRepo/releases/tags/$SixmHostTag" -Headers $h -TimeoutSec 20 } catch { $pin = $null }
-            if ($pin -and ($pin.assets.name -like 'sixm-standalone-*.zip')) { $standalone = $pin }
-        }
-        $hostFile = $client.assets | Where-Object { $_.name -eq 'sixm_host.dll' } | Select-Object -First 1
-        if (-not $standalone -and -not $hostFile) { throw "sixm $SixmHostTag's standalone package could not be had, and sixm $($client.tag_name) has no sixm_host.dll" }
         $haveTag = "$(Get-Content -LiteralPath (Join-Path $SixmDir 'version.txt') -Raw -ErrorAction SilentlyContinue)".Trim()
-        if ($have -and $haveTag -eq $client.tag_name) { return $true }
+        $same = $have -and $haveTag -eq $client.tag_name
+        # Only the standalone package's tree has larp_freemode.dll.
+        $standalone = Test-Path -LiteralPath (Join-Path $SixmDir 'mods\sixm\larp_freemode.dll')
+        if ($same -and $standalone) { return $true }
         $x = Join-Path $tmp 'x\mods'
-        if ($standalone) {
-            $a = $standalone.assets | Where-Object { $_.name -like 'sixm-standalone-*.zip' } | Select-Object -First 1
+        try {
             $zip = Join-Path $tmp 'standalone.zip'
-            & $get $a $zip $(if ($standalone.tag_name -eq $SixmHostTag) { $SixmHostSha })
+            & $get ([pscustomobject]@{ name = $SixmHostZip; digest = "sha256:$SixmHostSha"
+                    browser_download_url = "https://github.com/$SixmRepo/releases/download/$SixmHostTag/$SixmHostZip" }) $zip
             Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $tmp 'x')
-        } else {
+        } catch {
+            # An install on the standalone tree stays as it is; one already on a release's own host and up to date too.
+            if ($have -and $standalone) { throw }
+            if ($same) { return $true }
+            $hostFile = $client.assets | Where-Object { $_.name -eq 'sixm_host.dll' } | Select-Object -First 1
+            if (-not $hostFile) { throw }
+            if (Test-Path -LiteralPath (Join-Path $tmp 'x')) { Remove-Item -LiteralPath (Join-Path $tmp 'x') -Recurse -Force }
             New-Item -ItemType Directory -Force $x | Out-Null
-            & $get $hostFile (Join-Path $x 'sixm_host.dll') $null
+            & $get $hostFile (Join-Path $x 'sixm_host.dll')
         }
         New-Item -ItemType Directory -Force (Join-Path $x 'sixm') | Out-Null
         $c = $client.assets | Where-Object { $_.name -eq 'sixm.dll' } | Select-Object -First 1
-        & $get $c (Join-Path $x 'sixm\sixm.dll') $null
+        & $get $c (Join-Path $x 'sixm\sixm.dll')
         foreach ($f in $SixmNeed) { if (-not (Test-Path -LiteralPath (Join-Path $x $f))) { throw "the download has no $f" } }
-        # The whole new tree beside the old one first, then the two swapped: a copy that fails leaves the old one.
+        # The whole new tree beside the old one first, then the two swapped: on an error the old one is still, or
+        # again, there.
         $to = Join-Path $SixmDir 'mods'
         $new = Join-Path $SixmDir 'mods.new'
+        $old = Join-Path $SixmDir 'mods.old'
         New-Item -ItemType Directory -Force $SixmDir | Out-Null
-        if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Recurse -Force }
+        foreach ($p in $new, $old) { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } }
         Copy-Item -LiteralPath $x $new -Recurse -Force
-        if (Test-Path -LiteralPath $to) { Remove-Item -LiteralPath $to -Recurse -Force }
-        Rename-Item -LiteralPath $new 'mods'
+        if (Test-Path -LiteralPath $to) { Rename-Item -LiteralPath $to 'mods.old' }
+        try { Rename-Item -LiteralPath $new 'mods' }
+        catch { if (Test-Path -LiteralPath $old) { Rename-Item -LiteralPath $old 'mods' }; throw }
+        Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
         Set-Content -LiteralPath (Join-Path $SixmDir 'version.txt') $client.tag_name
         Get-ChildItem -LiteralPath $SixmDir -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
         $true
