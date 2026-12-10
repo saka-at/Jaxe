@@ -718,6 +718,7 @@ fn chase_ns() -> f64 {
                 let name = std::env::var("JAXE_FG_LABEL").unwrap_or_else(|_| "DLSS".to_owned());
                 (format!("{} {}X", name.to_uppercase(), each + 1), Tone::Rgb(GENERATED))
             }
+            Some(crate::dlssfg::Generator::Mv) if each > 0 => (format!("MV {}X", each + 1), Tone::Rgb(GENERATED)),
             Some(_) if each > 0 => {
                 let v = crate::dlssfg::fsr_version();
                 (format!("FSR {} ({v}) {}X", major(&v), each + 1), Tone::Rgb(GENERATED))

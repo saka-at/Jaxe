@@ -88,7 +88,7 @@ export const PAGES: Page[] = [
       ] },
       { title: "Frame rate", rows: [
         { key: "FrameRate", label: "Frame rate cap", choices: ["Profile", "30", "40", "45", "50", "60", "75", "90", "120", "Uncapped", "30 game, 60 shown"] },
-        { key: "FrameGen", label: "Frame generation", choices: ["Off", "FSR 2x", "XeSS 2x", "XeSS 3x", "XeSS 4x", "XeSS 3x (OptiScaler)", "XeSS 4x (OptiScaler)", "ANR 2x (OptiScaler)", "ANR 3x (OptiScaler)", "ANR 4x (OptiScaler)"] },
+        { key: "FrameGen", label: "Frame generation", choices: ["Off", "FSR 2x", "MV 2x (experimental)", "XeSS 2x", "XeSS 3x", "XeSS 4x", "XeSS 3x (OptiScaler)", "XeSS 4x (OptiScaler)", "ANR 2x (OptiScaler)", "ANR 3x (OptiScaler)", "ANR 4x (OptiScaler)"] },
         { key: "AntiLag", label: "Anti-Lag 2 (AMD)", choices: ["Off", "On"], when: amd },
       ] },
       { title: "Memory and stability", rows: [
