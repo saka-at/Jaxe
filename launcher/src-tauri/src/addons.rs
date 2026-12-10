@@ -339,19 +339,34 @@ fn sixm_download(rel: &serde_json::Value, a: &SixmAsset, to: &Path, t: &TempDir)
     })
 }
 
-/// Where a sixm release's host DLL (`sixm_host.dll`) comes from.
+/// The last sixm release with a "standalone" zip, and that zip's SHA-256. Its mods tree is what multiplayer has
+/// run on with this engine: the host DLL, and `larp_freemode.dll` for a world with no mission running. sixm's
+/// later releases have another host (a file of each release, from p11.90) and no `larp_freemode.dll`; that pair
+/// has not been seen working here, so it is only what is taken when this one cannot be had.
+const SIXM_HOST_TAG: &str = "p11.34";
+const SIXM_HOST_SHA: &str = "75c9a20d72ddf57edd34805b72463fe44e326fe577ec9b2982c3973d3d92950f";
+
+/// Where the host DLL (`sixm_host.dll`) comes from.
 enum SixmHost<'a> {
-    /// A file of the client's own release (sixm p11.90 on).
-    File(SixmAsset),
-    /// The mods tree of a "standalone" zip, of the newest release that has one (up to p11.34).
+    /// The mods tree of a "standalone" zip of this release.
     Standalone(&'a serde_json::Value, SixmAsset),
+    /// The file `sixm_host.dll` of the client's own release.
+    File(SixmAsset),
 }
 
-/// What to fetch from sixm's releases (newest first): the newest release with `sixm.dll`, its asset, and the
-/// host. The host is the client's own release's `sixm_host.dll` when it has one, so that both are of one version;
-/// else the newest "standalone" zip, as before sixm published the host by itself.
+fn sixm_standalone(r: &serde_json::Value) -> Option<SixmAsset> {
+    sixm_asset(r, &|n| {
+        n.starts_with("sixm-standalone-") && n.ends_with(".zip")
+    })
+}
+
+/// What to fetch from sixm's releases (`rels`, newest first): the newest release with `sixm.dll`, that asset, and
+/// the host. The host is, in this order: the newest standalone zip among `rels` (as it always was); the one of
+/// the release `pinned` (`SIXM_HOST_TAG`, asked for by its tag once it is no longer among the newest); the
+/// client's own release's `sixm_host.dll`.
 fn sixm_pick<'a>(
     rels: &[&'a serde_json::Value],
+    pinned: Option<&'a serde_json::Value>,
 ) -> R<(&'a serde_json::Value, SixmAsset, SixmHost<'a>)> {
     let Some((client, dll)) = rels
         .iter()
@@ -359,25 +374,26 @@ fn sixm_pick<'a>(
     else {
         return Err("no sixm release found".into());
     };
-    if let Some(host) = sixm_asset(client, &|n| n == "sixm_host.dll") {
-        return Ok((client, dll, SixmHost::File(host)));
-    }
-    let standalone = |n: &str| n.starts_with("sixm-standalone-") && n.ends_with(".zip");
-    match rels
+    let zip = rels
         .iter()
-        .find_map(|r| Some((*r, sixm_asset(r, &standalone)?)))
-    {
-        Some((rel, zip)) => Ok((client, dll, SixmHost::Standalone(rel, zip))),
+        .copied()
+        .chain(pinned)
+        .find_map(|r| Some((r, sixm_standalone(r)?)));
+    if let Some((rel, zip)) = zip {
+        return Ok((client, dll, SixmHost::Standalone(rel, zip)));
+    }
+    match sixm_asset(client, &|n| n == "sixm_host.dll") {
+        Some(host) => Ok((client, dll, SixmHost::File(host))),
         None => Err(format!(
-            "sixm {} has no sixm_host.dll, and no recent release has the standalone package",
+            "sixm {SIXM_HOST_TAG}'s standalone package could not be had, and sixm {} has no sixm_host.dll",
             client["tag_name"].as_str().unwrap_or_default()
         )),
     }
 }
 
 /// The newest sixm into sixm\mods (nothing done when `have` and it is the version there). Its error, else true.
-/// The tree is the one sixm's host reads: `sixm_host.dll`, which the engine's mods loader loads, and the client
-/// in the `sixm` folder beside it (the host takes a nested client before one beside itself).
+/// The tree is the one sixm's host reads: `sixm_host.dll`, which the engine's mods loader loads, and what it runs
+/// in the `sixm` folder beside it (`sixm.dll`, the client, always the newest release's).
 fn fetch_sixm(d: &Dirs, have: bool) -> R<bool> {
     let dir = d.root.join("sixm");
     let all = fetch::json(
@@ -395,7 +411,17 @@ fn fetch_sixm(d: &Dirs, have: bool) -> R<bool> {
                 .collect()
         })
         .unwrap_or_default();
-    let (client, dll, host) = sixm_pick(&rels)?;
+    // sixm publishes many releases a day: the pinned one is soon not among the newest, and is asked for by tag.
+    let pinned = if rels.iter().any(|r| sixm_standalone(r).is_some()) {
+        None
+    } else {
+        fetch::json(
+            &format!("https://api.github.com/repos/{SIXM_REPO}/releases/tags/{SIXM_HOST_TAG}"),
+            20,
+        )
+        .ok()
+    };
+    let (client, dll, host) = sixm_pick(&rels, pinned.as_ref())?;
     let tag = client["tag_name"].as_str().unwrap_or_default();
     if have && read_trim(&dir.join("version.txt")) == tag {
         return Ok(true);
@@ -403,14 +429,17 @@ fn fetch_sixm(d: &Dirs, have: bool) -> R<bool> {
     let t = TempDir::new("sixm")?;
     let x = t.join("x").join("mods");
     match host {
-        SixmHost::File(a) => {
-            fs::create_dir_all(&x).map_err(|e| e.to_string())?;
-            sixm_download(client, &a, &x.join("sixm_host.dll"), &t)?;
-        }
         SixmHost::Standalone(rel, a) => {
             let zip = t.join("standalone.zip");
             sixm_download(rel, &a, &zip, &t)?;
+            if rel["tag_name"] == SIXM_HOST_TAG {
+                check_sixm_file(&zip, &a.name, Some(SIXM_HOST_SHA), None)?;
+            }
             fetch::unzip(&zip, &t.join("x"))?;
+        }
+        SixmHost::File(a) => {
+            fs::create_dir_all(&x).map_err(|e| e.to_string())?;
+            sixm_download(client, &a, &x.join("sixm_host.dll"), &t)?;
         }
     }
     fs::create_dir_all(x.join("sixm")).map_err(|e| e.to_string())?;
@@ -418,11 +447,15 @@ fn fetch_sixm(d: &Dirs, have: bool) -> R<bool> {
     if let Some(f) = SIXM_NEED.iter().find(|f| !x.join(f).is_file()) {
         return Err(format!("the download has no {f}"));
     }
+    // The whole new tree beside the old one first, then the two swapped: a copy that fails leaves the old one.
     let to = dir.join("mods");
+    let fresh = dir.join("mods.new");
+    let _ = fs::remove_dir_all(&fresh);
+    fetch::copy_tree(&x, &fresh, Existing::Replace, &[]).map_err(|e| e.to_string())?;
     if to.exists() {
         fs::remove_dir_all(&to).map_err(|e| e.to_string())?;
     }
-    fetch::copy_tree(&x, &to, Existing::Replace, &[]).map_err(|e| e.to_string())?;
+    fs::rename(&fresh, &to).map_err(|e| e.to_string())?;
     write_line(&dir.join("version.txt"), tag).map_err(|e| e.to_string())?;
     fetch::unblock(&dir);
     Ok(true)
@@ -908,36 +941,52 @@ mod tests {
     }
 
     #[test]
-    fn sixm_host_comes_from_the_clients_release_or_the_standalone_zip() {
-        let asset = |n: &str| serde_json::json!({ "name": n, "browser_download_url": format!("https://github.com/x/{n}") });
-        let rel = |tag: &str, names: &[&str]| serde_json::json!({ "tag_name": tag, "assets": names.iter().map(|n| asset(n)).collect::<Vec<_>>() });
-        // sixm p11.90 on: host and client are files of one release; an older standalone zip is not used.
-        let new = rel(
-            "p11.91",
-            &[
-                "SHA256SUMS.txt",
-                "sixm-mod-p11.zip",
-                "sixm.dll",
-                "sixm_host.dll",
-            ],
-        );
+    fn sixm_host_is_the_standalone_trees_before_a_releases_own() {
+        let rel = |tag: &str, names: &[&str]| {
+            let assets: Vec<_> = names
+                .iter()
+                .map(|n| serde_json::json!({ "name": n, "browser_download_url": format!("https://github.com/x/{tag}/{n}") }))
+                .collect();
+            serde_json::json!({ "tag_name": tag, "assets": assets })
+        };
+        let new = rel("p11.91", &["SHA256SUMS.txt", "sixm.dll", "sixm_host.dll"]);
+        let newer_client_only = rel("p11.92", &["sixm.dll"]);
         let mid = rel("p11.89", &["sixm-mod-p11.zip", "sixm.dll"]);
         let old = rel("p11.34", &["sixm-standalone-p11.zip", "sixm.dll"]);
-        let (client, dll, host) = sixm_pick(&[&new, &mid, &old]).unwrap();
+        let zip_of = |h: &SixmHost| match h {
+            SixmHost::Standalone(r, a) => format!("{} {}", r["tag_name"].as_str().unwrap(), a.url),
+            SixmHost::File(a) => format!("file {}", a.url),
+        };
+        // The standalone zip while it is among the newest releases: with the newest client, as it always was.
+        let (client, dll, host) = sixm_pick(&[&new, &mid, &old], None).unwrap();
         assert_eq!(client["tag_name"], "p11.91");
-        assert_eq!(dll.name, "sixm.dll");
-        assert!(matches!(host, SixmHost::File(a) if a.url.ends_with("/sixm_host.dll")));
-        // Before: the newest client with the newest standalone zip's host.
-        let (client, _, host) = sixm_pick(&[&mid, &old]).unwrap();
-        assert_eq!(client["tag_name"], "p11.89");
-        assert!(
-            matches!(host, SixmHost::Standalone(r, a) if r["tag_name"] == "p11.34" && a.name == "sixm-standalone-p11.zip")
+        assert_eq!(dll.url, "https://github.com/x/p11.91/sixm.dll");
+        assert_eq!(
+            zip_of(&host),
+            "p11.34 https://github.com/x/p11.34/sixm-standalone-p11.zip"
         );
-        // A client and no host anywhere: an error that names the release, not a half install.
-        let e = sixm_pick(&[&mid]).err().unwrap();
-        assert!(e.contains("p11.89") && e.contains("sixm_host.dll"), "{e}");
-        assert!(sixm_pick(&[]).is_err());
-        assert!(sixm_pick(&[&rel("p1", &["notes.txt"])]).is_err());
+        // No longer among them: the pinned release's, although the client's own release has a host file.
+        let (client, _, host) = sixm_pick(&[&new, &mid], Some(&old)).unwrap();
+        assert_eq!(client["tag_name"], "p11.91");
+        assert_eq!(
+            zip_of(&host),
+            "p11.34 https://github.com/x/p11.34/sixm-standalone-p11.zip"
+        );
+        // The pinned release gone: the client's own release's host file, never another release's.
+        let (client, dll, host) = sixm_pick(&[&new, &mid], None).unwrap();
+        assert_eq!(client["tag_name"], "p11.91");
+        assert_eq!(dll.url, "https://github.com/x/p11.91/sixm.dll");
+        assert_eq!(
+            zip_of(&host),
+            "file https://github.com/x/p11.91/sixm_host.dll"
+        );
+        let e = sixm_pick(&[&newer_client_only, &new], None).err().unwrap();
+        assert!(e.contains("p11.92") && e.contains("sixm_host.dll"), "{e}");
+        let (_, _, host) = sixm_pick(&[&newer_client_only, &new], Some(&old)).unwrap();
+        assert!(zip_of(&host).starts_with("p11.34 "));
+        // No client anywhere: nothing to fetch.
+        assert!(sixm_pick(&[], Some(&old)).is_err());
+        assert!(sixm_pick(&[&rel("p1", &["notes.txt"])], None).is_err());
     }
 
     #[test]
@@ -1062,16 +1111,18 @@ mod online {
         let size = |p: PathBuf| fs::metadata(p).map(|m| m.len()).unwrap_or(0);
         let host = size(t.join("mods").join("sixm_host.dll"));
         let client = size(t.join("mods").join("sixm").join("sixm.dll"));
+        let freemode = size(t.join("mods").join("sixm").join("larp_freemode.dll"));
         assert!(
-            host > 100_000 && client > 1_000_000,
-            "host {host} client {client}"
+            host > 100_000 && client > 1_000_000 && freemode > 10_000,
+            "host {host} client {client} freemode {freemode}"
         );
         eprintln!(
             "sixm {}: host {host} bytes, client {client} bytes",
             sixm_version(&d)
         );
-        // The same version again: nothing is fetched, and it stays.
+        // The same version again: it stays as it is.
         assert!(fetch_sixm(&d, true).unwrap());
+        assert!(!t.join("sixm").join("mods.new").exists());
         assert!(!set_sixm(&d, false));
         assert!(!t.join("mods").join("sixm_host.dll").exists());
     }
