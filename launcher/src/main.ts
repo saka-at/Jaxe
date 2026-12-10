@@ -172,6 +172,14 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
     cache_move: "D:\\Games\\jaxe-cache",
     downloads_state: { xess: true, anr: false, sixm: "p11.34" }, get_download: "Multiplayer (sixm) is up to date: p11.34.",
     launch_info: "", open_amd_software: null, open_bindings: null,
+    tune_state: demoState.startsWith("tune-") ? {
+      running: demoState === "tune-running",
+      progress: demoState === "tune-running" ? { target: 60, step: 2, steps: 6, phase: "measuring", secs: 64, runs: [
+        { step: 0, fps: 44.8, lines: 22, world: true, endedEarly: false, secs: 214 }, { step: 1, fps: 53.1, lines: 22, world: true, endedEarly: false, secs: 198 }] } : null,
+      last: demoState === "tune-running" ? null : demoTune(demoState.slice(5)),
+      recovered: null,
+    } : { running: false, progress: null, last: null, recovered: null },
+    tune_stop: null, tune_forget: null,
     switch_values: { stock: { JAXE_FRAME_RATE: "60", JAXE_UPSCALER: "fsr", JAXE_UPSCALER_SCALE: "0.5" }, active: { JAXE_FRAME_RATE: "120", JAXE_UPSCALER: "fsr", JAXE_UPSCALER_SCALE: "0.6667", JAXE_FRAME_GENERATION: "2" } },
   };
   return fake[cmd] as T;
@@ -800,7 +808,8 @@ function playPage(): string {
         <div class="btns">${cacheBtns}</div>
       </div>
     </div>
-  </section>`;
+  </section>
+  ${tuneCard(5)}`;
 }
 
 function settingsPage(id: string): string {
@@ -2084,6 +2093,325 @@ function modsDrop(paths: string[]) {
   modAdd(paths[0]);
 }
 
+// ---- Tune (see src-tauri/src/tune.rs) --------------------------------------------------------------------------
+
+interface TuneRun { step: number; fps: number | null; lines: number; world: boolean; endedEarly: boolean; secs: number }
+interface TuneProgress { target: number; step: number; steps: number; phase: string; secs: number; runs: TuneRun[] }
+interface TuneOutcome { kept: number | null; fps: number | null; reached: boolean }
+interface TuneReport {
+  target: number; steps: number; runs: TuneRun[]; outcome: TuneOutcome; picks: [string, string][];
+  stopped: boolean; failed: string | null; restoreProblems: string[]; file: string;
+}
+interface TuneState { running: boolean; progress: TuneProgress | null; last: TuneReport | null; recovered: string[] | null }
+
+/** Tune's English texts, whole sentences with {0}-style places (for the translations to come). The steps are
+ *  tune.rs STEPS, in the same order. */
+const TUNE = {
+  title: "Tune for a frame rate",
+  desc: "A benchmark: the game starts and closes by itself up to 6 times (up to 25 minutes) to find the most world detail that holds the frame rate you pick on this PC. Nothing changes until you take the result.",
+  button: "Tune for {0} fps",
+  lastReached: "Last result for {1} fps: {0}.",
+  lastClosest: "Last result for {0} fps (none held it): {1}.",
+  lastNone: "Last result: no reading.",
+  show: "Show result",
+  askTitle: "Tune for {0} fps?",
+  askBody: "This runs the game as a test, not to play. It starts and closes by itself up to 6 times (about 3 to 4 minutes each, so up to 25 minutes). Each time it presses through the menus, loads your save and turns the camera around the busiest view, to find the most world detail that holds {0} fps on this PC.",
+  askPicture: "Your profile stays. The runs use 1080p with {0} at native size (anti-aliasing only), no frame rate cap and no frame generation.",
+  askKeep: "ViCity first keeps a copy of your settings, your saves and the files a start changes, and puts them back afterwards, also when you stop it or the game crashes. The result is a suggestion: nothing changes until you take it.",
+  askHands: "Don't touch the mouse, keyboard or controller until the result shows.",
+  askStart: "Start Tune",
+  cancel: "Cancel",
+  running: "Tuning for {0} fps",
+  stepLine: "Step {0} of up to {1}: {2}",
+  copying: "Keeping a copy of your settings, saves and files",
+  preparing: "Preparing the game",
+  loading: "Loading into the world · {0}",
+  measuring: "Measuring · {0} of {1} s",
+  closing: "Closing the game",
+  stopping: "Stopping: closing the game",
+  restoring: "Putting your settings and files back",
+  hands: "Don't touch the mouse, keyboard or controller: the game is being played by a script. Stop closes the game and puts everything back.",
+  stop: "Stop",
+  stopAsk: "Stop Tune? The game closes and your settings and files are put back. The steps measured so far are shown.",
+  closeAsk: "Tune is running.\n\nStop it and close? The game closes and your settings and files are put back first.",
+  runFps: "{0} fps",
+  runReached: "{0} fps · holds {1}",
+  runEnded: "No reading: the game closed after {0}",
+  runNoWorld: "No reading: it did not get into the world",
+  runFew: "No reading: too few frames measured",
+  headReached: "Recommended: {0}",
+  headClosest: "No step held {0} fps",
+  headNone: "Nothing to recommend",
+  headStopped: "Tune stopped",
+  headFailed: "Tune could not finish",
+  whyReached: "The most detailed step that held {0} fps ({1} fps measured). Steps go from the most detail to the least, and Tune stops at the first that holds the frame rate.",
+  whyClosest: "Suggested, as the step that came closest: {0} ({1} fps). A lower frame rate, or a lower profile, leaves more headroom.",
+  whyNone: "No run stayed in the world long enough to measure: the game may have closed, crashed or not loaded the save. The run logs (Tools › Logs) show why.",
+  stoppedNote: "Stopped after {0} of up to {1} steps: the steps after it were not tried.",
+  failedNote: "Tune ended there because the game did not start: {0}",
+  changes: "Taking it sets these:",
+  same: "Your settings already match it.",
+  notApplied: "Nothing has been changed. The classic launcher saved Tune's result by itself; here it is yours to take or leave.",
+  putBack: "Everything Tune changed while it ran was put back: your settings, saves and files are as they were.",
+  notPutBack: "These could not be put back (a program may hold them). Until they are, Play and changes to settings, saves and mods wait, since putting them back would undo those. ViCity tries again at the next of these and when it next starts:",
+  report: "The report is in {0}.",
+  take: "Use these settings",
+  close: "Close",
+  taken1: "1 setting taken from Tune",
+  takenN: "{0} settings taken from Tune",
+  recovered: "A Tune that was cut short (the launcher closed during it) has been undone: your settings, saves and files are as they were before it.",
+  recoveredBad: "A Tune that was cut short could not be undone completely. These are still as Tune left them. Until they are put back, Play and changes to settings, saves and mods wait; ViCity tries again at the next of these and when it next starts:",
+  busyPlay: "Tune is running. Stop it first, or wait for its result.",
+};
+const TUNE_STEPS = [
+  "The profile's detail",
+  "Draw distance 0.75, grass 0.5",
+  "Draw distance 0.75, grass 0.25, small objects 2",
+  "Draw distance 0.5, grass 0.25, small objects 4",
+  "As above, shadows and reflections medium",
+  "As above, upscaler Quality (renders at 2/3 size)",
+];
+const TUNE_TARGETS = ["30", "40", "45", "50", "60", "75", "90", "120"];
+const ICON_GAUGE = '<svg viewBox="0 0 24 24"><path d="M4.5 18a9 9 0 1 1 15 0"/><path d="M12 13.5l4-5"/><circle cx="12" cy="14" r="1.6"/></svg>';
+
+let tuneTarget = "60";
+/** Tune runs: how far it is. */
+let tuneProg: TuneProgress | null = null;
+/** The last answer, and whether it is open. */
+let tuneRep: TuneReport | null = null;
+let tuneView = false;
+/** This window started the Tune that runs (its answer comes to `tuneStart`). */
+let tuneCall = false;
+let tuneStopping = false;
+
+const stepName = (i: number) => TUNE_STEPS[i] ?? `#${i + 1}`;
+const fps1 = (f: number) => f.toFixed(1);
+const mmss = (secs: number) => `${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, "0")}`;
+
+function runLine(r: TuneRun, target: number): string {
+  if (r.fps !== null) return r.fps >= target ? fmt(TUNE.runReached, fps1(r.fps), target) : fmt(TUNE.runFps, fps1(r.fps));
+  if (r.endedEarly) return fmt(TUNE.runEnded, mmss(r.secs));
+  return r.world ? TUNE.runFew : TUNE.runNoWorld;
+}
+
+/** The runs as bars against the target (the target's line drawn across). */
+function runBars(runs: TuneRun[], target: number, kept: number | null, live: number | null): string {
+  const top = Math.max(target * 1.25, ...runs.map((r) => r.fps ?? 0)) || 1;
+  const rows = runs.map((r) => {
+    const w = r.fps ? Math.min(100, (r.fps / top) * 100) : 0;
+    const tone = r.fps === null ? "none" : r.fps >= target ? "ok" : "low";
+    return `<div class="trun ${r.step === kept ? "tkept" : ""}"><span class="tn">${r.step + 1}</span><div class="tb"><b>${esc(stepName(r.step))}</b>
+      <div class="tbar ${tone}"><i style="--w:${w.toFixed(1)}%"></i><s style="--t:${((target / top) * 100).toFixed(1)}%"></s></div><small>${esc(runLine(r, target))}</small></div></div>`;
+  });
+  if (live !== null) rows.push(`<div class="trun live"><span class="tn">${live + 1}</span><div class="tb"><b>${esc(stepName(live))}</b><div class="tbar"><i class="run"></i><s style="--t:${((target / top) * 100).toFixed(1)}%"></s></div></div></div>`);
+  return `<div class="truns">${rows.join("")}</div>`;
+}
+
+function phaseLine(p: TuneProgress): string {
+  switch (p.phase) {
+    case "copying": return TUNE.copying;
+    case "preparing": return TUNE.preparing;
+    case "loading": return fmt(TUNE.loading, mmss(p.secs));
+    case "measuring": return fmt(TUNE.measuring, Math.min(p.secs, 100), 100);
+    case "closing": return TUNE.closing;
+    case "stopping": return TUNE.stopping;
+    case "restoring": return TUNE.restoring;
+    default: return p.phase;
+  }
+}
+
+/** The settings Tune's answer changes from what is set now. */
+function tuneDiff(r: TuneReport): [string, string][] {
+  return r.picks.filter(([k, v]) => !same(values[k] ?? DEFAULTS[k] ?? "", v));
+}
+
+function tuneHead(r: TuneReport): [string, string] {
+  const o = r.outcome;
+  if (o.kept === null) return [r.failed ? TUNE.headFailed : r.stopped ? TUNE.headStopped : TUNE.headNone, TUNE.whyNone];
+  if (o.reached) return [fmt(TUNE.headReached, stepName(o.kept)), fmt(TUNE.whyReached, r.target, fps1(o.fps ?? 0))];
+  return [fmt(TUNE.headClosest, r.target), fmt(TUNE.whyClosest, stepName(o.kept), fps1(o.fps ?? 0))];
+}
+
+/** The window over the page while Tune runs (it cannot be closed: Stop ends Tune), then its answer. */
+function tuneLayer(): string {
+  if (tuneProg) {
+    const p = tuneProg;
+    const live = ["preparing", "loading", "measuring", "closing", "stopping"].includes(p.phase) && !p.runs.some((r) => r.step === p.step) ? p.step : null;
+    const frac = p.phase === "measuring" ? Math.min(1, p.secs / 100) : 0;
+    const pct = ((Math.min(p.runs.length, p.steps) + (live !== null ? frac : 0)) / p.steps) * 100;
+    return `<div class="modal-wrap tune-wrap"><div class="modal wide tune" role="dialog" aria-modal="true" aria-labelledby="t-title">
+      <div class="mi">${ICON_GAUGE}</div><h2 id="t-title">${esc(fmt(TUNE.running, p.target))}</h2>
+      <p class="tstep">${esc(fmt(TUNE.stepLine, Math.min(p.step + 1, p.steps), p.steps, stepName(p.step)))}</p>
+      <div class="snote first"><span class="dot busy"></span>${esc(tuneStopping && p.phase !== "restoring" ? TUNE.stopping : phaseLine(p))}</div>
+      <div class="track tune-track"><i style="--p:${pct.toFixed(1)}%"></i></div>
+      ${p.runs.length || live !== null ? runBars(p.runs, p.target, null, live) : ""}
+      <p class="warnbox">${esc(TUNE.hands)}</p>
+      <div class="actions"><button class="btn" data-tune="stop" ${tuneStopping || p.phase === "restoring" ? "disabled" : ""}>${ICON_STOP}${esc(TUNE.stop)}</button></div>
+    </div></div>`;
+  }
+  if (!tuneRep || !tuneView) return "";
+  const r = tuneRep;
+  const [head, why] = tuneHead(r);
+  const diff = tuneDiff(r);
+  const rows = diff.map(([k, v]) => `<li><b>${esc(findSetting(k)?.label ?? k)}</b>: ${esc(shown(k, unstar(values[k] ?? DEFAULTS[k] ?? "")))} → ${esc(v)}</li>`).join("");
+  const notes = [
+    r.stopped ? `<p>${esc(fmt(TUNE.stoppedNote, r.runs.length, r.steps))}</p>` : "",
+    r.failed ? `<p class="warnbox">${esc(fmt(TUNE.failedNote, r.failed))}</p>` : "",
+  ].join("");
+  const put = r.restoreProblems.length
+    ? `<div class="warnbox"><p>${esc(TUNE.notPutBack)}</p><ul class="changes">${r.restoreProblems.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>`
+    : `<p class="fine">${esc(TUNE.putBack)}</p>`;
+  const take = r.picks.length
+    ? `${diff.length ? `<p>${esc(TUNE.changes)}</p><ul class="changes">${rows}</ul>` : `<p>${esc(TUNE.same)}</p>`}<p class="fine">${esc(TUNE.notApplied)}</p>`
+    : "";
+  return `<div class="modal-wrap tune-wrap" data-tune-bg><div class="modal wide tune" role="dialog" aria-modal="true" aria-labelledby="t-title">
+    <div class="mi">${ICON_GAUGE}</div><h2 id="t-title">${esc(head)}</h2>
+    <p>${esc(why)}</p>${notes}
+    ${r.runs.length ? runBars(r.runs, r.target, r.outcome.kept, null) : ""}
+    ${take}${put}
+    ${r.file ? `<p class="fine">${esc(fmt(TUNE.report, r.file))}</p>` : ""}
+    <div class="actions">${r.file ? `<button class="btn lead" data-tune="logs">${ICON_FOLDER}Logs</button>` : ""}<button class="btn" data-tune="close">${esc(TUNE.close)}</button>${diff.length ? `<button class="btn acc" data-tune="take">${esc(TUNE.take)}</button>` : ""}</div>
+  </div></div>`;
+}
+
+/** Home's card: the frame rate to tune for, and the last answer. */
+function tuneCard(i: number): string {
+  const can = ready() && !running && !starting() && !compiling && !tuneProg;
+  const seg = `<div class="seg tseg" style="--n:${TUNE_TARGETS.length};--i:${TUNE_TARGETS.indexOf(tuneTarget)}"><span class="thumb"></span>${TUNE_TARGETS.map((t) => `<button class="${t === tuneTarget ? "on" : ""}" data-tune-fps="${t}">${t}</button>`).join("")}</div>`;
+  let last = "";
+  if (tuneRep && !tuneView) {
+    const o = tuneRep.outcome;
+    const text = o.kept === null ? TUNE.lastNone : o.reached ? fmt(TUNE.lastReached, stepName(o.kept), tuneRep.target) : fmt(TUNE.lastClosest, tuneRep.target, stepName(o.kept));
+    last = `<div class="tlast"><span class="dot ${o.reached ? "calm" : "warn calm"}"></span><span>${esc(text)}</span><button class="btn sm" data-tune="show">${esc(TUNE.show)}</button></div>`;
+  }
+  return `<section class="card reveal" style="--i:${i}">
+    <div class="ch"><div><h2>${esc(TUNE.title)}</h2><p class="desc">${esc(TUNE.desc)}</p></div></div>
+    <div class="tune-row">${seg}<button class="btn acc" data-tune="start" ${can ? "" : "disabled"}>${ICON_GAUGE}${esc(fmt(TUNE.button, tuneTarget))}</button></div>
+    ${last}
+  </section>`;
+}
+
+async function tuneStart() {
+  if (tuneProg || !ready() || running || starting() || compiling || modalOpen) return;
+  const target = +tuneTarget;
+  const go = await modal({
+    icon: ICON_GAUGE,
+    title: fmt(TUNE.askTitle, target),
+    body: `<p>${esc(fmt(TUNE.askBody, target))}</p><p>${esc(fmt(TUNE.askPicture, boot.hardware.rtx ? "DLSS" : "FSR"))}</p>
+      <p class="fine">${esc(TUNE.askKeep)}</p><p class="warnbox">${esc(TUNE.askHands)}</p>`,
+    buttons: [{ id: "cancel", label: TUNE.cancel }, { id: "go", label: TUNE.askStart, kind: "acc" }],
+  });
+  if (go !== "go" || tuneProg || running || starting()) return;
+  await flush();
+  tuneCall = true;
+  tuneStopping = false;
+  tuneRep = null;
+  tuneView = false;
+  tuneProg = { target, step: 0, steps: TUNE_STEPS.length, phase: "copying", secs: 0, runs: [] };
+  render();
+  try {
+    const r = demo ? demoTune("done") : await call<TuneReport>("tune_start", { target });
+    tuneRep = r;
+    tuneView = true;
+  } catch (e) {
+    toast(String(e), true);
+  } finally {
+    tuneCall = false;
+    tuneProg = null;
+    tuneStopping = false;
+    // Tune put the settings back as they were: the window shows the saved ones.
+    const fresh = await call<Boot>("boot").catch(() => null);
+    if (fresh) for (const [k, v] of Object.entries(fresh.settings)) if (!(k in pending)) values[k] = v;
+    render();
+  }
+}
+
+async function tuneStop() {
+  if (!tuneProg || tuneStopping) return;
+  if (!(await ask(TUNE.stopAsk, { title: "ViCity", kind: "warning" }).catch(() => false))) return;
+  tuneStopping = true;
+  render();
+  await call("tune_stop").catch(() => {});
+}
+
+function tuneTake() {
+  if (!tuneRep) return;
+  const diff = tuneDiff(tuneRep);
+  for (const [k, v] of diff) set(k, v);
+  toast(diff.length === 1 ? TUNE.taken1 : fmt(TUNE.takenN, diff.length));
+  tuneView = false;
+  render();
+}
+
+function tuneAct(a: string) {
+  if (a === "start") tuneStart();
+  else if (a === "stop") tuneStop();
+  else if (a === "take") tuneTake();
+  else if (a === "show") { tuneView = true; render(); }
+  else if (a === "close") { tuneView = false; render(); }
+  else if (a === "logs") openFolder("logs");
+}
+
+/** The Tune layer brought in line with the state, and its buttons wired. */
+function renderTune() {
+  const host = $("#tune");
+  const html = tuneLayer();
+  if (!html) {
+    if (host.firstChild) host.innerHTML = "";
+    return;
+  }
+  const fresh = !host.firstElementChild;
+  patch(host, html);
+  host.querySelectorAll<HTMLButtonElement>("[data-tune]").forEach((b) => (b.onclick = () => tuneAct(b.dataset.tune!)));
+  const bg = host.querySelector<HTMLElement>("[data-tune-bg]");
+  if (bg) bg.onpointerdown = (e) => { if (e.target === bg) tuneAct("close"); };
+  if (fresh) (host.querySelector<HTMLElement>(".btn.acc") ?? host.querySelector<HTMLElement>(".actions .btn:last-child"))?.focus();
+}
+
+/** Where Tune is (a window opened again while it runs), and a Tune cut short that was undone at this start. */
+async function tuneSync(first: boolean) {
+  const st = await call<TuneState>("tune_state").catch(() => null);
+  if (!st) return;
+  if (st.running && !tuneProg) tuneProg = st.progress ?? { target: +tuneTarget, step: 0, steps: TUNE_STEPS.length, phase: "copying", secs: 0, runs: [] };
+  if (!st.running && tuneProg && !tuneCall) {
+    tuneProg = null;
+    tuneStopping = false;
+    if (st.last) { tuneRep = st.last; tuneView = true; }
+  }
+  if (first && st.last && !tuneRep) {
+    tuneRep = st.last;
+    // The dev preview's ?demo=tune-done (and the other answers) shows the answer itself.
+    tuneView = demo;
+  }
+  render();
+  if (first && st.recovered) {
+    if (!st.recovered.length) toast(TUNE.recovered);
+    else await modal({
+      icon: ICON_CRASH, title: TUNE.headFailed,
+      body: `<p>${esc(TUNE.recoveredBad)}</p><ul class="changes">${st.recovered.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`,
+      buttons: [{ id: "ok", label: TUNE.close, kind: "acc" }],
+    });
+  }
+}
+
+/** Made-up answers for the dev preview (`?demo=tune-running`, tune-stopped, tune-done, tune-none, tune-failed). */
+function demoTune(kind: string): TuneReport {
+  const run = (step: number, fps: number | null, more: Partial<TuneRun> = {}): TuneRun => ({ step, fps, lines: fps ? 22 : 3, world: true, endedEarly: false, secs: 214, ...more });
+  const picks = (step: number): [string, string][] => {
+    const p: [string, string][] = [["DetailPreset", "Profile"], ["D_texture_detail", "Profile"], ["Resolution", "1080p"], ["Upscaler", demoBoot.hardware.rtx ? "DLSS" : "FSR"], ["UpscaleQuality", "Native"]];
+    if (step >= 1) p.push(["D_lod_scale", step >= 3 ? "0.5" : "0.75"], ["D_grass_lod", step >= 2 ? "0.25" : "0.5"]);
+    if (step >= 2) p.push(["D_small_cull_threshold", step >= 3 ? "4" : "2"]);
+    p.push(["FrameRate", "60"]);
+    return p;
+  };
+  const file = "D:\\Games\\ViCity\\logs\\tune-20261210-221500.txt";
+  const base = { target: 60, steps: 6, restoreProblems: [] as string[], file, failed: null as string | null, stopped: false };
+  if (kind === "stopped") return { ...base, runs: [run(0, 41.2), run(1, 47.9)], outcome: { kept: 1, fps: 47.9, reached: false }, picks: picks(1), stopped: true };
+  if (kind === "none") return { ...base, runs: [run(0, null, { endedEarly: true, secs: 131 }), run(1, null, { world: false, secs: 420 })], outcome: { kept: null, fps: null, reached: false }, picks: [] };
+  if (kind === "failed") return { ...base, runs: [run(0, 52.4)], outcome: { kept: 0, fps: 52.4, reached: false }, picks: picks(0), failed: "Windows did not let jaxe.exe start (Access is denied.). If a security prompt or your antivirus asked about jaxe.exe, allow it, then press Play again.", restoreProblems: ["D:\\Games\\ViCity\\bin\\winmm.dll: The process cannot access the file because it is being used by another process."] };
+  return { ...base, runs: [run(0, 44.8), run(1, 53.1), run(2, 61.7)], outcome: { kept: 2, fps: 61.7, reached: true }, picks: picks(2) };
+}
+
 // ---- shell ------------------------------------------------------------------------
 
 const NAV = [
@@ -2118,6 +2446,7 @@ function shell() {
   </nav>
   <main id="main"></main>
   <div class="toast" id="toast"></div>
+  <div id="tune"></div>
   <div id="layer"></div>`;
   $("#w-min").onclick = () => !demo && getCurrentWindow().minimize();
   $("#w-max").onclick = () => !demo && getCurrentWindow().toggleMaximize();
@@ -2125,6 +2454,12 @@ function shell() {
     // Closing ends a compile that runs (else jaxe.exe would go on with no window): asked first.
     if (compiling && !(await ask(STOP_ASK, { title: "ViCity", kind: "warning" }).catch(() => false))) return;
     if (updStep && !(await ask(UPDATE_ASK, { title: "ViCity", kind: "warning" }).catch(() => false))) return;
+    // Closing stops Tune first: its game closes and everything is put back, then the launcher closes.
+    if (tuneProg) {
+      if (!(await ask(TUNE.closeAsk, { title: "ViCity", kind: "warning" }).catch(() => false))) return;
+      tuneStopping = true;
+      render();
+    }
     await flush();
     if (!demo) getCurrentWindow().close();
   };
@@ -2213,6 +2548,7 @@ function render() {
   // The tip's row may have been rebuilt, or its button be something else now (Play turned Preparing).
   if (tip && (!tip.for.isConnected || !tip.for.hasAttribute("data-tip"))) hideTip(true);
   wire(m);
+  renderTune();
 }
 
 function movePill() {
@@ -2299,6 +2635,8 @@ function wire(m: HTMLElement) {
   m.querySelectorAll<HTMLButtonElement>("[data-cachedir]").forEach((b) => (b.onclick = moveCache));
   m.querySelectorAll<HTMLButtonElement>("[data-dl]").forEach((b) => (b.onclick = () => getDownload(b.dataset.dl!)));
   m.querySelectorAll<HTMLButtonElement>("[data-look]").forEach((b) => (b.onclick = (e) => setLook(b.dataset.look!, e.clientX, e.clientY)));
+  m.querySelectorAll<HTMLButtonElement>("[data-tune]").forEach((b) => (b.onclick = () => tuneAct(b.dataset.tune!)));
+  m.querySelectorAll<HTMLButtonElement>("[data-tune-fps]").forEach((b) => (b.onclick = () => { tuneTarget = b.dataset.tuneFps!; render(); }));
   const reset = m.querySelector<HTMLButtonElement>("#reset-page");
   if (reset) reset.onclick = () => {
     const p = PAGES.find((x) => x.id === page)!;
@@ -2715,6 +3053,7 @@ const END_ASK = "The game is already running (it may still be starting, or be st
 
 async function doPlay() {
   if (starting() || !ready() || compiling) return;
+  if (tuneProg) { toast(TUNE.busyPlay, true); return; }
   if (updStep) { toast("An update is being installed. Play once it is done.", true); return; }
   // The game would write the saves while they are copied.
   if (savesWork) { toast("The saves are being copied. Start the game once that is done.", true); return; }
@@ -2857,6 +3196,8 @@ async function poll() {
   const cgen = compileGen;
   const s = await call<string>("status").catch(() => "idle");
   if (gen !== playGen || cgen !== compileGen || launching) return;
+  // Tune runs (or ended) without this window having started it: its state is fetched.
+  if ((s === "tuning") !== !!tuneProg && !tuneCall) tuneSync(false);
   const now = s === "running";
   const prep = s === "preparing";
   // A compile this window did not start (the window was reloaded), or one that ended without its answer here.
@@ -2889,11 +3230,14 @@ async function poll() {
 async function start() {
   boot = await call<Boot>("boot");
   for (const [k, v] of Object.entries(boot.settings)) values[k] = v;
+  // Tune aims at the frame rate cap set, when it is one of Tune's.
+  if (TUNE_TARGETS.includes(values.FrameRate)) tuneTarget = values.FrameRate;
   const want = location.hash.slice(1);
   if (NAV.some((n) => n.id === want)) page = want;
   shell();
-  // The first picture already says whether the game runs.
+  // The first picture already says whether the game runs, and whether Tune does.
   await poll();
+  await tuneSync(true);
   document.documentElement.classList.add("still");
   render();
   requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.remove("still")));
@@ -2937,6 +3281,11 @@ async function start() {
       if (!fullCheck) return;
       fullCheck = e.payload;
       render();
+    });
+    await listen<TuneProgress>("tune-progress", (e) => {
+      if (!tuneProg) return;
+      tuneProg = e.payload;
+      renderTune();
     });
     await listen<Step>("compile-progress", (e) => {
       // None known (one that already ended, or a reloaded window the status poll catches up on), or Stop
