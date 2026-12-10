@@ -150,11 +150,6 @@ jobs:
           persist-credentials: false
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
-      - name: Shader compiler (pinned dxc, for apps/jaxe/build.rs)
-        shell: pwsh
-        run: |
-          $dxc = ./tools/package/package.ps1 -FetchDxc
-          "DXC=$dxc" >> $env:GITHUB_ENV
       # Saved from main and from pull requests only: a tag's cache could be used by no later run.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -163,6 +158,13 @@ jobs:
             launcher/src-tauri -> target
           key: release
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
+      # After the cache step: restoring a cache whose key is not this run's own (a changed Cargo.lock) first clears
+      # target of everything cargo did not put there, the downloads folder with it.
+      - name: Shader compiler (pinned dxc, for apps/jaxe/build.rs)
+        shell: pwsh
+        run: |
+          $dxc = ./tools/package/package.ps1 -FetchDxc
+          "DXC=$dxc" >> $env:GITHUB_ENV
       - name: Build the engine (release, fat LTO)
         run: cargo build --release -p jaxe --locked
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
