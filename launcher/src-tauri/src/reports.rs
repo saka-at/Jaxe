@@ -18,7 +18,7 @@ use crate::fetch::R;
 use crate::hardware::Hardware;
 
 /// The relay; `JAXE_REPORT_URL` points the launcher at another (a test relay).
-const REPORT_URL: &str = "https://jaxe-report-relay.jaxe-reports.workers.dev/v1/report";
+const REPORT_URL: &str = "https://vicity-report-relay.jaxe-reports.workers.dev/v1/report";
 
 fn report_url() -> String {
     std::env::var("JAXE_REPORT_URL")

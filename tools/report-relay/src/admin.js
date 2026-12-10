@@ -7,14 +7,14 @@ export const ADMIN_HTML = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>jaxe tester keys</title>
+<title>ViCity tester keys</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/admin/app.css">
 <script src="/admin/app.js" defer></script>
 </head>
 <body>
 <main>
-  <h1>jaxe tester keys</h1>
+  <h1>ViCity tester keys</h1>
   <p class="muted">Testers, admins and moderators with a key may send more crash reports and feedback from the
   launcher (Tools &gt; Tester Key), each posted in full with their name.</p>
 
@@ -154,7 +154,7 @@ function button(text, cls, onClick) {
 function mask(key) { return key.slice(0, 6) + '\\u2022'.repeat(18) + key.slice(-4); }
 
 function message(t) {
-  return 'Your jaxe tester key: ' + t.key + '\\n\\nOpen the jaxe launcher > Tools > Tester Key, paste it and press Save. ' +
+  return 'Your ViCity tester key: ' + t.key + '\\n\\nOpen the ViCity launcher > Tools > Tester Key, paste it and press Save. ' +
     'Keep it to yourself: it is yours alone.';
 }
 
@@ -263,10 +263,10 @@ $('addForm').addEventListener('submit', async (e) => {
 $('csv').addEventListener('click', () => {
   const rows = [['name', 'fluxer_id', 'key', 'created']].concat(
     testers.map((t) => [t.name, t.fluxerId, t.key, new Date(t.created).toISOString()]));
-  download('jaxe-testers.csv', rows.map((r) => r.map(csvField).join(',')).join('\\r\\n') + '\\r\\n', 'text/csv');
+  download('vicity-testers.csv', rows.map((r) => r.map(csvField).join(',')).join('\\r\\n') + '\\r\\n', 'text/csv');
 });
 $('jsonExport').addEventListener('click', () => {
-  download('jaxe-testers.json', JSON.stringify(testers, null, 2) + '\\n', 'application/json');
+  download('vicity-testers.json', JSON.stringify(testers, null, 2) + '\\n', 'application/json');
 });
 
 if (password) start(); else $('login').hidden = false;
