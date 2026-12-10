@@ -1351,6 +1351,10 @@ pub(crate) fn log_removal_context() {
         return;
     }
     tracing::error!("device removal: {}", removal_context());
+    // What the title's ray-tracing structure builds were up to here (a release log's timed
+    // line is up to a minute old).
+    #[cfg(not(feature = "diagnostics"))]
+    crate::rt::summary_at_removal();
     let line = match LINE.try_lock() {
         Ok(line) => line,
         Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
