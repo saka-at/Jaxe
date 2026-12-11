@@ -1186,9 +1186,10 @@ fn finished() {
 }
 
 /// Starts the thread that shows the queue's progress across the top of
-/// the picture while pipelines are being made, a bar and "made / of" for
-/// the batch since the queue was last empty (while the title is held, and
-/// later for a batch of [`SHOWN_FROM`] or more), and that ends the hold.
+/// the picture while pipelines are being made ([`progress_card`]: a bar,
+/// "made of", the share made and the time left, for the batch since the
+/// queue was last empty; while the title is held, and later for a batch of
+/// [`SHOWN_FROM`] or more), and that ends the hold.
 fn progress() {
     /// A batch smaller than this after the hold is not shown: a handful
     /// made in play would flash the bar.
@@ -1197,7 +1198,8 @@ fn progress() {
         // What was finished when the batch began, and since when the queue is empty.
         let mut batch_from = FINISHED.load(Ordering::Relaxed);
         let mut empty_since: Option<Instant> = None;
-        let mut shown: Option<(u64, u64)> = None;
+        let mut shown: Option<crate::overlay::card::Card> = None;
+        let mut pace = Pace::default();
         let mut stuck = (FINISHED.load(Ordering::Relaxed), Instant::now());
         let mut recorded = false;
         loop {
@@ -1239,6 +1241,7 @@ fn progress() {
                 }
                 if !HOLD.load(Ordering::Relaxed) {
                     batch_from = FINISHED.load(Ordering::Relaxed);
+                    pace = Pace::default();
                     if shown.take().is_some() {
                         crate::overlay::hide_top();
                     }
@@ -1247,9 +1250,13 @@ fn progress() {
             } else {
                 empty_since = None;
             }
-            if (hold || of >= SHOWN_FROM) && shown != Some((made, of)) {
-                shown = Some((made, of));
-                crate::overlay::show_at_top(progress_panel(made, of));
+            let left = pace.left(Instant::now(), made, waiting);
+            if hold || of >= SHOWN_FROM {
+                let card = progress_card(made, of, hold, left);
+                if shown.as_ref() != Some(&card) {
+                    crate::overlay::show_card_at_top(card.clone());
+                    shown = Some(card);
+                }
             }
         }
     });
@@ -1259,28 +1266,135 @@ fn progress() {
     }
 }
 
-/// The progress panel: the count, a bar under it, and what to do meanwhile.
-fn progress_panel(made: u64, of: u64) -> crate::overlay::Panel {
-    use crate::overlay::{Band, Panel, Row, Span, Tone};
-    const COLUMNS: u16 = 50;
-    let title = vicity_core::i18n::text("overlay.compiling_pipelines");
-    const HINT: &str = "You can continue once the pipelines are compiled.";
-    let count = format!("{made} / {of}");
-    let count_w = vicity_core::i18n::display_width(&count) as u16;
-    let filled = if of == 0 { u16::MAX } else { (made * u64::from(u16::MAX) / of) as u16 };
-    Panel {
-        columns: COLUMNS,
-        rows: vec![
-            Row {
-                band: Band::Plain,
-                spans: vec![
-                    Span { column: 0, text: title.into(), tone: Tone::Text },
-                    Span { column: COLUMNS.saturating_sub(count_w), text: count, tone: Tone::Value },
-                ],
-            },
-            Row { band: Band::Meter { parts: vec![(filled, [120, 170, 255])], mark: None, thick: 4 }, spans: Vec::new() },
-            Row { band: Band::Plain, spans: vec![Span { column: 0, text: HINT.into(), tone: Tone::Dim }] },
-        ],
+/// How fast a batch is being made, for the time left: the counts of the last
+/// [`Pace::OVER`] (taken at each look of the progress thread), and the time
+/// left as last said, which moves only part of the way to a new estimate at
+/// each look so that it does not jump about.
+#[derive(Default)]
+struct Pace {
+    samples: std::collections::VecDeque<(Instant, u64)>,
+    said: Option<f64>,
+}
+
+impl Pace {
+    /// The time over which the rate is taken.
+    const OVER: Duration = Duration::from_secs(15);
+    /// No estimate before the batch has run this long.
+    const LEAST: Duration = Duration::from_secs(3);
+
+    /// The seconds left for `waiting` more at the rate since [`Pace::OVER`]
+    /// ago, with `made` made of the batch now; `None` while not known.
+    fn left(&mut self, now: Instant, made: u64, waiting: u64) -> Option<f64> {
+        self.samples.push_back((now, made));
+        while self.samples.len() > 2 && self.samples.front().is_some_and(|&(t, _)| now.duration_since(t) > Self::OVER) {
+            self.samples.pop_front();
+        }
+        let &(t0, m0) = self.samples.front()?;
+        let span = now.duration_since(t0);
+        if waiting == 0 {
+            self.said = Some(0.0);
+            return self.said;
+        }
+        if span < Self::LEAST || made <= m0 {
+            return self.said;
+        }
+        let estimate = waiting as f64 * span.as_secs_f64() / (made - m0) as f64;
+        let said = self.said.map_or(estimate, |s| s + (estimate - s) * 0.25);
+        self.said = Some(said);
+        self.said
+    }
+}
+
+/// The time left in words: "almost done" under ten seconds, then seconds in
+/// fives, then whole minutes from a minute and a half on.
+fn time_left_text(seconds: Option<f64>) -> String {
+    match seconds {
+        None => vicity_core::i18n::text("overlay.left_unknown").to_owned(),
+        Some(s) if s < 10.0 => vicity_core::i18n::text("overlay.left_soon").to_owned(),
+        Some(s) if s < 90.0 => vicity_core::i18n::format("overlay.left_seconds", &[&((s / 5.0).round() as u64 * 5)]),
+        Some(s) => vicity_core::i18n::format("overlay.left_minutes", &[&(s / 60.0).round().max(2.0)]),
+    }
+}
+
+/// The progress card: the ViCity mark, "Compiling shaders" and the share
+/// made, a bar, "made of all" and the time left, and what it means for the
+/// player (wait while the title is held; in play, that it runs in the
+/// background).
+fn progress_card(made: u64, of: u64, held: bool, left: Option<f64>) -> crate::overlay::card::Card {
+    use crate::overlay::card::{Align, Card, Fill, Item, piece, theme};
+    use vicity_core::i18n::{format, text};
+    let t = theme();
+    let weight = crate::overlay::FontWeight::Regular;
+    let semibold = crate::overlay::FontWeight::Semibold;
+    let bold = crate::overlay::FontWeight::Bold;
+    const W: f32 = 520.0;
+    const H: f32 = 108.0;
+    let (x0, x1) = (78.0, W - 20.0);
+    let share = if of == 0 { 1.0 } else { made as f32 / of as f32 };
+    let percent = format!("{}%", (share * 100.0).floor() as u32);
+    let mut items = vec![
+        Item::Mark { x: 18.0, y: 22.0, size: 44.0 },
+        Item::Text { x: x0, y: 37.0, align: Align::Left, max: x1 - x0 - 60.0, pieces: vec![piece(text("overlay.compiling_pipelines"), 17.0, semibold, t.ink)] },
+        Item::Text { x: x1, y: 37.0, align: Align::Right, max: 0.0, pieces: vec![piece(percent, 17.0, bold, t.accent_text)] },
+        Item::Rect { x: x0, y: 47.0, w: x1 - x0, h: 8.0, r: 4.0, fill: Fill::Solid(t.track) },
+    ];
+    let filled = ((x1 - x0) * share.clamp(0.0, 1.0)).max(if made > 0 { 8.0 } else { 0.0 });
+    if filled > 0.0 {
+        items.push(Item::Rect { x: x0, y: 47.0, w: filled, h: 8.0, r: 4.0, fill: Fill::Across(t.accent2, t.accent) });
+    }
+    items.push(Item::Text {
+        x: x0,
+        y: 76.0,
+        align: Align::Left,
+        max: (x1 - x0) * 0.5,
+        pieces: vec![piece(format("overlay.count", &[&made, &of]), 13.5, semibold, t.sub)],
+    });
+    items.push(Item::Text { x: x1, y: 76.0, align: Align::Right, max: (x1 - x0) * 0.5, pieces: vec![piece(time_left_text(left), 13.5, weight, t.sub)] });
+    let hint = if held { "overlay.compile_hint_hold" } else { "overlay.compile_hint_play" };
+    items.push(Item::Text { x: x0, y: 96.0, align: Align::Left, max: x1 - x0, pieces: vec![piece(text(hint), 12.5, weight, t.dim)] });
+    Card { width: W, height: H, items }
+}
+
+#[cfg(test)]
+mod progress_card_tests {
+    use super::*;
+
+    #[test]
+    fn time_left_reads_in_steps() {
+        assert_eq!(time_left_text(None), "estimating time left");
+        assert_eq!(time_left_text(Some(4.0)), "almost done");
+        assert_eq!(time_left_text(Some(42.0)), "about 40 s left");
+        assert_eq!(time_left_text(Some(100.0)), "about 2 min left");
+        assert_eq!(time_left_text(Some(610.0)), "about 10 min left");
+    }
+
+    #[test]
+    fn the_pace_waits_then_follows_the_rate() {
+        let start = Instant::now();
+        let mut pace = Pace::default();
+        assert_eq!(pace.left(start, 0, 100), None);
+        assert_eq!(pace.left(start + Duration::from_secs(1), 10, 90), None);
+        // 40 made in 4 s: 10 a second, 60 waiting.
+        let left = pace.left(start + Duration::from_secs(4), 40, 60).expect("known after 3 s");
+        assert!((left - 6.0).abs() < 0.01);
+        assert_eq!(pace.left(start + Duration::from_secs(5), 100, 0), Some(0.0));
+    }
+
+    /// The card at the scales of 1080p, 1440p and 4K, into `VICITY_CARD_PREVIEW` (a folder): to look at.
+    #[test]
+    #[ignore]
+    fn preview() {
+        let Some(dir) = std::env::var_os("VICITY_CARD_PREVIEW") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        for (name, card) in [
+            ("held", progress_card(1234, 5678, true, Some(222.0))),
+            ("play", progress_card(37, 120, false, None)),
+        ] {
+            for s in [1.0f32, 1.375, 2.0] {
+                let p = card.raster(s);
+                crate::overlay::card::write_bmp(&p, [200, 205, 215], &dir.join(format!("compile-{name}-{s}.bmp")));
+            }
+        }
     }
 }
 

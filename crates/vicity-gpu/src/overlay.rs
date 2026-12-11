@@ -1,22 +1,27 @@
-//! Panels of text the layer draws over the frame it presents: the settings
-//! menu (`vicity_hle::settings`) in the middle, the performance panel
-//! ([`perf`]) in the top left corner, and the pipelines' progress
-//! (`crate::pipeline`) in the middle of the top, each shown and hidden on
-//! its own.
+//! Panels the layer draws over the frame it presents: the settings menu
+//! (`vicity_hle::settings`) in the middle, the performance panel ([`perf`])
+//! in the top left corner, and the shaders' progress (`crate::pipeline`) and
+//! the screenshot note in the middle of the top, each shown and hidden on its
+//! own. The menu is a grid of text ([`Panel`]); the others are cards in the
+//! launcher's look ([`card`]).
 //! Drawn on the host side, at the output size, after the title's frame is
 //! copied into the swap chain's buffer.
 //!
-//! A panel is opaque. It is drawn into pixels on the processor once per
-//! change of its content, into an upload buffer of its own, and each
+//! A panel is opaque (a card's rounded corners are left out). It is drawn
+//! into pixels on the processor once per change of its content, by a thread
+//! of its own (`copy::drawer`), into an upload buffer of its own; each
 //! present while it shows copies that buffer into the back buffer
 //! (`CopyTextureRegion`), on either path a picture reaches the swap chain
-//! by (`Host::present`, and frame generation's own presents). With none
-//! shown, the present reads one flag and nothing else is done; nothing runs
-//! on the recording threads.
+//! by (`Host::present`, and frame generation's own presents), and does
+//! nothing more. With none shown, the present reads one flag and nothing
+//! else is done; nothing runs on the recording threads.
 
+pub(crate) mod card;
 mod font;
 pub mod perf;
 pub(crate) mod threads;
+
+pub(crate) use font::Weight as FontWeight;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -100,14 +105,27 @@ enum Place {
 
 const PLACES: [Place; 3] = [Place::Middle, Place::Corner, Place::Top];
 
-/// A place's panel: whether it shows, and the panel with its number (one
-/// more at each show, over all places).
-struct Slot {
-    shown: AtomicBool,
-    panel: Mutex<Option<(u64, Panel)>>,
+/// What a place shows: a grid of text, or a card.
+#[derive(Debug, Clone, PartialEq)]
+enum Content {
+    Grid(Panel),
+    Card(card::Card),
 }
 
-static SLOTS: [Slot; 3] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 3];
+/// A place's panel: whether it shows, and the panel with its number (one
+/// more at each show, over all places); the newest number, and the number it
+/// was shown again from after it was hidden (a picture drawn before that is
+/// not copied: it would flash the panel shown before).
+struct Slot {
+    shown: AtomicBool,
+    panel: Mutex<Option<(u64, Content)>>,
+    newest: AtomicU64,
+    since: AtomicU64,
+}
+
+static SLOTS: [Slot; 3] = [const {
+    Slot { shown: AtomicBool::new(false), panel: Mutex::new(None), newest: AtomicU64::new(0), since: AtomicU64::new(0) }
+}; 3];
 /// Whether any panel shows: the one thing the present reads while none does.
 static SHOWN: AtomicBool = AtomicBool::new(false);
 /// Held while a place's flag and [`SHOWN`] change together, so that one
@@ -115,13 +133,20 @@ static SHOWN: AtomicBool = AtomicBool::new(false);
 static CHANGING: Mutex<()> = Mutex::new(());
 static NUMBER: AtomicU64 = AtomicU64::new(0);
 
-fn put(place: Place, panel: Panel) -> u64 {
+fn put(place: Place, content: Content) -> u64 {
     let slot = &SLOTS[place as usize];
     let number = NUMBER.fetch_add(1, Ordering::Relaxed) + 1;
-    *slot.panel.lock().unwrap_or_else(|e| e.into_inner()) = Some((number, panel));
-    let _changing = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
-    slot.shown.store(true, Ordering::Release);
-    SHOWN.store(true, Ordering::Release);
+    *slot.panel.lock().unwrap_or_else(|e| e.into_inner()) = Some((number, content));
+    {
+        let _changing = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+        if !slot.shown.load(Ordering::Acquire) {
+            slot.since.store(number, Ordering::Release);
+        }
+        slot.newest.store(number, Ordering::Release);
+        slot.shown.store(true, Ordering::Release);
+        SHOWN.store(true, Ordering::Release);
+    }
+    copy::wake();
     number
 }
 
@@ -134,7 +159,7 @@ fn take_away(place: Place) {
 /// Shows `panel` in the middle from the next present on, in place of the
 /// one shown there.
 pub fn show(panel: Panel) {
-    put(Place::Middle, panel);
+    put(Place::Middle, Content::Grid(panel));
 }
 
 /// Shows no panel in the middle from the next present on.
@@ -142,10 +167,10 @@ pub fn hide() {
     take_away(Place::Middle);
 }
 
-/// Shows `panel` in the top left corner from the next present on, in place
+/// Shows `card` in the top left corner from the next present on, in place
 /// of the one shown there.
-pub(crate) fn show_in_corner(panel: Panel) {
-    put(Place::Corner, panel);
+pub(crate) fn show_card_in_corner(card: card::Card) {
+    put(Place::Corner, Content::Card(card));
 }
 
 /// Shows no panel in the corner from the next present on.
@@ -153,17 +178,11 @@ pub(crate) fn hide_corner() {
     take_away(Place::Corner);
 }
 
-/// Shows `panel` in the middle of the top from the next present on, in
-/// place of the one shown there.
-pub(crate) fn show_at_top(panel: Panel) {
-    put(Place::Top, panel);
-}
-
-/// Shows `panel` in the middle of the top from the next present on and returns
-/// its panel number so the caller can later hide only this panel
-/// ([`hide_top_if`]).
-pub(crate) fn show_at_top_numbered(panel: Panel) -> u64 {
-    put(Place::Top, panel)
+/// Shows `card` in the middle of the top from the next present on, in place
+/// of the one shown there; returns its panel number, so that the caller can
+/// later hide only this one ([`hide_top_if`]).
+pub(crate) fn show_card_at_top(card: card::Card) -> u64 {
+    put(Place::Top, Content::Card(card))
 }
 
 /// Shows no panel at the top from the next present on.
@@ -208,19 +227,17 @@ struct Look {
     row: u32,
     /// A line around the panel.
     border: bool,
-    /// No panel behind the text: drawn on black, and only the text's pixels are copied out (F3's fps-only mode).
-    bare: bool,
 }
 
 impl Look {
     /// The settings menu's, at a whole scale.
     fn menu(scale: u32) -> Look {
-        Look { scale: scale as f32, margin: MARGIN, row: ROW_H, border: true, bare: false }
+        Look { scale: scale as f32, margin: MARGIN, row: ROW_H, border: true }
     }
 
-    /// The corner panel's: closer set, with no line around it.
+    /// A grid panel's away from the middle: closer set, with no line around it.
     fn corner(scale: f32) -> Look {
-        Look { scale, margin: 12, row: 22, border: false, bare: false }
+        Look { scale, margin: 12, row: 22, border: false }
     }
 
     /// A length before scaling, in the picture's pixels.
@@ -322,11 +339,13 @@ fn scale(panel: &Panel, width: u32, height: u32) -> u32 {
     s
 }
 
-/// A panel drawn: `width` x `height` pixels, RGB, rows top to bottom.
+/// A panel drawn: `width` x `height` pixels, RGB, rows top to bottom, and
+/// the boxes of it to copy (left, top, right, bottom; none: all of it).
 pub(crate) struct Picture {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) pixels: Vec<[u8; 3]>,
+    pub(crate) boxes: Vec<[u32; 4]>,
 }
 
 /// Draws `panel` as `look` has it. An edge is its place before scaling
@@ -339,7 +358,7 @@ fn raster(panel: &Panel, look: Look) -> Picture {
     let px = |v: u32| look.px(v);
     let (width, height) = (px(w).max(1), px(h).max(1));
     let one = px(1).max(1);
-    let mut pixels = vec![if look.bare { [0; 3] } else { palette().background }; (width * height) as usize];
+    let mut pixels = vec![palette().background; (width * height) as usize];
     let mut fill = |x0: u32, y0: u32, x1: u32, y1: u32, colour: [u8; 3]| {
         let (x0, x1) = (x0.min(width), x1.min(width));
         for y in y0..y1.min(height) {
@@ -487,6 +506,7 @@ fn raster(panel: &Panel, look: Look) -> Picture {
         width,
         height,
         pixels,
+        boxes: Vec::new(),
     }
 }
 
@@ -640,67 +660,168 @@ pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch:
     }
 }
 
-/// The panel to draw at `place`: its number, its picture and the look it
-/// was drawn with (`look_of` gives it, or none if the panel does not fit),
-/// unless it is the one numbered `drawn`. Drawn outside the place's lock,
-/// which [`show`] takes.
-fn picture(place: Place, drawn: u64, look_of: impl FnOnce(&Panel) -> Option<Look>) -> Option<(u64, Picture, Look)> {
-    let (number, panel) = {
+/// Between a panel away from the middle and the output's edges, before
+/// scaling.
+const CORNER_INSET: u32 = 16;
+
+/// The scale a grid panel away from the middle is drawn at: the monitor's
+/// scale for text (its DPI over 96) times how much the picture is stretched
+/// into the window, so that the panel is as large on the screen as the
+/// system's setting asks of text. At 96 DPI it is 3/4: the font's lines are
+/// 18 pixels, a little above the system's own text. In eighths, so that the
+/// panel's edges fall the same from one drawing to the next.
+fn corner_scale(back_height: u32) -> f32 {
+    const AT_96_DPI: f32 = 0.75;
+    ((text_scale(back_height) * AT_96_DPI * 8.0).round() / 8.0).clamp(0.5, 4.0)
+}
+
+/// The monitor's scale for text (its DPI over 96) times how much the picture
+/// is stretched into the window.
+fn text_scale(back_height: u32) -> f32 {
+    let (dpi, client_height) = crate::host::shown_dpi().unwrap_or((96, back_height));
+    let stretch = if client_height > 0 { back_height as f32 / client_height as f32 } else { 1.0 };
+    dpi as f32 / 96.0 * stretch
+}
+
+/// The scale a card is drawn at on a `width` x `height` output: its layout is
+/// in pixels of a 1080-line picture at 96 DPI, so the larger of the system's
+/// scale for text and the output's height over 1080 (the card is as large a
+/// part of a 1440p or 4K picture as of a 1080p one, and never smaller than
+/// the system's text), in eighths; smaller where the card would not fit
+/// (`card` wide and high, `inset` from the edges before scaling).
+fn card_scale(card: &card::Card, width: u32, height: u32) -> f32 {
+    let wanted = text_scale(height).max(height as f32 / 1080.0);
+    let wanted = ((wanted * 8.0).round() / 8.0).clamp(0.5, 6.0);
+    // A few pixels to spare for the rounding of the card's size and inset; in 64ths, down.
+    let room = |out: u32, size: f32| (out.saturating_sub(4) as f32 / (size + 2.0 * CORNER_INSET as f32)).max(0.25);
+    let s = wanted.min(room(width, card.width)).min(room(height, card.height));
+    ((s * 64.0).floor() / 64.0).max(0.25)
+}
+
+/// The output's size the present last drew panels into (0 before), for the
+/// performance panel's resolution row.
+static OUTPUT: AtomicU64 = AtomicU64::new(0);
+
+/// The size of the pictures the swap chain is given, as last drawn into while
+/// a panel showed; `None` before.
+pub(crate) fn output_size() -> Option<(u32, u32)> {
+    let v = OUTPUT.load(Ordering::Relaxed);
+    (v != 0).then_some(((v >> 32) as u32, v as u32))
+}
+
+/// The panel to draw at `place` for a `width` x `height` output: its number,
+/// and its picture and where it goes in the output (its top left corner), or
+/// `None` with the number if it does not fit; `None` if it is the one
+/// numbered `drawn`. Drawn outside the place's lock, which [`show`] takes.
+#[allow(clippy::type_complexity)]
+fn picture(place: Place, drawn: u64, width: u32, height: u32) -> Option<(u64, Option<(Picture, (u32, u32))>)> {
+    let (number, content) = {
         let panel = SLOTS[place as usize].panel.lock().unwrap_or_else(|e| e.into_inner());
-        let (number, panel) = panel.as_ref()?;
+        let (number, content) = panel.as_ref()?;
         if *number == drawn {
             return None;
         }
-        (*number, panel.clone())
+        (*number, content.clone())
     };
-    let look = look_of(&panel)?;
-    Some((number, raster(&panel, look), look))
+    let (picture, inset) = match (&content, place) {
+        (Content::Grid(panel), Place::Middle) => {
+            let s = scale(panel, width, height);
+            if s == 0 {
+                return Some((number, None));
+            }
+            (raster(panel, Look::menu(s)), 0)
+        }
+        (Content::Grid(panel), _) => {
+            let look = Look::corner(corner_scale(height));
+            let (w, h) = size(panel, &look);
+            if look.px(w + 2 * CORNER_INSET) > width || look.px(h + 2 * CORNER_INSET) > height {
+                return Some((number, None));
+            }
+            (raster(panel, look), look.px(CORNER_INSET))
+        }
+        (Content::Card(card), _) => {
+            let s = card_scale(card, width, height);
+            let inset = (CORNER_INSET as f32 * s).round() as u32;
+            let (w, h) = ((card.width * s).round().max(1.0) as u32, (card.height * s).round().max(1.0) as u32);
+            if w + 2 * inset > width || h + inset > height {
+                return Some((number, None));
+            }
+            (card.raster(s), inset)
+        }
+    };
+    // Away from the middle the panel stands `inset` from the edges: it must fit with that.
+    let fits = if place == Place::Middle {
+        picture.width <= width && picture.height <= height
+    } else {
+        picture.width + 2 * inset <= width && picture.height + inset <= height
+    };
+    if !fits {
+        return Some((number, None));
+    }
+    let at = match place {
+        Place::Middle => ((width - picture.width) / 2, (height - picture.height) / 2),
+        Place::Corner => (inset, inset),
+        Place::Top => ((width - picture.width) / 2, inset),
+    };
+    Some((number, Some((picture, at))))
 }
 
 pub(crate) use copy::record;
 
-/// The copy of the drawn panel into the back buffer (D3D12).
+/// The copy of the drawn panels into the back buffer (D3D12), and the thread
+/// that draws them.
 mod copy {
-    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Condvar, Mutex, OnceLock};
+    use std::time::Duration;
 
     use windows::Win32::Graphics::Direct3D12::*;
     use windows::Win32::Graphics::Dxgi::Common::*;
 
-    use super::{Look, PLACES, Panel, Place, SLOTS, Texel, encode, picture, scale, size};
+    use super::{OUTPUT, PLACES, SLOTS, Texel, encode, picture};
 
-    /// A place's drawn panel: an upload buffer laid out as a texture of the
-    /// back buffer's format, for one output, and the number of the panel in
-    /// it. A changed panel is drawn into a new buffer; the one before lives
-    /// on with the lists that copy from it.
+    /// What the present draws into: the back buffer's size and format, and
+    /// how its texels are written.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct Output {
+        width: u32,
+        height: u32,
+        format: i32,
+        texel: Texel,
+    }
+
+    /// A place's panel drawn for an output: an upload buffer laid out as a
+    /// texture of the output's format, the number of the panel in it, where
+    /// it goes and the boxes of it to copy. A changed panel is drawn into a
+    /// new buffer; the one before lives on with the lists that copy from it.
     struct Drawn {
-        output: (u32, u32, i32),
-        buffer: Option<(ID3D12Resource, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)>,
+        output: Output,
         number: u64,
-        /// How far the picture stands in from the output's edges (the
-        /// corner's panel).
-        inset: u32,
-        /// A bare picture's text as runs of pixels (row, first, past last): only these are copied, so the frame
-        /// shows between the letters.
-        runs: Vec<(u32, u32, u32)>,
+        buffer: ID3D12Resource,
+        footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
+        at: (u32, u32),
+        boxes: Vec<[u32; 4]>,
     }
 
-    /// Between the corner's panel and the output's edges, before scaling.
-    const CORNER_INSET: u32 = 16;
+    static DRAWN: [Mutex<Option<Arc<Drawn>>>; 3] = [const { Mutex::new(None) }; 3];
+    /// A place's panel that could not be drawn for an output (it does not
+    /// fit, or no buffer was had): its number and the output, so that the
+    /// present does not ask for it again until either changes.
+    static REFUSED: [Mutex<Option<(u64, Output)>>; 3] = [const { Mutex::new(None) }; 3];
+    /// The output the present last drew panels into.
+    static WANTED: Mutex<Option<Output>> = Mutex::new(None);
+    /// Whether the drawing thread has something to look at, and its wake-up.
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    static WAKE: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
 
-    /// The scale the corner's panel is drawn at: the monitor's scale for
-    /// text (its DPI over 96) times how much the picture is stretched into
-    /// the window, so that the panel is as large on the screen as the
-    /// system's setting asks of text. At 96 DPI it is 3/4: the font's lines
-    /// are 18 pixels, a little above the system's own text. In eighths, so
-    /// that the panel's edges fall the same from one drawing to the next.
-    fn corner_scale(back_height: u32) -> f32 {
-        const AT_96_DPI: f32 = 0.75;
-        let (dpi, client_height) = crate::host::shown_dpi().unwrap_or((96, back_height));
-        let stretch = if client_height > 0 { back_height as f32 / client_height as f32 } else { 1.0 };
-        ((dpi as f32 / 96.0 * AT_96_DPI * stretch * 8.0).round() / 8.0).clamp(0.5, 4.0)
+    /// Asks the drawing thread to look at the panels (a panel changed, or the
+    /// output did).
+    pub(super) fn wake() {
+        if !ASKED.swap(true, Ordering::AcqRel) {
+            let _held = WAKE.0.lock().unwrap_or_else(|e| e.into_inner());
+            WAKE.1.notify_one();
+        }
     }
-
-    static DRAWN: [Mutex<Option<Drawn>>; 3] = [const { Mutex::new(None) }; 3];
 
     fn texel(format: DXGI_FORMAT) -> Option<Texel> {
         Some(match format {
@@ -713,12 +834,13 @@ mod copy {
     }
 
     /// Records into `list` the copies of the panels shown into `back` (in
-    /// the copy-destination state, `width` x `height` of `format`), drawing
-    /// a panel first if it changed. Returns the buffers copied from, which
-    /// the caller keeps until the list has run; `None` if nothing was
-    /// recorded.
+    /// the copy-destination state, `width` x `height` of `format`). Returns
+    /// the buffers copied from, which the caller keeps until the list has
+    /// run; `None` if nothing was recorded. A panel not yet drawn for this
+    /// output (just shown, changed in size, or the output changed) is asked
+    /// of the drawing thread and copied from a later present on; a changed
+    /// panel's picture before stays until its new one is drawn.
     pub(crate) fn record(
-        host: &crate::host::Host,
         list: &ID3D12GraphicsCommandList,
         back: &ID3D12Resource,
         format: DXGI_FORMAT,
@@ -729,98 +851,46 @@ mod copy {
         // A ten-bit HDR10 back buffer holds PQ, so the panel's SDR values
         // are placed at paper white instead of written as PQ codes.
         let texel = if crate::hdr::hdr_active() && texel == Texel::Rgb10a2 { Texel::Rgb10a2Pq } else { texel };
-        let buffers: Vec<ID3D12Resource> = PLACES
-            .iter()
-            .filter(|&&place| SLOTS[place as usize].shown.load(std::sync::atomic::Ordering::Acquire))
-            .filter_map(|&place| record_one(host, list, back, format, texel, width, height, place))
-            .collect();
+        let output = Output { width, height, format: format.0, texel };
+        {
+            let mut wanted = WANTED.lock().unwrap_or_else(|e| e.into_inner());
+            if *wanted != Some(output) {
+                *wanted = Some(output);
+                OUTPUT.store(u64::from(width) << 32 | u64::from(height), Ordering::Relaxed);
+                drawer();
+                wake();
+            }
+        }
+        let mut buffers = Vec::new();
+        for &place in &PLACES {
+            let slot = &SLOTS[place as usize];
+            if !slot.shown.load(Ordering::Acquire) {
+                continue;
+            }
+            let drawn = DRAWN[place as usize].lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let newest = slot.newest.load(Ordering::Acquire);
+            let refused = *REFUSED[place as usize].lock().unwrap_or_else(|e| e.into_inner()) == Some((newest, output));
+            let Some(d) = drawn.filter(|d| d.output == output && d.number >= slot.since.load(Ordering::Acquire)) else {
+                if !refused {
+                    wake();
+                }
+                continue;
+            };
+            if d.number != newest && !refused {
+                wake();
+            }
+            copy_one(list, back, &d);
+            buffers.push(d.buffer.clone());
+        }
         (!buffers.is_empty()).then_some(buffers)
     }
 
-    /// [`record`] for the panel at `place`.
-    #[allow(clippy::too_many_arguments)]
-    fn record_one(
-        host: &crate::host::Host,
-        list: &ID3D12GraphicsCommandList,
-        back: &ID3D12Resource,
-        format: DXGI_FORMAT,
-        texel: Texel,
-        width: u32,
-        height: u32,
-        place: Place,
-    ) -> Option<ID3D12Resource> {
-        let mut drawn = DRAWN[place as usize].lock().unwrap_or_else(|e| e.into_inner());
-        let output = (width, height, format.0);
-        if drawn.as_ref().is_some_and(|d| d.output != output) {
-            *drawn = None;
-        }
-        let d = drawn.get_or_insert_with(|| Drawn { output, buffer: None, number: 0, inset: 0, runs: Vec::new() });
-        let look_of = |panel: &Panel| match place {
-            Place::Middle => {
-                let s = scale(panel, width, height);
-                (s > 0).then(|| Look::menu(s))
-            }
-            Place::Corner | Place::Top => {
-                let look = Look { bare: place == Place::Corner && super::perf::fps_only(), ..Look::corner(corner_scale(height)) };
-                let (w, h) = size(panel, &look);
-                (look.px(w + 2 * CORNER_INSET) <= width && look.px(h + 2 * CORNER_INSET) <= height).then_some(look)
-            }
-        };
-        if let Some((number, picture, look)) = picture(place, d.number, look_of) {
-            let pitch = (picture.width as u64 * texel.bytes() as u64)
-                .next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
-            let (resource, data) = host.upload_buffer(crate::hostmem::Pool::Upload, pitch * u64::from(picture.height))?;
-            let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
-                Offset: 0,
-                Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
-                    Format: format,
-                    Width: picture.width,
-                    Height: picture.height,
-                    Depth: 1,
-                    RowPitch: pitch as u32,
-                },
-            };
-            // SAFETY: the new buffer, mapped, is `pitch` bytes a row for the
-            // picture's rows, and nothing reads it yet.
-            unsafe { encode(&picture, texel, data, pitch as usize) };
-            d.buffer = Some((resource, footprint));
-            d.number = number;
-            d.inset = if place == Place::Middle { 0 } else { look.px(CORNER_INSET) };
-            d.runs.clear();
-            if look.bare {
-                for y in 0..picture.height {
-                    let row = &picture.pixels[(y * picture.width) as usize..((y + 1) * picture.width) as usize];
-                    let mut x = 0;
-                    while x < picture.width {
-                        if row[x as usize] == [0; 3] {
-                            x += 1;
-                            continue;
-                        }
-                        let start = x;
-                        while x < picture.width && row[x as usize] != [0; 3] {
-                            x += 1;
-                        }
-                        d.runs.push((y, start, x));
-                    }
-                }
-            }
-        }
-        let (buffer, footprint) = d.buffer.as_ref()?;
-        let f = footprint.Footprint;
-        let inset = d.inset;
-        if f.Width + inset > width || f.Height + inset > height {
-            return None;
-        }
-        let (x, y) = match place {
-            Place::Middle => ((width - f.Width) / 2, (height - f.Height) / 2),
-            Place::Corner => (inset, inset),
-            Place::Top => ((width - f.Width) / 2, inset),
-        };
+    fn copy_one(list: &ID3D12GraphicsCommandList, back: &ID3D12Resource, d: &Drawn) {
         let from = D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: a borrowed pointer the location never releases.
-            pResource: unsafe { std::mem::transmute_copy(buffer) },
+            pResource: unsafe { std::mem::transmute_copy(&d.buffer) },
             Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: *footprint },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: d.footprint },
         };
         let to = D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: as above.
@@ -828,18 +898,94 @@ mod copy {
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
             Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
         };
+        let (x, y) = d.at;
         // SAFETY: an open list; the back buffer is a copy destination and
-        // holds the footprint at (x, y); the caller keeps the buffer until
-        // the list has run.
-        if d.runs.is_empty() {
+        // holds the footprint at (x, y) (checked when it was drawn, for this
+        // output); the caller keeps the buffer until the list has run.
+        if d.boxes.is_empty() {
             unsafe { list.CopyTextureRegion(&to, x, y, 0, &from, None) };
         }
-        // ponytail: one copy per run of text pixels (a few hundred small copies); a blending draw if it ever shows.
-        for &(row, x0, x1) in &d.runs {
-            let src = D3D12_BOX { left: x0, top: row, front: 0, right: x1, bottom: row + 1, back: 1 };
+        // A card: its rounded corners' rows one by one, the rows between at once (about two dozen copies).
+        for &[x0, y0, x1, y1] in &d.boxes {
+            let src = D3D12_BOX { left: x0, top: y0, front: 0, right: x1, bottom: y1, back: 1 };
             // SAFETY: as above; the box lies inside the footprint.
-            unsafe { list.CopyTextureRegion(&to, x + x0, y + row, 0, &from, Some(&src)) };
+            unsafe { list.CopyTextureRegion(&to, x + x0, y + y0, 0, &from, Some(&src)) };
         }
-        Some(buffer.clone())
+    }
+
+    /// Starts the thread that draws the panels, once: it waits to be asked
+    /// ([`wake`]), then draws each shown panel that is newer than its
+    /// picture, or whose picture is for another output, into a new upload
+    /// buffer, so that a present only copies.
+    fn drawer() {
+        static STARTED: OnceLock<()> = OnceLock::new();
+        STARTED.get_or_init(|| {
+            let spawned = std::thread::Builder::new().name("vicity-overlay".into()).spawn(|| {
+                loop {
+                    {
+                        let held = WAKE.0.lock().unwrap_or_else(|e| e.into_inner());
+                        if !ASKED.load(Ordering::Acquire) {
+                            drop(WAKE.1.wait_timeout(held, Duration::from_millis(500)).unwrap_or_else(|e| e.into_inner()));
+                        }
+                    }
+                    if !ASKED.swap(false, Ordering::AcqRel) {
+                        continue;
+                    }
+                    let Some(output) = *WANTED.lock().unwrap_or_else(|e| e.into_inner()) else { continue };
+                    for &place in &PLACES {
+                        if SLOTS[place as usize].shown.load(Ordering::Acquire) {
+                            draw(place, output);
+                        }
+                    }
+                }
+            });
+            if let Err(e) = spawned {
+                tracing::warn!(error = %e, "overlay: no thread to draw the panels; none is shown");
+            }
+        });
+    }
+
+    /// Draws the panel at `place` for `output` if its picture is older or
+    /// for another output.
+    fn draw(place: super::Place, output: Output) {
+        let Some(host) = crate::host::host() else { return };
+        let drawn = DRAWN[place as usize]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|d| d.output == output)
+            .map_or(0, |d| d.number);
+        let Some((number, drawn)) = picture(place, drawn, output.width, output.height) else { return };
+        let refuse = || *REFUSED[place as usize].lock().unwrap_or_else(|e| e.into_inner()) = Some((number, output));
+        let Some((picture, at)) = drawn else {
+            refuse();
+            return;
+        };
+        let pitch = (picture.width as u64 * output.texel.bytes() as u64)
+            .next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
+        let Some((buffer, data)) = host.upload_buffer(crate::hostmem::Pool::Upload, pitch * u64::from(picture.height))
+        else {
+            refuse();
+            return;
+        };
+        let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+            Offset: 0,
+            Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                Format: DXGI_FORMAT(output.format),
+                Width: picture.width,
+                Height: picture.height,
+                Depth: 1,
+                RowPitch: pitch as u32,
+            },
+        };
+        // SAFETY: the new buffer, mapped, is `pitch` bytes a row for the
+        // picture's rows, and nothing reads it yet.
+        unsafe { encode(&picture, output.texel, data, pitch as usize) };
+        let d = Drawn { output, number, buffer, footprint, at, boxes: picture.boxes };
+        let mut slot = DRAWN[place as usize].lock().unwrap_or_else(|e| e.into_inner());
+        // A picture drawn meanwhile of a newer panel stays.
+        if slot.as_ref().is_none_or(|old| old.output != output || old.number < number) {
+            *slot = Some(Arc::new(d));
+        }
     }
 }

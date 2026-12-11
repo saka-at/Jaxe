@@ -14817,7 +14817,7 @@ impl Host {
             }
             // The layer's panel over the frame, if one shows.
             let overlay =
-                if show_overlay { crate::overlay::record(self, list, &back, format, width, height) } else { None };
+                if show_overlay { crate::overlay::record(list, &back, format, width, height) } else { None };
             // Clipboard screenshot (Shift+2): recorded after the overlay copy so
             // any visible panel (such as the F3 performance overlay) is included.
             let shot = crate::screenshot::take()
@@ -16091,12 +16091,29 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
     // SAFETY: registers our class once and creates a window of it.
     unsafe {
         let instance = GetModuleHandleW(None)?;
+        // The program's icon (its icon group 1, `apps/vicity/build.rs`), each at the size the system asks for: the
+        // large one for Alt+Tab and the taskbar, the small one for the title bar. A program without one (a test)
+        // gets the system's.
+        let icon = |w: SYSTEM_METRICS_INDEX, h: SYSTEM_METRICS_INDEX| {
+            LoadImageW(
+                Some(instance.into()),
+                PCWSTR(1 as _),
+                IMAGE_ICON,
+                GetSystemMetrics(w),
+                GetSystemMetrics(h),
+                LR_DEFAULTCOLOR | LR_SHARED,
+            )
+            .map(|image| HICON(image.0))
+            .unwrap_or_default()
+        };
         let class = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(window_proc),
             hInstance: instance.into(),
             lpszClassName: CLASS,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
+            hIcon: icon(SM_CXICON, SM_CYICON),
+            hIconSm: icon(SM_CXSMICON, SM_CYSMICON),
             ..Default::default()
         };
         RegisterClassExW(&class);

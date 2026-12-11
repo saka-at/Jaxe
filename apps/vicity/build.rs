@@ -1,5 +1,6 @@
 //! Exports the two data symbols the D3D12 loader reads to pick the Agility
-//! SDK's runtime (`src/agility.rs`), and compiles the replacement shaders.
+//! SDK's runtime (`src/agility.rs`), puts the program's icon and version
+//! text into it ([`resources`]), and compiles the replacement shaders.
 //!
 //! The replacement shaders (`shaders/replace/`, its `README.md`) are loaded
 //! by the layer from `target/shader-replace/`, compiled. They are compiled
@@ -45,8 +46,147 @@ fn main() {
         // where the tools' messages are not in English).
         println!("cargo:rustc-link-arg-bins=/NOIMPLIB");
         println!("cargo:rustc-link-arg-bins=/NOEXP");
+        resources();
     }
     replacements();
+}
+
+/// The program's icon (`vicity-engine.ico`, drawn by `tools/icon/engine_icon.py`: the ViCity mark, a variant of the
+/// launcher's so that the two can be told apart in the taskbar) and its version text (Task Manager and Explorer
+/// name the program by its description), as a compiled resource file that the linker takes as it is: no resource
+/// compiler is needed. The icon group is resource 1: Explorer shows it for the file, and the game's window takes it
+/// for its class (`vicity-gpu` `host.rs`).
+fn resources() {
+    println!("cargo:rerun-if-changed=vicity-engine.ico");
+    let ico = std::fs::read("vicity-engine.ico").expect("apps/vicity/vicity-engine.ico (tools/icon/engine_icon.py makes it)");
+    let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
+    let res = res::file(&ico, &version).expect("vicity-engine.ico is an icon file");
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR")).join("vicity-engine.res");
+    std::fs::write(&out, res).expect("the resource file is written");
+    println!("cargo:rustc-link-arg-bins={}", out.display());
+}
+
+/// A compiled resource file (`.res`, the resource compiler's output), with an icon group and a version block.
+mod res {
+    /// `RT_ICON`, `RT_GROUP_ICON`, `RT_VERSION`.
+    const ICON: u16 = 3;
+    const GROUP_ICON: u16 = 14;
+    const VERSION: u16 = 16;
+    /// English (United States), the language the version text is in; code page 1200 (UTF-16).
+    const LANGUAGE: u16 = 0x0409;
+
+    /// The resource file of `ico` (an `.ico` file's bytes) as icon group 1, and a version block.
+    pub(super) fn file(ico: &[u8], version: &str) -> Option<Vec<u8>> {
+        let word = |at: usize| ico.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+        let dword = |at: usize| ico.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        if word(0)? != 0 || word(2)? != 1 {
+            return None;
+        }
+        let count = word(4)?;
+        let mut out = Vec::new();
+        // A resource file starts with an empty entry.
+        entry(&mut out, 0, 0, 0, &[]);
+        let mut group = Vec::new();
+        group.extend_from_slice(&[0, 0, 1, 0]);
+        group.extend_from_slice(&count.to_le_bytes());
+        for n in 0..count {
+            let at = 6 + 16 * usize::from(n);
+            let (size, offset) = (dword(at + 8)? as usize, dword(at + 12)? as usize);
+            let image = ico.get(offset..offset + size)?;
+            let id = n + 1;
+            entry(&mut out, ICON, id, 0x1010, image);
+            // The directory entry as an icon group has it: the file's twelve bytes, then the image's id for its offset.
+            group.extend_from_slice(ico.get(at..at + 12)?);
+            group.extend_from_slice(&id.to_le_bytes());
+        }
+        entry(&mut out, GROUP_ICON, 1, 0x1030, &group);
+        entry(&mut out, VERSION, 1, 0x0030, &version_block(version));
+        Some(out)
+    }
+
+    /// One resource: its header (sizes, numeric type and name, flags, language) and its data, each to four bytes.
+    fn entry(out: &mut Vec<u8>, kind: u16, name: u16, flags: u16, data: &[u8]) {
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&32u32.to_le_bytes());
+        out.extend_from_slice(&[0xFF, 0xFF]);
+        out.extend_from_slice(&kind.to_le_bytes());
+        out.extend_from_slice(&[0xFF, 0xFF]);
+        out.extend_from_slice(&name.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&flags.to_le_bytes());
+        out.extend_from_slice(&(if kind == 0 { 0 } else { LANGUAGE }).to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(data);
+        pad(out);
+    }
+
+    fn pad(out: &mut Vec<u8>) {
+        while !out.len().is_multiple_of(4) {
+            out.push(0);
+        }
+    }
+
+    fn wide(text: &str) -> Vec<u8> {
+        text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
+    }
+
+    /// A node of the version block: its length (without padding after its end), its value's length (in characters
+    /// for text, bytes otherwise), its kind (1 text), its key, its value and its children, each of the last three
+    /// starting at four bytes.
+    fn node(key: &str, value: &[u8], value_len: u16, text: bool, children: &[Vec<u8>]) -> Vec<u8> {
+        let mut out = vec![0, 0];
+        out.extend_from_slice(&value_len.to_le_bytes());
+        out.extend_from_slice(&u16::from(text).to_le_bytes());
+        out.extend_from_slice(&wide(key));
+        pad(&mut out);
+        out.extend_from_slice(value);
+        for child in children {
+            pad(&mut out);
+            out.extend_from_slice(child);
+        }
+        let len = out.len() as u16;
+        out[0..2].copy_from_slice(&len.to_le_bytes());
+        out
+    }
+
+    fn string(key: &str, value: &str) -> Vec<u8> {
+        node(key, &wide(value), (value.encode_utf16().count() + 1) as u16, true, &[])
+    }
+
+    /// `VS_VERSIONINFO`: the fixed part (the crate's version as file and product version) and the English text.
+    fn version_block(version: &str) -> Vec<u8> {
+        let mut parts = version.split('.').map(|p| p.parse::<u16>().unwrap_or(0));
+        let v: [u16; 4] = std::array::from_fn(|_| parts.next().unwrap_or(0));
+        let ms = u32::from(v[0]) << 16 | u32::from(v[1]);
+        let ls = u32::from(v[2]) << 16 | u32::from(v[3]);
+        // VS_FIXEDFILEINFO: signature, structure version, file and product version, flags (none), Windows NT, an
+        // application, no subtype, no date.
+        let fixed: Vec<u8> = [0xFEEF_04BD, 0x0001_0000, ms, ls, ms, ls, 0x3F, 0, 0x0004_0004, 1, 0, 0, 0]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        let strings = node(
+            "040904B0",
+            &[],
+            0,
+            true,
+            &[
+                string("CompanyName", "ViCity"),
+                string("FileDescription", "ViCity game"),
+                string("FileVersion", version),
+                string("InternalName", "vicity-engine"),
+                string("LegalCopyright", "GPL-3.0-or-later"),
+                string("OriginalFilename", "vicity-engine.exe"),
+                string("ProductName", "ViCity"),
+                string("ProductVersion", version),
+            ],
+        );
+        let string_info = node("StringFileInfo", &[], 0, true, &[strings]);
+        let translation = [LANGUAGE.to_le_bytes(), 1200u16.to_le_bytes()].concat();
+        let var_info = node("VarFileInfo", &[], 0, true, &[node("Translation", &translation, 4, false, &[])]);
+        node("VS_VERSION_INFO", &fixed, fixed.len() as u16, false, &[string_info, var_info])
+    }
 }
 
 /// The defines a build can compile the replacements with, and whether this one does (by the

@@ -1088,7 +1088,7 @@ impl Presenting {
                 }
                 if crate::overlay::shown() {
                     to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
-                    panel = crate::overlay::record(host, list, &back, format, size[0], size[1]);
+                    panel = crate::overlay::record(list, &back, format, size[0], size[1]);
                 }
                 // Clipboard screenshot (Shift+2): taken on the real kept frame after the overlay copy.
                 if shown == Shown::Kept && crate::screenshot::take() {

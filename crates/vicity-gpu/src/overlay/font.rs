@@ -194,11 +194,50 @@ pub(super) fn rasterize_unicode(
     }
 }
 
+/// How heavy the cards' text is ([`ui_glyph`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Weight {
+    Regular,
+    Semibold,
+    Bold,
+}
+
+/// A character of the cards' proportional text (`super::card`), drawn by the system's UI font: its coverage, where
+/// it stands from the pen (`left` across, `top` down from the baseline's `ascent` above), and how far it moves the pen.
+#[derive(Debug)]
+pub(crate) struct UiGlyph {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    /// The mask's left edge from the pen, in pixels (negative: it starts left of the pen).
+    pub(crate) left: i32,
+    /// Pixels from the mask's top row down to the baseline.
+    pub(crate) ascent: i32,
+    pub(crate) advance: f32,
+    /// Coverage, 0..=255, row by row.
+    pub(crate) mask: Vec<u8>,
+}
+
+/// `c` in the system's UI font at `px` pixels to the em and `weight`: Segoe UI (Segoe UI Semibold), else Tahoma or
+/// Arial (Wine has those or its own of the same names), the language's own font for Chinese, Japanese and Korean.
+/// Kept per character, size and weight. `None` where the system draws no text (no GDI): the cards then fall back to
+/// this module's own glyphs.
+pub(crate) fn ui_glyph(c: char, px: u32, weight: Weight) -> Option<std::sync::Arc<UiGlyph>> {
+    #[cfg(windows)]
+    {
+        windows_gdi::ui_glyph(c, px, weight)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (c, px, weight);
+        None
+    }
+}
+
 #[cfg(windows)]
 mod windows_gdi {
     use std::collections::HashMap;
     use std::ffi::c_void;
-    use std::sync::{Mutex, OnceLock};
+    use std::sync::{Arc, Mutex, OnceLock};
 
     #[repr(C)]
     struct BitmapInfoHeader {
@@ -263,12 +302,34 @@ mod windows_gdi {
         fn TextOutW(hdc: *mut c_void, x: i32, y: i32, text: *const u16, count: i32) -> i32;
         fn GetTextExtentPoint32W(hdc: *mut c_void, text: *const u16, count: i32, size: *mut GdiSize) -> i32;
         fn GetTextFaceW(hdc: *mut c_void, count: i32, face: *mut u16) -> i32;
+        fn GetTextMetricsW(hdc: *mut c_void, metrics: *mut TextMetric) -> i32;
+        fn GetCharABCWidthsFloatW(hdc: *mut c_void, first: u32, last: u32, abc: *mut AbcFloat) -> i32;
         fn GdiFlush() -> i32;
+    }
+
+    /// `TEXTMETRICW`: only the first three fields are read; the rest is room for the system to write.
+    #[repr(C)]
+    struct TextMetric {
+        height: i32,
+        ascent: i32,
+        descent: i32,
+        rest: [u32; 16],
+    }
+
+    /// `ABCFLOAT`.
+    #[repr(C)]
+    #[derive(Default)]
+    struct AbcFloat {
+        a: f32,
+        b: f32,
+        c: f32,
     }
 
     const TRANSPARENT: i32 = 1;
     const ANTIALIASED_QUALITY: u32 = 4;
     const FW_NORMAL: i32 = 400;
+    const FW_SEMIBOLD: i32 = 600;
+    const FW_BOLD: i32 = 700;
 
     fn installed(families: &[&str]) -> Vec<u16> {
         let wide = |name: &str| name.encode_utf16().chain([0]).collect::<Vec<u16>>();
@@ -315,6 +376,124 @@ mod windows_gdi {
             }
         } else {
             LATIN.get_or_init(|| installed(&["Consolas", "Segoe UI", "Tahoma"]))
+        }
+    }
+
+    /// The UI font's face for `c` at `weight`, and the weight asked of it: Segoe UI has its semibold as a family of
+    /// its own; a system without it (Wine) gets Tahoma or Arial, bold for semibold.
+    fn ui_face(c: char, weight: super::Weight) -> (&'static [u16], i32) {
+        use super::Weight;
+        static REGULAR: OnceLock<Vec<u16>> = OnceLock::new();
+        static SEMIBOLD: OnceLock<(Vec<u16>, i32)> = OnceLock::new();
+        if vicity_core::i18n::char_width(c) == 2 {
+            let traditional = vicity_core::i18n::language() == "zh-TW";
+            let w = if weight == Weight::Regular { FW_NORMAL } else { FW_BOLD };
+            return (face_for(c, traditional), w);
+        }
+        let regular = || REGULAR.get_or_init(|| installed(&["Segoe UI", "Tahoma", "Arial"])).as_slice();
+        match weight {
+            Weight::Regular => (regular(), FW_NORMAL),
+            Weight::Bold => (regular(), FW_BOLD),
+            Weight::Semibold => {
+                let (face, w) = SEMIBOLD.get_or_init(|| {
+                    let face = installed(&["Segoe UI Semibold", "Segoe UI", "Tahoma", "Arial"]);
+                    let semibold = String::from_utf16_lossy(&face).trim_end_matches('\0').eq_ignore_ascii_case("Segoe UI Semibold");
+                    (face, if semibold { FW_SEMIBOLD } else { FW_BOLD })
+                });
+                (face.as_slice(), *w)
+            }
+        }
+    }
+
+    pub(super) fn ui_glyph(c: char, px: u32, weight: super::Weight) -> Option<Arc<super::UiGlyph>> {
+        type Key = (char, u32, super::Weight);
+        static CACHE: OnceLock<Mutex<HashMap<Key, Option<Arc<super::UiGlyph>>>>> = OnceLock::new();
+        let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let px = px.clamp(6, 400);
+        let key = (c, px, weight);
+        if let Some(hit) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+            return hit.clone();
+        }
+        let drawn = draw_ui(c, px, weight).map(Arc::new);
+        cache.lock().unwrap_or_else(|e| e.into_inner()).insert(key, drawn.clone());
+        drawn
+    }
+
+    fn draw_ui(c: char, px: u32, weight: super::Weight) -> Option<super::UiGlyph> {
+        let (face, w) = ui_face(c, weight);
+        let mut utf16 = [0u16; 2];
+        let units = c.encode_utf16(&mut utf16);
+        let count = units.len() as i32;
+        // SAFETY: the DC, the DIB section and the font are this call's and released before it returns; the DIB's
+        // bits are read only while it is selected and alive.
+        unsafe {
+            let dc = CreateCompatibleDC(std::ptr::null_mut());
+            if dc.is_null() {
+                return None;
+            }
+            let font = CreateFontW(-(px as i32), 0, 0, 0, w, 0, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY, 0, face.as_ptr());
+            if font.is_null() {
+                DeleteDC(dc);
+                return None;
+            }
+            let old_font = SelectObject(dc, font);
+            let mut tm = TextMetric { height: 0, ascent: 0, descent: 0, rest: [0; 16] };
+            let mut extent = GdiSize { cx: 0, cy: 0 };
+            let mut abc = AbcFloat::default();
+            let measured = GetTextMetricsW(dc, &mut tm) != 0 && GetTextExtentPoint32W(dc, units.as_ptr(), count, &mut extent) != 0;
+            let advance = if count == 1 && GetCharABCWidthsFloatW(dc, u32::from(units[0]), u32::from(units[0]), &mut abc) != 0 {
+                abc.a + abc.b + abc.c
+            } else {
+                extent.cx as f32
+            };
+            // Room on either side for the overhang of italics' and bolds' strokes past the advance.
+            let pad = (px as i32 / 4).max(2);
+            let (width, height) = ((extent.cx + 2 * pad).max(1), tm.height.max(1));
+            let info = BitmapInfo {
+                header: BitmapInfoHeader {
+                    size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+                    width,
+                    height: -height,
+                    planes: 1,
+                    bit_count: 32,
+                    compression: 0,
+                    size_image: 0,
+                    x_pels_per_meter: 0,
+                    y_pels_per_meter: 0,
+                    clr_used: 0,
+                    clr_important: 0,
+                },
+                colors: [0],
+            };
+            let mut bits: *mut c_void = std::ptr::null_mut();
+            let bmp = if measured { CreateDIBSection(dc, &info, 0, &mut bits, std::ptr::null_mut(), 0) } else { std::ptr::null_mut() };
+            if bmp.is_null() || bits.is_null() {
+                if !bmp.is_null() {
+                    DeleteObject(bmp);
+                }
+                SelectObject(dc, old_font);
+                DeleteObject(font);
+                DeleteDC(dc);
+                return None;
+            }
+            let old_bmp = SelectObject(dc, bmp);
+            let total = (width * height) as usize;
+            std::ptr::write_bytes(bits.cast::<u32>(), 0, total);
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, 0x00FF_FFFF);
+            TextOutW(dc, pad, 0, units.as_ptr(), count);
+            GdiFlush();
+            let raw = std::slice::from_raw_parts(bits.cast::<u32>(), total);
+            let mask: Vec<u8> = raw
+                .iter()
+                .map(|&p| (((p >> 16) & 0xFF) + 2 * ((p >> 8) & 0xFF) + (p & 0xFF)).div_ceil(4) as u8)
+                .collect();
+            SelectObject(dc, old_bmp);
+            DeleteObject(bmp);
+            SelectObject(dc, old_font);
+            DeleteObject(font);
+            DeleteDC(dc);
+            Some(super::UiGlyph { width: width as u32, height: height as u32, left: -pad, ascent: tm.ascent, advance, mask })
         }
     }
 
