@@ -843,6 +843,9 @@ function Set-GameSettings($game) {
 }
 
 function Test-Ready($s) {
+    # Tune or the Benchmark of vicity.exe was cut short (a crash, a closed launcher): its copy of the files waits to be
+    # put back, which would undo what a game started now writes. vicity.exe puts it back when it next starts.
+    if (Test-Path -LiteralPath (Join-Path $Root 'data\vicity-tune\journal.json')) { Show-Msg "Tune or the Benchmark was cut short, and the files it changed are not put back yet.`nStart vicity.exe once: it puts them back. Then play." 'OK' 'Warning' | Out-Null; return $false }
     if (-not (Test-Path -LiteralPath $Exe)) { Show-Msg "bin\vicity-engine.exe is missing from $Root.`nExtract the release zip again (some antivirus tools quarantine it)." 'OK' 'Error' | Out-Null; return $false }
     if (-not $s.GameDir -or -not (Set-Title $s.GameDir) -or -not (Test-Path -LiteralPath (Join-Path $s.GameDir $GameExeName))) { Show-Msg "Pick the game folder first (the one with MicrosoftGame.Config and the game's .exe)." 'OK' 'Warning' | Out-Null; return $false }
     $running = @(Get-Process vicity-engine, jaxe -ErrorAction SilentlyContinue)

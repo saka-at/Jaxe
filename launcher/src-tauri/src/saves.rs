@@ -516,7 +516,8 @@ fn presets_dir(root: &Path) -> PathBuf {
     root.join("saves").join("presets")
 }
 
-/// The save presets the install ships (`saves\presets\*.zip`), by name.
+/// The save presets in the install's `saves\presets\*.zip`, by name: downloaded from the saves catalogue
+/// ([`crate::savecat`]; never in the release zip) or put there by the player.
 pub fn presets(root: &Path) -> Vec<Preset> {
     let Ok(rd) = fs::read_dir(presets_dir(root)) else {
         return Vec::new();

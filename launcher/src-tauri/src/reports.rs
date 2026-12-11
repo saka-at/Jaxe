@@ -103,6 +103,14 @@ impl Scrub {
             .map(|(n, _, w)| (n.as_str(), w))
             .collect();
         let stop = |c: char| c.is_whitespace() || "\"'`,;()[]<>|".contains(c);
+        // A name with a space (or another of the stops) in it ("Robin Miller") is never one word below: it goes
+        // first, wherever it stands as words of its own.
+        let mut text = text.to_owned();
+        for (n, with) in &names {
+            if n.chars().any(stop) {
+                text = replace_word_ci(&text, n, with);
+            }
+        }
         let flush = |word: &mut String, out: &mut String| {
             let mut w = std::mem::take(word);
             for (n, with) in &names {
@@ -195,7 +203,7 @@ fn is_word(c: char) -> bool {
 }
 
 /// `\b(?:\d{1,3}\.){3}\d{1,3}\b` replaced by `<ip>`.
-fn mask_ips(text: &str) -> String {
+pub(crate) fn mask_ips(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut i = 0;

@@ -27,9 +27,14 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   System's foot opens the **Switches guide** (every switch by its short name, with its stock value and the value the
   next Play passes, from `launch.rs`; Insert replaces an earlier entry of the same switch in any spelling) and the
   **Controls guide** (the classic launcher's controls and hotkeys, `src/guides.json` and the language tables).
-- **Saves:** besides backups, restore, import and export, **Load preset** puts one of the saves shipped in
+- **Saves:** besides backups, restore, import and export, **Load preset** puts one of the saves in
   `saves\presets` in place, and Import › **Another install** takes the saves (and the game's storage) of another
   Jaxe or ViCity install on this PC; both keep the saves there now as a backup first and refuse while the game runs.
+  Saves are never in the release zip: **Saves to download** lists the saves catalogue (a manifest and zips on this
+  repository's `saves-1` release, `src-tauri/src/savecat.rs`, `tools/saves/README.md`) with Download, Downloaded
+  and Remove; a download goes to `saves\presets` and is kept only with the manifest's SHA-256. The Benchmark's card
+  offers its save (`progress-70`) the same way, and Tune asks which save to play on: the player's own or a preset,
+  swapped in under Tune's copy of the files and put back with them.
 - **Mods:** every `.dll` and `.asi` mod the engine loads at its start (the top of `mods\`, `bin\mods\` and
   `%LOCALAPPDATA%\vicity\mods\`, as `apps/vicity/src/mods.rs` reads them), with its size, date, version and product name
   (from its version resource) and SHA-256, and the `Mods` setting as the master switch. A mod is turned off by moving
@@ -123,11 +128,17 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
 - `vicity.exe --plan`: what Play would hand the engine with the saved settings (environment, command line, the game's
   settings), as JSON; nothing is written or started.
 - `vicity.exe --play`: starts the game with the saved settings and no window (for a shortcut), as `vicity.ps1 -NoGui`.
-- `vicity.exe --benchmark [--yours]`: the Benchmark with no window (what the window's button runs); how far it is
-  on the error output, the report's text on the output. Ctrl+C stops it; what it changed is put back either way.
-- `vicity.exe --tune <fps> [--apply]`: Tune with no window (`vicity.ps1 -Tune <fps>`); how far it is on the error
-  output, the report on the output. `--apply` saves the suggestion to `vicity.ini` (without it nothing is saved).
-  Ctrl+C stops it; what it changed is put back either way.
+- `vicity.exe --benchmark [--yours] [--download-save]`: the Benchmark with no window (what the window's button
+  runs); how far it is on the error output, the report's text on the output. Without its save it says how to get
+  it and ends with 3; `--download-save` downloads it from the saves catalogue first.
+- `vicity.exe --tune <fps> [--apply] [--save <id>]`: Tune with no window (`vicity.ps1 -Tune <fps>`); how far it is
+  on the error output, the report on the output. `--apply` saves the suggestion to `vicity.ini` (without it nothing
+  is saved); `--save <id>` plays on `saves\presets\<id>.zip` instead of the player's own save.
+- Stopping either: the release's `vicity.exe` is a window program, so Ctrl+C in the console does not reach it (it
+  does in a debug build). End it instead: Task Manager, or `taskkill /im vicity.exe /f` (this ends a launcher
+  window too). The game ends with it, and what was changed is put back when `vicity.exe` next starts (until then
+  the classic launcher refuses to play). Closing the game's window ends only the run under way: the Benchmark
+  goes on to its next pass (`--yours`) and Tune to its next step, then each puts everything back and reports.
 
 Keys: F5 or Ctrl+Enter plays, 1-8 switch pages, Esc closes a dialog or a list.
 

@@ -787,3 +787,18 @@ input.text::placeholder { color: var(--faint); }
 .modal.bench ul.blines { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--sub); }
 .modal.bench ul.blines li + li { margin-top: 3px; }
 .modal.bench .bpass ul.changes { margin: 10px 0 0; }
+
+/* The saves to download (Saves page, the Benchmark's card, Tune's choice). */
+.catlist { display: flex; flex-direction: column; margin: 4px -10px -6px; }
+.catrow { display: flex; align-items: center; gap: 14px; padding: 10px; border-radius: 12px; }
+.catrow + .catrow { border-top: 1px solid var(--edge); }
+.catname { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.catname b { font-size: 13.5px; font-weight: 600; }
+.catname small { font-size: 12px; color: var(--dim); }
+.catact { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.catact .bproblem { flex-basis: 100%; margin: 0; text-align: right; }
+.bsave { margin: 12px 0 8px; }
+.dlbar { display: flex; align-items: center; gap: 10px; min-width: 220px; font-size: 12.5px; color: var(--sub); }
+.tsave-dl { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 12px; }
+.tsave-dl:empty { display: none; }
+.tsave-dl p { margin: 0; }

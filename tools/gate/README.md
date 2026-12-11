@@ -321,7 +321,13 @@ again: a gate run whose board left a third of `spin` out is the same thinner cit
 The report goes to `%LOCALAPPDATA%\vicity\benchmark\<time>\report.json` (`vicity-benchmark/1`) with a short
 `report.txt` beside it; the run's whole log stays in the install's `logs\benchmark-<time>-<pass>-<run>.log`, beside
 the layer's `perf-*.csv`. Each pass in `report.json` holds the gate's `summary.json` of its run (`passes[].summary`),
-with every folder, the user's and the PC's names and IP addresses taken out. `compare` takes the report as it is
+with every folder and IP address taken out, and the user's and the PC's names taken out of its free text (log
+lines, the gate's reasons and notes, what was typed: `FREE_TEXT` in `bench.rs`). The launcher's and the gate's own
+words, the settings and the PC's parts are left whole, so that a user or PC called `pass`, `PC` or `AMD` changes
+none of them; a name with a space in it and a folder with spaces in its names are taken out too. The save is the
+saves catalogue's `progress-70` (`tools/saves/README.md`; `scenario.save_id`, `scenario.save_sha256`): without it
+the card offers its download, and `--benchmark` needs `--download-save`. A pass whose game never drew the city
+(no 1000 draws a frame in 600 s) says so (`no_world`), not only that no frame was measured. `compare` takes the report as it is
 and reads the summary of the Standard pass (`--pass yours` for the other):
 
 ```powershell

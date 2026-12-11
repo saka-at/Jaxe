@@ -235,9 +235,26 @@ pub fn has_profile(root: &Path, title_id: &str) -> bool {
         .any(|n| n.starts_with("Player~") || n.starts_with("SettingsProfileSettings~"))
 }
 
-/// A link (junction or symbolic link) inside the saves folder on the way to the save's slots, or among them, if
-/// there is one. The guard's backup does not follow links below the folder it takes, so the Benchmark does not
-/// touch a save reached through one: the player's slots there would be replaced without a copy to put back.
+/// The first link (junction or symbolic link) anywhere below `d`, if there is one.
+fn link_below(d: &Path) -> Option<PathBuf> {
+    for e in fs::read_dir(d).into_iter().flatten().flatten() {
+        let p = e.path();
+        if fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Some(p);
+        }
+        if e.file_type().is_ok_and(|t| t.is_dir())
+            && let Some(l) = link_below(&p)
+        {
+            return Some(l);
+        }
+    }
+    None
+}
+
+/// A link (junction or symbolic link) inside the saves folder on the way to the save's slots, among them, or
+/// anywhere inside a story slot, if there is one. The guard's backup does not follow links below the folder it
+/// takes, so the Benchmark and Tune do not touch a save that has one: the player's slots there would be replaced
+/// without a copy to put back, and a link inside a story slot would be deleted with the slot and never made again.
 pub fn save_link(root: &Path, title_id: &str) -> Option<PathBuf> {
     let sl = slot(root, title_id);
     // `saves` itself (and the folders above it) may be links: the guard takes and puts back the folder it reaches.
@@ -253,11 +270,23 @@ pub fn save_link(root: &Path, title_id: &str) -> Option<PathBuf> {
             .flatten()
             .flatten()
             .map(|e| e.path())
-            .find(|p| is_link(p))
+            .find_map(|p| {
+                if is_link(&p) {
+                    Some(p)
+                } else if p
+                    .file_name()
+                    .is_some_and(|n| is_story_slot(&n.to_string_lossy()))
+                {
+                    link_below(&p)
+                } else {
+                    None
+                }
+            })
     })
 }
 
-/// The preset's zip in the install (`saves\presets\<name>.zip`, shipped with every release).
+/// A save preset's zip in the install (`saves\presets\<name>.zip`): downloaded from the saves catalogue
+/// ([`crate::savecat`]), never in the release's zip.
 pub fn preset_zip(root: &Path, name: &str) -> PathBuf {
     root.join("saves")
         .join("presets")
@@ -421,6 +450,8 @@ struct RunOut {
     stopped: bool,
     started: start::Started,
     settings: Vec<(String, String)>,
+    /// The world was never drawn: no city in [`BOOT_TIMEOUT_S`] after the game's start.
+    no_world: bool,
 }
 
 /// How a run ended before it measured: why (the report file's English, the window's words).
@@ -553,6 +584,7 @@ fn run_once(
     }
     let mut phase = Phase::Boot;
     let mut why = String::new();
+    let mut no_world = false;
     let mut ended = false;
     let mut quick = false;
     let mut stopped = false;
@@ -703,6 +735,7 @@ fn run_once(
                 phase_end = now + sc.warmup;
             } else if now - boot_from >= BOOT_TIMEOUT_S {
                 why = format!("boot timeout: no world {BOOT_TIMEOUT_S} s after the game's start");
+                no_world = true;
                 break;
             } else if first_frame && now >= next_press {
                 send(&mut lines, &menu_press);
@@ -893,6 +926,7 @@ fn run_once(
         stopped,
         started,
         settings: shown,
+        no_world,
     })
 }
 
@@ -1151,6 +1185,9 @@ pub fn issue_text(code: &str) -> &'static str {
     match code {
         "stopped" => "stopped before the end",
         "no_frames" => "no frame was measured",
+        "no_world" => {
+            "the world was never detected: the game drew no city (1000 draws a frame) in the 600 s after its start"
+        }
         "device_lost" => "the graphics card was lost (device loss)",
         "crashed" => "the game crashed or ended by itself",
         "shaders" => "shaders were still being compiled during the measurement",
@@ -1289,25 +1326,38 @@ pub fn places(root: &Path, game_dir: &Path, cache: &Path) -> Vec<(String, &'stat
     v
 }
 
-/// A text without anything that names this PC or its user: the places (`places`, with either slash), the user's and
-/// the PC's names and IP addresses (`reports::Scrub`), then any other folder (`X:\...`, `\\server\...`).
+/// The places (`places`, with either slash, and as JSON writes them inside a string) by their words.
+fn without_places(text: &str, places: &[(String, &'static str)]) -> String {
+    let mut t = text.to_owned();
+    for (p, word) in places {
+        t = crate::reports::replace_ci(&t, p, word);
+        t = crate::reports::replace_ci(&t, &p.replace('\\', "/"), word);
+        t = crate::reports::replace_ci(&t, &p.replace('\\', "\\\\"), word);
+    }
+    t
+}
+
+/// Free text (the game's log lines, the gate's reasons, what the player typed) without anything that names this PC
+/// or its user: the places, the user's and the PC's names and IP addresses (`reports::Scrub`), then any other folder
+/// (`X:\...`, `\\server\...`).
 pub fn redact(
     text: &str,
     places: &[(String, &'static str)],
     scrub: &crate::reports::Scrub,
 ) -> String {
-    let mut t = text.to_owned();
-    for (p, word) in places {
-        t = crate::reports::replace_ci(&t, p, word);
-        t = crate::reports::replace_ci(&t, &p.replace('\\', "/"), word);
-        // As JSON writes it inside a string.
-        t = crate::reports::replace_ci(&t, &p.replace('\\', "\\\\"), word);
-    }
-    t = scrub.words(&t);
-    other_paths(&t)
+    other_paths(&scrub.words(&without_places(text, places)))
 }
 
-/// `X:\...` and `\\server\...` (to the next space, quote or bracket) as `<path>`.
+/// What the launcher and the gate write themselves, from numbers, settings and the PC's parts: without the places,
+/// any other folder or IP address, but every word kept, so that a user or a PC called "pass", "PC" or "AMD" changes
+/// none of it. A folder that names the user goes whole, as a place or as `<path>`.
+pub fn redact_paths(text: &str, places: &[(String, &'static str)]) -> String {
+    crate::reports::mask_ips(&other_paths(&without_places(text, places)))
+}
+
+/// `X:\...` and `\\server\...` (to the next space, quote or bracket) as `<path>`. A folder's name may hold spaces
+/// (`E:\Robin Miller Stuff\x`): the path goes on over up to four more words joined by single spaces, as far as the
+/// last of them with the path's own slash in it.
 fn other_paths(text: &str) -> String {
     let c: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
@@ -1324,9 +1374,53 @@ fn other_paths(text: &str) -> String {
             && c.get(i + 1) == Some(&'\\')
             && c.get(i + 2).is_some_and(|ch| ch.is_alphanumeric());
         if drive || unc {
+            let slash = if drive { c[i + 2] } else { '\\' };
             out.push_str("<path>");
-            while i < c.len() && !stop(c[i]) {
-                i += 1;
+            loop {
+                while i < c.len() && !stop(c[i]) {
+                    i += 1;
+                }
+                let mut j = i;
+                let mut through = None;
+                for _ in 0..4 {
+                    if c.get(j) != Some(&' ') {
+                        break;
+                    }
+                    let from = j + 1;
+                    let mut k = from;
+                    while k < c.len() && !stop(c[k]) {
+                        k += 1;
+                    }
+                    // A folder's name may hold brackets and commas too (`Program Files (x86)`): inside the
+                    // path's further words only a space or a quote ends a word.
+                    while k < c.len()
+                        && !c[k].is_whitespace()
+                        && !matches!(c[k], '"' | '\'' | '<' | '>' | '|')
+                    {
+                        k += 1;
+                    }
+                    // ... but not the sentence's comma after it, or a bracket it does not open.
+                    while k > from
+                        && (matches!(c[k - 1], ',' | ';')
+                            || (c[k - 1] == ')' && !c[from..k].contains(&'(')))
+                    {
+                        k -= 1;
+                    }
+                    // A word that begins another path (`X:\`, `\\server`) is that path's own.
+                    let begins = matches!(&c[from..k], [a, ':', '\\' | '/', ..] if a.is_ascii_alphabetic())
+                        || c[from..k].starts_with(&['\\', '\\']);
+                    if k == from || begins {
+                        break;
+                    }
+                    if c[from..k].contains(&slash) {
+                        through = Some(k);
+                    }
+                    j = k;
+                }
+                match through {
+                    Some(k) => i = k,
+                    None => break,
+                }
             }
             continue;
         }
@@ -1336,23 +1430,75 @@ fn other_paths(text: &str) -> String {
     out
 }
 
-/// Every string in a JSON value, redacted ([`redact`]).
+/// The keys of a gate's summary (and of the settings) whose strings are free text: lines from the game's log, the
+/// gate's reasons and notes, what the player typed. These, and everything inside them, lose the user's and the PC's
+/// names ([`redact`]); every other string is the launcher's or the gate's own and loses places only
+/// ([`redact_paths`]).
+const FREE_TEXT: &[&str] = &[
+    "reasons",
+    "notes",
+    "text",
+    "line",
+    "input",
+    "person_input",
+    "settings_mentioned_in_log",
+    "end_began_with",
+    "stop",
+    "memory_stop",
+    "stall_stop",
+    "gate_stall_stop",
+    "no_device_stop",
+    "device_loss_stop",
+    "killed",
+    "ended_by_itself",
+    "no_host_device",
+    "Extra",
+    "command",
+];
+
+/// Every string in a gate's summary redacted: free text ([`FREE_TEXT`]) by [`redact`], the rest by
+/// [`redact_paths`].
 pub fn redact_json(
     v: &mut Value,
     places: &[(String, &'static str)],
     scrub: &crate::reports::Scrub,
 ) {
+    redact_json_in(v, places, Some(scrub), false);
+}
+
+/// Every string in a JSON value without places ([`redact_paths`]): no name is looked for.
+pub fn redact_json_paths(v: &mut Value, places: &[(String, &'static str)]) {
+    redact_json_in(v, places, None, false);
+}
+
+fn redact_json_in(
+    v: &mut Value,
+    places: &[(String, &'static str)],
+    scrub: Option<&crate::reports::Scrub>,
+    free: bool,
+) {
+    let one = |s: &str| match scrub {
+        Some(scrub) if free => redact(s, places, scrub),
+        Some(scrub) if crate::reports::looks_like_a_place(s) && !s.contains(' ') => {
+            // A lone path (`log`, `screenshots`): names glued inside it go too.
+            redact(s, places, scrub)
+        }
+        _ => redact_paths(s, places),
+    };
     match v {
-        Value::String(s) => *s = redact(s, places, scrub),
-        Value::Array(a) => a.iter_mut().for_each(|x| redact_json(x, places, scrub)),
+        Value::String(s) => *s = one(s),
+        Value::Array(a) => a
+            .iter_mut()
+            .for_each(|x| redact_json_in(x, places, scrub, free)),
         Value::Object(o) => {
             let old = std::mem::take(o);
             for (k, mut x) in old {
-                redact_json(&mut x, places, scrub);
+                let free = free || FREE_TEXT.contains(&k.as_str());
+                redact_json_in(&mut x, places, scrub, free);
                 // The keys are the report's own names (`ram_growth_mb`) and the engine's modules: only one that
                 // looks like a place is redacted, so that a user called Ram leaves `ram_growth_mb` alone.
                 let k = if crate::reports::looks_like_a_place(&k) {
-                    redact(&k, places, scrub)
+                    one(&k)
                 } else {
                     k
                 };
@@ -1361,6 +1507,54 @@ pub fn redact_json(
         }
         _ => {}
     }
+}
+
+/// The passes' strings redacted: free text by [`redact`] (what the game's log, the gate or the player wrote), the
+/// rest by [`redact_paths`] (the launcher's own words, numbers and settings).
+fn redact_passes(
+    out: &mut [PassReport],
+    pl: &[(String, &'static str)],
+    scrub: &crate::reports::Scrub,
+) {
+    for p in out {
+        if let Some(j) = p.summary.as_mut() {
+            redact_json(j, pl, scrub);
+        }
+        p.played_with = redact_paths(&p.played_with, pl);
+        for (k, v) in &mut p.settings {
+            *v = if FREE_TEXT.contains(&k.as_str()) {
+                redact(v, pl, scrub)
+            } else {
+                redact_paths(v, pl)
+            };
+        }
+        if let Some(f) = p.failed_english.as_mut() {
+            *f = redact(f, pl, scrub);
+        }
+        if let Some(f) = p.figures.as_mut() {
+            f.reasons = f.reasons.iter().map(|r| redact(r, pl, scrub)).collect();
+            if let Some(t) = f.busiest_thread.as_mut() {
+                *t = redact_paths(t, pl);
+            }
+        }
+    }
+}
+
+/// The report's text and file, from passes already redacted ([`redact_passes`]): both lose this PC's places once
+/// more (the PC's parts, the settings), never a name, so the report's own words stay whole whatever the user is
+/// called.
+fn finish(
+    rep: &mut Report,
+    sc: &scenario::Scenario,
+    made: f64,
+    engine: &str,
+    save_sha: &str,
+    pl: &[(String, &'static str)],
+) -> Value {
+    rep.text = redact_paths(&report_text(rep, made), pl);
+    let mut j = report_json(rep, sc, made, engine, save_sha);
+    redact_json_paths(&mut j, pl);
+    j
 }
 
 /// The report file (`vicity-benchmark/1`): the PC, the scenario, and each pass with its figures and the gate's
@@ -1398,6 +1592,7 @@ pub fn report_json(
             "name": sc.name,
             "sha256": sha256_text(&sc.hashed_text()),
             "save": sc.save,
+            "save_id": sc.save,
             "save_sha256": preset_sha,
             "measured_s": sc.nominal(),
         },
@@ -1495,12 +1690,12 @@ pub fn report_text(r: &Report, made: f64) -> String {
                 );
             }
             None => {
-                t += &format!(
-                    "  no result: {}\n",
-                    p.failed_english
-                        .as_deref()
-                        .unwrap_or("no frame was measured")
-                );
+                let why = match &p.failed_english {
+                    Some(f) => f.as_str(),
+                    None if p.issues.contains(&"no_world") => issue_text("no_world"),
+                    None => "no frame was measured",
+                };
+                t += &format!("  no result: {why}\n");
             }
         }
         if p.comparable {
@@ -1538,10 +1733,14 @@ pub fn report_dir(root: &Path, stamp: &str) -> PathBuf {
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Check {
-    /// Why it cannot run (the player's words), if it cannot.
+    /// Why it cannot run (the player's words), if it cannot, apart from its save ([`Check::save_missing`]).
     pub problem: Option<String>,
     /// No compiled shaders yet: the first pass compiles them, and is run again.
     pub cold: bool,
+    /// The Benchmark's save (its id in the saves catalogue, `progress-70`).
+    pub save: String,
+    /// That save is not downloaded yet: the window offers its download.
+    pub save_missing: bool,
 }
 
 pub fn check(root: &Path, hw: &Hardware, io: &Mutex<()>) -> Check {
@@ -1552,17 +1751,19 @@ pub fn check(root: &Path, hw: &Hardware, io: &Mutex<()>) -> Check {
         detail_choices: &choices,
         io,
     };
+    // The save on its own: the window offers its download, and shows any other problem beside it.
+    let save = scenario().ok().and_then(|s| s.save);
+    let save_missing = save
+        .as_deref()
+        .is_some_and(|s| !preset_zip(root, s).is_file());
+    let save = save.unwrap_or_default();
     let problem = (|| -> R<()> {
-        let sc = scenario()?;
+        scenario()?;
         let saved = start::saved_settings(&inp)?;
         let game_dir = PathBuf::from(saved.get("GameDir"));
         let title = game::read_title(&game_dir)
             .filter(|t| !saved.get("GameDir").is_empty() && game_dir.join(&t.exe).is_file())
             .ok_or_else(|| tr!("start.pick_game_dir"))?;
-        let preset = sc.save.clone().unwrap_or_default();
-        if !preset_zip(root, &preset).is_file() {
-            return Err(tr!("bench.no_preset", name = preset));
-        }
         if !has_profile(root, &title.title_id) {
             return Err(tr!("bench.no_profile"));
         }
@@ -1581,6 +1782,8 @@ pub fn check(root: &Path, hw: &Hardware, io: &Mutex<()>) -> Check {
             .join("pipelines")
             .join("created-pipelines.bin")
             .is_file(),
+        save,
+        save_missing,
     }
 }
 
@@ -1734,7 +1937,11 @@ pub fn run(cx: &Ctx, yours: bool, on: &dyn Fn(&Progress)) -> R<Report> {
                         (pass == Pass::Standard).then(|| sc.nominal()),
                     );
                     if f.is_none() && !run.stopped {
-                        // No frame to show: why the game went, when it went by itself.
+                        // No frame to show: the world never drawn, or why the game went when it went by itself.
+                        if run.no_world {
+                            rep.issues.retain(|c| *c != "no_frames");
+                            rep.issues.push("no_world");
+                        }
                         rep.issues.extend(why_gone(&s));
                     }
                     rep.comparable = rep.issues.is_empty();
@@ -1790,25 +1997,12 @@ pub fn run(cx: &Ctx, yours: bool, on: &dyn Fn(&Progress)) -> R<Report> {
     let _ = fs::remove_file(&live);
     let _ = fs::remove_file(&recorded);
 
-    // The report: nothing in it names this PC's folders, its user or itself.
+    // The report: nothing in it names this PC's folders, its user or itself. Free text loses the names too; what the
+    // launcher and the gate write themselves loses places only, so that no name changes one of its words.
     let cache = game::cache_dir(saved.get("CacheDir"));
     let pl = places(root, &game_dir, &cache);
     let scrub = crate::reports::Scrub::from_env();
-    for p in &mut out {
-        if let Some(j) = p.summary.as_mut() {
-            redact_json(j, &pl, &scrub);
-        }
-        p.played_with = redact(&p.played_with, &pl, &scrub);
-        for (_, v) in &mut p.settings {
-            *v = redact(v, &pl, &scrub);
-        }
-        if let Some(f) = p.failed_english.as_mut() {
-            *f = redact(f, &pl, &scrub);
-        }
-        if let Some(f) = p.figures.as_mut() {
-            f.reasons = f.reasons.iter().map(|r| redact(r, &pl, &scrub)).collect();
-        }
-    }
+    redact_passes(&mut out, &pl, &scrub);
     let preset_sha = sha256(&zip);
     let dir = report_dir(root, &stamp);
     let mut rep = Report {
@@ -1821,16 +2015,7 @@ pub fn run(cx: &Ctx, yours: bool, on: &dyn Fn(&Progress)) -> R<Report> {
         text: String::new(),
         dir: dir.display().to_string(),
     };
-    rep.text = redact(&report_text(&rep, made), &pl, &scrub);
-    let mut j = report_json(&rep, &sc, made, &engine, &preset_sha);
-    redact_json(&mut j, &pl, &scrub);
-    // The fixed words `vicity-gate compare` finds the report by, whatever the user is called.
-    j["schema"] = SCHEMA.into();
-    if let Some(ps) = j["passes"].as_array_mut() {
-        for (pj, p) in ps.iter_mut().zip(&rep.passes) {
-            pj["pass"] = p.pass.name().into();
-        }
-    }
+    let j = finish(&mut rep, &sc, made, &engine, &preset_sha, &pl);
     let written = fs::create_dir_all(&dir).and_then(|()| {
         fs::write(
             dir.join("report.json"),
@@ -2233,11 +2418,12 @@ mod tests {
             redact("sha256=ab12ed34 ed", &[], &scrub),
             "sha256=ab12ed34 user"
         );
-        let mut j = json!({ "ram_growth_mb": 1.0, "board": { "min_draws": 2 }, "who": "ram" });
+        // Names go from free text only (the log's messages): the summary's own words stay whole.
+        let mut j = json!({ "ram_growth_mb": 1.0, "board": { "min_draws": 2 }, "who": "ram", "messages": [{ "text": "ram" }] });
         redact_json(&mut j, &[], &scrub);
         assert_eq!(
             j,
-            json!({ "ram_growth_mb": 1.0, "board": { "min_draws": 2 }, "who": "pc" })
+            json!({ "ram_growth_mb": 1.0, "board": { "min_draws": 2 }, "who": "ram", "messages": [{ "text": "pc" }] })
         );
     }
 
@@ -2286,10 +2472,23 @@ mod tests {
             "my story"
         );
         fs::remove_dir(saves.join(top)).unwrap();
+        // A link deeper inside a story slot: it would go with the slot, and the guard's copy has none to put back.
+        let deep = sl.join("SARC0000~x").join("v1").join("deep");
+        fs::create_dir_all(deep.parent().unwrap()).unwrap();
+        junction(&deep, &away);
+        assert_eq!(save_link(&root, "7952987A"), Some(deep.clone()));
+        assert!(install_preset(&root, "7952987A", &zip).is_err());
+        assert!(deep.join(&below).is_dir());
+        fs::remove_dir(&deep).unwrap();
+        // One inside another folder of the slot is not touched by the preset, and is no reason to refuse.
+        let other = sl.join("Player~1").join("deep");
+        fs::create_dir_all(other.parent().unwrap()).unwrap();
+        junction(&other, &away);
+        assert_eq!(save_link(&root, "7952987A"), None);
+        fs::remove_dir(&other).unwrap();
     }
 
-    #[test]
-    fn the_report_files() {
+    fn sample() -> Report {
         let f = Figures {
             verdict: "PASS".into(),
             seconds: 60.0,
@@ -2310,7 +2509,7 @@ mod tests {
             ram_mb: Some(7100.0),
             ..Figures::default()
         };
-        let r = Report {
+        Report {
             passes: vec![
                 PassReport {
                     pass: Pass::Standard,
@@ -2353,7 +2552,98 @@ mod tests {
             not_written: None,
             text: String::new(),
             dir: String::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn names_go_from_free_text_only() {
+        // A user called "pass" on a PC called "AMD": the report's own words and the PC's parts stay whole.
+        let scrub = crate::reports::Scrub::for_test("pass", "AMD");
+        let pl = vec![(r"C:\Users\pass".to_owned(), "<home>")];
+        let mut r = sample();
+        r.passes[1].failed_english =
+            Some(r"boot timeout: pass left C:\Users\pass\x.log at 10.0.0.2".into());
+        r.passes[0].settings = vec![
+            ("Extra".into(), "-name=pass".into()),
+            ("Upscaler".into(), "pass".into()),
+        ];
+        r.passes[0].summary = Some(json!({
+            "schema": "vicity-gate-summary/1",
+            "verdict": "PASS",
+            "log": r"C:\Users\pass\logs\run.log",
+            "identity": { "label": "pass" },
+            "messages": [{ "module": "pass", "text": "pass joined from AMD at 192.168.0.4" }],
+            "exit": { "stop": "pass stopped it", "code": "0x00000000" },
+        }));
+        r.passes[0].figures.as_mut().unwrap().reasons = vec!["pass was slow".into()];
+        redact_passes(&mut r.passes, &pl, &scrub);
+        let sc = sc();
+        let j = finish(&mut r, &sc, 1_796_990_400.0, "abc", "def", &pl);
+        let p0 = &j["passes"][0];
+        assert_eq!(j["schema"], SCHEMA);
+        assert_eq!(p0["pass"], "standard");
+        assert_eq!(j["pc"]["cpu"], "AMD Ryzen 7 9800X3D 8-Core Processor");
+        assert_eq!(j["pc"]["gpu"], "AMD Radeon RX 9070 XT");
+        assert_eq!(p0["summary"]["verdict"], "PASS");
+        assert_eq!(p0["summary"]["identity"]["label"], "pass");
+        assert_eq!(p0["summary"]["messages"][0]["module"], "pass");
+        assert_eq!(p0["summary"]["log"], r"<home>\logs\run.log");
+        assert_eq!(
+            p0["summary"]["messages"][0]["text"],
+            "user joined from pc at <ip>"
+        );
+        assert_eq!(p0["summary"]["exit"]["stop"], "user stopped it");
+        assert_eq!(p0["settings"]["Extra"], "-name=user");
+        assert_eq!(p0["settings"]["Upscaler"], "pass");
+        assert_eq!(p0["result"]["reasons"][0], "user was slow");
+        assert_eq!(
+            j["passes"][1]["failed"],
+            r"boot timeout: user left <home>\x.log at <ip>"
+        );
+        assert!(r.text.contains("PC: AMD Ryzen 7"), "{}", r.text);
+        assert!(r.text.contains("\nStandard: High end"), "{}", r.text);
+        assert!(
+            r.text
+                .contains(r"no result: boot timeout: user left <home>\x.log at <ip>"),
+            "{}",
+            r.text
+        );
+        // A name with a space in it, and a folder with spaces in its names.
+        let scrub = crate::reports::Scrub::for_test("Robin Miller", "DESKTOP-1");
+        assert_eq!(
+            redact("by Robin Miller, robin miller's", &[], &scrub),
+            "by user, user's"
+        );
+        assert_eq!(
+            redact(r"at E:\Robin Miller Stuff\x now; F:\a b c", &[], &scrub),
+            "at <path> now; <path> b c"
+        );
+        assert_eq!(
+            other_paths(r"in E:\Robin Miller Stuff\x now, \\nas\My Share\y z"),
+            "in <path> now, <path> z"
+        );
+        assert_eq!(other_paths("E:/a b/c d"), "<path> d");
+        assert_eq!(
+            other_paths(r"at C:\Program Files (x86)\Steam\userdata\1234\cfg, then (see D:\x) more"),
+            "at <path>, then (see <path>) more"
+        );
+    }
+
+    #[test]
+    fn a_world_never_drawn_is_said_so() {
+        let mut r = sample();
+        r.passes[1].issues = vec!["no_world"];
+        let t = report_text(&r, 1_796_990_400.0);
+        assert!(t.contains("no result: the world was never detected"), "{t}");
+        assert!(
+            t.contains("NOT COMPARABLE: the world was never detected"),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn the_report_files() {
+        let r = sample();
         let made = 1_796_990_400.0;
         let t = report_text(&r, made);
         assert!(t.starts_with("ViCity Benchmark 2026.12.11.2 (scenario bench, vicity-benchmark/1), 2026-12-11 12:00 UTC\n"), "{t}");
@@ -2371,6 +2661,7 @@ mod tests {
         assert_eq!(j["passes"][1]["issues"][0]["code"], "shaders");
         assert_eq!(j["pc"]["logical_processors"], 16);
         assert_eq!(j["scenario"]["sha256"], sha256_text(&sc.hashed_text()));
+        assert_eq!(j["scenario"]["save_id"], "progress-70");
         // `vicity-gate compare` reads the pass's summary out of it.
         let as_gate = vicity_gate::json::Json::parse(&j.to_string()).unwrap();
         let summary = vicity_gate::compare::summary_of("report.json", as_gate, None).unwrap();

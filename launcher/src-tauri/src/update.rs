@@ -297,7 +297,7 @@ fn get(url: &str, accept: &str) -> R<ureq::http::Response<ureq::Body>> {
 }
 
 /// [`get`], with the status of an answer other than a 200 (0 where there was none) beside the error.
-fn get_or_status(
+pub(crate) fn get_or_status(
     url: &str,
     accept: &str,
 ) -> Result<ureq::http::Response<ureq::Body>, (u16, String)> {

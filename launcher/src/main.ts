@@ -186,8 +186,9 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
       recovered: null,
     } : { running: false, progress: null, last: null, recovered: null },
     tune_stop: null, tune_forget: null,
-    bench_state: { running: demoState === "bench-running", progress: demoState === "bench-running" ? { pass: "standard", index: 0, passes: 2, attempt: 1, phase: "measuring", secs: 34, measureS: 60 } : null, last: demoState === "bench-done" ? demoBench() : null, check: { problem: null, cold: false } },
+    bench_state: { running: demoState === "bench-running", progress: demoState === "bench-running" ? { pass: "standard", index: 0, passes: 2, attempt: 1, phase: "measuring", secs: 34, measureS: 60 } : null, last: demoState === "bench-done" ? demoBench() : null, check: { problem: null, cold: false, save: "progress-70", saveMissing: demoState === "bench-nosave" } },
     bench_stop: null, bench_forget: null,
+    saves_catalogue: demoCat(), saves_download: demoCat(true), saves_remove: demoCat(),
     switch_values: { stock: { VICITY_FRAME_RATE: "60", VICITY_UPSCALER: "fsr", VICITY_UPSCALER_SCALE: "0.5" }, active: { VICITY_FRAME_RATE: "120", VICITY_UPSCALER: "fsr", VICITY_UPSCALER_SCALE: "0.6667", VICITY_FRAME_GENERATION: "2" } },
   };
   return fake[cmd] as T;
@@ -1800,7 +1801,7 @@ function savesPage(): string {
       ? group(t("ui.saves.your_backups"), t("ui.saves.your_backups_desc"), own) + group(t("ui.saves.before_play"), t("ui.saves.before_play_desc"), play)
       : `<p class="desc">${esc(t("ui.saves.backups_none"))}</p>`}
   </section>`;
-  return `${head}${overview}${slots}${backups}`;
+  return `${head}${overview}${catCard(2)}${slots}${backups}`;
 }
 
 /** Runs a save action: its buttons wait meanwhile, the page is read again after. */
@@ -2145,6 +2146,8 @@ interface TuneOutcome { kept: number | null; fps: number | null; reached: boolea
 interface TuneReport {
   target: number; steps: number; runs: TuneRun[]; outcome: TuneOutcome; picks: [string, string][];
   stopped: boolean; failed: string | null; restoreProblems: string[]; file: string;
+  /** The save preset the runs played on (null: the player's own save). */
+  save: string | null;
 }
 interface TuneState { running: boolean; progress: TuneProgress | null; last: TuneReport | null; recovered: string[] | null }
 
@@ -2253,6 +2256,7 @@ function tuneLayer(): string {
   return `<div class="modal-wrap tune-wrap" data-tune-bg><div class="modal wide tune" role="dialog" aria-modal="true" aria-labelledby="t-title">
     <div class="mi">${ICON_GAUGE}</div><h2 id="t-title">${esc(head)}</h2>
     <p>${esc(why)}</p>${notes}
+    <p class="fine">${esc(r.save ? t("ui.tune.on_preset", { name: r.save }) : t("ui.tune.on_own"))}</p>
     ${r.runs.length ? runBars(r.runs, r.target, r.outcome.kept, null) : ""}
     ${take}${put}
     ${r.file ? `<p class="fine">${esc(t("ui.tune.report", { file: r.file }))}</p>` : ""}
@@ -2277,15 +2281,66 @@ function tuneCard(i: number): string {
   </section>`;
 }
 
+/** The saves Tune can play on: the player's own (""), the presets in saves\presets, and the catalogue's not downloaded yet. */
+interface TuneSave { id: string; name: string; note: string; size: number; ready: boolean }
+
+async function tuneSaves(): Promise<TuneSave[]> {
+  const presets = await call<Preset[]>("list_presets").catch(() => [] as Preset[]);
+  if (!cat) await catRead(false);
+  const offered = cat?.status === "ready" ? cat.saves : [];
+  const out: TuneSave[] = [{ id: "", name: t("ui.tune.save_own"), note: t("ui.tune.save_own_note"), size: 0, ready: true }];
+  for (const p of presets) {
+    const e = offered.find((x) => x.id === p.name);
+    out.push({ id: p.name, name: e?.name ?? p.name, note: size(p.size), size: p.size, ready: true });
+  }
+  for (const e of offered) if (!presets.some((p) => p.name === e.id)) out.push({ id: e.id, name: e.name, note: t("ui.tune.save_offered", { size: size(e.size) }), size: e.size, ready: false });
+  return out;
+}
+
 async function tuneStart() {
   if (tuneProg || !ready() || running || starting() || compiling || modalOpen) return;
   const target = +tuneTarget;
+  const choices = await tuneSaves();
+  let save = "";
   const go = await modal({
     icon: ICON_GAUGE,
     title: t("ui.tune.ask_title", { fps: target }),
     body: `<p>${esc(t("ui.tune.ask_body", { fps: target }))}</p><p>${esc(t("ui.tune.ask_picture", { upscaler: boot.hardware.rtx ? "DLSS" : "FSR" }))}</p>
-      <p class="fine">${esc(t("ui.tune.ask_keep"))}</p><p class="warnbox">${esc(t("ui.tune.ask_hands"))}</p>`,
+      <p>${esc(t("ui.tune.save_pick"))}</p>
+      <div class="presets" role="radiogroup">${choices.map((c) => `<button class="preset ${c.id === "" ? "on" : ""}" role="radio" aria-checked="${c.id === ""}" data-tsave="${esc(c.id)}"><b>${esc(c.name)}</b><small>${esc(c.note)}</small></button>`).join("")}</div>
+      <div class="tsave-dl"></div>
+      <p class="fine">${esc(t("ui.tune.ask_keep"))}</p><p class="warnbox">${esc(t("ui.tune.ask_hands"))}</p><div class="err" role="alert"></div>`,
     buttons: [{ id: "cancel", label: t("ui.dlg.cancel") }, { id: "go", label: t("ui.tune.ask_start"), kind: "acc" }],
+    onOpen: (box) => {
+      const start = box.querySelector<HTMLButtonElement>('[data-m="go"]')!;
+      const dlBox = box.querySelector<HTMLElement>(".tsave-dl")!;
+      const show = () => {
+        const c = choices.find((x) => x.id === save);
+        start.disabled = !c?.ready || !!dl;
+        if (!c || c.ready) { dlBox.innerHTML = ""; return; }
+        const failed = dlFailed?.id === c.id ? `<p class="bproblem">${esc(t("ui.savecat.failed", { error: dlFailed.error }))}</p>` : "";
+        dlBox.innerHTML = `<p class="fine">${esc(t("ui.tune.save_download"))}</p><button class="btn sm acc" data-tsave-dl ${dl ? "disabled" : ""}>${esc(dlFailed?.id === c.id ? t("ui.savecat.retry") : t("ui.savecat.download", { size: size(c.size) }))}</button>${failed}`;
+        dlBox.querySelector<HTMLButtonElement>("[data-tsave-dl]")!.onclick = async () => {
+          dlBox.innerHTML = `<p class="fine" data-dl-pct>${esc(t("ui.savecat.downloading", { pct: 0 }))}</p>`;
+          start.disabled = true;
+          if (await catDownload(c.id)) {
+            c.ready = true;
+            c.note = size(c.size);
+            const b = box.querySelector<HTMLElement>(`[data-tsave="${CSS.escape(c.id)}"] small`);
+            if (b) b.textContent = c.note;
+          }
+          show();
+        };
+      };
+      box.querySelectorAll<HTMLButtonElement>("[data-tsave]").forEach((b) => (b.onclick = () => {
+        save = b.dataset.tsave!;
+        box.querySelectorAll<HTMLButtonElement>("[data-tsave]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", String(x === b)); });
+        show();
+      }));
+    },
+    onAction: (id, box) => {
+      if (id === "go" && !choices.find((x) => x.id === save)?.ready) { modalError(box, t("ui.tune.save_download")); return false; }
+    },
   });
   if (go !== "go" || tuneProg || running || starting()) return;
   await flush();
@@ -2296,7 +2351,7 @@ async function tuneStart() {
   tuneProg = { target, step: 0, steps: TUNE_STEPS.length, phase: "copying", secs: 0, runs: [] };
   render();
   try {
-    const r = demo ? demoTune("done") : await call<TuneReport>("tune_start", { target });
+    const r = demo ? demoTune("done") : await call<TuneReport>("tune_start", { target, save: save || null });
     tuneRep = r;
     tuneView = true;
   } catch (e) {
@@ -2391,7 +2446,7 @@ function demoTune(kind: string): TuneReport {
     return p;
   };
   const file = "D:\\Games\\ViCity\\logs\\tune-20261210-221500.txt";
-  const base = { target: 60, steps: 6, restoreProblems: [] as string[], file, failed: null as string | null, stopped: false };
+  const base = { target: 60, steps: 6, restoreProblems: [] as string[], file, failed: null as string | null, stopped: false, save: null as string | null };
   if (kind === "stopped") return { ...base, runs: [run(0, 41.2), run(1, 47.9)], outcome: { kept: 1, fps: 47.9, reached: false }, picks: picks(1), stopped: true };
   if (kind === "none") return { ...base, runs: [run(0, null, { endedEarly: true, secs: 131 }), run(1, null, { world: false, secs: 420 })], outcome: { kept: null, fps: null, reached: false }, picks: [] };
   if (kind === "failed") return { ...base, runs: [run(0, 52.4)], outcome: { kept: 0, fps: 52.4, reached: false }, picks: picks(0), failed: "Windows did not let vicity-engine.exe start (Access is denied.). If a security prompt or your antivirus asked about vicity-engine.exe, allow it, then press Play again.", restoreProblems: ["D:\\Games\\ViCity\\bin\\winmm.dll: The process cannot access the file because it is being used by another process."] }; // i18n-ignore: made-up data of the dev preview
@@ -2414,7 +2469,7 @@ interface BenchPass {
 interface BenchPc { cpu: string; logical_processors: number; gpu: string; gpu_memory_gb: number; driver: string; ram_gb: number; windows: string; display: string }
 interface BenchReport { passes: BenchPass[]; pc: BenchPc; version: string; stopped: boolean; restoreProblems: string[]; notWritten: string | null; text: string; dir: string }
 interface BenchProgress { pass: "standard" | "yours"; index: number; passes: number; attempt: number; phase: string; secs: number; measureS: number }
-interface BenchCheck { problem: string | null; cold: boolean }
+interface BenchCheck { problem: string | null; cold: boolean; save: string; saveMissing: boolean }
 interface BenchState { running: boolean; progress: BenchProgress | null; last: BenchReport | null; check: BenchCheck | null }
 
 /** Standard alone, or Standard and then the player's own settings. */
@@ -2454,6 +2509,7 @@ function benchIssue(code: string): string {
     case "short": return t("ui.bench.issue.short");
     case "touched": return t("ui.bench.issue.touched");
     case "verdict": return t("ui.bench.issue.verdict");
+    case "no_world": return t("ui.bench.issue.no_world");
     default: return t("ui.bench.issue.no_frames");
   }
 }
@@ -2528,7 +2584,16 @@ function benchLayer(): string {
 /** Home's card: Standard alone or with the player's settings, and the last answer. */
 function benchCard(i: number): string {
   const problem = benchCheck?.problem ?? null;
-  const can = ready() && !running && !starting() && !compiling && !tuneProg && !benchProg;
+  const missing = benchCheck?.saveMissing ?? false;
+  const can = ready() && !running && !starting() && !compiling && !tuneProg && !benchProg && !missing;
+  // The Benchmark's save, when it is not downloaded yet: its Download button, or why there is none.
+  let save = "";
+  if (missing) {
+    const e = cat?.status === "ready" ? cat.saves.find((s) => s.id === benchCheck!.save) : undefined;
+    save = !cat || catReading || cat.status === "failed" ? catStatus()
+      : !e ? `<p class="bproblem">${esc(t("ui.bench.save_not_yet"))}</p><button class="btn sm" data-cat-retry>${esc(t("ui.savecat.retry"))}</button>`
+      : `<p class="fine bsave">${esc(t("ui.bench.save_needed", { size: size(e.size) }))}</p><div class="catact">${catButton(e)}</div>`;
+  }
   const modes: [boolean, string][] = [[false, t("ui.bench.mode_standard")], [true, t("ui.bench.mode_both")]];
   const seg = `<div class="seg bseg" style="--n:2;--i:${benchYours ? 1 : 0}"><span class="thumb"></span>${modes.map(([y, label]) => `<button class="${y === benchYours ? "on" : ""}" data-bench-yours="${y ? "1" : "0"}">${esc(label)}</button>`).join("")}</div>`;
   let last = "";
@@ -2540,7 +2605,7 @@ function benchCard(i: number): string {
   return `<section class="card reveal" style="--i:${i}">
     <div class="ch"><div><h2>${esc(t("ui.bench.title"))}</h2><p class="desc">${esc(t("ui.bench.desc"))}</p></div></div>
     <div class="tune-row">${seg}<button class="btn acc" data-bench="start" ${can ? "" : "disabled"}>${ICON_GAUGE}${esc(t("ui.bench.button"))}</button></div>
-    ${problem ? `<p class="bproblem">${esc(problem)}</p>` : ""}
+    ${problem ? `<p class="bproblem">${esc(problem)}</p>` : ""}${missing ? save : ""}
     ${last}
   </section>`;
 }
@@ -2551,6 +2616,7 @@ async function benchStart() {
   const st = demo ? null : await call<BenchState>("bench_state").catch(() => null);
   if (st?.check) benchCheck = st.check;
   if (benchCheck?.problem) { render(); toast(benchCheck.problem, true); return; }
+  if (benchCheck?.saveMissing) { render(); return; }
   const yours = benchYours;
   const minutes = (yours ? 6 : 3) + (benchCheck?.cold ? 3 : 0);
   const go = await modal({
@@ -2647,6 +2713,8 @@ async function benchSync(first: boolean) {
   const st = await call<BenchState>("bench_state").catch(() => null);
   if (!st) return;
   if (st.check) benchCheck = st.check;
+  // Its save is to be downloaded: the catalogue says from where and how large.
+  if (st.check?.saveMissing && !cat) void catRead(false);
   if (st.running && !benchProg) benchProg = st.progress ?? { pass: "standard", index: 0, passes: 1, attempt: 1, phase: "copying", secs: 0, measureS: 60 };
   if (!st.running && benchProg && !benchCall) {
     benchProg = null;
@@ -2659,6 +2727,116 @@ async function benchSync(first: boolean) {
   }
   render();
 }
+
+// ---- the saves catalogue (see src-tauri/src/savecat.rs) --------------------------------------------------------
+
+interface CatSave { id: string; name: string; description: string; size: number; downloaded: boolean; benchmark: boolean }
+interface CatState { status: "ready" | "missing" | "failed"; error: string | null; saves: CatSave[] }
+interface SaveProgress { id: string; done: number; size: number }
+
+/** The saves offered for download (null: not read yet). */
+let cat: CatState | null = null;
+let catReading = false;
+/** The read under way, for a caller that needs its answer (Tune's window). */
+let catRead_: Promise<void> | null = null;
+/** The save being downloaded and how far; the last download that failed, and why. */
+let dl: SaveProgress | null = null;
+let dlFailed: { id: string; error: string } | null = null;
+
+function catRead(refresh: boolean): Promise<void> {
+  if (catRead_) return catRead_;
+  catReading = true;
+  render();
+  catRead_ = (async () => {
+    try {
+      cat = await call<CatState>("saves_catalogue", { refresh });
+    } catch (e) {
+      cat = { status: "failed", error: String(e), saves: [] };
+    } finally {
+      catReading = false;
+      catRead_ = null;
+      render();
+    }
+  })();
+  return catRead_;
+}
+
+/** Downloads the catalogue's save `id` into saves\presets; true once it is there. */
+async function catDownload(id: string): Promise<boolean> {
+  const e = cat?.saves.find((s) => s.id === id);
+  if (dl || !e) return false;
+  dl = { id, done: 0, size: e.size };
+  dlFailed = null;
+  render();
+  try {
+    cat = await call<CatState>("saves_download", { id });
+    toast(t("ui.savecat.done", { name: e.name }));
+    return true;
+  } catch (err) {
+    dlFailed = { id, error: String(err) };
+    return false;
+  } finally {
+    dl = null;
+    render();
+    // The Benchmark's card: its save may be there now.
+    void benchSync(false);
+  }
+}
+
+async function catRemove(id: string) {
+  const e = cat?.saves.find((s) => s.id === id);
+  if (!e || dl || modalOpen) return;
+  if (!(await ask(t("ui.savecat.remove_ask", { name: e.name }), { title: "ViCity", kind: "warning" }).catch(() => false))) return;
+  try {
+    cat = await call<CatState>("saves_remove", { id });
+    toast(t("ui.savecat.removed", { name: e.name }));
+  } catch (err) {
+    toast(String(err), true);
+  }
+  render();
+  void benchSync(false);
+}
+
+/** A save's Download button with its size; its progress while it downloads; why the last try failed, with Try again. */
+function catButton(e: CatSave): string {
+  if (dl?.id === e.id) {
+    const pct = dl.size ? Math.min(100, (dl.done / dl.size) * 100) : 0;
+    return `<div class="dlbar"><span data-dl-pct>${esc(t("ui.savecat.downloading", { pct: Math.floor(pct) }))}</span><div class="track"><i style="--p:${pct.toFixed(1)}%"></i></div></div>`;
+  }
+  const failed = dlFailed?.id === e.id;
+  const label = failed ? t("ui.savecat.retry") : t("ui.savecat.download", { size: size(e.size) });
+  return `<button class="btn sm acc" data-cat-dl="${esc(e.id)}" ${dl ? "disabled" : ""}>${esc(label)}</button>${failed ? `<p class="bproblem">${esc(t("ui.savecat.failed", { error: dlFailed!.error }))}</p>` : ""}`;
+}
+
+/** Why no save is listed: still reading, offline (with Try again) or nothing published yet. Empty with a list. */
+function catStatus(): string {
+  if (!cat || catReading) return `<p class="fine">${esc(t("ui.savecat.reading"))}</p>`;
+  if (cat.status === "failed") return `<p class="bproblem" title="${esc(cat.error ?? "")}">${esc(t("ui.savecat.offline"))}</p><button class="btn sm" data-cat-retry>${esc(t("ui.savecat.retry"))}</button>`;
+  if (cat.status === "missing") return `<p class="fine">${esc(t("ui.savecat.none"))}</p><button class="btn sm" data-cat-retry>${esc(t("ui.savecat.retry"))}</button>`;
+  return "";
+}
+
+/** The Saves page's list of the saves to download: each with Download, or Downloaded and Remove. */
+function catCard(i: number): string {
+  const rows = cat?.status === "ready" && !catReading
+    ? cat.saves.map((e) => `<div class="catrow"><div class="catname"><b>${esc(e.name)}${e.benchmark ? ` <span class="bbadge ok">${esc(t("ui.savecat.benchmark"))}</span>` : ""}</b><small>${esc(e.description || size(e.size))}</small></div>
+        <div class="catact">${e.downloaded ? `<span class="fine">${esc(t("ui.savecat.downloaded"))}</span><button class="btn sm" data-cat-rm="${esc(e.id)}" ${dl ? "disabled" : ""}>${esc(t("ui.savecat.remove"))}</button>` : catButton(e)}</div></div>`).join("")
+    : "";
+  return `<section class="card reveal" style="--i:${i}"><div class="ch"><div><h2>${esc(t("ui.savecat.title"))}</h2><p class="desc">${esc(t("ui.savecat.desc"))}</p></div></div>
+    ${catStatus()}${rows ? `<div class="catlist">${rows}</div>` : ""}</section>`;
+}
+
+/** The dev preview's catalogue (`?demo=bench-nosave` shows the Benchmark's card without its save). */
+// i18n-ignore-start: made-up data of the dev preview
+function demoCat(done = false): CatState {
+  return {
+    status: "ready", error: null, saves: [
+      { id: "progress-70", name: "70% story", description: "The Benchmark's save: the city at night, 70% of the story.", size: 6_200_000, downloaded: done || demoState !== "bench-nosave", benchmark: true },
+      { id: "prologue", name: "Prologue", description: "The start of the story.", size: 1_850_000, downloaded: false, benchmark: false },
+    ],
+  };
+}
+// i18n-ignore-end
 
 /** A made-up answer for the dev preview (`?demo=bench-done`). */
 // i18n-ignore-start: made-up data of the dev preview
@@ -2842,7 +3020,10 @@ function go(id: string) {
   if (id === page) return;
   page = id;
   render();
-  if (id === "saves") loadSaves();
+  if (id === "saves") {
+    loadSaves();
+    if (!cat) void catRead(false);
+  }
   if (id === "setup" && !checks) loadChecks();
   if (id === "mods") loadMods();
   if (id === "tools") loadDownloads();
@@ -2874,6 +3055,9 @@ function wire(m: HTMLElement) {
   m.querySelectorAll<HTMLButtonElement>("[data-pick]").forEach((b) => (b.onclick = pickFolder));
   m.querySelectorAll<HTMLButtonElement>("[data-files]").forEach((b) => (b.onclick = () => (b.dataset.files === "stop" ? stopFullCheck() : fullFilesCheck())));
   m.querySelectorAll<HTMLButtonElement>("[data-saves]").forEach((b) => (b.onclick = () => savesAct(b.dataset.saves!)));
+  m.querySelectorAll<HTMLButtonElement>("[data-cat-dl]").forEach((b) => (b.onclick = () => void catDownload(b.dataset.catDl!)));
+  m.querySelectorAll<HTMLButtonElement>("[data-cat-rm]").forEach((b) => (b.onclick = () => void catRemove(b.dataset.catRm!)));
+  m.querySelectorAll<HTMLButtonElement>("[data-cat-retry]").forEach((b) => (b.onclick = () => void catRead(true)));
   m.querySelectorAll<HTMLButtonElement>("[data-restore]").forEach((b) => (b.onclick = () => {
     const [kind, ...id] = b.dataset.restore!.split(":");
     restoreBackup(kind, id.join(":"));
@@ -3579,6 +3763,16 @@ async function start() {
       if (!fullCheck) return;
       fullCheck = e.payload;
       render();
+    });
+    await listen<SaveProgress>("saves-progress", (e) => {
+      if (!dl || dl.id !== e.payload.id) return;
+      const pct = (p: SaveProgress) => Math.floor((p.done / Math.max(1, p.size)) * 100);
+      const before = pct(dl);
+      dl = e.payload;
+      if (pct(dl) === before) return;
+      render();
+      // The Tune window's download (a modal render does not reach).
+      document.querySelectorAll<HTMLElement>("[data-dl-pct]").forEach((x) => (x.textContent = t("ui.savecat.downloading", { pct: pct(dl!) })));
     });
     await listen<BenchProgress>("bench-progress", (e) => {
       if (!benchProg) return;
