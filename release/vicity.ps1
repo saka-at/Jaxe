@@ -245,15 +245,18 @@ function Get-Hardware {
     }
     if (-not $vram -and $gpu.AdapterRAM) { $vram = [uint64]$gpu.AdapterRAM }
     # The primary display's refresh in Hz (0: not known), its current mode as the engine reads it (fgrate.rs), for
-    # frame generation's note (Get-Launch). WMI's CurrentRefreshRate said 480 for a 60 Hz display.
-    $hz = 0
+    # frame generation's note (Get-Launch). WMI's CurrentRefreshRate said 480 for a 60 Hz display. And the mode's
+    # height in pixels (0: not known): Screen's bounds are scaled under display scaling (a 1440p monitor at 125% says
+    # 1152 to this launcher, which is not DPI aware).
+    $hz = 0; $modeH = 0
     try {
         if (-not ('vicityLauncher.Disp' -as [type])) { Add-Type -Namespace vicityLauncher -Name Disp -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool EnumDisplaySettingsW(string d, int m, byte[] dm);' }
-        # DEVMODEW: 220 bytes, dmSize at 68, dmDisplayFrequency at 184; -1 is ENUM_CURRENT_SETTINGS.
+        # DEVMODEW: 220 bytes, dmSize at 68, dmPelsHeight at 176, dmDisplayFrequency at 184; -1 is ENUM_CURRENT_SETTINGS.
         $dm = New-Object byte[] 220; [BitConverter]::GetBytes([int16]220).CopyTo($dm, 68)
-        if ([vicityLauncher.Disp]::EnumDisplaySettingsW([System.Windows.Forms.Screen]::PrimaryScreen.DeviceName, -1, $dm)) { $hz = [BitConverter]::ToInt32($dm, 184) }
+        if ([vicityLauncher.Disp]::EnumDisplaySettingsW([System.Windows.Forms.Screen]::PrimaryScreen.DeviceName, -1, $dm)) { $hz = [BitConverter]::ToInt32($dm, 184); $modeH = [BitConverter]::ToInt32($dm, 176) }
         if ($hz -le 1) { $hz = 0 }
-    } catch { $hz = 0 }
+        if ($modeH -lt 0) { $modeH = 0 }
+    } catch { $hz = 0; $modeH = 0 }
     $gen = switch -Regex ($name) {
         'RX\s*9\d{3}' { 'RDNA4' } 'RX\s*7\d{3}' { 'RDNA3' } 'RX\s*6\d{3}' { 'RDNA2' } 'Radeon\s*(8\d{2}0S|8\d0M)' { 'RDNA3.5' } default { 'Other' }
     }
@@ -266,6 +269,7 @@ function Get-Hardware {
         Threads = [Environment]::ProcessorCount
         Cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name.Trim()
         Hz = $hz
+        ModeHeight = $modeH
     }
 }
 
@@ -598,11 +602,16 @@ function Get-Launch($hw, $s) {
     if ($console -eq 'Ultra PC') { $console = 'Series X' }   # Ultra PC runs the game's native Series X mode
     $rate = & $pick $s.FrameRate '60' '60'
     $res = & $pick $s.Resolution '1080p' '1080p'
-    if ($ultra -and $s.Resolution -eq 'Profile') { $res = '1440p' }   # Ultra: 1440p by default
+    # The monitor's height in pixels: its mode's (Get-Hardware), else Screen's (scaled under display scaling).
+    $screenH = if ($hw.ModeHeight -gt 0) { [int]$hw.ModeHeight } else { [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height }
+    # Ultra: 1440p by default where the monitor shows it, else the 1080p it does show. 1440p for a 1080p monitor drew
+    # 1.78x the pixels the monitor has (RX 9070 XT, Ultra, the Benchmark's save and spin: 43-44 fps at 1440p, 50.5 at
+    # 1080p).
+    if ($ultra -and $s.Resolution -eq 'Profile') { $res = if ($screenH -ge 1440) { '1440p' } else { '1080p' } }
     # Monitor: the primary monitor's height at 16:9, at most 4K (the game's own size). A 4K output on a 1440p
     # monitor drew 2.25x the pixels the monitor shows (RX 9070 XT spin bench: 36 fps 4K, 52 fps 1440p, same look).
     if ($res -eq 'Monitor') {
-        $h = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height
+        $h = $screenH
         $res = if ($h -ge 2160) { 'Game' } elseif ($h -ge 1440) { '1440p' } else { '1080p' }
     }
     $up = & $pick $s.Upscaler 'FSR' 'FSR'
@@ -1959,7 +1968,7 @@ play.tune|Ajustar fps (ejecuta el juego)
 play.tuneNote|Ajustar ejecuta una prueba: el juego se reinicia solo varias veces (hasta 25 min).
 play.prof.High end|Gama alta \u2014 Series X\nDetalle completo y trazado de rayos, 1080p, FSR 4 nativo (solo antialiasing), tope de 60 fps. Para tarjetas de 12 GB+ y 24 GB+ de RAM.
 play.prof.Low end|Gama baja \u2014 Series S\n1080p, FSR Performance (mitad de tama\u00f1o), 60 fps, menos detalle del mundo, sombras y memoria de texturas. Para tarjetas de 8 GB+ / 16 GB+ de RAM.
-play.prof.Ultra|\u2605 Ultra \u2014 PC al m\u00e1ximo\nSeries X al m\u00e1ximo: 1440p, FSR Ultra Quality (0.77x), 60 fps, trazado de rayos completo y detalle ultra. Recomendado para 16 GB+ de VRAM / 32 GB+ de RAM.
+play.prof.Ultra|\u2605 Ultra \u2014 PC al m\u00e1ximo\nSeries X al m\u00e1ximo: 1440p (1080p en un monitor menor), FSR Ultra Quality (0.77x), 60 fps, trazado de rayos completo y detalle ultra. Recomendado para 16 GB+ de VRAM / 32 GB+ de RAM.
 page.Play.title|Jugar
 page.Play.sub|Tu PC, la carpeta del juego y el perfil.
 page.Graphics.title|Gr\u00e1ficos
@@ -2275,7 +2284,7 @@ play.tune|Optimiser pour ces FPS (lance le jeu)
 play.tuneNote|L'optimisation lance un benchmark : le jeu red\u00e9marre plusieurs fois tout seul (jusqu'\u00e0 25 min).
 play.prof.High end|Haut de gamme \u2014 Series X\nD\u00e9tail complet et ray tracing, 1080p, FSR 4 en taille native (anti-aliasing seul), limite de 60 FPS. Pour cartes de 12 Go+ et 24 Go+ de RAM.
 play.prof.Low end|Entr\u00e9e de gamme \u2014 Series S\n1080p, FSR Performance (demi-taille), 60 FPS, d\u00e9tail du monde, ombres et m\u00e9moire de textures r\u00e9duits. Pour cartes de 8 Go+ / 16 Go+ de RAM.
-play.prof.Ultra|\u2605 Ultra \u2014 PC au maximum\nSeries X au maximum : 1440p, FSR Ultra Quality (0.77x), 60 FPS, ray tracing complet et d\u00e9tail ultra. Recommand\u00e9 pour 16 Go+ de VRAM / 32 Go+ de RAM.
+play.prof.Ultra|\u2605 Ultra \u2014 PC au maximum\nSeries X au maximum : 1440p (1080p sur un \u00e9cran plus petit), FSR Ultra Quality (0.77x), 60 FPS, ray tracing complet et d\u00e9tail ultra. Recommand\u00e9 pour 16 Go+ de VRAM / 32 Go+ de RAM.
 page.Play.title|Jouer
 page.Play.sub|Votre PC, le dossier du jeu et le profil.
 page.Graphics.title|Graphismes
@@ -2591,7 +2600,7 @@ play.tune|Ajustar FPS (executa o jogo)
 play.tuneNote|Ajustar executa um benchmark: o jogo reinicia sozinho v\u00e1rias vezes (at\u00e9 25 min).
 play.prof.High end|Alto desempenho \u2014 Series X\nDetalhe total e ray tracing, 1080p, FSR 4 em tamanho nativo (s\u00f3 antialiasing), limite de 60 FPS. Para placas de 12 GB+ e 24 GB+ de RAM.
 play.prof.Low end|Baixo desempenho \u2014 Series S\n1080p, FSR Performance (metade do tamanho), 60 FPS, menos detalhe do mundo, sombras e mem\u00f3ria de texturas. Para placas de 8 GB+ / 16 GB+ de RAM.
-play.prof.Ultra|\u2605 Ultra \u2014 PC no m\u00e1ximo\nSeries X no m\u00e1ximo: 1440p, FSR Ultra Quality (0.77x), 60 FPS, ray tracing completo e detalhe ultra. Recomendado para 16 GB+ de VRAM / 32 GB+ de RAM.
+play.prof.Ultra|\u2605 Ultra \u2014 PC no m\u00e1ximo\nSeries X no m\u00e1ximo: 1440p (1080p num monitor menor), FSR Ultra Quality (0.77x), 60 FPS, ray tracing completo e detalhe ultra. Recomendado para 16 GB+ de VRAM / 32 GB+ de RAM.
 page.Play.title|Jogar
 page.Play.sub|Seu PC, a pasta do jogo e o perfil.
 page.Graphics.title|Gr\u00e1ficos
@@ -2907,7 +2916,7 @@ play.tune|\u6309\u6b64\u5e27\u7387\u8c03\u4f18\uff08\u4f1a\u8fd0\u884c\u6e38\u62
 play.tuneNote|\u8c03\u4f18\u4f1a\u8fd0\u884c\u57fa\u51c6\u6d4b\u8bd5\uff1a\u6e38\u620f\u4f1a\u81ea\u52a8\u91cd\u542f\u591a\u6b21\uff08\u6700\u957f 25 \u5206\u949f\uff09\u3002
 play.prof.High end|\u9ad8\u7aef \u2014 Series X\n\u6e38\u620f\u5b8c\u6574\u7ec6\u8282\u4e0e\u5149\u7ebf\u8ffd\u8e2a\uff0c1080p\uff0cFSR 4 \u539f\u751f\u5c3a\u5bf8\uff08\u4ec5\u6297\u952f\u9f7f\uff09\uff0c60 fps \u4e0a\u9650\u3002\u9002\u7528\u4e8e 12 GB+ \u663e\u5361\u300124 GB+ \u5185\u5b58\u3002
 play.prof.Low end|\u5165\u95e8 \u2014 Series S\n1080p\uff0cFSR Performance\uff08\u534a\u5c3a\u5bf8\uff09\uff0c60 fps\uff0c\u964d\u4f4e\u4e16\u754c\u7ec6\u8282\u3001\u9634\u5f71\u548c\u7eb9\u7406\u5185\u5b58\u3002\u9002\u7528\u4e8e 8 GB+ \u663e\u5361 / 16 GB+ \u5185\u5b58\u3002
-play.prof.Ultra|\u2605 Ultra \u2014 \u6ee1\u914d\u7535\u8111\nSeries X \u62c9\u6ee1\uff1a1440p\uff0cFSR Ultra Quality (0.77x)\uff0c60 fps\uff0c\u5b8c\u6574\u5149\u7ebf\u8ffd\u8e2a\u4e0e\u8d85\u9ad8\u7ec6\u8282\u3002\u63a8\u8350 16 GB+ \u663e\u5b58 / 32 GB+ \u5185\u5b58\u3002
+play.prof.Ultra|\u2605 Ultra \u2014 \u6ee1\u914d\u7535\u8111\nSeries X \u62c9\u6ee1\uff1a1440p\uff08\u8f83\u5c0f\u7684\u663e\u793a\u5668\u4e0a\u4e3a 1080p\uff09\uff0cFSR Ultra Quality (0.77x)\uff0c60 fps\uff0c\u5b8c\u6574\u5149\u7ebf\u8ffd\u8e2a\u4e0e\u8d85\u9ad8\u7ec6\u8282\u3002\u63a8\u8350 16 GB+ \u663e\u5b58 / 32 GB+ \u5185\u5b58\u3002
 page.Play.title|\u5f00\u59cb
 page.Play.sub|\u4f60\u7684\u7535\u8111\u3001\u6e38\u620f\u6587\u4ef6\u5939\u548c\u914d\u7f6e\u6863\u3002
 page.Graphics.title|\u56fe\u5f62
@@ -3226,7 +3235,7 @@ play.tune|\u4f9d\u6b64\u5e40\u7387\u8abf\u6821\uff08\u6703\u57f7\u884c\u904a\u62
 play.tuneNote|\u8abf\u6821\u6703\u57f7\u884c\u57fa\u6e96\u6e2c\u8a66\uff1a\u904a\u6232\u6703\u81ea\u52d5\u91cd\u65b0\u555f\u52d5\u591a\u6b21\uff08\u6700\u9577 25 \u5206\u9418\uff09\u3002
 play.prof.High end|\u9ad8\u968e \u2014 Series X\n\u904a\u6232\u5b8c\u6574\u7d30\u7bc0\u8207\u5149\u7dda\u8ffd\u8e64\uff0c1080p\uff0cFSR 4 \u539f\u751f\u5c3a\u5bf8\uff08\u50c5\u6297\u92f8\u9f52\uff09\uff0c60 fps \u4e0a\u9650\u3002\u9069\u7528\u65bc 12 GB+ \u986f\u793a\u5361\u300124 GB+ \u8a18\u61b6\u9ad4\u3002
 play.prof.Low end|\u5165\u9580 \u2014 Series S\n1080p\uff0cFSR Performance\uff08\u534a\u5c3a\u5bf8\uff09\uff0c60 fps\uff0c\u964d\u4f4e\u4e16\u754c\u7d30\u7bc0\u3001\u9670\u5f71\u548c\u6750\u8cea\u8a18\u61b6\u9ad4\u3002\u9069\u7528\u65bc 8 GB+ \u986f\u793a\u5361 / 16 GB+ \u8a18\u61b6\u9ad4\u3002
-play.prof.Ultra|\u2605 Ultra \u2014 \u6eff\u914d\u96fb\u8166\nSeries X \u5168\u958b\uff1a1440p\uff0cFSR Ultra Quality (0.77x)\uff0c60 fps\uff0c\u5b8c\u6574\u5149\u7dda\u8ffd\u8e64\u8207\u8d85\u9ad8\u7d30\u7bc0\u3002\u5efa\u8b70 16 GB+ \u986f\u793a\u8a18\u61b6\u9ad4 / 32 GB+ \u8a18\u61b6\u9ad4\u3002
+play.prof.Ultra|\u2605 Ultra \u2014 \u6eff\u914d\u96fb\u8166\nSeries X \u5168\u958b\uff1a1440p\uff08\u8f03\u5c0f\u7684\u986f\u793a\u5668\u4e0a\u70ba 1080p\uff09\uff0cFSR Ultra Quality (0.77x)\uff0c60 fps\uff0c\u5b8c\u6574\u5149\u7dda\u8ffd\u8e64\u8207\u8d85\u9ad8\u7d30\u7bc0\u3002\u5efa\u8b70 16 GB+ \u986f\u793a\u8a18\u61b6\u9ad4 / 32 GB+ \u8a18\u61b6\u9ad4\u3002
 page.Play.title|\u958b\u59cb
 page.Play.sub|\u4f60\u7684\u96fb\u8166\u3001\u904a\u6232\u8cc7\u6599\u593e\u548c\u8a2d\u5b9a\u6a94\u3002
 page.Graphics.title|\u5716\u5f62
@@ -3546,7 +3555,7 @@ play.tune|\uc774 FPS\uc5d0 \ub9de\uac8c \ud29c\ub2dd (\uac8c\uc784 \uc2e4\ud589)
 play.tuneNote|\ud29c\ub2dd\uc740 \ubca4\uce58\ub9c8\ud06c\ub97c \uc2e4\ud589\ud569\ub2c8\ub2e4. \uac8c\uc784\uc774 \uc5ec\ub7ec \ubc88 \uc790\ub3d9\uc73c\ub85c \uc7ac\uc2dc\uc791\ub429\ub2c8\ub2e4(\ucd5c\ub300 25\ubd84).
 play.prof.High end|\ud558\uc774\uc5d4\ub4dc \u2014 Series X\n\uac8c\uc784\uc758 \uc804\uccb4 \ub514\ud14c\uc77c\uacfc \ub808\uc774 \ud2b8\ub808\uc774\uc2f1, 1080p, FSR 4 \ub124\uc774\ud2f0\ube0c \ud06c\uae30(\uc548\ud2f0\uc568\ub9ac\uc5b4\uc2f1\ub9cc), 60 fps \uc81c\ud55c. VRAM 12 GB+ \uadf8\ub798\ud53d\uce74\ub4dc, RAM 24 GB+ \ub300\uc0c1.
 play.prof.Low end|\ub85c\uc6b0\uc5d4\ub4dc \u2014 Series S\n1080p, FSR Performance(\uc808\ubc18 \ud06c\uae30), 60 fps, \uc6d4\ub4dc \ub514\ud14c\uc77c\u00b7\uadf8\ub9bc\uc790\u00b7\ud14d\uc2a4\ucc98 \uba54\ubaa8\ub9ac \ub0ae\ucda4. VRAM 8 GB+ \uadf8\ub798\ud53d\uce74\ub4dc / RAM 16 GB+ \ub300\uc0c1.
-play.prof.Ultra|\u2605 Ultra \u2014 \ud480\uc635\uc158 PC\nSeries X \ucd5c\ub300\uce58: 1440p, FSR Ultra Quality (0.77x), 60 fps, \ud480 \ub808\uc774 \ud2b8\ub808\uc774\uc2f1\uacfc \uc6b8\ud2b8\ub77c \ub514\ud14c\uc77c. VRAM 16 GB+ / RAM 32 GB+ \uad8c\uc7a5.
+play.prof.Ultra|\u2605 Ultra \u2014 \ud480\uc635\uc158 PC\nSeries X \ucd5c\ub300\uce58: 1440p (\ub354 \uc791\uc740 \ubaa8\ub2c8\ud130\uc5d0\uc11c\ub294 1080p), FSR Ultra Quality (0.77x), 60 fps, \ud480 \ub808\uc774 \ud2b8\ub808\uc774\uc2f1\uacfc \uc6b8\ud2b8\ub77c \ub514\ud14c\uc77c. VRAM 16 GB+ / RAM 32 GB+ \uad8c\uc7a5.
 page.Play.title|\ud50c\ub808\uc774
 page.Play.sub|\ub0b4 PC, \uac8c\uc784 \ud3f4\ub354, \ud504\ub85c\ud544.
 page.Graphics.title|\uadf8\ub798\ud53d
@@ -3865,7 +3874,7 @@ play.tune|\u3053\u306eFPS\u306b\u5408\u308f\u305b\u3066\u8abf\u6574\uff08\u30b2\
 play.tuneNote|\u8abf\u6574\u306f\u30d9\u30f3\u30c1\u30de\u30fc\u30af\u3092\u5b9f\u884c\u3057\u307e\u3059\u3002\u30b2\u30fc\u30e0\u304c\u81ea\u52d5\u3067\u4f55\u5ea6\u304b\u518d\u8d77\u52d5\u3057\u307e\u3059\uff08\u6700\u592725\u5206\uff09\u3002
 play.prof.High end|\u30cf\u30a4\u30a8\u30f3\u30c9 \u2014 Series X\n\u30b2\u30fc\u30e0\u672c\u6765\u306e\u30d5\u30eb\u30c7\u30a3\u30c6\u30fc\u30eb\u3068\u30ec\u30a4\u30c8\u30ec\u30fc\u30b7\u30f3\u30b0\u30011080p\u3001FSR 4 \u30cd\u30a4\u30c6\u30a3\u30d6\u30b5\u30a4\u30ba\uff08\u30a2\u30f3\u30c1\u30a8\u30a4\u30ea\u30a2\u30b9\u306e\u307f\uff09\u300160 fps \u4e0a\u9650\u3002VRAM 12 GB+ \u306e\u30ab\u30fc\u30c9\u3001RAM 24 GB+ \u5411\u3051\u3002
 play.prof.Low end|\u30ed\u30fc\u30a8\u30f3\u30c9 \u2014 Series S\n1080p\u3001FSR Performance\uff08\u534a\u5206\u306e\u30b5\u30a4\u30ba\uff09\u300160 fps\u3001\u30ef\u30fc\u30eb\u30c9\u8a73\u7d30\u30fb\u5f71\u30fb\u30c6\u30af\u30b9\u30c1\u30e3\u30e1\u30e2\u30ea\u3092\u6291\u3048\u3081\u3002VRAM 8 GB+ \u306e\u30ab\u30fc\u30c9 / RAM 16 GB+ \u5411\u3051\u3002
-play.prof.Ultra|\u2605 Ultra \u2014 \u30d5\u30eb\u30b9\u30da\u30c3\u30afPC\nSeries X \u3092\u6700\u5927\u8a2d\u5b9a\u306b\uff1a1440p\u3001FSR Ultra Quality (0.77x)\u300160 fps\u3001\u30d5\u30eb\u30ec\u30a4\u30c8\u30ec\u30fc\u30b7\u30f3\u30b0\u3068\u30a6\u30eb\u30c8\u30e9\u8a73\u7d30\u3002VRAM 16 GB+ / RAM 32 GB+ \u63a8\u5968\u3002
+play.prof.Ultra|\u2605 Ultra \u2014 \u30d5\u30eb\u30b9\u30da\u30c3\u30afPC\nSeries X \u3092\u6700\u5927\u8a2d\u5b9a\u306b\uff1a1440p\uff08\u5c0f\u3055\u3044\u30e2\u30cb\u30bf\u30fc\u3067\u306f 1080p\uff09\u3001FSR Ultra Quality (0.77x)\u300160 fps\u3001\u30d5\u30eb\u30ec\u30a4\u30c8\u30ec\u30fc\u30b7\u30f3\u30b0\u3068\u30a6\u30eb\u30c8\u30e9\u8a73\u7d30\u3002VRAM 16 GB+ / RAM 32 GB+ \u63a8\u5968\u3002
 page.Play.title|\u30d7\u30ec\u30a4
 page.Play.sub|\u304a\u4f7f\u3044\u306ePC\u3001\u30b2\u30fc\u30e0\u30d5\u30a9\u30eb\u30c0\u3001\u30d7\u30ed\u30d5\u30a1\u30a4\u30eb\u3002
 page.Graphics.title|\u30b0\u30e9\u30d5\u30a3\u30c3\u30af
@@ -4185,7 +4194,7 @@ play.tune|\u041d\u0430\u0441\u0442\u0440\u043e\u0438\u0442\u044c \u043f\u043e\u0
 play.tuneNote|\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0430 \u0437\u0430\u043f\u0443\u0441\u043a\u0430\u0435\u0442 \u0431\u0435\u043d\u0447\u043c\u0430\u0440\u043a: \u0438\u0433\u0440\u0430 \u0441\u0430\u043c\u0430 \u043f\u0435\u0440\u0435\u0437\u0430\u043f\u0443\u0441\u0442\u0438\u0442\u0441\u044f \u043d\u0435\u0441\u043a\u043e\u043b\u044c\u043a\u043e \u0440\u0430\u0437 (\u0434\u043e 25 \u043c\u0438\u043d\u0443\u0442).
 play.prof.High end|\u0422\u043e\u043f-\u0443\u0440\u043e\u0432\u0435\u043d\u044c \u2014 Series X\n\u041f\u043e\u043b\u043d\u0430\u044f \u0434\u0435\u0442\u0430\u043b\u0438\u0437\u0430\u0446\u0438\u044f \u0438 \u0442\u0440\u0430\u0441\u0441\u0438\u0440\u043e\u0432\u043a\u0430 \u043b\u0443\u0447\u0435\u0439, 1080p, FSR 4 Quality, 60 fps. \u041e\u0442 12 \u0413\u0411 VRAM \u0438 24 \u0413\u0411 \u041e\u0417\u0423.
 play.prof.Low end|\u0411\u044e\u0434\u0436\u0435\u0442\u043d\u044b\u0439 \u2014 Series S\n1080p, FSR Performance (\u043f\u043e\u043b\u043e\u0432\u0438\u043d\u0430 \u0440\u0430\u0437\u043c\u0435\u0440\u0430), 60 fps, \u0441\u043d\u0438\u0436\u0435\u043d\u043d\u0430\u044f \u0434\u0435\u0442\u0430\u043b\u0438\u0437\u0430\u0446\u0438\u044f \u043c\u0438\u0440\u0430, \u0442\u0435\u043d\u0435\u0439 \u0438 \u043f\u0430\u043c\u044f\u0442\u0438 \u0442\u0435\u043a\u0441\u0442\u0443\u0440. \u0414\u043b\u044f \u0432\u0438\u0434\u0435\u043e\u043a\u0430\u0440\u0442 \u043e\u0442 8 GB, \u041e\u0417\u0423 \u043e\u0442 16 GB.
-play.prof.Ultra|\u2605 Ultra \u2014 \u041c\u0430\u043a\u0441\u0438\u043c\u0430\u043b\u044c\u043d\u044b\u0439 \u041f\u041a\nSeries X \u043d\u0430 \u043c\u0430\u043a\u0441\u0438\u043c\u0443\u043c\u0435: 1440p, FSR Ultra Quality (0.77x), 60 fps, \u043f\u043e\u043b\u043d\u0430\u044f \u0442\u0440\u0430\u0441\u0441\u0438\u0440\u043e\u0432\u043a\u0430 \u043b\u0443\u0447\u0435\u0439 \u0438 \u0443\u043b\u044c\u0442\u0440\u0430-\u0434\u0435\u0442\u0430\u043b\u0438\u0437\u0430\u0446\u0438\u044f. \u0420\u0435\u043a\u043e\u043c\u0435\u043d\u0434\u0443\u0435\u0442\u0441\u044f \u043e\u0442 16 GB \u0432\u0438\u0434\u0435\u043e\u043f\u0430\u043c\u044f\u0442\u0438 \u0438 32 GB \u041e\u0417\u0423.
+play.prof.Ultra|\u2605 Ultra \u2014 \u041c\u0430\u043a\u0441\u0438\u043c\u0430\u043b\u044c\u043d\u044b\u0439 \u041f\u041a\nSeries X \u043d\u0430 \u043c\u0430\u043a\u0441\u0438\u043c\u0443\u043c\u0435: 1440p (1080p \u043d\u0430 \u043c\u043e\u043d\u0438\u0442\u043e\u0440\u0435 \u043f\u043e\u043c\u0435\u043d\u044c\u0448\u0435), FSR Ultra Quality (0.77x), 60 fps, \u043f\u043e\u043b\u043d\u0430\u044f \u0442\u0440\u0430\u0441\u0441\u0438\u0440\u043e\u0432\u043a\u0430 \u043b\u0443\u0447\u0435\u0439 \u0438 \u0443\u043b\u044c\u0442\u0440\u0430-\u0434\u0435\u0442\u0430\u043b\u0438\u0437\u0430\u0446\u0438\u044f. \u0420\u0435\u043a\u043e\u043c\u0435\u043d\u0434\u0443\u0435\u0442\u0441\u044f \u043e\u0442 16 GB \u0432\u0438\u0434\u0435\u043e\u043f\u0430\u043c\u044f\u0442\u0438 \u0438 32 GB \u041e\u0417\u0423.
 page.Play.title|\u0418\u0433\u0440\u0430\u0442\u044c
 page.Play.sub|\u0412\u0430\u0448 \u041f\u041a, \u043f\u0430\u043f\u043a\u0430 \u0438\u0433\u0440\u044b \u0438 \u043f\u0440\u043e\u0444\u0438\u043b\u044c.
 page.Graphics.title|\u0413\u0440\u0430\u0444\u0438\u043a\u0430
@@ -4504,7 +4513,7 @@ play.tune|Auf diese FPS abstimmen (startet das Spiel)
 play.tuneNote|Das Abstimmen startet einen Benchmark: Das Spiel startet mehrmals selbst neu (bis zu 25 Min.).
 play.prof.High end|High End \u2014 Series X\nVolle Spieldetails und Raytracing, 1080p, FSR 4 in nativer Gr\u00f6\u00dfe (nur Kantengl\u00e4ttung), 60-fps-Limit. F\u00fcr Karten ab 12 GB, ab 24 GB RAM.
 play.prof.Low end|Low End \u2014 Series S\n1080p, FSR Performance (halbe Gr\u00f6\u00dfe), 60 fps, weniger Weltdetails, Schatten und Texturspeicher. F\u00fcr Karten ab 8 GB, ab 16 GB RAM.
-play.prof.Ultra|\u2605 Ultra \u2014 Maximaler PC\nSeries X voll aufgedreht: 1440p, FSR Ultra Quality (0.77x), 60 fps, volles Raytracing und Ultra-Details. Empfohlen ab 16 GB VRAM / 32 GB RAM.
+play.prof.Ultra|\u2605 Ultra \u2014 Maximaler PC\nSeries X voll aufgedreht: 1440p (1080p auf einem kleineren Monitor), FSR Ultra Quality (0.77x), 60 fps, volles Raytracing und Ultra-Details. Empfohlen ab 16 GB VRAM / 32 GB RAM.
 page.Play.title|Spielen
 page.Play.sub|Dein PC, der Spielordner und das Profil.
 page.Graphics.title|Grafik
@@ -4825,7 +4834,7 @@ play.tune|Bu fps i\u00e7in ayarla (oyunu \u00e7al\u0131\u015ft\u0131r\u0131r)
 play.tuneNote|Ayarlama bir k\u0131yaslama \u00e7al\u0131\u015ft\u0131r\u0131r: oyun kendili\u011finden birka\u00e7 kez yeniden ba\u015flar (en fazla 25 dk).
 play.prof.High end|\u00dcst Seviye \u2014 Series X\nTam ayr\u0131nt\u0131 ve \u0131\u015f\u0131n izleme, 1080p, yerel FSR 4 (yaln\u0131zca anti-aliasing), 60 fps s\u0131n\u0131r\u0131. 12 GB+ ekran kartlar\u0131 ve 24 GB+ RAM i\u00e7in.
 play.prof.Low end|Alt Seviye \u2014 Series S\n1080p, FSR Performance (yar\u0131 boyut), 60 fps, daha az d\u00fcnya ayr\u0131nt\u0131s\u0131, g\u00f6lge ve doku belle\u011fi. 8 GB+ ekran kartlar\u0131 / 16 GB+ RAM i\u00e7in.
-play.prof.Ultra|\u2605 Ultra \u2014 Maksimum PC\nMaksimuma ayarl\u0131 Series X: 1440p, FSR Ultra Quality (0.77x), 60 fps, tam \u0131\u015f\u0131n izleme ve ultra ayr\u0131nt\u0131. 16 GB+ VRAM / 32 GB+ RAM \u00f6nerilir.
+play.prof.Ultra|\u2605 Ultra \u2014 Maksimum PC\nMaksimuma ayarl\u0131 Series X: 1440p (daha k\u00fc\u00e7\u00fck bir monit\u00f6rde 1080p), FSR Ultra Quality (0.77x), 60 fps, tam \u0131\u015f\u0131n izleme ve ultra ayr\u0131nt\u0131. 16 GB+ VRAM / 32 GB+ RAM \u00f6nerilir.
 page.Play.title|Oyna
 page.Play.sub|Bilgisayar\u0131n, oyun klas\u00f6r\u00fc ve profil.
 page.Graphics.title|Grafik
@@ -5847,9 +5856,9 @@ function Update-UiFonts($scale, $pageW = 720) {
 # ---- help texts (shown in the help panel while the mouse is over a setting) ----
 $help = @{
     Console        = "What the game thinks it runs on. Series X: full detail (12 GB+ cards, 24 GB+ RAM). Series S: less memory and GPU time (8 GB+ cards, 16 GB+ RAM). Ultra (Maxed PC): Series X maxed out (16 GB+ VRAM, 32 GB+ RAM). Ray tracing stays on with all: the game needs it for its lighting.`nProfile: X with High end or Ultra, S with Low end. Takes effect at the next start."
-    Resolution     = "The size the game renders its picture and HUD at.`nGame: its own (4K on Series X). Lower sizes are faster. Monitor: this monitor's size (1440p on a 1440p monitor, at most 4K). Profile: Monitor with High end, 1080p with Low end."
+    Resolution     = "The size the game renders its picture and HUD at.`nGame: its own (4K on Series X). Lower sizes are faster. Monitor: this monitor's size (1440p on a 1440p monitor, at most 4K). Profile: 1080p with High end and Low end; with Ultra 1440p, or 1080p on a monitor smaller than 1440p."
     Upscaler       = "What scales the rendered picture up to the output.`nProfile: DLSS on GeForce RTX cards, FSR on every other card. Game: the game's own built-in FSR. DLSS: NVIDIA DLSS (GeForce RTX only; downloaded from NVIDIA the first time, about 60 MB; other cards get FSR). FSR: AMD FSR 4 (ML) on RX 9000 series, or FSR 3.1 on RX 6000/7000, NVIDIA, and Intel cards. XeSS: Intel XeSS (sharpest on Intel Arc, runs on any card). Off: native output with no upscaling.`nFrame generation FSR 2x works with DLSS, FSR or XeSS; the other frame generation picks need FSR or XeSS (DLSS switches to FSR then)."
-    UpscaleQuality = "Internal render resolution scale before DLSS, FSR or XeSS upscaling:`n- Native (1.0x): Full output resolution (anti-aliasing only $([char]0x2014) sharpest image, highest GPU cost)`n- Ultra Quality (0.77x / 1.3x scale): Near-native clarity with a modest FPS boost`n- Quality (0.67x / 1.5x scale): 2/3 per axis (1440p -> 960p, 4K -> 1440p) $([char]0x2014) best balance`n- Balanced (0.58x / 1.72x scale): Good middle ground for demanding scenes`n- Performance (0.50x / 2.0x scale): Half resolution per axis (1080p -> 540p, 4K -> 1080p)`n- Ultra Performance (0.33x / 3.0x scale): One-third per axis $([char]0x2014) maximum FPS, softest image`nOnly active when Upscaler is DLSS, FSR or XeSS (Native with DLSS is DLAA). Profile default: Native at 1080p, Quality above 1080p on High end; Performance on Low end."
+    UpscaleQuality = "Internal render resolution scale before DLSS, FSR or XeSS upscaling:`n- Native (1.0x): Full output resolution (anti-aliasing only $([char]0x2014) sharpest image, highest GPU cost)`n- Ultra Quality (0.77x / 1.3x scale): Near-native clarity with a modest FPS boost`n- Quality (0.67x / 1.5x scale): 2/3 per axis (1440p -> 960p, 4K -> 1440p) $([char]0x2014) best balance`n- Balanced (0.58x / 1.72x scale): Good middle ground for demanding scenes`n- Performance (0.50x / 2.0x scale): Half resolution per axis (1080p -> 540p, 4K -> 1080p)`n- Ultra Performance (0.33x / 3.0x scale): One-third per axis $([char]0x2014) maximum FPS, softest image`nOnly active when Upscaler is DLSS, FSR or XeSS (Native with DLSS is DLAA). Profile default: Quality on High end, Ultra Quality on Ultra, Performance on Low end."
     FsrVersion     = "Selects the AMD FidelityFX Super Resolution version used by FSR upscaling and FSR 2x frame generation.`nAuto: Uses FSR 4 on RX 9000 GPUs and FSR 3.1 on all other GPUs. Picking 3.1 on an RX 9000 forces the lighter analytical shader path if you want higher FPS over ML reconstruction."
     FrameRate      = "The frame-rate cap. The game runs at normal speed at any frame rate (its timers follow real time).`n60: default. Uncapped: as fast as the PC can. 30 game, 60 shown: the game at 30 and FSR frame generation to 60 (smoother on weak PCs).`nProfile: 60."
     FrameGen       = "Extra generated frames between the game's own: smoother motion, not faster game speed or input. Use only from about 40 real fps up; below that it smears.`nFSR 2x / XeSS 2x: any card. XeSS 3x / 4x: Intel Arc only (other cards get 2x). XeSS 3x / 4x (OptiScaler): any card via OptiFG -> XeFG with XeLL low latency (Insert opens menu). ANR 2x / 3x / 4x (OptiScaler): Apex Neural Rendering FG, downloaded on demand, any card. MV 2x (experimental): the engine's own, from the game's motion vectors, any card; new, not yet tuned on this game.`nTurns FSR on if the upscaler is Game. Turns Anti-Lag 2 off."
@@ -6580,7 +6589,7 @@ $pPl.Controls.Add($lblProfile)
 $profCards = @(
     @{ K = 'High end'; T = "High End $([char]0x2014) Series X`nThe game's full detail and ray tracing, 1080p, FSR Quality, 60 fps cap. For 12 GB+ cards, 24 GB+ RAM."; X = 32; Y = 332; W = 322; H = 112 }
     @{ K = 'Low end'; T = "Low End $([char]0x2014) Series S`n1080p, FSR Performance (half size), 60 fps, lower world detail, shadows and texture memory. For 8 GB+ cards / 16 GB+ RAM."; X = 366; Y = 332; W = 322; H = 112 }
-    @{ K = 'Ultra'; T = "$([char]0x2605) Ultra $([char]0x2014) Maxed PC`nSeries X maxed out: 1440p, FSR Ultra Quality (0.77x), 60 fps, full ray tracing and ultra detail. Recommended for 16 GB+ VRAM / 32 GB+ RAM."; X = 32; Y = 452; W = 656; H = 94 }
+    @{ K = 'Ultra'; T = "$([char]0x2605) Ultra $([char]0x2014) Maxed PC`nSeries X maxed out: 1440p (1080p on a smaller monitor), FSR Ultra Quality (0.77x), 60 fps, full ray tracing and ultra detail. Recommended for 16 GB+ VRAM / 32 GB+ RAM."; X = 32; Y = 452; W = 656; H = 94 }
 )
 $profBtns = @()
 foreach ($pr in $profCards) {

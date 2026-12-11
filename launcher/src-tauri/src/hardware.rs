@@ -24,6 +24,9 @@ pub struct Hardware {
     pub monitor_height: u32,
     /// The primary display's refresh in Hz, its current mode (0: not known).
     pub monitor_hz: u32,
+    /// The primary display's height in pixels, its current mode (0: not known). `monitor_height` is what Windows
+    /// tells a program that is not DPI aware: under display scaling a 1440p monitor at 125% reads 1152 there.
+    pub mode_height: u32,
 }
 
 /// What Auto picks on this PC and why, one line per reason.
@@ -391,7 +394,7 @@ pub fn detect() -> Hardware {
         }
         hw.monitor_width = GetSystemMetrics(SM_CXSCREEN).max(0) as u32;
         hw.monitor_height = GetSystemMetrics(SM_CYSCREEN).max(0) as u32;
-        hw.monitor_hz = refresh_hz();
+        (hw.monitor_hz, hw.mode_height) = current_mode();
     }
     hw.family = generation(&hw.gpu).to_owned();
     hw.rtx = is_rtx(&hw.gpu);
@@ -400,10 +403,11 @@ pub fn detect() -> Hardware {
     hw
 }
 
-/// The primary display's refresh in Hz, its current mode as the engine reads it (`vicity-gpu`'s `fgrate`); 0 when
-/// not known (Windows' 0 and 1 are the hardware's default). WMI's CurrentRefreshRate said 480 for a 60 Hz display.
+/// The primary display's current mode: its refresh in Hz as the engine reads it (`vicity-gpu`'s `fgrate`; 0 when not
+/// known: Windows' 0 and 1 are the hardware's default; WMI's CurrentRefreshRate said 480 for a 60 Hz display) and its
+/// height in pixels (0 when not known), whatever the display scaling.
 #[cfg(windows)]
-fn refresh_hz() -> u32 {
+fn current_mode() -> (u32, u32) {
     use windows::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
     let mut mode = DEVMODEW {
         dmSize: size_of::<DEVMODEW>() as u16,
@@ -417,11 +421,15 @@ fn refresh_hz() -> u32 {
             &mut mode,
         )
     };
-    if ok.as_bool() && mode.dmDisplayFrequency > 1 {
+    if !ok.as_bool() {
+        return (0, 0);
+    }
+    let hz = if mode.dmDisplayFrequency > 1 {
         mode.dmDisplayFrequency
     } else {
         0
-    }
+    };
+    (hz, mode.dmPelsHeight)
 }
 
 #[cfg(windows)]

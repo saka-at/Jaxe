@@ -180,6 +180,9 @@ pub struct Ctx {
     pub monitor_height: u32,
     /// The primary display's refresh in Hz (0: not known), for frame generation's note.
     pub monitor_hz: u32,
+    /// The primary display's height in pixels, its current mode (0: not known): for the sizes picked by the
+    /// monitor's height (Monitor, Ultra), which display scaling must not lower.
+    pub mode_height: u32,
     /// `version.txt` as it is (VICITY_RELEASE).
     pub release: String,
     /// Where the ultrawide mod is (VICITY_ULTRAWIDE_DLL).
@@ -536,11 +539,24 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     // i18n-ignore-end
     let rate = pick(s.get("FrameRate"), "60", "60");
     let mut res = pick(s.get("Resolution"), "1080p", "1080p");
+    // The monitor's height in pixels: its mode's, else what Windows says (scaled under display scaling).
+    let screen_h = if ctx.mode_height > 0 {
+        ctx.mode_height
+    } else {
+        ctx.monitor_height
+    };
+    // Ultra: 1440p where the monitor shows it, else 1080p (1440p for a 1080p monitor drew 1.78x its pixels for
+    // nothing). A monitor not read keeps 1440p.
     if ultra && is(s.get("Resolution"), "Profile") {
-        res = "1440p".into();
+        res = if screen_h == 0 || screen_h >= 1440 {
+            "1440p"
+        } else {
+            "1080p"
+        }
+        .into();
     }
     if is(&res, "Monitor") {
-        let h = ctx.monitor_height;
+        let h = screen_h;
         res = if h >= 2160 {
             "Game"
         } else if h >= 1440 {
@@ -1012,6 +1028,59 @@ mod tests {
     }
 
     #[test]
+    fn ultra_renders_at_the_monitors_size_up_to_1440p() {
+        let amd = hw("AMD Radeon RX 9070 XT", "RDNA4", false, 16, 32, 16);
+        let res = |given: &[(&str, &str)], height: u32| {
+            let p = plan(
+                &amd,
+                &settings(given),
+                &Ctx {
+                    monitor_width: height * 16 / 9,
+                    monitor_height: height,
+                    ..Default::default()
+                },
+            );
+            (
+                p.env.get("VICITY_RESOLUTION").map(str::to_owned),
+                p.env.get("VICITY_UPSCALER_SCALE").map(str::to_owned),
+            )
+        };
+        let ultra = [("Profile", "Ultra")];
+        let at = |r: &str| (Some(r.to_owned()), Some("0.77".to_owned()));
+        assert_eq!(res(&ultra, 1080), at("1920x1080"));
+        assert_eq!(res(&ultra, 1440), at("2560x1440"));
+        assert_eq!(res(&ultra, 2160), at("2560x1440"));
+        // A monitor not read keeps 1440p; a size picked by hand stays.
+        assert_eq!(res(&ultra, 0), at("2560x1440"));
+        assert_eq!(
+            res(&[("Profile", "Ultra"), ("Resolution", "1440p")], 1080),
+            at("2560x1440")
+        );
+        // Display scaling: a 1440p monitor at 125% says 1152 to a program that is not DPI aware; its mode's
+        // height decides, for Ultra and for Monitor alike.
+        let scaled = |given: &[(&str, &str)]| {
+            plan(
+                &amd,
+                &settings(given),
+                &Ctx {
+                    monitor_width: 2048,
+                    monitor_height: 1152,
+                    mode_height: 1440,
+                    ..Default::default()
+                },
+            )
+            .env
+            .get("VICITY_RESOLUTION")
+            .map(str::to_owned)
+        };
+        assert_eq!(scaled(&ultra), Some("2560x1440".to_owned()));
+        assert_eq!(
+            scaled(&[("Profile", "High end"), ("Resolution", "Monitor")]),
+            Some("2560x1440".to_owned())
+        );
+    }
+
+    #[test]
     fn hdr_puts_its_paper_white_in_the_game_settings_and_the_detail_picks_go_there_too() {
         let hw = hw("AMD Radeon RX 9070 XT", "RDNA4", false, 16, 32, 16);
         let off = plan(&hw, &settings(&[]), &Ctx::default());
@@ -1450,6 +1519,7 @@ mod tests {
                 monitor_width: c["mw"].as_u64().unwrap() as u32,
                 monitor_height: c["mh"].as_u64().unwrap() as u32,
                 monitor_hz: h["Hz"].as_u64().unwrap_or(0) as u32,
+                mode_height: h["ModeHeight"].as_u64().unwrap_or(0) as u32,
                 release: c["release"].as_str().unwrap().into(),
                 ultrawide_dll: c["uw"].as_str().unwrap().into(),
             };
