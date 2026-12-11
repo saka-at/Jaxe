@@ -213,9 +213,11 @@ pub(crate) fn open(dir: PathBuf) {
 fn identity() -> [u8; 32] {
     let mut hash = blake3::Hasher::new();
     hash.update(&FORMAT.to_le_bytes());
-    for part in vicity_formats::bcpack::IDENTITY {
+    // (The decoder's sources as they were before the rename to ViCity, while only names changed in
+    // them: `vicity_formats::bcpack_key`.)
+    for part in vicity_formats::bcpack_key::identity() {
         hash.update(&(part.len() as u64).to_le_bytes());
-        hash.update(part);
+        hash.update(&part);
     }
     // the A/B switch changes what the decoder writes for BC7
     hash.update(&[u8::from(vicity_formats::bcpack::old_bc7_reading())]);

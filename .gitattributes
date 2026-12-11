@@ -6,3 +6,5 @@ crates/vicity-gpu/src/shader_cache.rs text eol=lf
 crates/vicity-shader/key-sources/** -text
 # shader_cache.rs as the key took it before the rename to ViCity (crates/vicity-gpu/src/shader_cache_key.rs): bytes as they are.
 crates/vicity-gpu/key-sources/** -text
+# bcpack.rs and bcpack/avx2.rs as the DirectStorage store's identity took them before the rename (crates/vicity-formats/src/bcpack_key.rs).
+crates/vicity-formats/key-sources/** -text
