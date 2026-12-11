@@ -749,8 +749,10 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     if is(s.get("Overlay"), "On") {
         e.set("VICITY_PERF_OVERLAY", "1");
     }
+    // Not with XeSS's frame generation: Intel's swap chain paces its own frames (XeLL), and our pacing on top of it
+    // cut the frame rate (Jaxe v2026.12.11.1).
     let fg = s.get("FrameGen");
-    if !fg.is_empty() && !is(fg, "Off") {
+    if !fg.is_empty() && !is(fg, "Off") && !starts(fg, "XeSS") {
         e.set("VICITY_EVEN_PACING", "1");
     }
     if is(s.get("Compile"), "Smooth") {
@@ -941,6 +943,32 @@ mod tests {
             .map(|(k, v)| ((*k).into(), (*v).into()))
             .collect();
         Settings::from_entries(&e)
+    }
+
+    #[test]
+    fn even_pacing_with_frame_generation_but_xess() {
+        let pacing = |fg: &str| {
+            plan(
+                &hw("AMD Radeon RX 9070 XT", "RDNA4", false, 16, 32, 16),
+                &settings(&[("FrameGen", fg)]),
+                &Ctx::default(),
+            )
+            .env
+            .get("VICITY_EVEN_PACING")
+            .map(str::to_owned)
+        };
+        for fg in [
+            "Off",
+            "XeSS 2x",
+            "XeSS 4x",
+            "XeSS 3x (OptiScaler)",
+            "xess 2x",
+        ] {
+            assert_eq!(pacing(fg), None, "{fg}");
+        }
+        for fg in ["FSR 2x", "MV 2x (experimental)", "ANR 2x (OptiScaler)"] {
+            assert_eq!(pacing(fg).as_deref(), Some("1"), "{fg}");
+        }
     }
 
     #[test]
