@@ -186,6 +186,8 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
       recovered: null,
     } : { running: false, progress: null, last: null, recovered: null },
     tune_stop: null, tune_forget: null,
+    bench_state: { running: demoState === "bench-running", progress: demoState === "bench-running" ? { pass: "standard", index: 0, passes: 2, attempt: 1, phase: "measuring", secs: 34, measureS: 60 } : null, last: demoState === "bench-done" ? demoBench() : null, check: { problem: null, cold: false } },
+    bench_stop: null, bench_forget: null,
     switch_values: { stock: { VICITY_FRAME_RATE: "60", VICITY_UPSCALER: "fsr", VICITY_UPSCALER_SCALE: "0.5" }, active: { VICITY_FRAME_RATE: "120", VICITY_UPSCALER: "fsr", VICITY_UPSCALER_SCALE: "0.6667", VICITY_FRAME_GENERATION: "2" } },
   };
   return fake[cmd] as T;
@@ -821,7 +823,8 @@ function playPage(): string {
       </div>
     </div>
   </section>
-  ${tuneCard(5)}`;
+  ${tuneCard(5)}
+  ${benchCard(6)}`;
 }
 
 function settingsPage(id: string): string {
@@ -2259,7 +2262,7 @@ function tuneLayer(): string {
 
 /** Home's card: the frame rate to tune for, and the last answer. */
 function tuneCard(i: number): string {
-  const can = ready() && !running && !starting() && !compiling && !tuneProg;
+  const can = ready() && !running && !starting() && !compiling && !tuneProg && !benchProg;
   const seg = `<div class="seg tseg" style="--n:${TUNE_TARGETS.length};--i:${TUNE_TARGETS.indexOf(tuneTarget)}"><span class="thumb"></span>${TUNE_TARGETS.map((t) => `<button class="${t === tuneTarget ? "on" : ""}" data-tune-fps="${t}">${t}</button>`).join("")}</div>`;
   let last = "";
   if (tuneRep && !tuneView) {
@@ -2395,6 +2398,287 @@ function demoTune(kind: string): TuneReport {
   return { ...base, runs: [run(0, 44.8), run(1, 53.1), run(2, 61.7)], outcome: { kept: 2, fps: 61.7, reached: true }, picks: picks(2) };
 }
 
+// ---- the Benchmark (see src-tauri/src/bench.rs) ----------------------------------------------------------------
+
+interface BenchFigures {
+  verdict: string; reasons: string[]; seconds: number; frames: number;
+  fps_average: number; fps_median: number; low_1pct: number; low_01pct: number; ms_p99: number; longest_ms: number;
+  over_50: number; over_100: number; bound: string | null; card_busy_pct: number | null; gpu_ms: number | null; frame_ms: number | null;
+  busiest_thread: string | null; busiest_thread_pct: number | null; vram_mb: number | null; ram_mb: number | null;
+  device_lost: boolean; crashed: boolean; shader_seconds: number; touched: boolean; exit: string | null;
+}
+interface BenchPass {
+  pass: "standard" | "yours"; comparable: boolean; issues: string[]; attempts: number; playedWith: string;
+  settings: [string, string][]; figures: BenchFigures | null; failed: string | null;
+}
+interface BenchPc { cpu: string; logical_processors: number; gpu: string; gpu_memory_gb: number; driver: string; ram_gb: number; windows: string; display: string }
+interface BenchReport { passes: BenchPass[]; pc: BenchPc; version: string; stopped: boolean; restoreProblems: string[]; text: string; dir: string }
+interface BenchProgress { pass: "standard" | "yours"; index: number; passes: number; attempt: number; phase: string; secs: number; measureS: number }
+interface BenchCheck { problem: string | null; cold: boolean }
+interface BenchState { running: boolean; progress: BenchProgress | null; last: BenchReport | null; check: BenchCheck | null }
+
+/** Standard alone, or Standard and then the player's own settings. */
+let benchYours = false;
+let benchProg: BenchProgress | null = null;
+let benchRep: BenchReport | null = null;
+let benchView = false;
+let benchCheck: BenchCheck | null = null;
+/** This window started the Benchmark that runs (its answer comes to `benchStart`). */
+let benchCall = false;
+let benchStopping = false;
+
+const benchPassName = (p: string) => (p === "yours" ? t("ui.bench.pass.yours") : t("ui.bench.pass.standard"));
+const gb1 = (mb: number) => (mb / 1024).toFixed(1);
+
+function benchPhase(p: BenchProgress): string {
+  switch (p.phase) {
+    case "copying": return t("ui.bench.copying");
+    case "preparing": return t("ui.bench.preparing");
+    case "loading": return t("ui.bench.loading", { time: mmss(p.secs) });
+    case "warmup": return t("ui.bench.warmup", { secs: p.secs });
+    case "measuring": return t("ui.bench.measuring", { secs: Math.min(p.secs, p.measureS), total: p.measureS });
+    case "closing": return t("ui.bench.closing");
+    case "judging": return t("ui.bench.judging");
+    case "stopping": return t("ui.bench.stopping");
+    case "restoring": return t("ui.bench.restoring");
+    default: return p.phase;
+  }
+}
+
+function benchIssue(code: string): string {
+  switch (code) {
+    case "stopped": return t("ui.bench.issue.stopped");
+    case "device_lost": return t("ui.bench.issue.device_lost");
+    case "crashed": return t("ui.bench.issue.crashed");
+    case "shaders": return t("ui.bench.issue.shaders");
+    case "touched": return t("ui.bench.issue.touched");
+    case "verdict": return t("ui.bench.issue.verdict");
+    default: return t("ui.bench.issue.no_frames");
+  }
+}
+
+/** One pass's answer: the figures, what held the frame rate, memory and how the run ended. */
+function benchPassHtml(p: BenchPass): string {
+  const f = p.figures;
+  const badge = `<span class="bbadge ${p.comparable ? "ok" : "bad"}">${esc(p.comparable ? t("ui.bench.comparable") : t("ui.bench.not_comparable"))}</span>`;
+  const head = `<div class="bhead"><b>${esc(benchPassName(p.pass))}</b>${badge}</div>`;
+  const issues = p.issues.length && !p.comparable ? `<ul class="changes">${p.issues.map((c) => `<li>${esc(benchIssue(c))}</li>`).join("")}</ul>` : "";
+  if (!f) {
+    return `<div class="bpass">${head}${p.failed ? `<p class="warnbox">${esc(t("ui.bench.failed", { error: p.failed }))}</p>` : ""}${issues}</div>`;
+  }
+  const cell = (label: string, value: string) => `<div class="bcell"><small>${esc(label)}</small><b>${esc(value)}</b></div>`;
+  const grid = `<div class="bfig">
+    ${cell(t("ui.bench.average"), t("ui.bench.fps", { fps: fps1(f.fps_average) }))}
+    ${cell(t("ui.bench.median"), t("ui.bench.fps", { fps: fps1(f.fps_median) }))}
+    ${cell(t("ui.bench.low1"), t("ui.bench.fps", { fps: fps1(f.low_1pct) }))}
+    ${cell(t("ui.bench.low01"), t("ui.bench.fps", { fps: fps1(f.low_01pct) }))}
+    ${cell(t("ui.bench.longest"), t("ui.bench.ms", { ms: fps1(f.longest_ms) }))}
+    ${cell(t("ui.bench.over50"), String(f.over_50))}
+  </div>`;
+  const bound = [f.bound === "gpu" ? t("ui.bench.gpu_bound") : f.bound === "cpu" ? t("ui.bench.cpu_bound") : t("ui.bench.bound_unknown")];
+  if (f.card_busy_pct !== null) bound.push(t("ui.bench.card_busy", { pct: Math.round(f.card_busy_pct) }));
+  if (f.gpu_ms !== null && f.frame_ms !== null) bound.push(t("ui.bench.gpu_time", { gpu: fps1(f.gpu_ms), frame: fps1(f.frame_ms) }));
+  if (f.busiest_thread_pct !== null) bound.push(t("ui.bench.thread", { pct: Math.round(f.busiest_thread_pct) }));
+  const lines = [
+    bound.join(" · "),
+    t("ui.bench.memory", { vram: f.vram_mb !== null ? gb1(f.vram_mb) : "-", ram: f.ram_mb !== null ? gb1(f.ram_mb) : "-" }),
+    `${f.device_lost ? t("ui.bench.device_lost") : t("ui.bench.device_ok")} · ${f.crashed ? t("ui.bench.crashed") : t("ui.bench.crash_ok")}`,
+    t("ui.bench.played_with", { summary: p.playedWith }),
+  ];
+  if (p.attempts > 1) lines.push(t("ui.bench.rerun"));
+  return `<div class="bpass">${head}${grid}<ul class="blines">${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>${issues}</div>`;
+}
+
+/** The window over the page while the Benchmark runs (it cannot be closed: Stop ends it), then its answer. */
+function benchLayer(): string {
+  if (benchProg) {
+    const p = benchProg;
+    const pct = p.phase === "measuring" ? Math.min(100, (p.secs / Math.max(1, p.measureS)) * 100) : p.phase === "closing" || p.phase === "judging" || p.phase === "restoring" ? 100 : 0;
+    return `<div class="modal-wrap tune-wrap"><div class="modal wide tune" role="dialog" aria-modal="true" aria-labelledby="b-title">
+      <div class="mi">${ICON_GAUGE}</div><h2 id="b-title">${esc(t("ui.bench.running"))}</h2>
+      <p class="tstep">${esc(t("ui.bench.pass_line", { pass: benchPassName(p.pass), n: p.index + 1, passes: p.passes, run: p.attempt }))}</p>
+      <div class="snote first"><span class="dot busy"></span>${esc(benchStopping && p.phase !== "restoring" ? t("ui.bench.stopping") : benchPhase(p))}</div>
+      <div class="track tune-track"><i style="--p:${pct.toFixed(1)}%"></i></div>
+      <p class="warnbox">${esc(t("ui.bench.hands"))}</p>
+      <div class="actions"><button class="btn" data-bench="stop" ${benchStopping || p.phase === "restoring" ? "disabled" : ""}>${ICON_STOP}${esc(t("ui.bench.stop"))}</button></div>
+    </div></div>`;
+  }
+  if (!benchRep || !benchView) return "";
+  const r = benchRep;
+  const pc = r.pc;
+  const pcLines = [
+    t("ui.bench.pc_cpu", { cpu: pc.cpu, threads: pc.logical_processors }),
+    t("ui.bench.pc_gpu", { gpu: pc.gpu, vram: pc.gpu_memory_gb, driver: pc.driver || "-" }),
+    t("ui.bench.pc_rest", { ram: pc.ram_gb, windows: pc.windows || "-", version: r.version || "-" }),
+  ];
+  const back = r.restoreProblems.length
+    ? `<div class="warnbox"><p>${esc(t("ui.bench.not_put_back"))}</p><ul class="changes">${r.restoreProblems.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>`
+    : `<p class="fine">${esc(t("ui.bench.put_back"))}</p>`;
+  return `<div class="modal-wrap tune-wrap" data-bench-bg><div class="modal wide tune bench" role="dialog" aria-modal="true" aria-labelledby="b-title">
+    <div class="mi">${ICON_GAUGE}</div><h2 id="b-title">${esc(r.stopped ? t("ui.bench.head_stopped") : t("ui.bench.head"))}</h2>
+    ${r.passes.map(benchPassHtml).join("")}
+    <div class="bpc"><b>${esc(t("ui.bench.pc"))}</b><ul class="blines">${pcLines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div>
+    ${back}
+    <p class="fine">${esc(t("ui.bench.saved"))}</p>
+    <div class="actions"><button class="btn" data-bench="folder">${ICON_FOLDER}${esc(t("ui.bench.folder"))}</button><button class="btn" data-bench="copy">${esc(t("ui.bench.copy"))}</button><button class="btn acc" data-bench="close">${esc(t("ui.dlg.close"))}</button></div>
+  </div></div>`;
+}
+
+/** Home's card: Standard alone or with the player's settings, and the last answer. */
+function benchCard(i: number): string {
+  const problem = benchCheck?.problem ?? null;
+  const can = ready() && !running && !starting() && !compiling && !tuneProg && !benchProg;
+  const modes: [boolean, string][] = [[false, t("ui.bench.mode_standard")], [true, t("ui.bench.mode_both")]];
+  const seg = `<div class="seg bseg" style="--n:2;--i:${benchYours ? 1 : 0}"><span class="thumb"></span>${modes.map(([y, label]) => `<button class="${y === benchYours ? "on" : ""}" data-bench-yours="${y ? "1" : "0"}">${esc(label)}</button>`).join("")}</div>`;
+  let last = "";
+  if (benchRep && !benchView) {
+    const std = benchRep.passes.find((p) => p.pass === "standard");
+    const text = std?.figures ? t("ui.bench.last", { fps: fps1(std.figures.fps_median) }) : t("ui.bench.last_none");
+    last = `<div class="tlast"><span class="dot ${std?.comparable ? "calm" : "warn calm"}"></span><span>${esc(text)}</span><button class="btn sm" data-bench="show">${esc(t("ui.bench.show"))}</button></div>`;
+  }
+  return `<section class="card reveal" style="--i:${i}">
+    <div class="ch"><div><h2>${esc(t("ui.bench.title"))}</h2><p class="desc">${esc(t("ui.bench.desc"))}</p></div></div>
+    <div class="tune-row">${seg}<button class="btn acc" data-bench="start" ${can ? "" : "disabled"}>${ICON_GAUGE}${esc(t("ui.bench.button"))}</button></div>
+    ${problem ? `<p class="bproblem">${esc(problem)}</p>` : ""}
+    ${last}
+  </section>`;
+}
+
+async function benchStart() {
+  if (benchProg || tuneProg || !ready() || running || starting() || compiling || modalOpen) return;
+  // What it would meet now (a game folder picked, a first start made since the window opened).
+  const st = demo ? null : await call<BenchState>("bench_state").catch(() => null);
+  if (st?.check) benchCheck = st.check;
+  if (benchCheck?.problem) { render(); toast(benchCheck.problem, true); return; }
+  const yours = benchYours;
+  const minutes = (yours ? 6 : 3) + (benchCheck?.cold ? 3 : 0);
+  const go = await modal({
+    icon: ICON_GAUGE,
+    title: t("ui.bench.ask_title"),
+    body: `<p>${esc(t("ui.bench.ask_body", { minutes }))}</p><p>${esc(t("ui.bench.ask_standard"))}</p>
+      ${yours ? `<p>${esc(t("ui.bench.ask_yours"))}</p>` : ""}
+      ${benchCheck?.cold ? `<p class="warnbox">${esc(t("ui.bench.ask_cold"))}</p>` : ""}
+      <p class="fine">${esc(t("ui.bench.ask_keep"))}</p><p class="fine">${esc(t("ui.bench.ask_private"))}</p><p class="warnbox">${esc(t("ui.bench.ask_hands"))}</p>`,
+    buttons: [{ id: "cancel", label: t("ui.dlg.cancel") }, { id: "go", label: t("ui.bench.ask_start"), kind: "acc" }],
+  });
+  if (go !== "go" || benchProg || tuneProg || running || starting()) return;
+  await flush();
+  benchCall = true;
+  benchStopping = false;
+  benchRep = null;
+  benchView = false;
+  benchProg = { pass: "standard", index: 0, passes: yours ? 2 : 1, attempt: 1, phase: "copying", secs: 0, measureS: 60 };
+  render();
+  try {
+    const r = demo ? demoBench() : await call<BenchReport>("bench_start", { yours });
+    benchRep = r;
+    benchView = true;
+  } catch (e) {
+    toast(String(e), true);
+  } finally {
+    benchCall = false;
+    benchProg = null;
+    benchStopping = false;
+    // The Benchmark put the settings back as they were: the window shows the saved ones.
+    const fresh = await call<Boot>("boot").catch(() => null);
+    if (fresh) for (const [k, v] of Object.entries(fresh.settings)) if (!(k in pending)) values[k] = v;
+    render();
+  }
+}
+
+async function benchStop() {
+  if (!benchProg || benchStopping) return;
+  if (!(await ask(t("ui.bench.stop_ask"), { title: "ViCity", kind: "warning" }).catch(() => false))) return;
+  benchStopping = true;
+  render();
+  await call("bench_stop").catch(() => {});
+}
+
+async function benchCopy() {
+  if (!benchRep) return;
+  const text = benchRep.text;
+  try {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // The web view without clipboard rights: the old way, through a selection.
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.append(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      if (!ok) throw new Error(t("ui.launchinfo.no_clipboard"));
+    }
+    toast(t("ui.bench.copied"));
+  } catch (e) {
+    toast(String(e), true);
+  }
+}
+
+function benchAct(a: string) {
+  if (a === "start") benchStart();
+  else if (a === "stop") benchStop();
+  else if (a === "copy") benchCopy();
+  else if (a === "folder") openFolder("benchmark");
+  else if (a === "show") { benchView = true; render(); }
+  else if (a === "close") { benchView = false; render(); }
+}
+
+/** The Benchmark layer brought in line with the state, and its buttons wired. */
+function renderBench() {
+  const host = $("#bench");
+  const html = benchLayer();
+  if (!html) {
+    if (host.firstChild) host.innerHTML = "";
+    return;
+  }
+  const fresh = !host.firstElementChild;
+  patch(host, html);
+  host.querySelectorAll<HTMLButtonElement>("[data-bench]").forEach((b) => (b.onclick = () => benchAct(b.dataset.bench!)));
+  const bg = host.querySelector<HTMLElement>("[data-bench-bg]");
+  if (bg) bg.onpointerdown = (e) => { if (e.target === bg) benchAct("close"); };
+  if (fresh) (host.querySelector<HTMLElement>(".btn.acc") ?? host.querySelector<HTMLElement>(".actions .btn:last-child"))?.focus();
+}
+
+/** Where the Benchmark is (a window opened again while it runs), and what it would meet now. */
+async function benchSync(first: boolean) {
+  const st = await call<BenchState>("bench_state").catch(() => null);
+  if (!st) return;
+  if (st.check) benchCheck = st.check;
+  if (st.running && !benchProg) benchProg = st.progress ?? { pass: "standard", index: 0, passes: 1, attempt: 1, phase: "copying", secs: 0, measureS: 60 };
+  if (!st.running && benchProg && !benchCall) {
+    benchProg = null;
+    benchStopping = false;
+    if (st.last) { benchRep = st.last; benchView = true; }
+  }
+  if (first && st.last && !benchRep) {
+    benchRep = st.last;
+    benchView = demo;
+  }
+  render();
+}
+
+/** A made-up answer for the dev preview (`?demo=bench-done`). */
+// i18n-ignore-start: made-up data of the dev preview
+function demoBench(): BenchReport {
+  const f: BenchFigures = {
+    verdict: "PASS", reasons: [], seconds: 60, frames: 3336, fps_average: 55.9, fps_median: 55.6, low_1pct: 43.0, low_01pct: 38.2,
+    ms_p99: 23.3, longest_ms: 61.4, over_50: 1, over_100: 0, bound: "gpu", card_busy_pct: 97, gpu_ms: 16.4, frame_ms: 18.0,
+    busiest_thread: "thread 4242", busiest_thread_pct: 62, vram_mb: 9800, ram_mb: 7100, device_lost: false, crashed: false,
+    shader_seconds: 0, touched: false, exit: "0x00000000 (exited normally)",
+  };
+  return {
+    passes: [
+      { pass: "standard", comparable: true, issues: [], attempts: 1, playedWith: "High end | Series X, 1080p, FSR Quality, Uncapped fps, smooth compiles", settings: [], figures: f, failed: null },
+      { pass: "yours", comparable: false, issues: ["shaders"], attempts: 2, playedWith: "High end | Series X, 1440p, FSR Quality, FSR 2x frame gen", settings: [], figures: { ...f, fps_average: 88.1, fps_median: 90.2, low_1pct: 61.0, low_01pct: 44.0, shader_seconds: 4 }, failed: null },
+    ],
+    pc: { cpu: "AMD Ryzen 7 9800X3D 8-Core Processor", logical_processors: 16, gpu: "AMD Radeon RX 9070 XT", gpu_memory_gb: 16, driver: "32.0.21025.10016", ram_gb: 32, windows: "10.0.26300.0", display: "2560x1440 165 Hz" },
+    version: "2026.12.11.2", stopped: false, restoreProblems: [], text: "ViCity Benchmark 2026.12.11.2", dir: "",
+  };
+}
+// i18n-ignore-end
+
 // ---- shell ------------------------------------------------------------------------
 
 const NAV = [
@@ -2430,6 +2714,7 @@ function shell() {
   <main id="main"></main>
   <div class="toast" id="toast"></div>
   <div id="tune"></div>
+  <div id="bench"></div>
   <div id="layer"></div>`;
   $("#w-min").onclick = () => !demo && getCurrentWindow().minimize();
   $("#w-max").onclick = () => !demo && getCurrentWindow().toggleMaximize();
@@ -2441,6 +2726,11 @@ function shell() {
     if (tuneProg) {
       if (!(await ask(t("ui.tune.close_ask"), { title: "ViCity", kind: "warning" }).catch(() => false))) return;
       tuneStopping = true;
+      render();
+    }
+    if (benchProg) {
+      if (!(await ask(t("ui.bench.close_ask"), { title: "ViCity", kind: "warning" }).catch(() => false))) return;
+      benchStopping = true;
       render();
     }
     await flush();
@@ -2532,6 +2822,7 @@ function render() {
   if (tip && (!tip.for.isConnected || !tip.for.hasAttribute("data-tip"))) hideTip(true);
   wire(m);
   renderTune();
+  renderBench();
 }
 
 function movePill() {
@@ -2620,6 +2911,8 @@ function wire(m: HTMLElement) {
   m.querySelectorAll<HTMLButtonElement>("[data-look]").forEach((b) => (b.onclick = (e) => setLook(b.dataset.look!, e.clientX, e.clientY)));
   m.querySelectorAll<HTMLButtonElement>("[data-tune]").forEach((b) => (b.onclick = () => tuneAct(b.dataset.tune!)));
   m.querySelectorAll<HTMLButtonElement>("[data-tune-fps]").forEach((b) => (b.onclick = () => { tuneTarget = b.dataset.tuneFps!; render(); }));
+  m.querySelectorAll<HTMLButtonElement>("[data-bench]").forEach((b) => (b.onclick = () => benchAct(b.dataset.bench!)));
+  m.querySelectorAll<HTMLButtonElement>("[data-bench-yours]").forEach((b) => (b.onclick = () => { benchYours = b.dataset.benchYours === "1"; render(); }));
   const reset = m.querySelector<HTMLButtonElement>("#reset-page");
   if (reset) reset.onclick = () => {
     const p = PAGES.find((x) => x.id === page)!;
@@ -3036,6 +3329,7 @@ function detailChoices(): Record<string, string[]> {
 async function doPlay() {
   if (starting() || !ready() || compiling) return;
   if (tuneProg) { toast(t("ui.tune.busy_play"), true); return; }
+  if (benchProg) { toast(t("ui.bench.busy_play"), true); return; }
   if (updStep) { toast(t("ui.playrun.updating"), true); return; }
   // The game would write the saves while they are copied.
   if (savesWork) { toast(t("ui.playrun.saves_busy"), true); return; }
@@ -3177,6 +3471,7 @@ async function poll() {
   if (gen !== playGen || cgen !== compileGen || launching) return;
   // Tune runs (or ended) without this window having started it: its state is fetched.
   if ((s === "tuning") !== !!tuneProg && !tuneCall) tuneSync(false);
+  if ((s === "benching") !== !!benchProg && !benchCall) benchSync(false);
   const now = s === "running";
   const prep = s === "preparing";
   // A compile this window did not start (the window was reloaded), or one that ended without its answer here.
@@ -3239,6 +3534,7 @@ async function start() {
   // The first picture already says whether the game runs, and whether Tune does.
   await poll();
   await tuneSync(true);
+  await benchSync(true);
   document.documentElement.classList.add("still");
   render();
   requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.remove("still")));
@@ -3282,6 +3578,11 @@ async function start() {
       if (!fullCheck) return;
       fullCheck = e.payload;
       render();
+    });
+    await listen<BenchProgress>("bench-progress", (e) => {
+      if (!benchProg) return;
+      benchProg = e.payload;
+      renderBench();
     });
     await listen<TuneProgress>("tune-progress", (e) => {
       if (!tuneProg) return;

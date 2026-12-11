@@ -62,6 +62,14 @@ impl Scrub {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn for_test(user: &str, pc: &str) -> Self {
+        Scrub {
+            user: user.to_owned(),
+            pc: pc.to_owned(),
+        }
+    }
+
     /// Only the user name (`Save Logs`: the zip stays on this PC until the
     /// user sends it somewhere).
     fn user_only(&self, text: &str) -> String {
@@ -73,7 +81,7 @@ impl Scrub {
 
     /// `Protect-ReportText`: the user name (2+ letters), the PC's name (3+) and
     /// IPv4 addresses (multiplayer peers).
-    fn all(&self, text: &str) -> String {
+    pub(crate) fn all(&self, text: &str) -> String {
         let mut t = text.to_owned();
         if self.user.chars().count() >= 2 {
             t = replace_ci(&t, &self.user, "user");
@@ -87,7 +95,7 @@ impl Scrub {
 
 /// Every `needle` in `text`, in any letter case, replaced (as PowerShell's
 /// `-replace` of an escaped name).
-fn replace_ci(text: &str, needle: &str, with: &str) -> String {
+pub(crate) fn replace_ci(text: &str, needle: &str, with: &str) -> String {
     let want: Vec<char> = needle.chars().collect();
     if want.is_empty() {
         return text.to_owned();
@@ -361,7 +369,7 @@ pub struct Ctx<'a> {
 
 /// Windows' version as .NET's `Environment.OSVersion` writes it (`10.0.26100.0`).
 #[cfg(windows)]
-fn os_version() -> String {
+pub(crate) fn os_version() -> String {
     use windows::Win32::System::Registry::{
         HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
     };
@@ -415,7 +423,7 @@ fn os_version() -> String {
 }
 
 #[cfg(not(windows))]
-fn os_version() -> String {
+pub(crate) fn os_version() -> String {
     String::new()
 }
 

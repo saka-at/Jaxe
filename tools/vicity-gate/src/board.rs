@@ -504,6 +504,7 @@ mod tests {
             vram_used_mb: vram,
             vram_budget_mb: 0.0,
             pipelines_making: 0.0,
+            card_busy_pct: None,
         }
     }
 

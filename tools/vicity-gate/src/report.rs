@@ -283,7 +283,7 @@ pub fn exit_meaning(code: u32) -> &'static str {
 /// vicity-gpu host.rs `fail()` ("host GPU device removed ...; device removed:
 /// ..."), draw.rs ("host device: removed while ..."), vicity-hle d3d12x.rs
 /// ("vicity: host GPU failure: ...", which repeats the first).
-const DEVICE_LOSS: &[&str] = &["host GPU device removed", "host device: removed", "vicity: host GPU failure"];
+pub const DEVICE_LOSS: &[&str] = &["host GPU device removed", "host device: removed", "vicity: host GPU failure"];
 /// vicity-loader crash.rs (panic hook) and apps/vicity-engine run.rs; Rust's own.
 const PANIC: &[&str] = &["vicity: panic on thread", "panicked at", "title main thread panicked"];
 /// vicity-loader crash.rs `report` (unhandled only: first-chance reports are
@@ -293,9 +293,9 @@ const CRASH: &[&str] = &["vicity: unhandled exception"];
 const OUT_OF_MEMORY: &[&str] = &["Windows commit limit reached"];
 /// vicity-gpu stall.rs (`VICITY_STALL_S`): said at 20 s without a frame and
 /// once more at 60 s.
-const HANG_DUMP: &[&str] = &["no frame begun for"];
+pub const HANG_DUMP: &[&str] = &["no frame begun for"];
 /// vicity-gpu host.rs: no device was made, so nothing is drawn.
-const NO_HOST_DEVICE: &[&str] = &["host device: no D3D12 device"];
+pub const NO_HOST_DEVICE: &[&str] = &["host device: no D3D12 device"];
 
 /// Seconds since 1970 of `2026-12-02T05:22:00.546245Z`.
 pub fn parse_time(s: &str) -> Option<f64> {
@@ -384,6 +384,39 @@ fn strip_ansi(line: &str) -> std::borrow::Cow<'_, str> {
         out.push(c);
     }
     out.into()
+}
+
+/// One of the gate's own lines as `gate.ps1` writes it (`Add-Line`): `<time>  INFO gate.ps1: <msg>`, the time to
+/// the microsecond. A driver of runs other than the gate (the launcher's Benchmark) writes the same lines after the
+/// layer's log, so that [`summarise`] reads its run as a gate run.
+pub fn own_line(t: f64, msg: &str) -> String {
+    let us = (t * 1_000_000.0).round() as i64;
+    let (secs, frac) = (us.div_euclid(1_000_000), us.rem_euclid(1_000_000));
+    let (days, rest) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    let (y, m, d) = civil_from_days(days);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{frac:06}Z  INFO gate.ps1: {msg}", rest / 3600, rest / 60 % 60, rest % 60)
+}
+
+/// What a driver that watches the log as it grows needs of a frame line (`gate.ps1`'s look at it): the draws a
+/// frame less those dropped without a host pipeline (the world is drawn from [`SUSTAINED_DRAWS`] on), and the
+/// pipelines being made.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LiveFrame {
+    pub t: f64,
+    pub net_draws: f64,
+    pub making: f64,
+}
+
+/// A line of the log, if it is a frame line of `vicity_gpu::host`.
+pub fn live_frame(raw: &str) -> Option<LiveFrame> {
+    let line = strip_ansi(raw);
+    let line = from_old_names(&line);
+    let p = split(line.trim_start_matches('\u{feff}').trim_end())?;
+    if p.target != "vicity_gpu::host" {
+        return None;
+    }
+    let f = frame(p.t, p.msg, false)?;
+    Some(LiveFrame { t: p.t, net_draws: f.net_draws(), making: number_before(p.msg, " being made").unwrap_or(0.0) })
 }
 
 /// A log line's parts: time, level, target, message.
@@ -1619,6 +1652,27 @@ impl Summary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_gate_line_reads_back() {
+        let t = parse_time("2026-12-11T13:05:07.250001Z").unwrap();
+        let l = own_line(t, "segment spin starts");
+        assert_eq!(l, "2026-12-11T13:05:07.250001Z  INFO gate.ps1: segment spin starts");
+        let p = split(&l).unwrap();
+        assert_eq!((p.target, p.msg), ("gate.ps1", "segment spin starts"));
+        assert!((p.t - t).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_live_frame() {
+        let l = "2026-12-11T13:05:07.250001Z  INFO vicity_gpu::host: 57.3 fps, 17.5 ms/frame (1.3 ms preparing: copies 0.0 ms \
+                 0.3 MB; 9.5 ms on the GPU; 0.0 ms copying back 0.0 MB), 9654 draws/frame; dropped per frame: 120 without a \
+                 host pipeline (3 being made), 0 indirect executions";
+        let f = live_frame(l).unwrap();
+        assert_eq!((f.net_draws, f.making), (9534.0, 3.0));
+        assert!(live_frame("2026-12-11T13:05:07.25Z  INFO vicity_gpu::stall: no frame begun for 20 s (frame 5)").is_none());
+        assert!(live_frame("garbage").is_none());
+    }
 
     const T0: f64 = 1_893_456_000.0;
 

@@ -8,6 +8,7 @@
 //! vicity-gate perf <perf.csv> [--json <out>] [--mark <n>] [--min-draws <n>]
 //! vicity-gate compare <a1.json> <b1.json> [<a2.json> <b2.json> ...] [--json <out>]
 //!                        [--intended <build|NAME,...>] [--allow-fail] [--allow-other-adapters] [--force]
+//!                        [--other-pc] [--pass <standard|yours>]
 //! ```
 //!
 //! `report` ends with 0 for PASS, 2 for FAIL, 3 for ERROR; `compare` with 0,
@@ -15,11 +16,7 @@
 //! log alone, a run by hand) with 0, or 2 when it has no frames to tell. 1: the command itself failed (a file that cannot be
 //! read, a bad argument).
 
-mod board;
-mod compare;
-mod json;
-mod perf;
-mod report;
+use vicity_gate::{board, compare, json, perf, report};
 
 use std::path::{Path, PathBuf};
 
@@ -28,7 +25,8 @@ vicity-gate report <log> [--json <out>] [--perf <perf.csv>] [--min-play-s <n>] [
                  [--min-draws <n>] [--allow-unrequested-exit] [--allow-memory-stop] [--allow-unconfirmed-world]
 vicity-gate perf <perf.csv> [--json <out>] [--mark <n>] [--min-draws <n>]
 vicity-gate compare <a1.json> <b1.json> [<a2.json> <b2.json> ...] [--json <out>] [--intended <build|NAME,...>]
-                 [--allow-fail] [--allow-other-adapters] [--force]
+                 [--allow-fail] [--allow-other-adapters] [--force] [--other-pc] [--pass <standard|yours>]
+  (a file may be a launcher Benchmark report: the summary of its pass, standard unless --pass names another)
 report: PASS 0, FAIL 2, ERROR 3. compare: 0, or 2 when the runs are not comparable. perf: 0, or 2 with no frames.
 tools/gate/README.md";
 
@@ -187,12 +185,14 @@ fn run_perf(args: &[String]) -> Result<i32, String> {
 }
 
 fn run_compare(args: &[String]) -> Result<i32, String> {
-    let a = Args::read(args, &["allow-fail", "allow-other-adapters", "force"], &["json", "intended"])?;
+    let a = Args::read(args, &["allow-fail", "allow-other-adapters", "force", "other-pc"], &["json", "intended", "pass"])?;
     let mut summaries = Vec::new();
     for f in &a.files {
         let text = std::fs::read_to_string(f).map_err(|e| format!("reading {}: {e}", f.display()))?;
         // (PowerShell 5 writes its files with a byte-order mark.)
         let value = json::Json::parse(text.trim_start_matches('\u{feff}')).map_err(|e| format!("{}: {e}", f.display()))?;
+        // (A Benchmark report of the launcher's: the summary of one of its passes.)
+        let value = compare::summary_of(&f.display().to_string(), value, a.option("pass"))?;
         summaries.push((f.display().to_string(), value));
     }
     let options = compare::Options {
@@ -200,6 +200,7 @@ fn run_compare(args: &[String]) -> Result<i32, String> {
         allow_fail: a.has("allow-fail"),
         force: a.has("force"),
         allow_other_adapters: a.has("allow-other-adapters"),
+        other_pc: a.has("other-pc"),
     };
     let outcome = compare::compare(&summaries, &options)?;
     print!("{}", outcome.text);

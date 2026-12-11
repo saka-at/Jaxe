@@ -971,7 +971,7 @@ impl Guard {
 /// alone. Gone with the process.
 pub struct Lock(#[allow(dead_code)] fs::File);
 
-fn lock(root: &Path) -> io::Result<Lock> {
+pub(crate) fn lock(root: &Path) -> io::Result<Lock> {
     let dir = work_dir(root);
     fs::create_dir_all(&dir)?;
     let mut o = fs::OpenOptions::new();
@@ -986,7 +986,7 @@ fn lock(root: &Path) -> io::Result<Lock> {
 
 /// After the lock is let go: its file and the folder go if nothing else is in it (another launcher may hold a new
 /// lock by now, and its copy is never touched).
-fn let_go(root: &Path) -> io::Result<()> {
+pub(crate) fn let_go(root: &Path) -> io::Result<()> {
     let dir = work_dir(root);
     fs::remove_file(dir.join("lock"))?;
     fs::remove_dir(&dir)
@@ -998,7 +998,7 @@ pub fn running_elsewhere(root: &Path) -> bool {
 }
 
 /// Whether another handle holds the lock file `lock` (without sharing).
-fn held_elsewhere(lock: &Path) -> bool {
+pub(crate) fn held_elsewhere(lock: &Path) -> bool {
     if !lock.exists() {
         return false;
     }
@@ -1039,7 +1039,7 @@ fn recover_if(root: &Path, game_runs: fn() -> bool) -> Option<Vec<String>> {
 }
 
 /// [`recover`], the lock held.
-fn recover_held(root: &Path, game_runs: fn() -> bool) -> Option<Vec<String>> {
+pub(crate) fn recover_held(root: &Path, game_runs: fn() -> bool) -> Option<Vec<String>> {
     let dir = work_dir(root);
     if !dir.join("journal.json").exists() {
         // The copy was being made when the launcher stopped (the journal comes last): nothing was changed yet.
@@ -1374,11 +1374,11 @@ fn end_game(hold: &Mutex<Option<Child>>, pid: u32, wait: Duration) {
 
 /// The games of the runs, ended with the launcher however it ends (a Windows job object that kills what is in it
 /// once its last handle closes).
-struct Job(#[cfg(windows)] Option<windows::Win32::Foundation::HANDLE>);
+pub(crate) struct Job(#[cfg(windows)] Option<windows::Win32::Foundation::HANDLE>);
 
 impl Job {
     #[cfg(windows)]
-    fn new() -> Job {
+    pub(crate) fn new() -> Job {
         use windows::Win32::System::JobObjects::{
             CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
@@ -1401,13 +1401,13 @@ impl Job {
         }
     }
     #[cfg(not(windows))]
-    fn new() -> Job {
+    pub(crate) fn new() -> Job {
         Job()
     }
 
     /// Whether the game is in the job now.
     #[cfg(windows)]
-    fn add(&self, c: &Child) -> bool {
+    pub(crate) fn add(&self, c: &Child) -> bool {
         use std::os::windows::io::AsRawHandle;
         use windows::Win32::Foundation::HANDLE;
         use windows::Win32::System::JobObjects::AssignProcessToJobObject;
@@ -1416,13 +1416,13 @@ impl Job {
         unsafe { AssignProcessToJobObject(h, HANDLE(c.as_raw_handle())).is_ok() }
     }
     #[cfg(not(windows))]
-    fn add(&self, _c: &Child) -> bool {
+    pub(crate) fn add(&self, _c: &Child) -> bool {
         true
     }
 
     /// Ends every process in the job and waits (up to 10 s) until none is left.
     #[cfg(windows)]
-    fn end_all(&self) {
+    pub(crate) fn end_all(&self) {
         use windows::Win32::System::JobObjects::{
             JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JobObjectBasicAccountingInformation,
             QueryInformationJobObject, TerminateJobObject,
@@ -1455,7 +1455,7 @@ impl Job {
         }
     }
     #[cfg(not(windows))]
-    fn end_all(&self) {}
+    pub(crate) fn end_all(&self) {}
 }
 
 #[cfg(windows)]

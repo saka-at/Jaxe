@@ -300,6 +300,44 @@ the pairs agree in direction, for the whole run and per segment, and the same fo
 figures every run has (`leaderboard figures`, `board` in its JSON): only when every run measured the same
 stretches, left out the same seconds and had its frame times the same way.
 
+## The launcher's Benchmark
+
+The launcher's **Benchmark** (Home; `vicity.exe --benchmark [--yours]` without a window;
+`launcher/src-tauri/src/bench.rs`) runs `scenarios/bench.scenario`, the same file, the way
+`gate.ps1 -Scenario bench -Foreground -NoPictures` runs it: the same live pad file and pad steps, the same
+`gate.ps1:` lines after the layer's log, judged by the same code (`vicity-gate` is a library too, `src/lib.rs`), so
+that the same log gives the same numbers in both. The scenario's Standard pass pins every setting it names (1080p,
+FSR Quality, FSR version Auto, uncapped, frame generation off, Anti-Lag off, borderless, ultrawide, HDR, vignette,
+depth of field and first person off, the High end profile with every Detail row at the profile's, no mods, mod menu,
+multiplayer or overlay, the intro skipped, controller only, smooth compiles) on the preset save `progress-70`; a
+second pass, Your settings, keeps the player's own and pins only the intro, the controller and multiplayer off. A
+pass whose measurement still saw shaders being made (more than 2 s of it) is run once more; a second such run is
+marked not comparable, as is one that lost the device, crashed, or saw a person on the pad.
+
+The report goes to `%LOCALAPPDATA%\vicity\benchmark\<time>\report.json` (`vicity-benchmark/1`) with a short
+`report.txt` beside it; the run's whole log stays in the install's `logs\benchmark-<time>-<pass>-<run>.log`, beside
+the layer's `perf-*.csv`. Each pass in `report.json` holds the gate's `summary.json` of its run (`passes[].summary`),
+with every folder, the user's and the PC's names and IP addresses taken out. `compare` takes the report as it is
+and reads the summary of the Standard pass (`--pass yours` for the other):
+
+```powershell
+tools\vicity-gate\target\release\vicity-gate.exe compare <a run of ours>\summary.json <report.json> --other-pc
+```
+
+`--other-pc` is for a run made elsewhere (a player's report, or the launcher's run beside `gate.ps1`'s): settings
+that name a folder are not compared, and a different launcher or save by content (the launcher's `vicity.exe`
+against `vicity.ps1`, the player's profile beside the preset's story) is a note instead of a refusal. The adapter is
+not compared either. The scenario, the build, the title and every other setting still have to match (`--intended`
+as usual). To judge a launcher's run again from its log: `vicity-gate report logs\benchmark-<time>-standard-1.log
+--perf logs\perf-<time>.csv --min-play-s 58`.
+
+Left out of the Benchmark: the `city` scenario. Its world steps (time, weather, teleport) are made by a script of
+the mod menu, which a run turns on (VISE's files in `bin\`, `bin\scripts\vicity_gate.luau`, multiplayer off), and
+city runs lose the device often on some cards. Guarded and put back, it could be done the same way; what it takes:
+the mod menu's files and the world script under the Benchmark's copy (they are, as `bin\` is), a check that the
+mod menu loads (`vise_core.dll`), the gate's world-step answers read from `bin\*.log`, and a device-loss pass that
+is reported, not retried.
+
 ## Limits
 
 - What the game does in a segment is what the pad does there. The save decides where the player stands and

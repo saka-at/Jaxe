@@ -454,6 +454,59 @@ pub fn detect() -> Hardware {
     Hardware::default()
 }
 
+/// The card's driver version as Windows gives it (`32.0.21025.10016`), of the card [`detect`] picks (the hardware
+/// adapter with the most dedicated memory); empty when it cannot be read.
+#[cfg(windows)]
+pub fn gpu_driver() -> String {
+    use windows::Win32::Graphics::Dxgi::{
+        CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIDevice, IDXGIFactory1,
+    };
+    use windows::core::Interface as _;
+    // SAFETY: plain DXGI enumeration; every out value is checked.
+    unsafe {
+        let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else {
+            return String::new();
+        };
+        let mut best: Option<(u64, i64)> = None;
+        let mut i = 0;
+        while let Ok(adapter) = factory.EnumAdapters1(i) {
+            i += 1;
+            let Ok(desc) = adapter.GetDesc1() else {
+                continue;
+            };
+            if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
+                continue;
+            }
+            let mem = desc.DedicatedVideoMemory as u64;
+            if best.is_none_or(|b| mem > b.0) {
+                // (The user-mode driver's version: what the driver's own panel shows.)
+                let v = adapter
+                    .CheckInterfaceSupport(&IDXGIDevice::IID)
+                    .unwrap_or(0);
+                best = Some((mem, v));
+            }
+        }
+        match best {
+            Some((_, v)) if v != 0 => {
+                let v = v as u64;
+                format!(
+                    "{}.{}.{}.{}",
+                    v >> 48,
+                    (v >> 32) & 0xFFFF,
+                    (v >> 16) & 0xFFFF,
+                    v & 0xFFFF
+                )
+            }
+            _ => String::new(),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn gpu_driver() -> String {
+    String::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
