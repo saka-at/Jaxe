@@ -637,18 +637,18 @@ struct Lane {
 
 /// A read not started: its number, the request, when it was submitted, and
 /// its destination ([`Command::Read`]).
-type Waiting = (u64, Request, Stamp, Option<Destination>);
+type Waiting = (u64, QueuedRequest, Stamp, Option<Destination>);
 
-// SAFETY: requests point into title memory and our own objects, which stay
-// valid until the title has seen them complete; status arrays count their
-// references atomically.
+// SAFETY: requests point into title memory and our own objects; file sources
+// and status arrays count their references atomically, and title buffers stay
+// valid until the title has seen them complete.
 unsafe impl Send for Lane {}
 
 /// A read a worker runs.
 struct Job {
     lane: u64,
     seq: u64,
-    request: Request,
+    request: QueuedRequest,
     /// Its destination ([`Command::Read`]), taken when it has run.
     into: Option<Destination>,
     staging: u64,
@@ -877,6 +877,9 @@ fn work(scheduler: &'static Scheduler) {
             vicity_gpu::mips::landed(into, result.is_ok());
         }
         stats::finished(&job.request, *result.as_ref().unwrap_or(&Served::Failed));
+        // Its file goes before the lock is taken and before `Lanes::finish` writes the status entries after it:
+        // the title may let the file go as soon as it sees them, and the last reference's release closes it.
+        job.request.release_file();
         lanes = scheduler.lock();
         lanes.finish(&job, result.map(drop));
         if std::mem::take(&mut lanes.starved) {
@@ -1088,10 +1091,18 @@ fn close_lane(id: u64) {
         return;
     };
     lane.closed = true;
+    // Reads never started: their files are let go once the lock is (below).
+    let mut dropped = Vec::new();
     for command in lane.unsubmitted.drain(..) {
-        if let Command::Read(r, _) = command { destinations.remove(r.address_destination()); }
+        if let Command::Read(r, _) = command {
+            destinations.remove(r.address_destination());
+            dropped.push(r);
+        }
     }
-    for (_, r, _, _) in lane.reads.drain(..) { destinations.remove(r.address_destination()); }
+    for (_, r, _, _) in lane.reads.drain(..) {
+        destinations.remove(r.address_destination());
+        dropped.push(r);
+    }
     lane.statuses.clear(); // releases their arrays
     while lanes.lanes.get(&id).is_some_and(|l| !l.running.is_empty()) {
         lanes = scheduler
@@ -1101,6 +1112,8 @@ fn close_lane(id: u64) {
     }
     lanes.lanes.remove(&id);
     scheduler.finished.notify_all();
+    drop(lanes);
+    drop(dropped);
 }
 
 /// A read request as the title builds it, 0x48 bytes.
@@ -1131,6 +1144,51 @@ impl Request {
     /// (not with `PAGE_DESTINATION`).
     fn address_destination(&self) -> Option<(usize, usize)> {
         (self.options & PAGE_DESTINATION == 0).then_some((self.destination as usize, self.destination_size as usize))
+    }
+
+    /// Our file object, for a request read from a file that [`execute`] runs (none for a memory source, for
+    /// options it refuses without looking at the source, or for none).
+    fn file_source(&self) -> Option<*mut Instance<File>> {
+        (self.options & !(ZLIB | BCPACK) == 0 && !self.source.is_null()).then(|| self.source.cast_mut().cast())
+    }
+}
+
+/// A read enqueued and not finished, holding a reference on its file: a title that releases its `IDStorageFile`
+/// after enqueueing a read from it (allowed: the console's runtime holds the file for its requests) no longer frees
+/// the file object while the read waits or runs, which read freed memory (`file_id`, `read_from`). Ported from Jaxe
+/// v2026.12.11.1 (upstream credits a community fork).
+struct QueuedRequest {
+    request: Request,
+}
+
+impl QueuedRequest {
+    fn new(request: Request) -> Self {
+        if let Some(file) = request.file_source() {
+            add_ref_instance(file);
+        }
+        Self { request }
+    }
+
+    /// Lets its file go now (a worker, before the scheduler's lock and the status entries after it).
+    fn release_file(&mut self) {
+        if let Some(file) = self.request.file_source() {
+            self.request.source = std::ptr::null();
+            release(file);
+        }
+    }
+}
+
+impl Drop for QueuedRequest {
+    fn drop(&mut self) {
+        self.release_file();
+    }
+}
+
+impl std::ops::Deref for QueuedRequest {
+    type Target = Request;
+
+    fn deref(&self) -> &Request {
+        &self.request
     }
 }
 
@@ -1166,7 +1224,7 @@ enum Command {
     /// in a mip handle's transient buffer holds the buffer's memory until
     /// the request has run (`vicity_gpu::mips::landed`) or is dropped
     /// unrun (a queue closed).
-    Read(Request, Option<Destination>),
+    Read(QueuedRequest, Option<Destination>),
     Status(Status),
 }
 
@@ -1200,7 +1258,7 @@ extern "system" fn enqueue_request(this: QueueRef, request: *const Request) {
     let into = request
         .address_destination()
         .map(|(at, len)| vicity_gpu::mips::destination(at, len));
-    queue(this, Command::Read(request, into));
+    queue(this, Command::Read(QueuedRequest::new(request), into));
 }
 
 extern "system" fn enqueue_status(this: QueueRef, array: Array, index: u32) {
@@ -1427,8 +1485,8 @@ fn file_id(request: &Request) -> Option<&store::FileId> {
     if request.options & MEMORY_SOURCE != 0 {
         return None;
     }
-    // SAFETY: a file object we created; the title keeps it open until the
-    // request completes.
+    // SAFETY: a file object we created; `QueuedRequest` holds a reference on
+    // it until the request has run.
     unsafe { &*request.source.cast::<Instance<File>>() }
         .state
         .id
@@ -1688,7 +1746,8 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
         out.copy_from_slice(unsafe { std::slice::from_raw_parts(request.source.cast(), out.len()) });
         return Ok(());
     }
-    // SAFETY: a file object we created; the title keeps it open.
+    // SAFETY: a file object we created; `QueuedRequest` holds a reference on
+    // it until the request has run.
     let state = &unsafe { &*request.source.cast::<Instance<File>>() }.state;
     let reader = state.reader();
     let file = reader.as_ref().unwrap_or(&state.file);
@@ -1899,6 +1958,45 @@ mod queue_tests {
         std::fs::remove_file(&path).unwrap();
     }
 
+    /// A read enqueued from a file the title then lets go still reads it: the queued read holds the file
+    /// (`QueuedRequest`), and lets it go when it has run; a memory source holds nothing.
+    #[test]
+    fn a_queued_read_holds_its_file_until_it_has_run() {
+        let (path, bytes) = bytes_file("held");
+        let state = File::new(std::fs::File::open(&path).unwrap(), false, None);
+        let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), state);
+        let refs = || {
+            // SAFETY: a file object the test created; read while a reference is held.
+            unsafe { &*file.cast::<Instance<File>>() }.refs.load(Ordering::Relaxed)
+        };
+        let mut queued = QueuedRequest::new(read_of(file, 8, 16));
+        assert_eq!(refs(), 2);
+        // The title releases its file with the read still queued: the file stays.
+        release::<File>(file.cast());
+        assert_eq!(refs(), 1);
+        let mut out = [0u8; 16];
+        assert_eq!(read_from(&queued, &mut out), Ok(()));
+        assert_eq!(out[..], bytes[8..24]);
+        // Run: the read's reference is the last, and it goes once (not again when it is dropped).
+        queued.release_file();
+        assert!(queued.source.is_null());
+        drop(queued);
+
+        // A memory source and a refused option take no reference.
+        let other = Instance::create(
+            Object::new("dstorage file", &FILE_VTABLE),
+            File::new(std::fs::File::open(&path).unwrap(), false, None),
+        );
+        for options in [MEMORY_SOURCE, PAGE_DESTINATION] {
+            let queued = QueuedRequest::new(Request { options, ..read_of(other, 0, 16) });
+            // SAFETY: as above.
+            assert_eq!(unsafe { &*other.cast::<Instance<File>>() }.refs.load(Ordering::Relaxed), 1);
+            drop(queued);
+        }
+        release::<File>(other.cast());
+        std::fs::remove_file(&path).unwrap();
+    }
+
     /// A file the host refuses to reopen (here: held without sharing)
     /// stops trying and reads through its own handle, to the end and past.
     #[test]
@@ -1945,7 +2043,7 @@ mod queue_tests {
             name: std::ptr::null(),
         };
         let lane = lanes.lanes.get_mut(&id).unwrap();
-        lane.unsubmitted.push(Command::Read(r, None));
+        lane.unsubmitted.push(Command::Read(QueuedRequest::new(r), None));
     }
 
     fn status_array(capacity: u32) -> Array {
