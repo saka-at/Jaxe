@@ -1046,6 +1046,7 @@ extern "system" fn phases_created() -> u64 {
     let original: extern "system" fn() -> u64 = unsafe { std::mem::transmute(PHASES_CREATE.load(Ordering::Acquire)) };
     let result = original();
     vicity_hle::modules::d3d12x::wait_until_all_made();
+    vicity_gpu::title_event("render phases built (a loading screen's end)");
     after_load_reset();
     result
 }
