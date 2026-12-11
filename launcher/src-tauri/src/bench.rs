@@ -231,6 +231,27 @@ pub fn has_profile(root: &Path, title_id: &str) -> bool {
         .any(|n| n.starts_with("Player~") || n.starts_with("SettingsProfileSettings~"))
 }
 
+/// A link (junction or symbolic link) on the way to the save's slots or among them, if there is one. The guard's
+/// backup does not follow links, so the Benchmark does not touch a save reached through one: the player's slots
+/// there would be replaced without a copy to put back.
+pub fn save_link(root: &Path, title_id: &str) -> Option<PathBuf> {
+    let sl = slot(root, title_id);
+    let data = root.join("data");
+    let is_link = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
+    let on_the_way = sl
+        .ancestors()
+        .take_while(|a| a.starts_with(&data))
+        .find(|a| is_link(a));
+    on_the_way.map(Path::to_path_buf).or_else(|| {
+        fs::read_dir(&sl)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| is_link(p))
+    })
+}
+
 /// The preset's zip in the install (`saves\presets\<name>.zip`, shipped with every release).
 pub fn preset_zip(root: &Path, name: &str) -> PathBuf {
     root.join("saves")
@@ -250,6 +271,9 @@ fn all_dirs(d: &Path, out: &mut Vec<PathBuf>) {
 /// The preset's story slots in place of the save's (`gate.ps1`'s `Install-Save`): the player's profile stays. Only
 /// under the guard: the saves folder is put back after the run.
 pub fn install_preset(root: &Path, title_id: &str, zip: &Path) -> R<()> {
+    if let Some(l) = save_link(root, title_id) {
+        return Err(tr!("bench.save_link", path = l.display()));
+    }
     let sl = slot(root, title_id);
     let t = crate::fetch::TempDir::new("bench-save")?;
     crate::fetch::unzip(zip, &t.join("x"))?;
@@ -281,6 +305,30 @@ pub fn install_preset(root: &Path, title_id: &str, zip: &Path) -> R<()> {
 }
 
 // ---------- the run ----------
+
+/// When a process began, in Unix seconds (Windows' own record of it).
+#[cfg(windows)]
+fn process_born(c: &std::process::Child) -> Option<f64> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::{FILETIME, HANDLE};
+    use windows::Win32::System::Threading::GetProcessTimes;
+    let (mut made, mut a, mut b, mut d) = (
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+    );
+    // SAFETY: the child's own process handle, open while `c` lives; four FILETIMEs to write to.
+    unsafe { GetProcessTimes(HANDLE(c.as_raw_handle()), &mut made, &mut a, &mut b, &mut d) }
+        .ok()?;
+    let ticks = (u64::from(made.dwHighDateTime) << 32) | u64::from(made.dwLowDateTime);
+    // 100 ns ticks since 1601; 11644473600 s from there to 1970.
+    (ticks > 0).then(|| ticks as f64 / 1e7 - 11_644_473_600.0)
+}
+#[cfg(not(windows))]
+fn process_born(_c: &std::process::Child) -> Option<f64> {
+    None
+}
 
 fn now_unix() -> f64 {
     SystemTime::now()
@@ -456,6 +504,8 @@ fn run_once(
         shown = shown_settings(&s, sc);
     }
     let pid = child.id();
+    // When the game's process began: the pad record counts its seconds from there.
+    let born = process_born(&child).unwrap_or_else(now_unix);
     guard.note(Some(pid), None);
     let in_job = job.add(&child);
     if let Ok(mut g) = cx.game.lock() {
@@ -806,7 +856,6 @@ fn run_once(
         t0 - Duration::from_secs(2),
     );
     // What a person did on the pad: counted, and those inside the measurement.
-    let born = now_unix() - clock.elapsed().as_secs_f64();
     let rec = read_text(recorded);
     let (mut all, mut inside) = (0usize, 0usize);
     for l in rec.lines() {
@@ -1154,6 +1203,8 @@ pub struct Report {
     pub stopped: bool,
     /// What could not be put back (empty: all of it was).
     pub restore_problems: Vec<String>,
+    /// Why report.json and report.txt could not be written (None: they were).
+    pub not_written: Option<String>,
     /// The short text to paste (English; nothing personal).
     pub text: String,
     /// The folder of report.json and report.txt (on this PC only; not in the report).
@@ -1227,7 +1278,7 @@ pub fn redact(
         // As JSON writes it inside a string.
         t = crate::reports::replace_ci(&t, &p.replace('\\', "\\\\"), word);
     }
-    t = scrub.all(&t);
+    t = scrub.words(&t);
     other_paths(&t)
 }
 
@@ -1483,6 +1534,9 @@ pub fn check(root: &Path, hw: &Hardware, io: &Mutex<()>) -> Check {
         if !has_profile(root, &title.title_id) {
             return Err(tr!("bench.no_profile"));
         }
+        if let Some(l) = save_link(root, &title.title_id) {
+            return Err(tr!("bench.save_link", path = l.display()));
+        }
         Ok(())
     })()
     .err();
@@ -1528,6 +1582,9 @@ pub fn run(cx: &Ctx, yours: bool, on: &dyn Fn(&Progress)) -> R<Report> {
     }
     if !has_profile(root, &title.title_id) {
         return Err(tr!("bench.no_profile"));
+    }
+    if let Some(l) = save_link(root, &title.title_id) {
+        return Err(tr!("bench.save_link", path = l.display()));
     }
     if tune::held_elsewhere(&root.join(crate::update::WORK).join("lock")) {
         return Err(tr!("bench.updating"));
@@ -1704,12 +1761,20 @@ pub fn run(cx: &Ctx, yours: bool, on: &dyn Fn(&Progress)) -> R<Report> {
         version: game::version(root),
         stopped,
         restore_problems,
+        not_written: None,
         text: String::new(),
         dir: dir.display().to_string(),
     };
     rep.text = redact(&report_text(&rep, made), &pl, &scrub);
     let mut j = report_json(&rep, &sc, made, &engine, &preset_sha);
     redact_json(&mut j, &pl, &scrub);
+    // The fixed words `vicity-gate compare` finds the report by, whatever the user is called.
+    j["schema"] = SCHEMA.into();
+    if let Some(ps) = j["passes"].as_array_mut() {
+        for (pj, p) in ps.iter_mut().zip(&rep.passes) {
+            pj["pass"] = p.pass.name().into();
+        }
+    }
     let written = fs::create_dir_all(&dir).and_then(|()| {
         fs::write(
             dir.join("report.json"),
@@ -1718,8 +1783,7 @@ pub fn run(cx: &Ctx, yours: bool, on: &dyn Fn(&Progress)) -> R<Report> {
         fs::write(dir.join("report.txt"), rep.text.replace('\n', "\r\n"))
     });
     if let Err(e) = written {
-        rep.restore_problems
-            .push(tr!("bench.not_written", path = dir.display(), error = e));
+        rep.not_written = Some(tr!("bench.not_written", path = dir.display(), error = e));
     }
     Ok(rep)
 }
@@ -2074,6 +2138,16 @@ mod tests {
         assert!(!s.contains(r":\\"), "{s}");
         assert!(s.contains("<home>"), "{s}");
         assert!(s.contains("<install>"), "{s}");
+        // Short names only as words: the report's own words stay whole.
+        let scrub = crate::reports::Scrub::for_test("Ian", "BEN-PC");
+        assert_eq!(
+            redact(
+                "vicity-benchmark/1 median standard; ian on ben-pc, Ian's",
+                &[],
+                &scrub
+            ),
+            "vicity-benchmark/1 median standard; user on pc, user's"
+        );
     }
 
     #[test]
@@ -2138,6 +2212,7 @@ mod tests {
             version: "2026.12.11.2".into(),
             stopped: false,
             restore_problems: vec![],
+            not_written: None,
             text: String::new(),
             dir: String::new(),
         };

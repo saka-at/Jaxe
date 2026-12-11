@@ -1145,6 +1145,7 @@
   "tune.no_job": "Windows başlatıcının oyunu takip etmesine izin vermedi, bu yüzden Ayarlama durdu.",
   "bench.no_preset": "Benchmark'ın kaydı ({name}) bu kurulumun saves\\presets klasöründe yok. Geri almak için sürümü yeniden kur.",
   "bench.no_profile": "Önce oyunu Oyna ile bir kez başlat ve ana menüye kadar gel: Benchmark'ın oyun profiline ihtiyacı var.",
+  "bench.save_link": "Kayıt dosyan bir bağlantının arkasında ({path}). Yedeği bağlantıları izlemediği için Benchmark böyle bir kayda dokunmaz.",
   "bench.preset_empty": "{path} içinde kayıt yuvası yok.",
   "bench.outside": "Oyun Benchmark dışında başlatıldı, bu yüzden Benchmark durdu.",
   "bench.no_job": "Windows başlatıcının oyunu takip etmesine izin vermedi, bu yüzden Benchmark durdu.",

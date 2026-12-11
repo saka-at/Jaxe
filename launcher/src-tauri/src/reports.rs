@@ -81,7 +81,7 @@ impl Scrub {
 
     /// `Protect-ReportText`: the user name (2+ letters), the PC's name (3+) and
     /// IPv4 addresses (multiplayer peers).
-    pub(crate) fn all(&self, text: &str) -> String {
+    fn all(&self, text: &str) -> String {
         let mut t = text.to_owned();
         if self.user.chars().count() >= 2 {
             t = replace_ci(&t, &self.user, "user");
@@ -91,6 +91,46 @@ impl Scrub {
         }
         mask_ips(&t)
     }
+
+    /// As [`Scrub::all`], but the names only where they stand as words of their own: a user called "Ben" leaves
+    /// "benchmark" whole (the Benchmark's report, whose fixed words a reader and `vicity-gate` must find again).
+    pub(crate) fn words(&self, text: &str) -> String {
+        let mut t = text.to_owned();
+        if self.user.chars().count() >= 2 {
+            t = replace_word_ci(&t, &self.user, "user");
+        }
+        if self.pc.chars().count() >= 3 {
+            t = replace_word_ci(&t, &self.pc, "pc");
+        }
+        mask_ips(&t)
+    }
+}
+
+/// As [`replace_ci`], but only where no letter or digit stands right before or after `needle`.
+fn replace_word_ci(text: &str, needle: &str, with: &str) -> String {
+    let want: Vec<char> = needle.chars().collect();
+    if want.is_empty() {
+        return text.to_owned();
+    }
+    let same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase());
+    let have: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < have.len() {
+        let end = i + want.len();
+        if end <= have.len()
+            && (i == 0 || !have[i - 1].is_alphanumeric())
+            && (end == have.len() || !have[end].is_alphanumeric())
+            && have[i..end].iter().zip(&want).all(|(a, b)| same(*a, *b))
+        {
+            out.push_str(with);
+            i = end;
+        } else {
+            out.push(have[i]);
+            i += 1;
+        }
+    }
+    out
 }
 
 /// Every `needle` in `text`, in any letter case, replaced (as PowerShell's

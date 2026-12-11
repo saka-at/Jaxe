@@ -1851,10 +1851,14 @@ fn bench_cli(app: &App, root: &Path, args: &[String]) -> i32 {
             for p in &r.restore_problems {
                 eprintln!("{}", tr!("main.tune_cli.not_put_back", problem = p));
             }
-            println!("{}", tr!("main.bench_cli.report", dir = r.dir));
+            match &r.not_written {
+                Some(e) => eprintln!("{e}"),
+                None => println!("{}", tr!("main.bench_cli.report", dir = r.dir)),
+            }
             if !r.restore_problems.is_empty() {
                 4
-            } else if r.passes.iter().all(|p| p.comparable) && !r.stopped {
+            } else if r.passes.iter().all(|p| p.comparable) && !r.stopped && r.not_written.is_none()
+            {
                 0
             } else {
                 1

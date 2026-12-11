@@ -2412,7 +2412,7 @@ interface BenchPass {
   settings: [string, string][]; figures: BenchFigures | null; failed: string | null;
 }
 interface BenchPc { cpu: string; logical_processors: number; gpu: string; gpu_memory_gb: number; driver: string; ram_gb: number; windows: string; display: string }
-interface BenchReport { passes: BenchPass[]; pc: BenchPc; version: string; stopped: boolean; restoreProblems: string[]; text: string; dir: string }
+interface BenchReport { passes: BenchPass[]; pc: BenchPc; version: string; stopped: boolean; restoreProblems: string[]; notWritten: string | null; text: string; dir: string }
 interface BenchProgress { pass: "standard" | "yours"; index: number; passes: number; attempt: number; phase: string; secs: number; measureS: number }
 interface BenchCheck { problem: string | null; cold: boolean }
 interface BenchState { running: boolean; progress: BenchProgress | null; last: BenchReport | null; check: BenchCheck | null }
@@ -2519,7 +2519,7 @@ function benchLayer(): string {
     ${r.passes.map(benchPassHtml).join("")}
     <div class="bpc"><b>${esc(t("ui.bench.pc"))}</b><ul class="blines">${pcLines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div>
     ${back}
-    <p class="fine">${esc(t("ui.bench.saved"))}</p>
+    ${r.notWritten ? `<div class="warnbox"><p>${esc(r.notWritten)}</p></div>` : `<p class="fine">${esc(t("ui.bench.saved"))}</p>`}
     <div class="actions"><button class="btn" data-bench="folder">${ICON_FOLDER}${esc(t("ui.bench.folder"))}</button><button class="btn" data-bench="copy">${esc(t("ui.bench.copy"))}</button><button class="btn acc" data-bench="close">${esc(t("ui.dlg.close"))}</button></div>
   </div></div>`;
 }
@@ -2674,7 +2674,7 @@ function demoBench(): BenchReport {
       { pass: "yours", comparable: false, issues: ["shaders"], attempts: 2, playedWith: "High end | Series X, 1440p, FSR Quality, FSR 2x frame gen", settings: [], figures: { ...f, fps_average: 88.1, fps_median: 90.2, low_1pct: 61.0, low_01pct: 44.0, shader_seconds: 4 }, failed: null },
     ],
     pc: { cpu: "AMD Ryzen 7 9800X3D 8-Core Processor", logical_processors: 16, gpu: "AMD Radeon RX 9070 XT", gpu_memory_gb: 16, driver: "32.0.21025.10016", ram_gb: 32, windows: "10.0.26300.0", display: "2560x1440 165 Hz" },
-    version: "2026.12.11.2", stopped: false, restoreProblems: [], text: "ViCity Benchmark 2026.12.11.2", dir: "",
+    version: "2026.12.11.2", stopped: false, restoreProblems: [], notWritten: null, text: "ViCity Benchmark 2026.12.11.2", dir: "",
   };
 }
 // i18n-ignore-end

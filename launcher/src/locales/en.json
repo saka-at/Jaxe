@@ -1145,6 +1145,7 @@
   "tune.no_job": "Windows did not let the launcher keep track of the game, so Tune stopped.",
   "bench.no_preset": "The Benchmark's save ({name}) is missing from this install's saves\\presets folder. Install the release again to get it back.",
   "bench.no_profile": "Start the game once with Play and get to the main menu first: the Benchmark needs your game profile.",
+  "bench.save_link": "Your save is reached through a link ({path}). The Benchmark does not touch a save like that, because its backup does not follow links.",
   "bench.preset_empty": "{path} has no save slots in it.",
   "bench.outside": "The game was started outside the Benchmark, so the Benchmark stopped.",
   "bench.no_job": "Windows did not let the launcher keep track of the game, so the Benchmark stopped.",

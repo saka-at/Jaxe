@@ -1145,6 +1145,7 @@
   "tune.no_job": "Windows no dejó que el launcher siguiera el juego, así que el ajuste se detuvo.",
   "bench.no_preset": "Falta la partida del benchmark ({name}) en la carpeta saves\\presets de esta instalación. Vuelve a instalar la versión para recuperarla.",
   "bench.no_profile": "Primero inicia el juego una vez con Jugar y llega al menú principal: el benchmark necesita tu perfil del juego.",
+  "bench.save_link": "Tu partida guardada está detrás de un enlace ({path}). El benchmark no toca una partida así, porque su copia de seguridad no sigue enlaces.",
   "bench.preset_empty": "{path} no contiene ranuras de guardado.",
   "bench.outside": "El juego se inició fuera del benchmark, así que el benchmark se detuvo.",
   "bench.no_job": "Windows no dejó que el launcher siguiera el juego, así que el benchmark se detuvo.",
