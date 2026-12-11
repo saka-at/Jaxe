@@ -1128,6 +1128,20 @@ pub fn issues(f: Option<&Figures>, stopped: bool, nominal: f64) -> Vec<&'static 
     v
 }
 
+/// Why a run with no figures has none, when the game went by itself: a device loss, or a crash or an exit nobody
+/// asked for (the same signs as [`Figures`]' own).
+pub fn why_gone(s: &report::Summary) -> Vec<&'static str> {
+    let e = &s.events;
+    let mut v = Vec::new();
+    if e.device_loss > 0 || s.gate.device_loss_stop.is_some() {
+        v.push("device_lost");
+    }
+    if e.crash > 0 || e.panic > 0 || s.gate.ended_by_itself.is_some() {
+        v.push("crashed");
+    }
+    v
+}
+
 /// An issue in the report file's English.
 pub fn issue_text(code: &str) -> &'static str {
     // i18n-ignore-start: the report file's (read by the developers)
@@ -1700,6 +1714,10 @@ pub fn run(cx: &Ctx, yours: bool, on: &dyn Fn(&Progress)) -> R<Report> {
                     }
                     let f = if run.stopped { None } else { figures(&s, &j) };
                     rep.issues = issues(f.as_ref(), run.stopped, sc.nominal());
+                    if f.is_none() && !run.stopped {
+                        // No frame to show: why the game went, when it went by itself.
+                        rep.issues.extend(why_gone(&s));
+                    }
                     rep.comparable = rep.issues.is_empty();
                     rep.played_with = run.started.summary.clone();
                     rep.settings = run.settings;
@@ -2122,6 +2140,13 @@ mod tests {
         assert!(f.device_lost);
         assert!(issues(Some(&f), false, 60.0).contains(&"device_lost"));
         assert_eq!(issues(None, true, 60.0), ["stopped"]);
+        // A game that went by itself (here: ended from outside) before there was anything to show.
+        let gone = made_up_log(
+            17.5,
+            &[(80.0, "ended by itself at 80 s, before the gate's stop")],
+        );
+        assert_eq!(why_gone(&summarise(&gone, None, 60.0)), ["crashed"]);
+        assert!(why_gone(&summarise(&made_up_log(17.5, &[]), None, 60.0)).is_empty());
         assert_eq!(issues(None, false, 60.0), ["no_frames"]);
     }
 
