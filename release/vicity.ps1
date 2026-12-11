@@ -1,4 +1,4 @@
-# ViCity launcher: picks a profile (High end or Low end), writes the game's settings, runs the game.
+﻿# ViCity launcher: picks a profile (High end or Low end), writes the game's settings, runs the game.
 # Settings live in vicity.ini beside this file; every run writes logs\run-<time>.log and logs\settings-<time>.txt.
 param([switch]$NoGui, [int]$Tune = 0)
 $ErrorActionPreference = 'Stop'
@@ -5798,7 +5798,7 @@ $help = @{
     Compile        = "A shader met for the first time while playing.`nSmooth (default): no waits; things can pop in late, a rare one-time effect (face, hair) may look wrong until redone.`nComplete: the game waits for it: nothing missing, but it stutters until every shader is compiled (Tools > Compile Shaders first)."
     Theme          = "The colours of this launcher and of the game's F10 menu and F3 panel.`nPurple: neon night with palm silhouettes. Red: black and red with a faint carbon weave. Midnight: slate navy and electric cyan with a micro-dot grid. Santos: graphite and emerald green with Los Santos skyline silhouettes at the sides. Gold: obsidian and luxury gold with a faint gold pattern. Synth: midnight plum and neon rose with retro grid lines. Slate: clean neutral studio grey with cool silver accents, no pattern. Red, Santos and Gold give the game's menus the dark look (VICITY_THEME red); the others keep the game's own colours. The launcher changes colour at once, without restarting."
     AutoHideHelp   = "Off (default): keeps the bottom help bar visible on settings tabs. On: hides the bottom help bar until your mouse hovers directly over a setting option."
-    ShowUltraPill  = "Off (default): keeps Graphics > Console profile to Profile, Series X, and Series S. On: adds a purely visual ★ Ultra PC pill to Console profile (runs the game's native Series X mode under the hood)."
+    ShowUltraPill  = "Off (default): keeps Graphics > Console profile to Profile, Series X, and Series S. On: adds a purely visual $([char]0x2605) Ultra PC pill to Console profile (runs the game's native Series X mode under the hood)."
     Language       = "The language of the launcher's own text: tabs, titles, labels, help and buttons. It changes at once, without restarting. Texts that have no translation yet stay in English."
     UiScale        = "Scales the entire launcher UI (fonts, row heights, sidebar, cards, and buttons) for 1080p, 1440p, or 4K displays. Auto scales smoothly with window width."
     ModMenu        = "VISE mod menu and script extender (third-party, MIT; downloaded once). F4 or Insert opens it. Includes 3 bundled Luau mods in bin\scripts (Autosave every 5 min, EarnedIt F5 achievements, Nap Mod on benches/chairs; Tools > Open VISE Scripts Folder). Offline single player only.`nOff: not loaded at all."
