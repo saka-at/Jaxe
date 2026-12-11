@@ -58,7 +58,8 @@ pub(crate) fn build() -> &'static [u8; 32] {
             );
         }
         let mut hash = blake3::Hasher::new();
-        for source in vicity_shader::sources().iter().copied().chain([include_str!("shader_cache.rs")]) {
+        // This file as the key has taken it since before the rename to ViCity (`shader_cache_key`).
+        for source in vicity_shader::sources().iter().copied().chain([crate::shader_cache_key::own_text(include_str!("shader_cache.rs"))]) {
             hash.update(&(source.len() as u64).to_le_bytes());
             hash.update(source.as_bytes());
         }
@@ -95,8 +96,9 @@ pub(crate) fn build() -> &'static [u8; 32] {
         // So are the switches a translation reads: without them here a
         // run with a translator switch set is served the translations an
         // earlier run of the same executable cached with the switch unset.
+        // (By the names they had before the rename to ViCity, `shader_cache_key`.)
         for name in vicity_shader::SWITCHES {
-            hash.update(name.as_bytes());
+            hash.update(crate::shader_cache_key::switch_name(name).as_bytes());
             hash.update(b"=");
             if let Some(value) = std::env::var_os(name) {
                 hash.update(value.as_encoded_bytes());

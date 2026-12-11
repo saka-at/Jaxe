@@ -121,6 +121,7 @@ mod sampler;
 pub mod screenshot;
 mod sessionwatch;
 pub mod shader_cache;
+mod shader_cache_key;
 pub mod shader_replace;
 pub mod sharpen;
 mod memory;

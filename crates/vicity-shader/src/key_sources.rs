@@ -1,7 +1,20 @@
 //! Upstream texts that the translation cache key ([`crate::sources`]) keeps
 //! for translator files changed here in ways that leave every translation
-//! as it was, so that the translations a jaxe v2026.12.07.1 release
+//! as it was, so that the translations a Jaxe v2026.12.07.1 release
 //! cached stay good and nobody's cache is translated again for them.
+//!
+//! Every text is first taken with the names it had before the rename to
+//! ViCity ([`before_rename`]): the rename changed the crate's names
+//! (`jaxe_core` to `vicity_core`, `JAXE_` to `VICITY_`, ...) and nothing a
+//! translation is made of, so a player's cache stays good through it. The
+//! rename in these files was made so that this step undoes it exactly:
+//! `jaxe`, `Jaxe` and `JAXE` became `vicity`, `ViCity` and `VICITY`,
+//! `jaxe.exe` (and the command `jaxe <command>`) `vicity-engine.exe`, and
+//! nothing else changed in them; a `jaxe` left in them (the DXIL ident the
+//! translator writes, `md_str("jaxe")`, and the names of upstream's
+//! commits) stays as it is. Checked 2026-12-11: the texts this step gives
+//! for the renamed files are, byte for byte, the files of 73b4b90. A file
+//! changed in any other way keys by its new text, as before.
 //!
 //! An entry stands in for its file only while the file is, byte for byte,
 //! the version that was checked (`ours`, FNV-1a 64 of its text). Any other
@@ -79,6 +92,7 @@ const KEPT: &[Kept] = &[
 /// The text the key takes for the file at `path` (under `src`), whose text
 /// is `text`.
 pub(crate) fn keyed(path: &str, text: &'static str) -> &'static str {
+    let text = before_rename(text);
     // With `VICITY_SHADER_OPT` bit 4096 the lowering keys by its own text: its translations
     // are made again with each change to it, and so are the ones cached before the host
     // named the programs that have the bit's form (`vicity-gpu`'s `minmax_watch`).
@@ -86,6 +100,33 @@ pub(crate) fn keyed(path: &str, text: &'static str) -> &'static str {
         return text;
     }
     KEPT.iter().find(|k| k.path == path && fnv(text) == k.ours).map_or(text, |k| k.upstream)
+}
+
+/// The names the rename to ViCity gave, each with the one it had before, in
+/// the order they are tried at each place (the longer first).
+const RENAMED: [(&str, &str); 4] = [("vicity-engine", "jaxe"), ("ViCity", "Jaxe"), ("VICITY", "JAXE"), ("vicity", "jaxe")];
+
+/// `text` with the names from before the rename to ViCity (see the module's
+/// notes): the text the file had then. Made once per text that has a new
+/// name (the key's sources are read once per run).
+pub(crate) fn before_rename(text: &'static str) -> &'static str {
+    if !RENAMED.iter().any(|(new, _)| text.contains(new)) {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    'next: while let Some(c) = rest.chars().next() {
+        for (new, old) in RENAMED {
+            if let Some(after) = rest.strip_prefix(new) {
+                out.push_str(old);
+                rest = after;
+                continue 'next;
+            }
+        }
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    Box::leak(out.into_boxed_str())
 }
 
 /// FNV-1a, 64 bits.
@@ -103,7 +144,12 @@ mod tests {
         for k in KEPT {
             let text = crate::OWN_SOURCES.iter().find(|(path, _)| *path == k.path).map(|&(_, text)| text);
             let text = text.unwrap_or_else(|| panic!("{}: not among the key's sources", k.path));
-            assert_eq!(fnv(text), k.ours, "{}: changed since it was checked; drop its entry (see the module's notes)", k.path);
+            assert_eq!(
+                fnv(before_rename(text)),
+                k.ours,
+                "{}: changed since it was checked; drop its entry (see the module's notes)",
+                k.path
+            );
             assert_eq!(keyed(k.path, text), k.upstream);
         }
     }
@@ -121,7 +167,23 @@ mod tests {
     #[test]
     fn another_version_keys_by_its_own_text() {
         assert_eq!(keyed("ir.rs", "fn x() {}"), "fn x() {}");
-        assert_eq!(keyed("bvh.rs", crate::OWN_SOURCES[0].1), crate::OWN_SOURCES[0].1);
+        assert_eq!(keyed("bvh.rs", crate::OWN_SOURCES[0].1), before_rename(crate::OWN_SOURCES[0].1));
+    }
+
+    /// The key takes the names from before the rename to ViCity, and only those.
+    #[test]
+    fn the_key_takes_the_names_from_before_the_rename() {
+        assert_eq!(
+            before_rename("use vicity_core::x; // vicity-engine.exe, ViCity, VICITY_SHADER_OPT"),
+            "use jaxe_core::x; // jaxe.exe, Jaxe, JAXE_SHADER_OPT"
+        );
+        assert_eq!(before_rename("md_str(\"jaxe\"), Vicity, vicit, \u{e9}vicity"), "md_str(\"jaxe\"), Vicity, vicit, \u{e9}jaxe");
+        let plain = "fn x() {}";
+        assert!(std::ptr::eq(before_rename(plain), plain), "a text without a new name is taken as it is");
+        // Not one new name is left in what the key hashes.
+        for text in crate::sources() {
+            assert!(!text.contains("vicity") && !text.contains("VICITY") && !text.contains("ViCity"));
+        }
     }
 
     /// With `VICITY_KEY_SOURCES_DUMP=<file>`: writes what the key hashes of
