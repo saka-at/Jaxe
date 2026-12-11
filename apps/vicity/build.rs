@@ -70,14 +70,18 @@ fn resources() {
 /// to the version it packages and writes to version.txt, two to four numbers), else the crate's for a local build.
 fn release_version() -> String {
     println!("cargo:rerun-if-env-changed=VICITY_VERSION");
-    std::env::var("VICITY_VERSION")
-        .ok()
-        .map(|v| v.trim().to_owned())
-        .filter(|v| {
-            let parts: Vec<&str> = v.split('.').collect();
-            (2..=4).contains(&parts.len()) && parts.iter().all(|p| p.parse::<u16>().is_ok())
-        })
-        .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap_or_default())
+    let crate_version = || std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
+    let Ok(given) = std::env::var("VICITY_VERSION") else {
+        return crate_version();
+    };
+    let given = given.trim();
+    let parts: Vec<&str> = given.split('.').collect();
+    if (2..=4).contains(&parts.len()) && parts.iter().all(|p| p.parse::<u16>().is_ok()) {
+        return given.to_owned();
+    }
+    // A version block holds four numbers up to 65535.
+    println!("cargo:warning=VICITY_VERSION '{given}' is not two to four numbers up to 65535: the version block names the crate's");
+    crate_version()
 }
 
 /// A compiled resource file (`.res`, the resource compiler's output), with an icon group and a version block.

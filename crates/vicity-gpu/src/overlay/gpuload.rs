@@ -1,6 +1,7 @@
 //! The performance panel's GPU figure: how much of the last second the graphics card's 3D engine ran this process's
-//! work, from Windows' "GPU Engine" counters (`\GPU Engine(pid_<pid>_..._engtype_3D)\Utilization Percentage`, what
-//! Task Manager shows), the busiest of the process's 3D engines if it has several (one an adapter).
+//! work, from Windows' "GPU Engine" counters (`\GPU Engine(pid_<pid>_..._engtype_3D)\Utilization Percentage`, the
+//! 3D engine's figure Task Manager shows), the busiest of the process's 3D engines if it has several (one an adapter).
+//! The compute engines are left out: a frame the card holds up shows on the 3D engine.
 //!
 //! The layer's own count of the card's clock (`crate::host`'s `card_clock_line`, the log's `card_busy_pct`) is not
 //! this: it counts the time something of ours stood queued, waits at fences included, and reads 100 % in play even
