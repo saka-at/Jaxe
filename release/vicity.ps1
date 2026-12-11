@@ -14,6 +14,111 @@ $Root = $PSScriptRoot
 $Bin = Join-Path $Root 'bin'
 $Exe = Join-Path $Bin 'vicity-engine.exe'
 $Ini = Join-Path $Root 'vicity.ini'
+
+# ---- names from before the rename to ViCity (the same rules as launcher\src-tauri\src\names.rs and the engine's
+# crates\vicity-core\src\renamed.rs; the ViCity launcher and the engine follow them too) ----
+# An install from before the rename (the package put over it): jaxe.ini becomes vicity.ini when there is none (one
+# rename, never over a file; with both, vicity.ini counts and jaxe.ini is left as it is); jaxe Launcher.cmd gets a
+# successor; the desktop shortcut the launcher made (jaxe.lnk, starting this install's jaxe.ps1) is made again as
+# vicity.lnk; the old programs go, each only once its successor is there (jaxe.ps1 only when no shortcut starts it).
+function Update-OldNames {
+    $oldIni = Join-Path $Root 'jaxe.ini'
+    if (-not (Test-Path -LiteralPath $Ini) -and (Test-Path -LiteralPath $oldIni -PathType Leaf)) {
+        try { [IO.File]::Move($oldIni, $Ini) } catch { }
+    }
+    $script = Join-Path $Root 'vicity.ps1'
+    $oldCmd = Join-Path $Root 'jaxe Launcher.cmd'; $newCmd = Join-Path $Root 'ViCity Launcher.cmd'
+    if ((Test-Path -LiteralPath $oldCmd) -and (Test-Path -LiteralPath $script) -and -not (Test-Path -LiteralPath $newCmd)) {
+        $text = "@echo off`r`nrem The launcher hides this window once it is running. If it stays open, it shows why the launcher could not start.`r`nstart `"vicity launcher`" powershell -NoProfile -NoExit -ExecutionPolicy Bypass -File `"%~dp0vicity.ps1`"`r`n"
+        $tmp = "$newCmd.tmp"
+        try { [IO.File]::WriteAllText($tmp, $text); [IO.File]::Move($tmp, $newCmd) } catch { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    }
+    $shortcutLeft = $false
+    try {
+        $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'jaxe.lnk'
+        if (Test-Path -LiteralPath $lnk) {
+            $sh = New-Object -ComObject WScript.Shell
+            $l = $sh.CreateShortcut($lnk)
+            $oldScript = Join-Path $Root 'jaxe.ps1'
+            $at = $l.Arguments.IndexOf($oldScript, [StringComparison]::OrdinalIgnoreCase)
+            if ($at -ge 0) {
+                $shortcutLeft = $true
+                $newLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'vicity.lnk'
+                if (-not (Test-Path -LiteralPath $newLnk)) {
+                    $n = $sh.CreateShortcut($newLnk)
+                    $n.TargetPath = $l.TargetPath
+                    $n.Arguments = $l.Arguments.Substring(0, $at) + $script + $l.Arguments.Substring($at + $oldScript.Length)
+                    $n.WorkingDirectory = $l.WorkingDirectory
+                    $n.IconLocation = "$(Join-Path $Root 'vicity.ico'),0"
+                    $n.Description = 'ViCity launcher'
+                    $n.Save()
+                }
+                Remove-Item -LiteralPath $lnk -Force
+                $shortcutLeft = $false
+            }
+        }
+    } catch { }
+    foreach ($p in @(@('bin\jaxe.exe', 'bin\vicity-engine.exe'), @('bin\jaxe.exe.new', 'bin\vicity-engine.exe'), @('jaxe.ps1', 'vicity.ps1'), @('jaxe.ico', 'vicity.ico'), @('jaxe Launcher.cmd', 'ViCity Launcher.cmd'))) {
+        $old = Join-Path $Root $p[0]
+        if (-not (Test-Path -LiteralPath $old -PathType Leaf) -or -not (Test-Path -LiteralPath (Join-Path $Root $p[1]) -PathType Leaf)) { continue }
+        if ($p[0] -eq 'jaxe.ps1' -and $shortcutLeft) { continue }
+        try { Remove-Item -LiteralPath $old -Force -ErrorAction Stop }
+        catch {
+            # A program that still runs: moved out of the way (the next start of the ViCity launcher clears it).
+            try {
+                $to = Join-Path $Root ".vicity-update\rejected\$([DateTime]::UtcNow.Ticks)\$($p[0])"
+                New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null
+                Move-Item -LiteralPath $old $to -ErrorAction Stop
+            } catch { }
+        }
+    }
+}
+# The player's folder under %LOCALAPPDATA% was jaxe before the rename; each item in it (cache, data, mods, mfg,
+# bindings.ini) is taken over the first time it is asked for. Only the old one there: moved with one rename on the
+# same drive (never copied), noted in vicity\moved-from-jaxe.txt, and a folder leaves a junction at its old place
+# for older installs (a file gets a hard link, else a copy, and keeps its old name). Not movable (in use, another
+# drive): used where it is, tried again next time. Both there as folders of their own: the new one if the list
+# names it, else the old one (the new one is not ours; left alone). Neither: the new one. Nothing is deleted.
+function Find-UserItem($base, $item, $new, $old) {
+    $o = Get-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+    if (-not $o) { return $new }
+    if (-not (Get-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue)) { return $null }
+    $realDir = $o.PSIsContainer -and -not ($o.Attributes -band [IO.FileAttributes]::ReparsePoint)
+    $list = Join-Path $base 'vicity\moved-from-jaxe.txt'
+    $listed = (Test-Path -LiteralPath $list) -and [bool](@(Get-Content -LiteralPath $list -ErrorAction SilentlyContinue) | Where-Object { $_.Trim() -ieq $item })
+    if ($realDir -and -not $listed) { return $old }
+    $new
+}
+function Get-UserItem($item) {
+    $base = $env:LOCALAPPDATA
+    $new = Join-Path $base "vicity\$item"; $old = Join-Path $base "jaxe\$item"
+    $place = Find-UserItem $base $item $new $old
+    if ($place) { return $place }
+    $o = Get-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+    $moved = $false
+    try {
+        if (-not $o.PSIsContainer) {
+            New-Item -ItemType Directory -Force (Split-Path $new) -ErrorAction Stop | Out-Null
+            try { New-Item -ItemType HardLink -Path $new -Target $old -ErrorAction Stop | Out-Null }
+            catch {
+                $tmp = "$new.$PID.tmp"
+                try { Copy-Item -LiteralPath $old $tmp -Force -ErrorAction Stop; [IO.File]::Move($tmp, $new) }
+                finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+            }
+            $moved = $true
+        } else {
+            New-Item -ItemType Directory -Force (Join-Path $base 'vicity') -ErrorAction Stop | Out-Null
+            [IO.Directory]::Move($old, $new)
+            $moved = $true
+            Add-Content -LiteralPath (Join-Path $base 'vicity\moved-from-jaxe.txt') -Value $item -Encoding ASCII
+            try { New-Item -ItemType Junction -Path $old -Target $new -ErrorAction Stop | Out-Null } catch { }
+        }
+    } catch { }
+    if ($moved) { return $new }
+    $place = Find-UserItem $base $item $new $old
+    if ($place) { $place } else { $old }
+}
+Update-OldNames
 # This build's releases: saka-at/vicity on GitHub, as the ViCity launcher's updater (launcher\src-tauri\src\update.rs).
 $Repo = 'saka-at/vicity'
 $ReleaseApi = "https://api.github.com/repos/$Repo/releases/latest"
@@ -42,7 +147,13 @@ $Version = if (Test-Path "$Root\version.txt") { $v = (Get-Content "$Root\version
 # holds the chat channel's webhook, so no secret ships in this file). Empty: the feature is off, its setting and
 # button are not shown and nothing is ever sent.
 $ReportUrl = 'https://vicity-report-relay.jaxe-reports.workers.dev/v1/report'
-if ($env:VICITY_REPORT_URL) { $ReportUrl = $env:VICITY_REPORT_URL }
+if ($env:VICITY_REPORT_URL) { $ReportUrl = $env:VICITY_REPORT_URL } elseif ($env:JAXE_REPORT_URL) { $ReportUrl = $env:JAXE_REPORT_URL }
+# The name the launcher gives the relay (User-Agent <name>/<version>) and the tester key's header. STILL THE NAMES
+# FROM BEFORE THE RENAME TO VICITY, on purpose: the relay as deployed takes only these. The relay in
+# tools\report-relay takes both; once it is deployed, these two lines switch to 'vicity-launcher' and
+# 'X-ViCity-Tester' (and RELAY_CLIENT / RELAY_TESTER_HEADER in launcher\src-tauri\src\reports.rs with them).
+$RelayClient = 'jaxe-launcher'
+$RelayTesterHeader = 'X-Jaxe-Tester'
 # A gate run (tools\gate\gate.ps1; nobody is at the PC) gets no message box: the text goes to the file beside its
 # settings file, and a question is answered No.
 function Show-Msg($text, $buttons = 'OK', $icon = 'Information') {
@@ -106,7 +217,7 @@ $Defaults = [ordered]@{
 # most Windows programs keep caches). Entries are named by a hash of the translator that made them, so versions
 # share what did not change and never read another's. An install's old cache\ moves there once; a shipped
 # cache-pack\ (the release's precompiled shaders and pipeline lists) is merged in once per version.
-$Cache = Join-Path $env:LOCALAPPDATA 'vicity\cache'
+$Cache = Get-UserItem 'cache'
 # Moves (or, across drives, copies) a cache tree into the shared one. On one drive: folder renames, instant. Across
 # drives: robocopy in a window of its own showing progress, so this window never freezes on gigabytes.
 function Merge-Tree($from, $to, $move) {
@@ -305,7 +416,7 @@ function Measure-RunFps($err, $from) {
 
 function Invoke-Tune($target) {
     if (-not (Test-Ready $s)) { return }
-    if (Get-Process vicity-engine -ErrorAction SilentlyContinue) { Show-Msg 'Close the game first.' 'OK' 'Warning' | Out-Null; return }
+    if (Get-Process vicity-engine, jaxe -ErrorAction SilentlyContinue) { Show-Msg 'Close the game first.' 'OK' 'Warning' | Out-Null; return }
     if (-not $script:Tune -and (Show-Msg "BENCHMARK: this runs the game as a test, not to play.`n`nThe game starts and closes by itself up to $($TuneSteps.Count) times (about 3-4 minutes each, so up to 25 minutes). Each time it presses through the menus, loads your save and turns the camera around the busiest view, to find the most world detail that holds $target fps on this PC (your profile, 1080p and upscaler anti-aliasing stay).`n`nDon't touch the mouse, keyboard or controller until the result shows. Start?" 'YesNo' 'Warning') -ne 'Yes') { return }
     $keep = @{}; foreach ($k in @($s.Keys)) { $keep[$k] = $s[$k] }
     $script = Join-Path $env:TEMP 'vicity-tune-input.txt'
@@ -376,13 +487,13 @@ function Get-ThemeHex($name) {
     $v = if ($tbl.ContainsKey("$name")) { $tbl["$name"] } else { $tbl['Purple'] }
     [pscustomobject]@{ Accent = $v[0]; Bg = $v[1] }
 }
-# The engine's name of an Advanced switch typed as NAME, VICITY_NAME or VICITY_NAME, in any letter case: VICITY_NAME
+# The engine's name of an Advanced switch typed as NAME, JAXE_NAME or VICITY_NAME, in any letter case: VICITY_NAME
 # (launch.rs switch_name). The field passes no other variable through, so every name gets the prefix. $null for a
 # prefix with nothing after it.
 function Get-SwitchName($name) {
     $n = ([string]$name).ToUpperInvariant()
-    if ($n.StartsWith('VICITY_', [StringComparison]::Ordinal)) { $n = $n.Substring(5) }
-    elseif ($n.StartsWith('VICITY_', [StringComparison]::Ordinal)) { $n = $n.Substring(7) }
+    if ($n.StartsWith('VICITY_', [StringComparison]::Ordinal)) { $n = $n.Substring(7) }
+    elseif ($n.StartsWith('JAXE_', [StringComparison]::Ordinal)) { $n = $n.Substring(5) }
     if ($n) { 'VICITY_' + $n } else { $null }
 }
 function Get-Launch($hw, $s) {
@@ -562,7 +673,7 @@ function Get-Launch($hw, $s) {
     # them (crates/vicity-gpu/src/caption.rs). Before the Advanced switches, which may give their own.
     $e.VICITY_CAPTION_NOTE = if ($null -ne $pg) { "$prof, $preset detail" } else { "$prof" }
     # Advanced switches: NAME=value pairs separated by ';' (values may contain spaces), a name of ASCII letters, digits
-    # and '_' given as the switch alone or with VICITY_ or VICITY_ before it; the later of two spellings wins.
+    # and '_' given as the switch alone or with JAXE_ or VICITY_ before it; the later of two spellings wins.
     foreach ($kv in ($s.Extra -split ';')) {
         if ($kv.Trim() -cmatch '^([A-Za-z0-9_]+)=(.*)$') { $swV = $Matches[2].Trim(); $swK = Get-SwitchName $Matches[1]; if ($swK) { $e[$swK] = $swV } }
     }
@@ -650,7 +761,7 @@ function Set-GameSettings($game) {
 function Test-Ready($s) {
     if (-not (Test-Path -LiteralPath $Exe)) { Show-Msg "bin\vicity-engine.exe is missing from $Root.`nExtract the release zip again (some antivirus tools quarantine it)." 'OK' 'Error' | Out-Null; return $false }
     if (-not $s.GameDir -or -not (Set-Title $s.GameDir) -or -not (Test-Path -LiteralPath (Join-Path $s.GameDir $GameExeName))) { Show-Msg "Pick the game folder first (the one with MicrosoftGame.Config and the game's .exe)." 'OK' 'Warning' | Out-Null; return $false }
-    $running = @(Get-Process vicity-engine -ErrorAction SilentlyContinue)
+    $running = @(Get-Process vicity-engine, jaxe -ErrorAction SilentlyContinue)
     if ($running) {
         if ((Show-Msg "The game is already running (it may still be starting, or be stuck with no window).`n`nEnd it and start again?" 'YesNo' 'Question') -ne 'Yes') { return $false }
         $running | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -663,11 +774,11 @@ function Test-Ready($s) {
 function Get-Sha256($path) { if (Test-Path -LiteralPath $path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash } else { '' } }
 # Old mods taken out of every install (an update only copies files over, so leftovers stay): Menyoo (the old
 # mod menu, it cost frame time) and the Sprint Everywhere script. Menyoo's dxgi.dll in bin\ goes only where it is
-# the launcher's (bin\menyooStuff\vicity-copy.txt holds its hash, or it matches menyoo\dxgi.dll): a dxgi.dll the
+# the launcher's (bin\menyooStuff\jaxe-copy.txt, from before the rename to ViCity, holds its hash, or it matches menyoo\dxgi.dll): a dxgi.dll the
 # player put there (OptiScaler's usual name) stays, and one moved to bin\yours\ for the menu comes back.
 function Remove-OldMods {
     $dll = Join-Path $Bin 'dxgi.dll'
-    $mark = Join-Path $Bin 'menyooStuff\vicity-copy.txt'
+    $mark = Join-Path $Bin 'menyooStuff\jaxe-copy.txt'
     $have = Get-Sha256 $dll
     $ref = if (Test-Path -LiteralPath $mark) { (Get-Content -LiteralPath $mark -Raw).Trim() } else { Get-Sha256 (Join-Path $Root 'menyoo\dxgi.dll') }
     if ($have -and $ref -and $have -eq $ref) {
@@ -901,7 +1012,7 @@ function Set-Sixm($on) {
     $false
 }
 function Update-Sixm {
-    if (Get-Process vicity-engine -ErrorAction SilentlyContinue) { Show-Msg 'Close the game first, then update multiplayer.' 'OK' 'Warning' | Out-Null; return }
+    if (Get-Process vicity-engine, jaxe -ErrorAction SilentlyContinue) { Show-Msg 'Close the game first, then update multiplayer.' 'OK' 'Warning' | Out-Null; return }
     if (-not (Get-Sixm $true)) { Show-Msg 'sixm could not be downloaded (offline?). Try again later.' 'OK' 'Warning' | Out-Null; return }
     $v = "$(Get-Content -LiteralPath (Join-Path $SixmDir 'version.txt') -Raw -ErrorAction SilentlyContinue)".Trim()
     $live = Join-Path $Root 'mods\sixm\sixm.dll'
@@ -1181,9 +1292,9 @@ function Start-Game($s, $hw) {
         }
     }
     Set-GameSettings $l.Game
-    # The settings decide the engine's switches: none of this process's own VICITY_ or VICITY_ variables go with it (the
-    # engine takes VICITY_<NAME> as VICITY_<NAME>); a gate run's VICITY_GATE_ ones stay for this script.
-    Get-ChildItem env: | Where-Object { $_.Name.ToUpperInvariant() -cmatch '^(VICITY_|VICITY_(?!GATE_))' } | ForEach-Object { Remove-Item "env:$($_.Name)" }
+    # The settings decide the engine's switches: none of this process's own VICITY_ or JAXE_ variables go with it (the
+    # engine takes JAXE_<NAME> as VICITY_<NAME>); a gate run's VICITY_GATE_ ones stay for this script.
+    Get-ChildItem env: | Where-Object { $_.Name.ToUpperInvariant() -cmatch '^(JAXE_|VICITY_(?!GATE_))' } | ForEach-Object { Remove-Item "env:$($_.Name)" }
     $env:VICITY_GAME_DIR = $s.GameDir
     $env:VICITY_CACHE_DIR = $Cache; $env:VICITY_DATA_DIR = "$Root\data"
     $env:VICITY_FSR_PATH = "$Bin\fsr"; $env:VICITY_DLSS_PATH = "$Bin\dlss"; $env:VICITY_XESS_PATH = "$Bin\xess"
@@ -1212,7 +1323,7 @@ function Start-Game($s, $hw) {
 }
 
 function Reset-Shaders {
-    if (Get-Process vicity-engine -ErrorAction SilentlyContinue) { Show-Msg 'Close the game first, then use Fix Shaders.' 'OK' 'Warning' | Out-Null; return }
+    if (Get-Process vicity-engine, jaxe -ErrorAction SilentlyContinue) { Show-Msg 'Close the game first, then use Fix Shaders.' 'OK' 'Warning' | Out-Null; return }
     if (-not (Test-Path -LiteralPath $Cache)) { Show-Msg 'There is no shader cache to reset.' | Out-Null; return }
     $parent = Split-Path $Cache
     $old = Join-Path $parent "cache-old-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
@@ -1264,7 +1375,7 @@ function Import-SaveFrom($file, $quiet) {
         if ($d.FileName -like '*.exe') {
             $dir = Split-Path $d.FileName
             $mine = [IO.Path]::GetFullPath($here).TrimEnd('\')
-            $from = @((Join-Path $dir "data\$id"), (Join-Path (Split-Path $dir) "data\$id"), (Join-Path $env:LOCALAPPDATA "vicity\data\$id")) |
+            $from = @((Join-Path $dir "data\$id"), (Join-Path (Split-Path $dir) "data\$id"), (Join-Path $env:LOCALAPPDATA "vicity\data\$id"), (Join-Path $env:LOCALAPPDATA "jaxe\data\$id")) |
                 Where-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') -ne $mine -and (Test-Path -LiteralPath (Join-Path $_ 'saves')) } | Select-Object -First 1
             if (-not $from) { Show-Msg 'No save for this game found for that install. Nothing was imported.' 'OK' 'Error' | Out-Null; return }
             foreach ($part in 'saves', 'storage') { if (Test-Path -LiteralPath (Join-Path $from $part)) { & $replace (Join-Path $from $part) $part } }
@@ -1371,14 +1482,14 @@ function Get-SumsHash($lines, $file) {
 # release addresses, has the size the release lists and the SHA-256 the release's SHA256SUMS.txt gives it (and
 # GitHub's own digest of it, when it gives one, agrees).
 function Install-Update($r) {
-    if (Get-Process vicity-engine -ErrorAction SilentlyContinue) { Show-Msg 'Close the game first, then update.' 'OK' 'Warning' | Out-Null; return }
+    if (Get-Process vicity-engine, jaxe -ErrorAction SilentlyContinue) { Show-Msg 'Close the game first, then update.' 'OK' 'Warning' | Out-Null; return }
     $page = Get-ReleasePage $r
     $asset = Get-ReleasePackage $r
     if (-not $asset) { Show-Msg 'The release has no zip for this build. Opening its page instead.' | Out-Null; Start-Process $page; return }
     $sumA = @($r.assets | Where-Object { "$($_.name)" -eq 'SHA256SUMS.txt' }) | Select-Object -First 1
     if (-not $sumA) { Show-Msg 'This release publishes no checksum (SHA256SUMS.txt), so it is not installed from here. Opening its page instead.' 'OK' 'Warning' | Out-Null; Start-Process $page; return }
     $tmp = Join-Path $env:TEMP "vicity-update-$(Get-Random)"
-    $keep = 'vicity.ini', 'data', 'cache', 'logs', 'ultrawide'
+    $keep = 'vicity.ini', 'jaxe.ini', 'data', 'cache', 'logs', 'ultrawide'
     try {
         New-Item -ItemType Directory -Force $tmp | Out-Null
         $zip = Join-Path $tmp $asset.name
@@ -1404,7 +1515,8 @@ function Install-Update($r) {
         }
         Show-Msg "Updated to $($r.tag_name). The launcher starts again." | Out-Null
         # An older install starts again through its .cmd; a package has none, so the script starts itself.
-        $cmd = Join-Path $Root 'jaxe Launcher.cmd'
+        $cmd = Join-Path $Root 'ViCity Launcher.cmd'
+        if (-not (Test-Path -LiteralPath $cmd)) { $cmd = Join-Path $Root 'jaxe Launcher.cmd' }
         if (Test-Path -LiteralPath $cmd) { Start-Process -FilePath $cmd -WorkingDirectory $Root }
         else { Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$PSCommandPath`"" -WorkingDirectory $Root }
         if ($f) { $f.Close() }
@@ -1446,7 +1558,7 @@ function New-DesktopShortcut($s) {
 
 # The game's settings file back to defaults (the F10 menu's choices included); the launcher's own settings stay.
 function Reset-GameSettings {
-    if (Get-Process vicity-engine -ErrorAction SilentlyContinue) { Show-Msg 'Close the game first.' 'OK' 'Warning' | Out-Null; return }
+    if (Get-Process vicity-engine, jaxe -ErrorAction SilentlyContinue) { Show-Msg 'Close the game first.' 'OK' 'Warning' | Out-Null; return }
     if (-not (Set-Title $s.GameDir)) { Show-Msg 'Pick the game folder first.' 'OK' 'Warning' | Out-Null; return }
     $file = Join-Path $Root "data\$TitleId\settings.ini"
     if (Test-Path -LiteralPath $file) { Move-Item -LiteralPath $file "$file.old" -Force }
@@ -1560,9 +1672,9 @@ function Send-Report([string]$kind, [string]$message = '', [bool]$withLogs = $tr
         $client = New-Object Net.Http.HttpClient
         $client.Timeout = [TimeSpan]::FromSeconds(25)
         $req = New-Object Net.Http.HttpRequestMessage([Net.Http.HttpMethod]::Post, $ReportUrl)
-        [void]$req.Headers.TryAddWithoutValidation('User-Agent', "jaxe-launcher/$Version")
+        [void]$req.Headers.TryAddWithoutValidation('User-Agent', "$RelayClient/$Version")
         # A tester's key (Tools > Tester Key): this PC may send more reports, each posted in full.
-        if ($s.TesterKey) { [void]$req.Headers.TryAddWithoutValidation('X-Jaxe-Tester', ([string]$s.TesterKey).Trim()) }
+        if ($s.TesterKey) { [void]$req.Headers.TryAddWithoutValidation($RelayTesterHeader, ([string]$s.TesterKey).Trim()) }
         $req.Headers.ExpectContinue = $false
         $req.Content = $form
         $resp =$client.SendAsync($req).GetAwaiter().GetResult()
@@ -1591,13 +1703,13 @@ function Get-ReportResultText($r) {
 
 # Compiles every shader pipeline earlier runs met, in a window of its own with progress, without the game (all cores).
 function Start-Compile {
-    if (Get-Process vicity-engine -ErrorAction SilentlyContinue) { Show-Msg 'Close the game first.' 'OK' 'Warning' | Out-Null; return }
+    if (Get-Process vicity-engine, jaxe -ErrorAction SilentlyContinue) { Show-Msg 'Close the game first.' 'OK' 'Warning' | Out-Null; return }
     if (-not (Test-Path -LiteralPath $Exe)) { return }
     if (Test-Path -LiteralPath "$Exe.new") { Move-Item -LiteralPath "$Exe.new" $Exe -Force }
     Initialize-Cache
     # The game's own switches (the AMD crash fix's change the translated shaders): compiled without them, every
     # pipeline was made again at the next game start on RX 6000 cards (Auto turns the fix on there).
-    Get-ChildItem env: | Where-Object { $_.Name.ToUpperInvariant() -cmatch '^(VICITY_|VICITY_(?!GATE_))' } | ForEach-Object { Remove-Item "env:$($_.Name)" }
+    Get-ChildItem env: | Where-Object { $_.Name.ToUpperInvariant() -cmatch '^(JAXE_|VICITY_(?!GATE_))' } | ForEach-Object { Remove-Item "env:$($_.Name)" }
     $l = Get-Launch $hw $s
     foreach ($k in $l.Env.Keys) { Set-Item "env:$k" ([string]$l.Env[$k]) }
     $env:VICITY_CACHE_DIR = $Cache; $env:VICITY_DATA_DIR = "$Root\data"; $env:VICITY_GAME_DIR = $s.GameDir
@@ -1627,7 +1739,7 @@ foreach ($d in $Bin, (Join-Path $Root 'optiscaler')) {
     if (Test-Path -LiteralPath $d) { Get-ChildItem -LiteralPath $d -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue }
 }
 if ($s.CacheDir) { $Cache = $s.CacheDir }
-if (-not (Get-Process vicity-engine -ErrorAction SilentlyContinue)) { Remove-OldMods }
+if (-not (Get-Process vicity-engine, jaxe -ErrorAction SilentlyContinue)) { Remove-OldMods }
 # -Tune <fps>: the tuner without the window (and without its question).
 if ($Tune) { Invoke-Tune $Tune; exit }
 if ($NoGui) { Start-Game $s $hw | Out-Null; exit }
@@ -1839,7 +1951,7 @@ help.Ultimate|On: el juego recibe el contenido de la edici\u00f3n Ultimate (la m
 help.StreamBudget|Cu\u00e1nta memoria de la tarjeta usa el juego para cargar texturas y edificios. Auto: en tarjetas de 10 GB+, se gestiona mientras juegas con 2 GB de margen sobre el tama\u00f1o r\u00e1pido (3600 MB Series X, 2000 MB Series S); en tarjetas de menos de 10 GB (p. ej. 8 GB), mantiene un fondo fijo (2000 MB Series S / Low end, o hasta un tercio de la tarjeta en Series X). Elige un paso de 100 MB (1600-6000 MB) para ajustarlo a mano. Suelo o paredes borrosos o tard\u00edos: elige m\u00e1s. Los fps se reducen a la mitad tras unos minutos: elige menos.
 help.Mods|On: todo mod .dll y .asi de la carpeta mods (Herramientas > Abrir carpeta de mods) se carga al iniciar el juego, as\u00ed los mods se comparten sin una build propia. Off: no se carga ninguno (para probar si un mod causa un problema).
 help.D_exposure|Brillo de la imagen final en pasos (EV): por debajo de 0 m\u00e1s oscuro, por encima de 0 m\u00e1s brillante. Arrastra el control en pasos de 0.25 EV (-1.00 a +1.00). Profile: el del propio perfil. Tambi\u00e9n en vivo en el juego (F10 > Picture).
-help.Extra|Para pruebas: pares NOMBRE=valor separados por ';', aplicados al final sobre todo lo anterior, por ejemplo CAPTION=detail ; AMBIENT=0.5. Un nombre vale solo o con VICITY_ o VICITY_ delante (CAPTION, VICITY_CAPTION y VICITY_CAPTION son la misma variable; gana la \u00faltima). Una variable fijada fuera del launcher necesita el prefijo. D\u00e9jalo vac\u00edo salvo que te digan qu\u00e9 poner. Al escribir un nombre se sugieren variables; el bot\u00f3n Variables las lista todas.
+help.Extra|Para pruebas: pares NOMBRE=valor separados por ';', aplicados al final sobre todo lo anterior, por ejemplo CAPTION=detail ; AMBIENT=0.5. Un nombre vale solo o con JAXE_ o VICITY_ delante (CAPTION, JAXE_CAPTION y VICITY_CAPTION son la misma variable; gana la \u00faltima). Una variable fijada fuera del launcher necesita el prefijo. D\u00e9jalo vac\u00edo salvo que te digan qu\u00e9 poner. Al escribir un nombre se sugieren variables; el bot\u00f3n Variables las lista todas.
 tool.Compile Shaders|Compilar shaders
 tooldesc.Compile Shaders|Compila ahora todos los shaders que el juego ha encontrado, con todos los n\u00facleos de la CPU, en una ventana con progreso (la primera vez tarda de 10 a 30 minutos). Despu\u00e9s el juego arranca sin compilar.
 tool.Save Logs|Guardar registros
@@ -1891,7 +2003,7 @@ ctl.note|Distribuci\u00f3n predeterminada (v2026.12.09.2) para la disposici\u00f
 ctl.open|Abrir bindings.ini
 ctl.noBindings|bindings.ini a\u00fan no se ha creado. Aparece en la carpeta bin cuando cambias una tecla en el juego (F10 > Controls) o tras el primer inicio del juego con esta versi\u00f3n.
 sw.title|Variables - referencia
-sw.note|Las variables avanzadas son pares CLAVE=valor separados por ';' (un nombre como en la lista, o con VICITY_ o VICITY_ delante; fuera del launcher una variable necesita el prefijo), aplicados al final sobre todo lo dem\u00e1s. Stock = lo que fija el launcher con cada opci\u00f3n en su valor predeterminado; Active = lo que fijar\u00e1 el pr\u00f3ximo inicio con tus opciones (un valor distinto se muestra en el color de acento). Elige una fila, edita el valor y pulsa Insertar variable.
+sw.note|Las variables avanzadas son pares CLAVE=valor separados por ';' (un nombre como en la lista, o con JAXE_ o VICITY_ delante; fuera del launcher una variable necesita el prefijo), aplicados al final sobre todo lo dem\u00e1s. Stock = lo que fija el launcher con cada opci\u00f3n en su valor predeterminado; Active = lo que fijar\u00e1 el pr\u00f3ximo inicio con tus opciones (un valor distinto se muestra en el color de acento). Elige una fila, edita el valor y pulsa Insertar variable.
 sw.colName|Nombre
 sw.colStock|De f\u00e1brica
 sw.colActive|Valor activo
@@ -2155,7 +2267,7 @@ help.Ultimate|On : le jeu re\u00e7oit le contenu de l'\u00e9dition Ultimate (la 
 help.StreamBudget|Quelle part de la m\u00e9moire de la carte le jeu utilise pour charger textures et b\u00e2timents. Auto : sur cartes 10 Go+, g\u00e9r\u00e9 en jouant avec 2 Go de marge sur la taille rapide (3600 Mo Series X, 2000 Mo Series S) ; sur cartes de moins de 10 Go (p. ex. 8 Go), garde un pool fixe (2000 Mo Series S / Low end, ou jusqu'\u00e0 un tiers de la carte en Series X). Choisissez un pas de 100 Mo (1600-6000 Mo) pour r\u00e9gler \u00e0 la main. Sol ou murs flous ou tardifs : choisissez plus. FPS divis\u00e9s par deux apr\u00e8s quelques minutes : choisissez moins.
 help.Mods|On : chaque mod .dll et .asi du dossier mods (Outils > Ouvrir le dossier des mods) se charge au d\u00e9marrage du jeu, ainsi les mods se partagent sans build d\u00e9di\u00e9. Off : aucun n'est charg\u00e9 (pour tester si un mod pose probl\u00e8me).
 help.D_exposure|Luminosit\u00e9 de l'image finale par pas (EV) : sous 0 plus sombre, au-dessus de 0 plus clair. Faites glisser le curseur par pas de 0.25 EV (-1.00 \u00e0 +1.00). Profile : celui du profil. Aussi en direct en jeu (F10 > Picture).
-help.Extra|Pour les tests : paires NOM=valeur s\u00e9par\u00e9es par ';', appliqu\u00e9es en dernier par-dessus tout le reste, par exemple CAPTION=detail ; AMBIENT=0.5. Un nom s'\u00e9crit seul ou pr\u00e9c\u00e9d\u00e9 de VICITY_ ou VICITY_ (CAPTION, VICITY_CAPTION et VICITY_CAPTION sont la m\u00eame variable ; la derni\u00e8re l'emporte). Une variable d\u00e9finie hors du launcher a besoin du pr\u00e9fixe. Laissez vide sauf indication contraire. Taper un nom propose des variables ; le bouton Variables les liste toutes.
+help.Extra|Pour les tests : paires NOM=valeur s\u00e9par\u00e9es par ';', appliqu\u00e9es en dernier par-dessus tout le reste, par exemple CAPTION=detail ; AMBIENT=0.5. Un nom s'\u00e9crit seul ou pr\u00e9c\u00e9d\u00e9 de JAXE_ ou VICITY_ (CAPTION, JAXE_CAPTION et VICITY_CAPTION sont la m\u00eame variable ; la derni\u00e8re l'emporte). Une variable d\u00e9finie hors du launcher a besoin du pr\u00e9fixe. Laissez vide sauf indication contraire. Taper un nom propose des variables ; le bouton Variables les liste toutes.
 tool.Compile Shaders|Compiler les shaders
 tooldesc.Compile Shaders|Compile maintenant tous les shaders rencontr\u00e9s par le jeu, avec tous les c\u0153urs du CPU, dans une fen\u00eatre avec progression (la premi\u00e8re fois, de 10 \u00e0 30 minutes). Ensuite, le jeu d\u00e9marre sans compiler.
 tool.Save Logs|Enregistrer les journaux
@@ -2207,7 +2319,7 @@ ctl.note|Disposition par d\u00e9faut (v2026.12.09.2) pour la disposition de mane
 ctl.open|Ouvrir bindings.ini
 ctl.noBindings|bindings.ini n'a pas encore \u00e9t\u00e9 cr\u00e9\u00e9. Il appara\u00eet dans le dossier bin quand vous changez une touche en jeu (F10 > Controls) ou apr\u00e8s le premier lancement du jeu avec cette version.
 sw.title|Variables - r\u00e9f\u00e9rence
-sw.note|Les variables avanc\u00e9es sont des paires CL\u00c9=valeur s\u00e9par\u00e9es par ';' (un nom tel qu'il est list\u00e9, ou pr\u00e9c\u00e9d\u00e9 de VICITY_ ou VICITY_ ; hors du launcher, une variable a besoin du pr\u00e9fixe), appliqu\u00e9es en dernier par-dessus tout le reste. Stock = ce que le launcher d\u00e9finit avec chaque option par d\u00e9faut ; Active = ce que le prochain lancement d\u00e9finira avec vos choix (une valeur diff\u00e9rente s'affiche dans la couleur d'accent). Choisissez une ligne, modifiez la valeur, puis cliquez sur Ins\u00e9rer la variable.
+sw.note|Les variables avanc\u00e9es sont des paires CL\u00c9=valeur s\u00e9par\u00e9es par ';' (un nom tel qu'il est list\u00e9, ou pr\u00e9c\u00e9d\u00e9 de JAXE_ ou VICITY_ ; hors du launcher, une variable a besoin du pr\u00e9fixe), appliqu\u00e9es en dernier par-dessus tout le reste. Stock = ce que le launcher d\u00e9finit avec chaque option par d\u00e9faut ; Active = ce que le prochain lancement d\u00e9finira avec vos choix (une valeur diff\u00e9rente s'affiche dans la couleur d'accent). Choisissez une ligne, modifiez la valeur, puis cliquez sur Ins\u00e9rer la variable.
 sw.colName|Nom
 sw.colStock|Par d\u00e9faut
 sw.colActive|Valeur active
@@ -2471,7 +2583,7 @@ help.Ultimate|On: o jogo recebe o conte\u00fado da edi\u00e7\u00e3o Ultimate (o 
 help.StreamBudget|Quanta mem\u00f3ria da placa o jogo usa para carregar texturas e pr\u00e9dios. Auto: em placas de 10 GB+, \u00e9 gerenciada durante o jogo com 2 GB de folga sobre o tamanho r\u00e1pido (3600 MB Series X, 2000 MB Series S); em placas abaixo de 10 GB (ex.: 8 GB), mant\u00e9m um pool fixo (2000 MB Series S / Low end, ou at\u00e9 um ter\u00e7o da placa no Series X). Escolha um passo de 100 MB (1600-6000 MB) para ajustar \u00e0 m\u00e3o. Ch\u00e3o ou paredes borrados ou atrasados: escolha maior. FPS caindo pela metade ap\u00f3s alguns minutos: escolha menor.
 help.Mods|On: todo mod .dll e .asi da pasta mods (Ferramentas > Abrir pasta de mods) \u00e9 carregado quando o jogo inicia, assim os mods s\u00e3o compartilhados sem uma build pr\u00f3pria. Off: nenhum \u00e9 carregado (para testar se um mod causa problema).
 help.D_exposure|Brilho da imagem final em passos (EV): abaixo de 0 mais escuro, acima de 0 mais claro. Arraste o controle em passos de 0.25 EV (-1.00 a +1.00). Profile: o do pr\u00f3prio perfil. Tamb\u00e9m ao vivo no jogo (F10 > Picture).
-help.Extra|Para testes: pares NOME=valor separados por ';', aplicados por \u00faltimo sobre tudo acima, por exemplo CAPTION=detail ; AMBIENT=0.5. Um nome vale sozinho ou com VICITY_ ou VICITY_ antes (CAPTION, VICITY_CAPTION e VICITY_CAPTION s\u00e3o a mesma vari\u00e1vel; vale a \u00faltima). Uma vari\u00e1vel definida fora do launcher precisa do prefixo. Deixe vazio, a menos que digam o que colocar. Ao digitar um nome, aparecem sugest\u00f5es; o bot\u00e3o Vari\u00e1veis lista todas.
+help.Extra|Para testes: pares NOME=valor separados por ';', aplicados por \u00faltimo sobre tudo acima, por exemplo CAPTION=detail ; AMBIENT=0.5. Um nome vale sozinho ou com JAXE_ ou VICITY_ antes (CAPTION, JAXE_CAPTION e VICITY_CAPTION s\u00e3o a mesma vari\u00e1vel; vale a \u00faltima). Uma vari\u00e1vel definida fora do launcher precisa do prefixo. Deixe vazio, a menos que digam o que colocar. Ao digitar um nome, aparecem sugest\u00f5es; o bot\u00e3o Vari\u00e1veis lista todas.
 tool.Compile Shaders|Compilar shaders
 tooldesc.Compile Shaders|Compila agora todos os shaders que o jogo j\u00e1 encontrou, usando todos os n\u00facleos da CPU, numa janela com progresso (a primeira vez leva de 10 a 30 minutos). Depois o jogo inicia sem compilar.
 tool.Save Logs|Salvar logs
@@ -2523,7 +2635,7 @@ ctl.note|Layout padr\u00e3o (v2026.12.09.2) para o layout de controle 1/3. Reatr
 ctl.open|Abrir bindings.ini
 ctl.noBindings|O bindings.ini ainda n\u00e3o foi criado. Ele aparece na pasta bin quando voc\u00ea muda uma tecla no jogo (F10 > Controls) ou depois da primeira inicializa\u00e7\u00e3o do jogo com esta vers\u00e3o.
 sw.title|Vari\u00e1veis - refer\u00eancia
-sw.note|Vari\u00e1veis avan\u00e7adas s\u00e3o pares CHAVE=valor separados por ';' (um nome como na lista, ou com VICITY_ ou VICITY_ antes; fora do launcher uma vari\u00e1vel precisa do prefixo), aplicados por \u00faltimo sobre tudo o mais. Stock = o que o launcher define com cada op\u00e7\u00e3o no padr\u00e3o; Active = o que a pr\u00f3xima inicializa\u00e7\u00e3o vai definir com as suas escolhas (um valor diferente aparece na cor de destaque). Escolha uma linha, edite o valor e clique em Inserir vari\u00e1vel.
+sw.note|Vari\u00e1veis avan\u00e7adas s\u00e3o pares CHAVE=valor separados por ';' (um nome como na lista, ou com JAXE_ ou VICITY_ antes; fora do launcher uma vari\u00e1vel precisa do prefixo), aplicados por \u00faltimo sobre tudo o mais. Stock = o que o launcher define com cada op\u00e7\u00e3o no padr\u00e3o; Active = o que a pr\u00f3xima inicializa\u00e7\u00e3o vai definir com as suas escolhas (um valor diferente aparece na cor de destaque). Escolha uma linha, edite o valor e clique em Inserir vari\u00e1vel.
 sw.colName|Nome
 sw.colStock|Padr\u00e3o
 sw.colActive|Valor ativo
@@ -2801,7 +2913,7 @@ help.Ultimate|On\uff1a\u6e38\u620f\u52a0\u8f7d Ultimate \u7248\u5185\u5bb9\uff08
 help.StreamBudget|\u6e38\u620f\u628a\u7eb9\u7406\u548c\u5efa\u7b51\u6d41\u9001\u5230\u663e\u5361\u5185\u5b58\u4e2d\u7684\u591a\u5c11\u3002Auto\uff1a10 GB+ \u663e\u5361\u5728\u6e38\u620f\u4e2d\u52a8\u6001\u7ba1\u7406\uff0c\u76f8\u5bf9\u5feb\u901f\u5c3a\u5bf8\u4fdd\u7559 2 GB \u4f59\u91cf\uff08Series X \u4e3a 3600 MB\uff0cSeries S \u4e3a 2000 MB\uff09\uff1b10 GB \u4ee5\u4e0b\u7684\u663e\u5361\uff08\u5982 8 GB\uff09\u4f7f\u7528\u56fa\u5b9a\u5185\u5b58\u6c60\uff08Series S / Low end \u4e3a 2000 MB\uff0cSeries X \u6700\u591a\u4e3a\u663e\u5361\u7684\u4e09\u5206\u4e4b\u4e00\uff09\u3002\u9009\u4e00\u4e2a 100 MB \u6b65\u8fdb\u503c\uff081600-6000 MB\uff09\u53ef\u624b\u52a8\u8c03\u8282\u3002\u5730\u9762/\u5899\u58c1\u6a21\u7cca\u6216\u5ef6\u8fdf\u51fa\u73b0\uff1a\u9009\u5927\u4e00\u4e9b\u3002\u51e0\u5206\u949f\u540e\u5e27\u7387\u51cf\u534a\uff1a\u9009\u5c0f\u4e00\u4e9b\u3002
 help.Mods|On\uff1a\u6e38\u620f\u542f\u52a8\u65f6\u52a0\u8f7d mods \u6587\u4ef6\u5939\uff08\u5de5\u5177 > \u6253\u5f00 Mods \u6587\u4ef6\u5939\uff09\u4e2d\u7684\u6240\u6709 .dll \u548c .asi \u6a21\u7ec4\uff0c\u8fd9\u6837\u6a21\u7ec4\u65e0\u9700\u5355\u72ec\u6784\u5efa\u5373\u53ef\u5206\u4eab\u3002Off\uff1a\u5168\u90e8\u4e0d\u52a0\u8f7d\uff08\u7528\u6765\u6d4b\u8bd5\u662f\u4e0d\u662f\u67d0\u4e2a\u6a21\u7ec4\u5bfc\u81f4\u7684\u95ee\u9898\uff09\u3002
 help.D_exposure|\u6210\u54c1\u753b\u9762\u7684\u4eae\u5ea6\uff0c\u5355\u4f4d\u4e3a\u6863\uff08EV\uff09\uff1a\u4f4e\u4e8e 0 \u66f4\u6697\uff0c\u9ad8\u4e8e 0 \u66f4\u4eae\u3002\u4ee5 0.25 EV \u4e3a\u6b65\u957f\u62d6\u52a8\u6ed1\u5757\uff08-1.00 \u5230 +1.00\uff09\u3002Profile\uff1a\u4f7f\u7528\u914d\u7f6e\u6863\u81ea\u5e26\u7684\u503c\u3002\u6e38\u620f\u4e2d\u4e5f\u53ef\u5b9e\u65f6\u8c03\u6574\uff08F10 > Picture\uff09\u3002
-help.Extra|\u7528\u4e8e\u6d4b\u8bd5\uff1a\u4ee5 ';' \u5206\u9694\u7684 KEY=value \u952e\u503c\u5bf9\uff0c\u6700\u540e\u5e94\u7528\u5e76\u8986\u76d6\u4ee5\u4e0a\u6240\u6709\u8bbe\u7f6e\uff0c\u4f8b\u5982 CAPTION=detail ; AMBIENT=0.5\u3002\u540d\u79f0\u53ef\u4ee5\u5355\u72ec\u5199\uff0c\u4e5f\u53ef\u4ee5\u52a0\u4e0a VICITY_ \u6216 VICITY_ \u524d\u7f00\uff08CAPTION\u3001VICITY_CAPTION \u548c VICITY_CAPTION \u662f\u540c\u4e00\u4e2a\u5f00\u5173\uff0c\u4ee5\u540e\u5199\u7684\u4e3a\u51c6\uff09\u3002\u5728\u542f\u52a8\u5668\u4e4b\u5916\u8bbe\u7f6e\u7684\u53d8\u91cf\u9700\u8981\u524d\u7f00\u3002\u9664\u975e\u88ab\u544a\u77e5\u8981\u586b\u4ec0\u4e48\uff0c\u5426\u5219\u8bf7\u7559\u7a7a\u3002\u8f93\u5165\u540d\u79f0\u65f6\u4f1a\u63d0\u793a\u5f00\u5173\uff1b\u201c\u5f00\u5173\u201d\u6309\u94ae\u4f1a\u5217\u51fa\u5168\u90e8\u5f00\u5173\u3002
+help.Extra|\u7528\u4e8e\u6d4b\u8bd5\uff1a\u4ee5 ';' \u5206\u9694\u7684 KEY=value \u952e\u503c\u5bf9\uff0c\u6700\u540e\u5e94\u7528\u5e76\u8986\u76d6\u4ee5\u4e0a\u6240\u6709\u8bbe\u7f6e\uff0c\u4f8b\u5982 CAPTION=detail ; AMBIENT=0.5\u3002\u540d\u79f0\u53ef\u4ee5\u5355\u72ec\u5199\uff0c\u4e5f\u53ef\u4ee5\u52a0\u4e0a JAXE_ \u6216 VICITY_ \u524d\u7f00\uff08CAPTION\u3001VICITY_CAPTION \u548c VICITY_CAPTION \u662f\u540c\u4e00\u4e2a\u5f00\u5173\uff0c\u4ee5\u540e\u5199\u7684\u4e3a\u51c6\uff09\u3002\u5728\u542f\u52a8\u5668\u4e4b\u5916\u8bbe\u7f6e\u7684\u53d8\u91cf\u9700\u8981\u524d\u7f00\u3002\u9664\u975e\u88ab\u544a\u77e5\u8981\u586b\u4ec0\u4e48\uff0c\u5426\u5219\u8bf7\u7559\u7a7a\u3002\u8f93\u5165\u540d\u79f0\u65f6\u4f1a\u63d0\u793a\u5f00\u5173\uff1b\u201c\u5f00\u5173\u201d\u6309\u94ae\u4f1a\u5217\u51fa\u5168\u90e8\u5f00\u5173\u3002
 tool.Compile Shaders|\u7f16\u8bd1\u7740\u8272\u5668
 tooldesc.Compile Shaders|\u7acb\u5373\u7f16\u8bd1\u6e38\u620f\u9047\u5230\u8fc7\u7684\u6240\u6709\u7740\u8272\u5668\uff0c\u4f7f\u7528\u5168\u90e8 CPU \u6838\u5fc3\uff0c\u5e76\u5728\u7a97\u53e3\u4e2d\u663e\u793a\u8fdb\u5ea6\uff08\u9996\u6b21\u9700\u8981 10 \u5230 30 \u5206\u949f\uff09\u3002\u4e4b\u540e\u542f\u52a8\u6e38\u620f\u5c31\u4e0d\u518d\u7f16\u8bd1\u3002
 tool.Save Logs|\u4fdd\u5b58\u65e5\u5fd7
@@ -2934,7 +3046,7 @@ sw.VICITY_VIGNETTE|\u6062\u590d\u6e38\u620f\u7684\u5c4f\u5e55\u8fb9\u7f18\u53d8\
 sw.VICITY_DOF|\u4fdd\u7559\u6e38\u620f\u7684\u666f\u6df1\uff08\u9ed8\u8ba4\u5173\u95ed\uff09\uff1b\u5c11\u6570\u7740\u8272\u5668\u7a0b\u5e8f\u4f1a\u91cd\u65b0\u8f6c\u6362\u4e00\u6b21\u3002
 sw.VICITY_THEME|\u6e38\u620f F3 / F10 \u8986\u76d6\u5c42\u7684\u6df1\u8272\u5916\u89c2\uff08\u7531 Red\u3001Santos \u548c Gold \u4e3b\u9898\u8bbe\u7f6e\uff09\u3002
 sw.title|\u5f00\u5173 - \u53c2\u8003
-sw.note|\u9ad8\u7ea7\u5f00\u5173\u662f\u4ee5 ';' \u5206\u9694\u7684 KEY=value \u952e\u503c\u5bf9\uff08\u540d\u79f0\u6309\u5217\u8868\u4e66\u5199\uff0c\u6216\u52a0\u4e0a VICITY_ \u6216 VICITY_ \u524d\u7f00\uff1b\u5728\u542f\u52a8\u5668\u4e4b\u5916\u8bbe\u7f6e\u7684\u53d8\u91cf\u9700\u8981\u524d\u7f00\uff09\uff0c\u6700\u540e\u5e94\u7528\u5e76\u8986\u76d6\u5176\u4ed6\u6240\u6709\u8bbe\u7f6e\u3002\u539f\u59cb\u9ed8\u8ba4\u503c = \u6bcf\u9879\u9009\u62e9\u90fd\u4e3a\u9ed8\u8ba4\u503c\u65f6\u542f\u52a8\u5668\u8bbe\u7f6e\u7684\u503c\uff1b\u5f53\u524d\u751f\u6548\u503c = \u6309\u4f60\u5f53\u524d\u7684\u9009\u62e9\u4e0b\u6b21\u542f\u52a8\u65f6\u8bbe\u7f6e\u7684\u503c\uff08\u4e0d\u540c\u7684\u503c\u4ee5\u5f3a\u8c03\u8272\u663e\u793a\uff09\u3002\u9009\u4e2d\u4e00\u884c\uff0c\u7f16\u8f91\u6570\u503c\uff0c\u7136\u540e\u70b9\u51fb\u201c\u63d2\u5165\u5f00\u5173\u201d\u3002
+sw.note|\u9ad8\u7ea7\u5f00\u5173\u662f\u4ee5 ';' \u5206\u9694\u7684 KEY=value \u952e\u503c\u5bf9\uff08\u540d\u79f0\u6309\u5217\u8868\u4e66\u5199\uff0c\u6216\u52a0\u4e0a JAXE_ \u6216 VICITY_ \u524d\u7f00\uff1b\u5728\u542f\u52a8\u5668\u4e4b\u5916\u8bbe\u7f6e\u7684\u53d8\u91cf\u9700\u8981\u524d\u7f00\uff09\uff0c\u6700\u540e\u5e94\u7528\u5e76\u8986\u76d6\u5176\u4ed6\u6240\u6709\u8bbe\u7f6e\u3002\u539f\u59cb\u9ed8\u8ba4\u503c = \u6bcf\u9879\u9009\u62e9\u90fd\u4e3a\u9ed8\u8ba4\u503c\u65f6\u542f\u52a8\u5668\u8bbe\u7f6e\u7684\u503c\uff1b\u5f53\u524d\u751f\u6548\u503c = \u6309\u4f60\u5f53\u524d\u7684\u9009\u62e9\u4e0b\u6b21\u542f\u52a8\u65f6\u8bbe\u7f6e\u7684\u503c\uff08\u4e0d\u540c\u7684\u503c\u4ee5\u5f3a\u8c03\u8272\u663e\u793a\uff09\u3002\u9009\u4e2d\u4e00\u884c\uff0c\u7f16\u8f91\u6570\u503c\uff0c\u7136\u540e\u70b9\u51fb\u201c\u63d2\u5165\u5f00\u5173\u201d\u3002
 sw.colName|\u5f00\u5173\u540d\u79f0
 sw.colStock|\u539f\u59cb\u9ed8\u8ba4\u503c
 sw.colActive|\u5f53\u524d\u751f\u6548\u503c
@@ -3120,7 +3232,7 @@ help.Ultimate|On\uff1a\u904a\u6232\u8f09\u5165 Ultimate \u7248\u5167\u5bb9\uff08
 help.StreamBudget|\u904a\u6232\u628a\u6750\u8cea\u548c\u5efa\u7bc9\u4e32\u6d41\u5230\u986f\u793a\u5361\u8a18\u61b6\u9ad4\u4e2d\u7684\u591a\u5c11\u3002Auto\uff1a10 GB+ \u986f\u793a\u5361\u5728\u904a\u6232\u4e2d\u52d5\u614b\u7ba1\u7406\uff0c\u76f8\u5c0d\u5feb\u901f\u5c3a\u5bf8\u4fdd\u7559 2 GB \u9918\u91cf\uff08Series X \u70ba 3600 MB\uff0cSeries S \u70ba 2000 MB\uff09\uff1b10 GB \u4ee5\u4e0b\u7684\u986f\u793a\u5361\uff08\u5982 8 GB\uff09\u4f7f\u7528\u56fa\u5b9a\u8a18\u61b6\u9ad4\u6c60\uff08Series S / Low end \u70ba 2000 MB\uff0cSeries X \u6700\u591a\u70ba\u986f\u793a\u5361\u7684\u4e09\u5206\u4e4b\u4e00\uff09\u3002\u9078\u4e00\u500b 100 MB \u6b65\u9032\u503c\uff081600-6000 MB\uff09\u53ef\u624b\u52d5\u8abf\u7bc0\u3002\u5730\u9762/\u7246\u58c1\u6a21\u7cca\u6216\u5ef6\u9072\u51fa\u73fe\uff1a\u9078\u5927\u4e00\u4e9b\u3002\u5e7e\u5206\u9418\u5f8c\u5e40\u7387\u6e1b\u534a\uff1a\u9078\u5c0f\u4e00\u4e9b\u3002
 help.Mods|On\uff1a\u904a\u6232\u555f\u52d5\u6642\u8f09\u5165 mods \u8cc7\u6599\u593e\uff08\u5de5\u5177 > \u958b\u555f Mods \u8cc7\u6599\u593e\uff09\u4e2d\u7684\u6240\u6709 .dll \u548c .asi \u6a21\u7d44\uff0c\u9019\u6a23\u6a21\u7d44\u7121\u9700\u55ae\u7368\u7de8\u8b6f\u5373\u53ef\u5206\u4eab\u3002Off\uff1a\u5168\u90e8\u4e0d\u8f09\u5165\uff08\u7528\u4f86\u6e2c\u8a66\u662f\u4e0d\u662f\u67d0\u500b\u6a21\u7d44\u5c0e\u81f4\u7684\u554f\u984c\uff09\u3002
 help.D_exposure|\u6210\u54c1\u756b\u9762\u7684\u4eae\u5ea6\uff0c\u55ae\u4f4d\u70ba\u6a94\uff08EV\uff09\uff1a\u4f4e\u65bc 0 \u66f4\u6697\uff0c\u9ad8\u65bc 0 \u66f4\u4eae\u3002\u4ee5 0.25 EV \u70ba\u6b65\u9577\u62d6\u52d5\u6ed1\u584a\uff08-1.00 \u5230 +1.00\uff09\u3002Profile\uff1a\u4f7f\u7528\u8a2d\u5b9a\u6a94\u81ea\u5e36\u7684\u503c\u3002\u904a\u6232\u4e2d\u4e5f\u53ef\u5373\u6642\u8abf\u6574\uff08F10 > Picture\uff09\u3002
-help.Extra|\u7528\u65bc\u6e2c\u8a66\uff1a\u4ee5 ';' \u5206\u9694\u7684 KEY=value \u9375\u503c\u5c0d\uff0c\u6700\u5f8c\u61c9\u7528\u4e26\u8986\u84cb\u4ee5\u4e0a\u6240\u6709\u8a2d\u5b9a\uff0c\u4f8b\u5982 CAPTION=detail ; AMBIENT=0.5\u3002\u540d\u7a31\u53ef\u4ee5\u55ae\u7368\u5beb\uff0c\u4e5f\u53ef\u4ee5\u52a0\u4e0a VICITY_ \u6216 VICITY_ \u524d\u7db4\uff08CAPTION\u3001VICITY_CAPTION \u548c VICITY_CAPTION \u662f\u540c\u4e00\u500b\u958b\u95dc\uff0c\u4ee5\u5f8c\u5beb\u7684\u70ba\u6e96\uff09\u3002\u5728\u555f\u52d5\u5668\u4e4b\u5916\u8a2d\u5b9a\u7684\u8b8a\u6578\u9700\u8981\u524d\u7db4\u3002\u9664\u975e\u88ab\u544a\u77e5\u8981\u586b\u4ec0\u9ebc\uff0c\u5426\u5247\u8acb\u7559\u7a7a\u3002\u8f38\u5165\u540d\u7a31\u6642\u6703\u63d0\u793a\u958b\u95dc\uff1b\u300c\u958b\u95dc\u300d\u6309\u9215\u6703\u5217\u51fa\u5168\u90e8\u958b\u95dc\u3002
+help.Extra|\u7528\u65bc\u6e2c\u8a66\uff1a\u4ee5 ';' \u5206\u9694\u7684 KEY=value \u9375\u503c\u5c0d\uff0c\u6700\u5f8c\u61c9\u7528\u4e26\u8986\u84cb\u4ee5\u4e0a\u6240\u6709\u8a2d\u5b9a\uff0c\u4f8b\u5982 CAPTION=detail ; AMBIENT=0.5\u3002\u540d\u7a31\u53ef\u4ee5\u55ae\u7368\u5beb\uff0c\u4e5f\u53ef\u4ee5\u52a0\u4e0a JAXE_ \u6216 VICITY_ \u524d\u7db4\uff08CAPTION\u3001VICITY_CAPTION \u548c VICITY_CAPTION \u662f\u540c\u4e00\u500b\u958b\u95dc\uff0c\u4ee5\u5f8c\u5beb\u7684\u70ba\u6e96\uff09\u3002\u5728\u555f\u52d5\u5668\u4e4b\u5916\u8a2d\u5b9a\u7684\u8b8a\u6578\u9700\u8981\u524d\u7db4\u3002\u9664\u975e\u88ab\u544a\u77e5\u8981\u586b\u4ec0\u9ebc\uff0c\u5426\u5247\u8acb\u7559\u7a7a\u3002\u8f38\u5165\u540d\u7a31\u6642\u6703\u63d0\u793a\u958b\u95dc\uff1b\u300c\u958b\u95dc\u300d\u6309\u9215\u6703\u5217\u51fa\u5168\u90e8\u958b\u95dc\u3002
 tool.Compile Shaders|\u7de8\u8b6f\u8457\u8272\u5668
 tooldesc.Compile Shaders|\u7acb\u5373\u7de8\u8b6f\u904a\u6232\u9047\u5230\u904e\u7684\u6240\u6709\u8457\u8272\u5668\uff0c\u4f7f\u7528\u5168\u90e8 CPU \u6838\u5fc3\uff0c\u4e26\u5728\u8996\u7a97\u4e2d\u986f\u793a\u9032\u5ea6\uff08\u9996\u6b21\u9700\u8981 10 \u5230 30 \u5206\u9418\uff09\u3002\u4e4b\u5f8c\u555f\u52d5\u904a\u6232\u5c31\u4e0d\u518d\u7de8\u8b6f\u3002
 tool.Save Logs|\u5132\u5b58\u8a18\u9304\u6a94
@@ -3253,7 +3365,7 @@ sw.VICITY_VIGNETTE|\u6062\u5fa9\u904a\u6232\u7684\u87a2\u5e55\u908a\u7de3\u8b8a\
 sw.VICITY_DOF|\u4fdd\u7559\u904a\u6232\u7684\u666f\u6df1\uff08\u9810\u8a2d\u95dc\u9589\uff09\uff1b\u5c11\u6578\u8457\u8272\u5668\u7a0b\u5f0f\u6703\u91cd\u65b0\u8f49\u63db\u4e00\u6b21\u3002
 sw.VICITY_THEME|\u904a\u6232 F3 / F10 \u8986\u84cb\u5c64\u7684\u6df1\u8272\u5916\u89c0\uff08\u7531 Red\u3001Santos \u548c Gold \u4e3b\u984c\u8a2d\u5b9a\uff09\u3002
 sw.title|\u958b\u95dc - \u53c3\u8003
-sw.note|\u9032\u968e\u958b\u95dc\u662f\u4ee5 ';' \u5206\u9694\u7684 KEY=value \u9375\u503c\u5c0d\uff08\u540d\u7a31\u6309\u6e05\u55ae\u66f8\u5beb\uff0c\u6216\u52a0\u4e0a VICITY_ \u6216 VICITY_ \u524d\u7db4\uff1b\u5728\u555f\u52d5\u5668\u4e4b\u5916\u8a2d\u5b9a\u7684\u8b8a\u6578\u9700\u8981\u524d\u7db4\uff09\uff0c\u6700\u5f8c\u61c9\u7528\u4e26\u8986\u84cb\u5176\u4ed6\u6240\u6709\u8a2d\u5b9a\u3002\u539f\u59cb\u9810\u8a2d\u503c = \u6bcf\u9805\u9078\u64c7\u90fd\u70ba\u9810\u8a2d\u503c\u6642\u555f\u52d5\u5668\u8a2d\u5b9a\u7684\u503c\uff1b\u76ee\u524d\u751f\u6548\u503c = \u6309\u4f60\u76ee\u524d\u7684\u9078\u64c7\u4e0b\u6b21\u555f\u52d5\u6642\u8a2d\u5b9a\u7684\u503c\uff08\u4e0d\u540c\u7684\u503c\u4ee5\u5f37\u8abf\u8272\u986f\u793a\uff09\u3002\u9078\u4e2d\u4e00\u884c\uff0c\u7de8\u8f2f\u6578\u503c\uff0c\u7136\u5f8c\u9ede\u64ca\u300c\u63d2\u5165\u958b\u95dc\u300d\u3002
+sw.note|\u9032\u968e\u958b\u95dc\u662f\u4ee5 ';' \u5206\u9694\u7684 KEY=value \u9375\u503c\u5c0d\uff08\u540d\u7a31\u6309\u6e05\u55ae\u66f8\u5beb\uff0c\u6216\u52a0\u4e0a JAXE_ \u6216 VICITY_ \u524d\u7db4\uff1b\u5728\u555f\u52d5\u5668\u4e4b\u5916\u8a2d\u5b9a\u7684\u8b8a\u6578\u9700\u8981\u524d\u7db4\uff09\uff0c\u6700\u5f8c\u61c9\u7528\u4e26\u8986\u84cb\u5176\u4ed6\u6240\u6709\u8a2d\u5b9a\u3002\u539f\u59cb\u9810\u8a2d\u503c = \u6bcf\u9805\u9078\u64c7\u90fd\u70ba\u9810\u8a2d\u503c\u6642\u555f\u52d5\u5668\u8a2d\u5b9a\u7684\u503c\uff1b\u76ee\u524d\u751f\u6548\u503c = \u6309\u4f60\u76ee\u524d\u7684\u9078\u64c7\u4e0b\u6b21\u555f\u52d5\u6642\u8a2d\u5b9a\u7684\u503c\uff08\u4e0d\u540c\u7684\u503c\u4ee5\u5f37\u8abf\u8272\u986f\u793a\uff09\u3002\u9078\u4e2d\u4e00\u884c\uff0c\u7de8\u8f2f\u6578\u503c\uff0c\u7136\u5f8c\u9ede\u64ca\u300c\u63d2\u5165\u958b\u95dc\u300d\u3002
 sw.colName|\u958b\u95dc\u540d\u7a31
 sw.colStock|\u539f\u59cb\u9810\u8a2d\u503c
 sw.colActive|\u76ee\u524d\u751f\u6548\u503c
@@ -3440,7 +3552,7 @@ help.Ultimate|On: \uac8c\uc784\uc774 \uc5bc\ud2f0\ubc0b \uc5d0\ub514\uc158 \ucf5
 help.StreamBudget|\uac8c\uc784\uc774 \ud14d\uc2a4\ucc98\uc640 \uac74\ubb3c\uc744 \uc2a4\ud2b8\ub9ac\ubc0d\ud560 \ub54c \uadf8\ub798\ud53d\uce74\ub4dc \uba54\ubaa8\ub9ac\ub97c \uc5bc\ub9c8\ub098 \uc4f8\uc9c0 \uc815\ud569\ub2c8\ub2e4. Auto: VRAM 10 GB+ \uadf8\ub798\ud53d\uce74\ub4dc\ub294 \ud50c\ub808\uc774 \uc911 \ub3d9\uc801\uc73c\ub85c \uad00\ub9ac\ud558\uba70, \ube60\ub978 \ud06c\uae30 \uae30\uc900\uc73c\ub85c 2 GB \uc5ec\uc720\ub97c \ub461\ub2c8\ub2e4(Series X 3600 MB, Series S 2000 MB). 10 GB \ubbf8\ub9cc \uadf8\ub798\ud53d\uce74\ub4dc(\uc608: 8 GB)\ub294 \uace0\uc815 \ud480\uc744 \uc720\uc9c0\ud569\ub2c8\ub2e4(Series S / \ub85c\uc6b0\uc5d4\ub4dc\ub294 2000 MB, Series X\ub294 \uadf8\ub798\ud53d\uce74\ub4dc\uc758 \ucd5c\ub300 1/3). 100 MB \ub2e8\uc704(1600-6000 MB)\ub85c \uc9c1\uc811 \uc870\uc815\ud560 \uc218 \uc788\uc2b5\ub2c8\ub2e4. \uc9c0\uba74/\ubcbd\uc774 \ud750\ub9ac\uac70\ub098 \ub2a6\uac8c \ub098\ud0c0\ub098\uba74 \ub354 \ud06c\uac8c, \uba87 \ubd84 \ub4a4 \ud504\ub808\uc784 \ub808\uc774\ud2b8\uac00 \uc808\ubc18\uc73c\ub85c \ub5a8\uc5b4\uc9c0\uba74 \ub354 \uc791\uac8c \uc124\uc815\ud558\uc138\uc694.
 help.Mods|On: mods \ud3f4\ub354(\ub3c4\uad6c > \ubaa8\ub4dc \ud3f4\ub354 \uc5f4\uae30)\uc5d0 \uc788\ub294 \ubaa8\ub4e0 .dll, .asi \ubaa8\ub4dc\uac00 \uac8c\uc784 \uc2dc\uc791 \uc2dc \ub85c\ub4dc\ub418\ubbc0\ub85c \ubaa8\ub4dc\ub97c \ubcc4\ub3c4 \ube4c\ub4dc \uc5c6\uc774 \uacf5\uc720\ud560 \uc218 \uc788\uc2b5\ub2c8\ub2e4. Off: \ud558\ub098\ub3c4 \ub85c\ub4dc\ud558\uc9c0 \uc54a\uc2b5\ub2c8\ub2e4(\ubaa8\ub4dc\uac00 \ubb38\uc81c\uc758 \uc6d0\uc778\uc778\uc9c0 \ud655\uc778\ud560 \ub54c \uc0ac\uc6a9).
 help.D_exposure|\ucd5c\uc885 \ud654\uba74\uc758 \ubc1d\uae30\ub97c \uc2a4\ud1b1(EV) \ub2e8\uc704\ub85c \uc870\uc808\ud569\ub2c8\ub2e4. 0 \ubbf8\ub9cc\uc740 \uc5b4\ub461\uac8c, 0 \ucd08\uacfc\ub294 \ubc1d\uac8c \ud569\ub2c8\ub2e4. \uc2ac\ub77c\uc774\ub354\ub97c 0.25 EV \ub2e8\uc704(-1.00 ~ +1.00)\ub85c \ub4dc\ub798\uadf8\ud558\uc138\uc694. Profile: \ud504\ub85c\ud544 \uc790\uccb4 \uac12. \uac8c\uc784 \uc911\uc5d0\ub3c4 \uc2e4\uc2dc\uac04\uc73c\ub85c \uc870\uc808\ud560 \uc218 \uc788\uc2b5\ub2c8\ub2e4(F10 > Picture).
-help.Extra|\ud14c\uc2a4\ud2b8\uc6a9\uc785\ub2c8\ub2e4. ';'\ub85c \uad6c\ubd84\ud55c KEY=value \uc30d\uc774\uba70, \uc704\uc758 \ubaa8\ub4e0 \uc124\uc815 \uc704\uc5d0 \ub9c8\uc9c0\ub9c9\uc73c\ub85c \uc801\uc6a9\ub429\ub2c8\ub2e4(\uc608: CAPTION=detail ; AMBIENT=0.5). \uc774\ub984\uc740 \uadf8\ub300\ub85c \uc4f0\uac70\ub098 \uc55e\uc5d0 VICITY_ \ub610\ub294 VICITY_\ub97c \ubd99\uc77c \uc218 \uc788\uc2b5\ub2c8\ub2e4(CAPTION, VICITY_CAPTION, VICITY_CAPTION\uc740 \uac19\uc740 \uc2a4\uc704\uce58\uc774\uba70 \ub098\uc911 \uac83\uc774 \uc801\uc6a9\ub429\ub2c8\ub2e4). \ub7f0\ucc98 \ubc16\uc5d0\uc11c \uc124\uc815\ud558\ub294 \ubcc0\uc218\uc5d0\ub294 \uc811\ub450\uc0ac\uac00 \ud544\uc694\ud569\ub2c8\ub2e4. \ubb34\uc5c7\uc744 \ub123\uc5b4\uc57c \ud558\ub294\uc9c0 \uc548\ub0b4\ubc1b\uc740 \uacbd\uc6b0\uac00 \uc544\ub2c8\ub77c\uba74 \ube44\uc6cc \ub450\uc138\uc694. \uc774\ub984\uc744 \uc785\ub825\ud558\uba74 \uc2a4\uc704\uce58\uac00 \ucd94\ucc9c\ub418\uba70, \uc2a4\uc704\uce58 \ubc84\ud2bc\uc5d0\uc11c \uc804\uccb4 \ubaa9\ub85d\uc744 \ubcfc \uc218 \uc788\uc2b5\ub2c8\ub2e4.
+help.Extra|\ud14c\uc2a4\ud2b8\uc6a9\uc785\ub2c8\ub2e4. ';'\ub85c \uad6c\ubd84\ud55c KEY=value \uc30d\uc774\uba70, \uc704\uc758 \ubaa8\ub4e0 \uc124\uc815 \uc704\uc5d0 \ub9c8\uc9c0\ub9c9\uc73c\ub85c \uc801\uc6a9\ub429\ub2c8\ub2e4(\uc608: CAPTION=detail ; AMBIENT=0.5). \uc774\ub984\uc740 \uadf8\ub300\ub85c \uc4f0\uac70\ub098 \uc55e\uc5d0 JAXE_ \ub610\ub294 VICITY_\ub97c \ubd99\uc77c \uc218 \uc788\uc2b5\ub2c8\ub2e4(CAPTION, JAXE_CAPTION, VICITY_CAPTION\uc740 \uac19\uc740 \uc2a4\uc704\uce58\uc774\uba70 \ub098\uc911 \uac83\uc774 \uc801\uc6a9\ub429\ub2c8\ub2e4). \ub7f0\ucc98 \ubc16\uc5d0\uc11c \uc124\uc815\ud558\ub294 \ubcc0\uc218\uc5d0\ub294 \uc811\ub450\uc0ac\uac00 \ud544\uc694\ud569\ub2c8\ub2e4. \ubb34\uc5c7\uc744 \ub123\uc5b4\uc57c \ud558\ub294\uc9c0 \uc548\ub0b4\ubc1b\uc740 \uacbd\uc6b0\uac00 \uc544\ub2c8\ub77c\uba74 \ube44\uc6cc \ub450\uc138\uc694. \uc774\ub984\uc744 \uc785\ub825\ud558\uba74 \uc2a4\uc704\uce58\uac00 \ucd94\ucc9c\ub418\uba70, \uc2a4\uc704\uce58 \ubc84\ud2bc\uc5d0\uc11c \uc804\uccb4 \ubaa9\ub85d\uc744 \ubcfc \uc218 \uc788\uc2b5\ub2c8\ub2e4.
 tool.Compile Shaders|\uc170\uc774\ub354 \ucef4\ud30c\uc77c
 tooldesc.Compile Shaders|\uac8c\uc784\uc774 \ub9cc\ub09c \ubaa8\ub4e0 \uc170\uc774\ub354\ub97c \uc9c0\uae08 \ubaa8\ub4e0 CPU \ucf54\uc5b4\ub85c \ucef4\ud30c\uc77c\ud558\uace0, \uc9c4\ud589 \uc0c1\ud669\uc744 \ucc3d\uc5d0 \ud45c\uc2dc\ud569\ub2c8\ub2e4(\ucc98\uc74c\uc5d0\ub294 10~30\ubd84 \uac78\ub9bd\ub2c8\ub2e4). \uc774\ud6c4\uc5d0\ub294 \ucef4\ud30c\uc77c \uc5c6\uc774 \uac8c\uc784\uc774 \uc2dc\uc791\ub429\ub2c8\ub2e4.
 tool.Save Logs|\ub85c\uadf8 \uc800\uc7a5
@@ -3521,7 +3633,7 @@ sw.VICITY_VIGNETTE|\uac8c\uc784\uc758 \uc5b4\ub450\uc6b4 \ud654\uba74 \uac00\uc7
 sw.VICITY_DOF|\ud0c0\uc774\ud2c0\uc758 \ud53c\uc0ac\uacc4 \uc2ec\ub3c4\ub97c \uc720\uc9c0\ud569\ub2c8\ub2e4(\uae30\ubcf8\uac12\uc740 \uaebc\uc9d0). \uc77c\ubd80 \ud504\ub85c\uadf8\ub7a8\uc774 \ud55c \ubc88 \ub2e4\uc2dc \ubcc0\ud658\ub429\ub2c8\ub2e4.
 sw.VICITY_THEME|\uac8c\uc784 F3 / F10 \uc624\ubc84\ub808\uc774\uc758 \uc5b4\ub450\uc6b4 \ubaa8\uc2b5(Red, Santos, Gold \ud14c\ub9c8\uac00 \uc124\uc815).
 sw.title|\uc2a4\uc704\uce58 - \ub808\ud37c\ub7f0\uc2a4
-sw.note|\uace0\uae09 \uc2a4\uc704\uce58\ub294 ';'\ub85c \uad6c\ubd84\ud55c KEY=value \uc30d(\ubaa9\ub85d\uc758 \uc774\ub984 \uadf8\ub300\ub85c, \ub610\ub294 \uc55e\uc5d0 VICITY_\ub098 VICITY_\ub97c \ubd99\uc5ec \uc500. \ub7f0\ucc98 \ubc16\uc5d0\uc11c \uc124\uc815\ud558\ub294 \ubcc0\uc218\uc5d0\ub294 \uc811\ub450\uc0ac\uac00 \ud544\uc694)\uc774\uba70, \ub2e4\ub978 \ubaa8\ub4e0 \uc124\uc815 \uc704\uc5d0 \ub9c8\uc9c0\ub9c9\uc73c\ub85c \uc801\uc6a9\ub429\ub2c8\ub2e4. \uae30\ubcf8 = \ubaa8\ub4e0 \uc120\ud0dd\uc774 \uae30\ubcf8\uac12\uc77c \ub54c \ub7f0\ucc98\uac00 \uc124\uc815\ud558\ub294 \uac12, \ud604\uc7ac \uc801\uc6a9 = \uc9c0\uae08 \uc120\ud0dd\ub300\ub85c \ub2e4\uc74c \uc2e4\ud589 \uc2dc \uc124\uc815\ub418\ub294 \uac12(\ub2e4\ub978 \uac12\uc740 \uac15\uc870\uc0c9\uc73c\ub85c \ud45c\uc2dc). \ud589\uc744 \uace0\ub974\uace0 \uac12\uc744 \uc218\uc815\ud55c \ub4a4 '\uc2a4\uc704\uce58 \ucd94\uac00'\ub97c \ub204\ub974\uc138\uc694.
+sw.note|\uace0\uae09 \uc2a4\uc704\uce58\ub294 ';'\ub85c \uad6c\ubd84\ud55c KEY=value \uc30d(\ubaa9\ub85d\uc758 \uc774\ub984 \uadf8\ub300\ub85c, \ub610\ub294 \uc55e\uc5d0 JAXE_\ub098 VICITY_\ub97c \ubd99\uc5ec \uc500. \ub7f0\ucc98 \ubc16\uc5d0\uc11c \uc124\uc815\ud558\ub294 \ubcc0\uc218\uc5d0\ub294 \uc811\ub450\uc0ac\uac00 \ud544\uc694)\uc774\uba70, \ub2e4\ub978 \ubaa8\ub4e0 \uc124\uc815 \uc704\uc5d0 \ub9c8\uc9c0\ub9c9\uc73c\ub85c \uc801\uc6a9\ub429\ub2c8\ub2e4. \uae30\ubcf8 = \ubaa8\ub4e0 \uc120\ud0dd\uc774 \uae30\ubcf8\uac12\uc77c \ub54c \ub7f0\ucc98\uac00 \uc124\uc815\ud558\ub294 \uac12, \ud604\uc7ac \uc801\uc6a9 = \uc9c0\uae08 \uc120\ud0dd\ub300\ub85c \ub2e4\uc74c \uc2e4\ud589 \uc2dc \uc124\uc815\ub418\ub294 \uac12(\ub2e4\ub978 \uac12\uc740 \uac15\uc870\uc0c9\uc73c\ub85c \ud45c\uc2dc). \ud589\uc744 \uace0\ub974\uace0 \uac12\uc744 \uc218\uc815\ud55c \ub4a4 '\uc2a4\uc704\uce58 \ucd94\uac00'\ub97c \ub204\ub974\uc138\uc694.
 sw.colName|\uc2a4\uc704\uce58 \uc774\ub984
 sw.colStock|\uae30\ubcf8\uac12
 sw.colActive|\ud604\uc7ac \uc801\uc6a9 \uac12
@@ -3759,7 +3871,7 @@ help.Ultimate|On: \u30b2\u30fc\u30e0\u304c\u30a2\u30eb\u30c6\u30a3\u30e1\u30c3\u
 help.StreamBudget|\u30b2\u30fc\u30e0\u304c\u30c6\u30af\u30b9\u30c1\u30e3\u3084\u5efa\u7269\u306e\u30b9\u30c8\u30ea\u30fc\u30df\u30f3\u30b0\u306b\u4f7f\u3046\u30ab\u30fc\u30c9\u30e1\u30e2\u30ea\u306e\u91cf\u3067\u3059\u3002Auto: VRAM 10 GB+ \u306e\u30ab\u30fc\u30c9\u3067\u306f\u30d7\u30ec\u30a4\u4e2d\u306b\u52d5\u7684\u306b\u7ba1\u7406\u3057\u3001\u9ad8\u901f\u30b5\u30a4\u30ba\u304b\u3089 2 GB \u306e\u4f59\u88d5\u3092\u78ba\u4fdd\u3057\u307e\u3059\uff08Series X \u306f 3600 MB\u3001Series S \u306f 2000 MB\uff09\u300210 GB \u672a\u6e80\u306e\u30ab\u30fc\u30c9\uff08\u4f8b: 8 GB\uff09\u3067\u306f\u56fa\u5b9a\u30d7\u30fc\u30eb\u3092\u7dad\u6301\u3057\u307e\u3059\uff08Series S / \u30ed\u30fc\u30a8\u30f3\u30c9\u306f 2000 MB\u3001Series X \u306f\u30ab\u30fc\u30c9\u306e\u6700\u5927 1/3\uff09\u3002100 MB \u523b\u307f\uff081600-6000 MB\uff09\u3067\u624b\u52d5\u8abf\u6574\u3067\u304d\u307e\u3059\u3002\u5730\u9762\u3084\u58c1\u304c\u307c\u3084\u3051\u308b\u30fb\u9045\u308c\u3066\u8868\u793a\u3055\u308c\u308b\u5834\u5408\u306f\u5927\u304d\u304f\u3001\u6570\u5206\u5f8c\u306b\u30d5\u30ec\u30fc\u30e0\u30ec\u30fc\u30c8\u304c\u534a\u6e1b\u3059\u308b\u5834\u5408\u306f\u5c0f\u3055\u304f\u3057\u3066\u304f\u3060\u3055\u3044\u3002
 help.Mods|On: mods \u30d5\u30a9\u30eb\u30c0\uff08\u30c4\u30fc\u30eb > Mods\u30d5\u30a9\u30eb\u30c0\u3092\u958b\u304f\uff09\u5185\u306e .dll \u3068 .asi \u306e Mod \u304c\u3059\u3079\u3066\u30b2\u30fc\u30e0\u8d77\u52d5\u6642\u306b\u8aad\u307f\u8fbc\u307e\u308c\u308b\u305f\u3081\u3001Mod \u3092\u500b\u5225\u30d3\u30eb\u30c9\u306a\u3057\u3067\u5171\u6709\u3067\u304d\u307e\u3059\u3002Off: \u4f55\u3082\u8aad\u307f\u8fbc\u307f\u307e\u305b\u3093\uff08Mod \u304c\u554f\u984c\u306e\u539f\u56e0\u304b\u3092\u78ba\u304b\u3081\u308b\u3068\u304d\u306b\u4f7f\u7528\uff09\u3002
 help.D_exposure|\u6700\u7d42\u7684\u306a\u6620\u50cf\u306e\u660e\u308b\u3055\u3092\u30b9\u30c8\u30c3\u30d7\uff08EV\uff09\u5358\u4f4d\u3067\u8abf\u6574\u3057\u307e\u3059\u30020 \u672a\u6e80\u306f\u6697\u304f\u30010 \u8d85\u306f\u660e\u308b\u304f\u306a\u308a\u307e\u3059\u3002\u30b9\u30e9\u30a4\u30c0\u30fc\u3092 0.25 EV \u523b\u307f\uff08-1.00\u301c+1.00\uff09\u3067\u30c9\u30e9\u30c3\u30b0\u3057\u3066\u304f\u3060\u3055\u3044\u3002Profile: \u30d7\u30ed\u30d5\u30a1\u30a4\u30eb\u81ea\u8eab\u306e\u5024\u3002\u30b2\u30fc\u30e0\u4e2d\u3082\u30ea\u30a2\u30eb\u30bf\u30a4\u30e0\u3067\u8abf\u6574\u3067\u304d\u307e\u3059\uff08F10 > Picture\uff09\u3002
-help.Extra|\u30c6\u30b9\u30c8\u7528\u3067\u3059\u3002';' \u3067\u533a\u5207\u3063\u305f KEY=value \u306e\u30da\u30a2\u3067\u3001\u4e0a\u306e\u3059\u3079\u3066\u306e\u8a2d\u5b9a\u306e\u4e0a\u306b\u6700\u5f8c\u306b\u9069\u7528\u3055\u308c\u307e\u3059\uff08\u4f8b: CAPTION=detail ; AMBIENT=0.5\uff09\u3002\u540d\u524d\u306f\u305d\u306e\u307e\u307e\u3067\u3082\u3001\u524d\u306b VICITY_ \u307e\u305f\u306f VICITY_ \u3092\u4ed8\u3051\u3066\u3082\u4f7f\u3048\u307e\u3059\uff08CAPTION\u3001VICITY_CAPTION\u3001VICITY_CAPTION \u306f\u540c\u3058\u30b9\u30a4\u30c3\u30c1\u3067\u3001\u5f8c\u306b\u66f8\u3044\u305f\u3082\u306e\u304c\u512a\u5148\u3055\u308c\u307e\u3059\uff09\u3002\u30e9\u30f3\u30c1\u30e3\u30fc\u306e\u5916\u3067\u8a2d\u5b9a\u3059\u308b\u5909\u6570\u306b\u306f\u63a5\u982d\u8f9e\u304c\u5fc5\u8981\u3067\u3059\u3002\u6307\u793a\u304c\u306a\u3044\u9650\u308a\u7a7a\u306e\u307e\u307e\u306b\u3057\u3066\u304f\u3060\u3055\u3044\u3002\u540d\u524d\u3092\u5165\u529b\u3059\u308b\u3068\u30b9\u30a4\u30c3\u30c1\u304c\u5019\u88dc\u8868\u793a\u3055\u308c\u3001\u30b9\u30a4\u30c3\u30c1 \u30dc\u30bf\u30f3\u3067\u5168\u4e00\u89a7\u3092\u898b\u3089\u308c\u307e\u3059\u3002
+help.Extra|\u30c6\u30b9\u30c8\u7528\u3067\u3059\u3002';' \u3067\u533a\u5207\u3063\u305f KEY=value \u306e\u30da\u30a2\u3067\u3001\u4e0a\u306e\u3059\u3079\u3066\u306e\u8a2d\u5b9a\u306e\u4e0a\u306b\u6700\u5f8c\u306b\u9069\u7528\u3055\u308c\u307e\u3059\uff08\u4f8b: CAPTION=detail ; AMBIENT=0.5\uff09\u3002\u540d\u524d\u306f\u305d\u306e\u307e\u307e\u3067\u3082\u3001\u524d\u306b JAXE_ \u307e\u305f\u306f VICITY_ \u3092\u4ed8\u3051\u3066\u3082\u4f7f\u3048\u307e\u3059\uff08CAPTION\u3001VICITY_CAPTION\u3001VICITY_CAPTION \u306f\u540c\u3058\u30b9\u30a4\u30c3\u30c1\u3067\u3001\u5f8c\u306b\u66f8\u3044\u305f\u3082\u306e\u304c\u512a\u5148\u3055\u308c\u307e\u3059\uff09\u3002\u30e9\u30f3\u30c1\u30e3\u30fc\u306e\u5916\u3067\u8a2d\u5b9a\u3059\u308b\u5909\u6570\u306b\u306f\u63a5\u982d\u8f9e\u304c\u5fc5\u8981\u3067\u3059\u3002\u6307\u793a\u304c\u306a\u3044\u9650\u308a\u7a7a\u306e\u307e\u307e\u306b\u3057\u3066\u304f\u3060\u3055\u3044\u3002\u540d\u524d\u3092\u5165\u529b\u3059\u308b\u3068\u30b9\u30a4\u30c3\u30c1\u304c\u5019\u88dc\u8868\u793a\u3055\u308c\u3001\u30b9\u30a4\u30c3\u30c1 \u30dc\u30bf\u30f3\u3067\u5168\u4e00\u89a7\u3092\u898b\u3089\u308c\u307e\u3059\u3002
 tool.Compile Shaders|\u30b7\u30a7\u30fc\u30c0\u30fc\u3092\u30b3\u30f3\u30d1\u30a4\u30eb
 tooldesc.Compile Shaders|\u30b2\u30fc\u30e0\u304c\u3053\u308c\u307e\u3067\u306b\u51fa\u4f1a\u3063\u305f\u3059\u3079\u3066\u306e\u30b7\u30a7\u30fc\u30c0\u30fc\u3092\u3001\u4eca\u3059\u3050\u5168CPU\u30b3\u30a2\u3067\u30b3\u30f3\u30d1\u30a4\u30eb\u3057\u3001\u9032\u884c\u72b6\u6cc1\u3092\u30a6\u30a3\u30f3\u30c9\u30a6\u306b\u8868\u793a\u3057\u307e\u3059\uff08\u521d\u56de\u306f10\u301c30\u5206\u304b\u304b\u308a\u307e\u3059\uff09\u3002\u4ee5\u964d\u306f\u30b3\u30f3\u30d1\u30a4\u30eb\u306a\u3057\u3067\u30b2\u30fc\u30e0\u304c\u8d77\u52d5\u3057\u307e\u3059\u3002
 tool.Save Logs|\u30ed\u30b0\u3092\u4fdd\u5b58
@@ -3840,7 +3952,7 @@ sw.VICITY_VIGNETTE|\u30b2\u30fc\u30e0\u306e\u753b\u9762\u56db\u9685\u3092\u6697\
 sw.VICITY_DOF|\u30bf\u30a4\u30c8\u30eb\u306e\u88ab\u5199\u754c\u6df1\u5ea6\u3092\u7dad\u6301\u3057\u307e\u3059\uff08\u65e2\u5b9a\u306f\u30aa\u30d5\uff09\u3002\u4e00\u90e8\u306e\u30d7\u30ed\u30b0\u30e9\u30e0\u304c\u4e00\u5ea6\u3060\u3051\u518d\u5909\u63db\u3055\u308c\u307e\u3059\u3002
 sw.VICITY_THEME|\u30b2\u30fc\u30e0\u306e F3 / F10 \u30aa\u30fc\u30d0\u30fc\u30ec\u30a4\u306e\u30c0\u30fc\u30af\u306a\u898b\u305f\u76ee\uff08Red\u3001Santos\u3001Gold \u30c6\u30fc\u30de\u3067\u8a2d\u5b9a\uff09\u3002
 sw.title|\u30b9\u30a4\u30c3\u30c1 - \u30ea\u30d5\u30a1\u30ec\u30f3\u30b9
-sw.note|\u8a73\u7d30\u30b9\u30a4\u30c3\u30c1\u306f ';' \u3067\u533a\u5207\u3063\u305f KEY=value \u306e\u30da\u30a2\uff08\u540d\u524d\u306f\u4e00\u89a7\u306e\u307e\u307e\u3001\u307e\u305f\u306f\u524d\u306b VICITY_ \u304b VICITY_ \u3092\u4ed8\u3051\u3066\u66f8\u304d\u307e\u3059\u3002\u30e9\u30f3\u30c1\u30e3\u30fc\u306e\u5916\u3067\u8a2d\u5b9a\u3059\u308b\u5909\u6570\u306b\u306f\u63a5\u982d\u8f9e\u304c\u5fc5\u8981\uff09\u3067\u3001\u4ed6\u306e\u3059\u3079\u3066\u306e\u8a2d\u5b9a\u306e\u4e0a\u306b\u6700\u5f8c\u306b\u9069\u7528\u3055\u308c\u307e\u3059\u3002\u6a19\u6e96\u5024 = \u3059\u3079\u3066\u306e\u9078\u629e\u304c\u65e2\u5b9a\u306e\u3068\u304d\u306b\u30e9\u30f3\u30c1\u30e3\u30fc\u304c\u8a2d\u5b9a\u3059\u308b\u5024\u3001\u73fe\u5728\u306e\u5024 = \u73fe\u5728\u306e\u9078\u629e\u3067\u6b21\u56de\u8d77\u52d5\u6642\u306b\u8a2d\u5b9a\u3055\u308c\u308b\u5024\uff08\u7570\u306a\u308b\u5024\u306f\u30a2\u30af\u30bb\u30f3\u30c8\u30ab\u30e9\u30fc\u3067\u8868\u793a\uff09\u3002\u884c\u3092\u9078\u3073\u3001\u5024\u3092\u7de8\u96c6\u3057\u3066\u3001\u300c\u30b9\u30a4\u30c3\u30c1\u3092\u8ffd\u52a0\u300d\u3092\u62bc\u3057\u3066\u304f\u3060\u3055\u3044\u3002
+sw.note|\u8a73\u7d30\u30b9\u30a4\u30c3\u30c1\u306f ';' \u3067\u533a\u5207\u3063\u305f KEY=value \u306e\u30da\u30a2\uff08\u540d\u524d\u306f\u4e00\u89a7\u306e\u307e\u307e\u3001\u307e\u305f\u306f\u524d\u306b JAXE_ \u304b VICITY_ \u3092\u4ed8\u3051\u3066\u66f8\u304d\u307e\u3059\u3002\u30e9\u30f3\u30c1\u30e3\u30fc\u306e\u5916\u3067\u8a2d\u5b9a\u3059\u308b\u5909\u6570\u306b\u306f\u63a5\u982d\u8f9e\u304c\u5fc5\u8981\uff09\u3067\u3001\u4ed6\u306e\u3059\u3079\u3066\u306e\u8a2d\u5b9a\u306e\u4e0a\u306b\u6700\u5f8c\u306b\u9069\u7528\u3055\u308c\u307e\u3059\u3002\u6a19\u6e96\u5024 = \u3059\u3079\u3066\u306e\u9078\u629e\u304c\u65e2\u5b9a\u306e\u3068\u304d\u306b\u30e9\u30f3\u30c1\u30e3\u30fc\u304c\u8a2d\u5b9a\u3059\u308b\u5024\u3001\u73fe\u5728\u306e\u5024 = \u73fe\u5728\u306e\u9078\u629e\u3067\u6b21\u56de\u8d77\u52d5\u6642\u306b\u8a2d\u5b9a\u3055\u308c\u308b\u5024\uff08\u7570\u306a\u308b\u5024\u306f\u30a2\u30af\u30bb\u30f3\u30c8\u30ab\u30e9\u30fc\u3067\u8868\u793a\uff09\u3002\u884c\u3092\u9078\u3073\u3001\u5024\u3092\u7de8\u96c6\u3057\u3066\u3001\u300c\u30b9\u30a4\u30c3\u30c1\u3092\u8ffd\u52a0\u300d\u3092\u62bc\u3057\u3066\u304f\u3060\u3055\u3044\u3002
 sw.colName|\u30b9\u30a4\u30c3\u30c1\u540d
 sw.colStock|\u6a19\u6e96\u5024
 sw.colActive|\u73fe\u5728\u306e\u5024
@@ -4079,7 +4191,7 @@ help.Ultimate|On: \u0438\u0433\u0440\u0430 \u043f\u043e\u043b\u0443\u0447\u0430\
 help.StreamBudget|\u0421\u043a\u043e\u043b\u044c\u043a\u043e \u043f\u0430\u043c\u044f\u0442\u0438 \u0432\u0438\u0434\u0435\u043e\u043a\u0430\u0440\u0442\u044b \u0438\u0433\u0440\u0430 \u043e\u0442\u0432\u043e\u0434\u0438\u0442 \u043f\u043e\u0434 \u0441\u0442\u0440\u0438\u043c\u0438\u043d\u0433 \u0442\u0435\u043a\u0441\u0442\u0443\u0440 \u0438 \u0437\u0434\u0430\u043d\u0438\u0439. Auto: \u043d\u0430 \u043a\u0430\u0440\u0442\u0430\u0445 \u043e\u0442 10 \u0413\u0411 \u0443\u043f\u0440\u0430\u0432\u043b\u044f\u0435\u0442\u0441\u044f \u0432\u043e \u0432\u0440\u0435\u043c\u044f \u0438\u0433\u0440\u044b \u0441 \u0437\u0430\u043f\u0430\u0441\u043e\u043c 2 \u0413\u0411 \u043e\u0442 \u0431\u044b\u0441\u0442\u0440\u043e\u0433\u043e \u0440\u0430\u0437\u043c\u0435\u0440\u0430 (3600 \u041c\u0411 Series X, 2000 \u041c\u0411 Series S); \u043d\u0430 \u043a\u0430\u0440\u0442\u0430\u0445 \u0434\u043e 10 \u0413\u0411 (\u043d\u0430\u043f\u0440\u0438\u043c\u0435\u0440, 8 \u0413\u0411) \u0434\u0435\u0440\u0436\u0438\u0442 \u0444\u0438\u043a\u0441\u0438\u0440\u043e\u0432\u0430\u043d\u043d\u044b\u0439 \u043f\u0443\u043b (2000 \u041c\u0411 Series S / Low end, \u043b\u0438\u0431\u043e \u0434\u043e \u0442\u0440\u0435\u0442\u0438 \u043a\u0430\u0440\u0442\u044b \u0432 Series X). \u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u0448\u0430\u0433 100 \u041c\u0411 (1600\u20136000 \u041c\u0411) \u0434\u043b\u044f \u0440\u0443\u0447\u043d\u043e\u0439 \u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438. \u0420\u0430\u0437\u043c\u044b\u0442\u044b\u0435 \u0438\u043b\u0438 \u0437\u0430\u043f\u043e\u0437\u0434\u0430\u043b\u044b\u0435 \u0437\u0435\u043c\u043b\u044f/\u0441\u0442\u0435\u043d\u044b: \u0432\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u0431\u043e\u043b\u044c\u0448\u0435. \u0427\u0430\u0441\u0442\u043e\u0442\u0430 \u043a\u0430\u0434\u0440\u043e\u0432 \u043f\u0430\u0434\u0430\u0435\u0442 \u0432\u0434\u0432\u043e\u0435 \u0447\u0435\u0440\u0435\u0437 \u043d\u0435\u0441\u043a\u043e\u043b\u044c\u043a\u043e \u043c\u0438\u043d\u0443\u0442: \u0432\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u043c\u0435\u043d\u044c\u0448\u0435.
 help.Mods|On: \u043a\u0430\u0436\u0434\u044b\u0439 \u043c\u043e\u0434 .dll \u0438 .asi \u0438\u0437 \u043f\u0430\u043f\u043a\u0438 mods (\u0418\u043d\u0441\u0442\u0440\u0443\u043c\u0435\u043d\u0442\u044b > \u041e\u0442\u043a\u0440\u044b\u0442\u044c \u043f\u0430\u043f\u043a\u0443 \u043c\u043e\u0434\u043e\u0432) \u0437\u0430\u0433\u0440\u0443\u0436\u0430\u0435\u0442\u0441\u044f \u043f\u0440\u0438 \u0437\u0430\u043f\u0443\u0441\u043a\u0435 \u0438\u0433\u0440\u044b, \u0442\u0430\u043a \u0447\u0442\u043e \u043c\u043e\u0434\u0430\u043c\u0438 \u043c\u043e\u0436\u043d\u043e \u0434\u0435\u043b\u0438\u0442\u044c\u0441\u044f \u0431\u0435\u0437 \u043e\u0442\u0434\u0435\u043b\u044c\u043d\u043e\u0439 \u0441\u0431\u043e\u0440\u043a\u0438. Off: \u043d\u0438\u0447\u0435\u0433\u043e \u043d\u0435 \u0437\u0430\u0433\u0440\u0443\u0436\u0430\u0435\u0442\u0441\u044f (\u0447\u0442\u043e\u0431\u044b \u043f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c, \u043d\u0435 \u0432\u0438\u043d\u043e\u0432\u0430\u0442 \u043b\u0438 \u043c\u043e\u0434).
 help.D_exposure|\u042f\u0440\u043a\u043e\u0441\u0442\u044c \u0433\u043e\u0442\u043e\u0432\u043e\u0439 \u043a\u0430\u0440\u0442\u0438\u043d\u043a\u0438 \u0432 \u0441\u0442\u0443\u043f\u0435\u043d\u044f\u0445 (EV): \u043d\u0438\u0436\u0435 0 \u2014 \u0442\u0435\u043c\u043d\u0435\u0435, \u0432\u044b\u0448\u0435 0 \u2014 \u044f\u0440\u0447\u0435. \u0414\u0432\u0438\u0433\u0430\u0439\u0442\u0435 \u043f\u043e\u043b\u0437\u0443\u043d\u043e\u043a \u0448\u0430\u0433\u0430\u043c\u0438 \u043f\u043e 0.25 EV (\u043e\u0442 -1.00 \u0434\u043e +1.00). Profile: \u0441\u043e\u0431\u0441\u0442\u0432\u0435\u043d\u043d\u043e\u0435 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 \u043f\u0440\u043e\u0444\u0438\u043b\u044f. \u0422\u0430\u043a\u0436\u0435 \u043c\u0435\u043d\u044f\u0435\u0442\u0441\u044f \u0432 \u0438\u0433\u0440\u0435 (F10 > Picture).
-help.Extra|\u0414\u043b\u044f \u0442\u0435\u0441\u0442\u043e\u0432: \u043f\u0430\u0440\u044b \u0418\u041c\u042f=\u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 \u0447\u0435\u0440\u0435\u0437 ';', \u043f\u0440\u0438\u043c\u0435\u043d\u044f\u044e\u0442\u0441\u044f \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0438\u043c\u0438 \u043f\u043e\u0432\u0435\u0440\u0445 \u0432\u0441\u0435\u0433\u043e \u0432\u044b\u0448\u0435, \u043d\u0430\u043f\u0440\u0438\u043c\u0435\u0440 CAPTION=detail ; AMBIENT=0.5. \u0418\u043c\u044f \u043f\u0438\u0448\u0435\u0442\u0441\u044f \u0441\u0430\u043c\u043e \u043f\u043e \u0441\u0435\u0431\u0435 \u0438\u043b\u0438 \u0441 VICITY_ \u0438\u043b\u0438 VICITY_ \u0432\u043f\u0435\u0440\u0435\u0434\u0438 (CAPTION, VICITY_CAPTION \u0438 VICITY_CAPTION \u2014 \u043e\u0434\u0438\u043d \u0438 \u0442\u043e\u0442 \u0436\u0435 \u043f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0430\u0442\u0435\u043b\u044c; \u0434\u0435\u0439\u0441\u0442\u0432\u0443\u0435\u0442 \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0438\u0439). \u041f\u0435\u0440\u0435\u043c\u0435\u043d\u043d\u043e\u0439, \u0437\u0430\u0434\u0430\u043d\u043d\u043e\u0439 \u0432\u043d\u0435 \u043b\u0430\u0443\u043d\u0447\u0435\u0440\u0430, \u043d\u0443\u0436\u0435\u043d \u043f\u0440\u0435\u0444\u0438\u043a\u0441. \u041e\u0441\u0442\u0430\u0432\u044c\u0442\u0435 \u043f\u0443\u0441\u0442\u044b\u043c, \u0435\u0441\u043b\u0438 \u043d\u0435 \u0437\u043d\u0430\u0435\u0442\u0435, \u0447\u0442\u043e \u0441\u044e\u0434\u0430 \u0432\u0432\u043e\u0434\u0438\u0442\u044c. \u0412\u0432\u043e\u0434 \u0438\u043c\u0435\u043d\u0438 \u043f\u043e\u0434\u0441\u043a\u0430\u0437\u044b\u0432\u0430\u0435\u0442 \u043f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0430\u0442\u0435\u043b\u0438; \u043a\u043d\u043e\u043f\u043a\u0430 \u00ab\u041a\u043b\u044e\u0447\u0438\u00bb \u043f\u043e\u043a\u0430\u0437\u044b\u0432\u0430\u0435\u0442 \u0438\u0445 \u0432\u0441\u0435.
+help.Extra|\u0414\u043b\u044f \u0442\u0435\u0441\u0442\u043e\u0432: \u043f\u0430\u0440\u044b \u0418\u041c\u042f=\u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 \u0447\u0435\u0440\u0435\u0437 ';', \u043f\u0440\u0438\u043c\u0435\u043d\u044f\u044e\u0442\u0441\u044f \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0438\u043c\u0438 \u043f\u043e\u0432\u0435\u0440\u0445 \u0432\u0441\u0435\u0433\u043e \u0432\u044b\u0448\u0435, \u043d\u0430\u043f\u0440\u0438\u043c\u0435\u0440 CAPTION=detail ; AMBIENT=0.5. \u0418\u043c\u044f \u043f\u0438\u0448\u0435\u0442\u0441\u044f \u0441\u0430\u043c\u043e \u043f\u043e \u0441\u0435\u0431\u0435 \u0438\u043b\u0438 \u0441 JAXE_ \u0438\u043b\u0438 VICITY_ \u0432\u043f\u0435\u0440\u0435\u0434\u0438 (CAPTION, JAXE_CAPTION \u0438 VICITY_CAPTION \u2014 \u043e\u0434\u0438\u043d \u0438 \u0442\u043e\u0442 \u0436\u0435 \u043f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0430\u0442\u0435\u043b\u044c; \u0434\u0435\u0439\u0441\u0442\u0432\u0443\u0435\u0442 \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0438\u0439). \u041f\u0435\u0440\u0435\u043c\u0435\u043d\u043d\u043e\u0439, \u0437\u0430\u0434\u0430\u043d\u043d\u043e\u0439 \u0432\u043d\u0435 \u043b\u0430\u0443\u043d\u0447\u0435\u0440\u0430, \u043d\u0443\u0436\u0435\u043d \u043f\u0440\u0435\u0444\u0438\u043a\u0441. \u041e\u0441\u0442\u0430\u0432\u044c\u0442\u0435 \u043f\u0443\u0441\u0442\u044b\u043c, \u0435\u0441\u043b\u0438 \u043d\u0435 \u0437\u043d\u0430\u0435\u0442\u0435, \u0447\u0442\u043e \u0441\u044e\u0434\u0430 \u0432\u0432\u043e\u0434\u0438\u0442\u044c. \u0412\u0432\u043e\u0434 \u0438\u043c\u0435\u043d\u0438 \u043f\u043e\u0434\u0441\u043a\u0430\u0437\u044b\u0432\u0430\u0435\u0442 \u043f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0430\u0442\u0435\u043b\u0438; \u043a\u043d\u043e\u043f\u043a\u0430 \u00ab\u041a\u043b\u044e\u0447\u0438\u00bb \u043f\u043e\u043a\u0430\u0437\u044b\u0432\u0430\u0435\u0442 \u0438\u0445 \u0432\u0441\u0435.
 tool.Compile Shaders|\u041a\u043e\u043c\u043f\u0438\u043b\u044f\u0446\u0438\u044f \u0448\u0435\u0439\u0434\u0435\u0440\u043e\u0432
 tooldesc.Compile Shaders|\u041a\u043e\u043c\u043f\u0438\u043b\u0438\u0440\u0443\u0435\u0442 \u0441\u0435\u0439\u0447\u0430\u0441 \u0432\u0441\u0435 \u0448\u0435\u0439\u0434\u0435\u0440\u044b, \u043a\u043e\u0442\u043e\u0440\u044b\u0435 \u0432\u0441\u0442\u0440\u0435\u0447\u0430\u043b\u0430 \u0438\u0433\u0440\u0430, \u043d\u0430 \u0432\u0441\u0435\u0445 \u044f\u0434\u0440\u0430\u0445 CPU, \u0432 \u043e\u043a\u043d\u0435 \u0441 \u043f\u0440\u043e\u0433\u0440\u0435\u0441\u0441\u043e\u043c (\u0432 \u043f\u0435\u0440\u0432\u044b\u0439 \u0440\u0430\u0437 \u044d\u0442\u043e \u0437\u0430\u043d\u0438\u043c\u0430\u0435\u0442 10\u201330 \u043c\u0438\u043d\u0443\u0442). \u041f\u043e\u0441\u043b\u0435 \u044d\u0442\u043e\u0433\u043e \u0438\u0433\u0440\u0430 \u0437\u0430\u043f\u0443\u0441\u043a\u0430\u0435\u0442\u0441\u044f \u0431\u0435\u0437 \u043a\u043e\u043c\u043f\u0438\u043b\u044f\u0446\u0438\u0438.
 tool.Save Logs|\u0421\u043e\u0445\u0440\u0430\u043d\u0438\u0442\u044c \u043b\u043e\u0433\u0438
@@ -4121,7 +4233,7 @@ tooldesc.ViCity Community|\u041e\u0442\u043a\u0440\u044b\u0432\u0430\u0435\u0442
 ctl.note|\u0420\u0430\u0441\u043a\u043b\u0430\u0434\u043a\u0430 \u043f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e (v2026.12.09.2) \u0434\u043b\u044f \u0440\u0430\u0441\u043a\u043b\u0430\u0434\u043a\u0438 \u0433\u0435\u0439\u043c\u043f\u0430\u0434\u0430 1/3. \u041f\u0435\u0440\u0435\u043d\u0430\u0437\u043d\u0430\u0447\u0430\u0439\u0442\u0435 \u043f\u0440\u044f\u043c\u043e \u0432 \u0438\u0433\u0440\u0435 \u0447\u0435\u0440\u0435\u0437 F10 -> Controls (F10 -> Controls -> Reset \u0432\u043e\u0437\u0432\u0440\u0430\u0449\u0430\u0435\u0442 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u044f \u043f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e) \u0438\u043b\u0438 \u043f\u0440\u0430\u0432\u044c\u0442\u0435 bin\\bindings.ini (\u043a\u043b\u0430\u0432\u0438\u0448\u0438 \u0447\u0435\u0440\u0435\u0437 \u0437\u0430\u043f\u044f\u0442\u0443\u044e).
 ctl.noBindings|bindings.ini \u0435\u0449\u0451 \u043d\u0435 \u0441\u043e\u0437\u0434\u0430\u043d. \u041e\u043d \u043f\u043e\u044f\u0432\u043b\u044f\u0435\u0442\u0441\u044f \u0432 \u043f\u0430\u043f\u043a\u0435 bin, \u043a\u043e\u0433\u0434\u0430 \u0432\u044b \u043c\u0435\u043d\u044f\u0435\u0442\u0435 \u043a\u043b\u0430\u0432\u0438\u0448\u0443 \u0432 \u0438\u0433\u0440\u0435 (F10 > Controls) \u0438\u043b\u0438 \u043f\u043e\u0441\u043b\u0435 \u043f\u0435\u0440\u0432\u043e\u0433\u043e \u0437\u0430\u043f\u0443\u0441\u043a\u0430 \u0438\u0433\u0440\u044b \u0441 \u044d\u0442\u043e\u0439 \u0432\u0435\u0440\u0441\u0438\u0435\u0439.
 sw.title|\u041f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0430\u0442\u0435\u043b\u0438 - \u0441\u043f\u0440\u0430\u0432\u043e\u0447\u043d\u0438\u043a
-sw.note|\u0420\u0430\u0441\u0448\u0438\u0440\u0435\u043d\u043d\u044b\u0435 \u043f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0430\u0442\u0435\u043b\u0438 \u2014 \u044d\u0442\u043e \u043f\u0430\u0440\u044b \u041a\u041b\u042e\u0427=\u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 \u0447\u0435\u0440\u0435\u0437 ';' (\u0438\u043c\u044f \u043a\u0430\u043a \u0432 \u0441\u043f\u0438\u0441\u043a\u0435 \u0438\u043b\u0438 \u0441 VICITY_ \u0438\u043b\u0438 VICITY_ \u0432\u043f\u0435\u0440\u0435\u0434\u0438; \u043f\u0435\u0440\u0435\u043c\u0435\u043d\u043d\u043e\u0439 \u0432\u043d\u0435 \u043b\u0430\u0443\u043d\u0447\u0435\u0440\u0430 \u043d\u0443\u0436\u0435\u043d \u043f\u0440\u0435\u0444\u0438\u043a\u0441), \u043f\u0440\u0438\u043c\u0435\u043d\u044f\u0435\u043c\u044b\u0435 \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0438\u043c\u0438 \u043f\u043e\u0432\u0435\u0440\u0445 \u0432\u0441\u0435\u0433\u043e \u043e\u0441\u0442\u0430\u043b\u044c\u043d\u043e\u0433\u043e. \u00ab\u041f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e\u00bb \u2014 \u0442\u043e, \u0447\u0442\u043e \u043b\u0430\u0443\u043d\u0447\u0435\u0440 \u0437\u0430\u0434\u0430\u0451\u0442, \u043a\u043e\u0433\u0434\u0430 \u0432\u0441\u0435 \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440\u044b \u0441\u0442\u043e\u044f\u0442 \u043f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e; \u00ab\u0410\u043a\u0442\u0438\u0432\u043d\u043e\u0435\u00bb \u2014 \u0442\u043e, \u0447\u0442\u043e \u0441\u043b\u0435\u0434\u0443\u044e\u0449\u0438\u0439 \u0437\u0430\u043f\u0443\u0441\u043a \u0437\u0430\u0434\u0430\u0441\u0442 \u0441 \u0432\u0430\u0448\u0438\u043c \u0432\u044b\u0431\u043e\u0440\u043e\u043c (\u043e\u0442\u043b\u0438\u0447\u0430\u044e\u0449\u0435\u0435\u0441\u044f \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 \u043f\u043e\u043a\u0430\u0437\u0430\u043d\u043e \u0430\u043a\u0446\u0435\u043d\u0442\u043d\u044b\u043c \u0446\u0432\u0435\u0442\u043e\u043c). \u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u0441\u0442\u0440\u043e\u043a\u0443, \u0438\u0437\u043c\u0435\u043d\u0438\u0442\u0435 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 \u0438 \u043d\u0430\u0436\u043c\u0438\u0442\u0435 \u00ab\u0412\u0441\u0442\u0430\u0432\u0438\u0442\u044c\u00bb.
+sw.note|\u0420\u0430\u0441\u0448\u0438\u0440\u0435\u043d\u043d\u044b\u0435 \u043f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0430\u0442\u0435\u043b\u0438 \u2014 \u044d\u0442\u043e \u043f\u0430\u0440\u044b \u041a\u041b\u042e\u0427=\u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 \u0447\u0435\u0440\u0435\u0437 ';' (\u0438\u043c\u044f \u043a\u0430\u043a \u0432 \u0441\u043f\u0438\u0441\u043a\u0435 \u0438\u043b\u0438 \u0441 JAXE_ \u0438\u043b\u0438 VICITY_ \u0432\u043f\u0435\u0440\u0435\u0434\u0438; \u043f\u0435\u0440\u0435\u043c\u0435\u043d\u043d\u043e\u0439 \u0432\u043d\u0435 \u043b\u0430\u0443\u043d\u0447\u0435\u0440\u0430 \u043d\u0443\u0436\u0435\u043d \u043f\u0440\u0435\u0444\u0438\u043a\u0441), \u043f\u0440\u0438\u043c\u0435\u043d\u044f\u0435\u043c\u044b\u0435 \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0438\u043c\u0438 \u043f\u043e\u0432\u0435\u0440\u0445 \u0432\u0441\u0435\u0433\u043e \u043e\u0441\u0442\u0430\u043b\u044c\u043d\u043e\u0433\u043e. \u00ab\u041f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e\u00bb \u2014 \u0442\u043e, \u0447\u0442\u043e \u043b\u0430\u0443\u043d\u0447\u0435\u0440 \u0437\u0430\u0434\u0430\u0451\u0442, \u043a\u043e\u0433\u0434\u0430 \u0432\u0441\u0435 \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440\u044b \u0441\u0442\u043e\u044f\u0442 \u043f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e; \u00ab\u0410\u043a\u0442\u0438\u0432\u043d\u043e\u0435\u00bb \u2014 \u0442\u043e, \u0447\u0442\u043e \u0441\u043b\u0435\u0434\u0443\u044e\u0449\u0438\u0439 \u0437\u0430\u043f\u0443\u0441\u043a \u0437\u0430\u0434\u0430\u0441\u0442 \u0441 \u0432\u0430\u0448\u0438\u043c \u0432\u044b\u0431\u043e\u0440\u043e\u043c (\u043e\u0442\u043b\u0438\u0447\u0430\u044e\u0449\u0435\u0435\u0441\u044f \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 \u043f\u043e\u043a\u0430\u0437\u0430\u043d\u043e \u0430\u043a\u0446\u0435\u043d\u0442\u043d\u044b\u043c \u0446\u0432\u0435\u0442\u043e\u043c). \u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u0441\u0442\u0440\u043e\u043a\u0443, \u0438\u0437\u043c\u0435\u043d\u0438\u0442\u0435 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 \u0438 \u043d\u0430\u0436\u043c\u0438\u0442\u0435 \u00ab\u0412\u0441\u0442\u0430\u0432\u0438\u0442\u044c\u00bb.
 sw.colName|\u0418\u043c\u044f
 sw.colStock|\u041f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e
 sw.colActive|\u0410\u043a\u0442\u0438\u0432\u043d\u043e\u0435
@@ -4398,7 +4510,7 @@ help.Ultimate|On: Das Spiel bekommt die Inhalte der Ultimate Edition (das Ultima
 help.StreamBudget|Wie viel Kartenspeicher das Spiel zum Streamen von Texturen und Geb\u00e4uden nutzt. Auto: auf Karten ab 10 GB w\u00e4hrend des Spielens verwaltet, mit 2 GB Reserve zur schnellen Gr\u00f6\u00dfe (3600 MB Series X, 2000 MB Series S); auf Karten unter 10 GB (z. B. 8 GB) ein fester Pool (2000 MB Series S / Low end, oder bis zu einem Drittel der Karte bei Series X). W\u00e4hle einen 100-MB-Schritt (1600\u20136000 MB) zum Feinabstimmen. Unscharfer oder sp\u00e4ter Boden/W\u00e4nde: gr\u00f6\u00dfer w\u00e4hlen. Bildrate halbiert sich nach Minuten: kleiner w\u00e4hlen.
 help.Mods|On: Jede .dll- und .asi-Mod im Ordner mods (Tools > Mods-Ordner \u00f6ffnen) wird beim Spielstart geladen, sodass Mods ohne eigenen Build geteilt werden k\u00f6nnen. Off: keine wird geladen (um zu testen, ob eine Mod ein Problem verursacht).
 help.D_exposure|Helligkeit des fertigen Bildes in Stufen (EV): unter 0 dunkler, \u00fcber 0 heller. Zieh den Regler in 0.25-EV-Schritten (-1.00 bis +1.00). Profile: der Wert des Profils. Auch live im Spiel (F10 > Picture).
-help.Extra|Zum Testen: NAME=Wert-Paare, getrennt durch ';', zuletzt \u00fcber allem oben angewendet, zum Beispiel CAPTION=detail ; AMBIENT=0.5. Ein Name gilt allein oder mit VICITY_ oder VICITY_ davor (CAPTION, VICITY_CAPTION und VICITY_CAPTION sind derselbe Schalter; der sp\u00e4tere gilt). Eine au\u00dferhalb des Launchers gesetzte Variable braucht das Pr\u00e4fix. Leer lassen, au\u00dfer dir wurde gesagt, was hier stehen soll. Tippst du einen Namen, schl\u00e4gt es Schalter vor; der Button Schalter listet alle auf.
+help.Extra|Zum Testen: NAME=Wert-Paare, getrennt durch ';', zuletzt \u00fcber allem oben angewendet, zum Beispiel CAPTION=detail ; AMBIENT=0.5. Ein Name gilt allein oder mit JAXE_ oder VICITY_ davor (CAPTION, JAXE_CAPTION und VICITY_CAPTION sind derselbe Schalter; der sp\u00e4tere gilt). Eine au\u00dferhalb des Launchers gesetzte Variable braucht das Pr\u00e4fix. Leer lassen, au\u00dfer dir wurde gesagt, was hier stehen soll. Tippst du einen Namen, schl\u00e4gt es Schalter vor; der Button Schalter listet alle auf.
 tool.Compile Shaders|Shader kompilieren
 tooldesc.Compile Shaders|Kompiliert jetzt alle Shader, denen das Spiel begegnet ist, mit allen CPU-Kernen in einem Fenster mit Fortschritt (beim ersten Mal 10 bis 30 Minuten). Danach startet das Spiel ohne Kompilieren.
 tool.Save Logs|Logs speichern
@@ -4440,7 +4552,7 @@ tooldesc.ViCity Community|\u00d6ffnet die ViCity-Community auf Fluxer im Browser
 ctl.note|Standardbelegung (v2026.12.09.2) f\u00fcr Controller-Layout 1/3. Live im Spiel neu belegen \u00fcber F10 -> Controls (F10 -> Controls -> Reset stellt den Standard wieder her) oder bin\\bindings.ini bearbeiten (Tasten durch Komma getrennt).
 ctl.noBindings|bindings.ini wurde noch nicht erstellt. Sie erscheint im Ordner bin, sobald du im Spiel eine Taste \u00e4nderst (F10 > Controls) oder nach dem ersten Spielstart mit dieser Version.
 sw.title|Schalter - Referenz
-sw.note|Erweiterte Schalter sind KEY=value-Paare, getrennt durch ';' (ein Name wie in der Liste oder mit VICITY_ oder VICITY_ davor; au\u00dferhalb des Launchers braucht eine Variable das Pr\u00e4fix), zuletzt \u00fcber allem anderen angewendet. \u201eStandard\u201c ist, was der Launcher setzt, wenn jede Auswahl auf Standard steht; \u201eAktiv\u201c ist, was der n\u00e4chste Start mit deiner Auswahl setzt (ein abweichender Wert erscheint in der Akzentfarbe). W\u00e4hle eine Zeile, \u00e4ndere den Wert, dann Einf\u00fcgen.
+sw.note|Erweiterte Schalter sind KEY=value-Paare, getrennt durch ';' (ein Name wie in der Liste oder mit JAXE_ oder VICITY_ davor; au\u00dferhalb des Launchers braucht eine Variable das Pr\u00e4fix), zuletzt \u00fcber allem anderen angewendet. \u201eStandard\u201c ist, was der Launcher setzt, wenn jede Auswahl auf Standard steht; \u201eAktiv\u201c ist, was der n\u00e4chste Start mit deiner Auswahl setzt (ein abweichender Wert erscheint in der Akzentfarbe). W\u00e4hle eine Zeile, \u00e4ndere den Wert, dann Einf\u00fcgen.
 sw.colName|Name
 sw.colStock|Standard
 sw.colActive|Aktiv
@@ -4708,7 +4820,7 @@ help.Ultimate|On: oyun Ultimate s\u00fcr\u00fcm\u00fcn i\u00e7eri\u011fini al\u0
 help.StreamBudget|Oyunun dokular\u0131 ve binalar\u0131 kart\u0131n belle\u011finin ne kadar\u0131na ak\u0131tt\u0131\u011f\u0131. Auto: 10 GB+ kartlarda h\u0131zl\u0131 boyuttan (Series X'te 3600 MB, Series S'te 2000 MB) 2 GB bo\u015fluk b\u0131rakarak oynarken y\u00f6netilir; 10 GB alt\u0131 kartlarda (\u00f6r. 8 GB) sabit bir havuz tutar (Series S / Low end'de 2000 MB, Series X'te kart\u0131n \u00fc\u00e7te birine kadar). Elle ayarlamak i\u00e7in 100 MB'l\u0131k bir ad\u0131m se\u00e7 (1600-6000 MB). Bulan\u0131k veya ge\u00e7 gelen zemin/duvar: daha b\u00fcy\u00fc\u011f\u00fcn\u00fc se\u00e7. Dakikalar sonra kare h\u0131z\u0131 yar\u0131ya d\u00fc\u015f\u00fcyorsa: daha k\u00fc\u00e7\u00fc\u011f\u00fcn\u00fc se\u00e7.
 help.Mods|On: mods klas\u00f6r\u00fcndeki (Ara\u00e7lar > Mod Klas\u00f6r\u00fcn\u00fc A\u00e7) her .dll ve .asi modu oyun a\u00e7\u0131l\u0131rken y\u00fcklenir; b\u00f6ylece modlar kendi derlemeleri olmadan payla\u015f\u0131labilir. Off: hi\u00e7biri y\u00fcklenmez (bir modun sorun \u00e7\u0131kar\u0131p \u00e7\u0131karmad\u0131\u011f\u0131n\u0131 denemek i\u00e7in).
 help.D_exposure|Bitmi\u015f g\u00f6r\u00fcnt\u00fcn\u00fcn parlakl\u0131\u011f\u0131, ad\u0131mlarla (EV): 0'\u0131n alt\u0131 daha koyu, \u00fcst\u00fc daha parlak. Kayd\u0131r\u0131c\u0131y\u0131 0.25 EV'lik ad\u0131mlarla s\u00fcr\u00fckle (-1.00 ile +1.00 aras\u0131). Profile: profilin kendi de\u011feri. Oyunda da canl\u0131d\u0131r (F10 > Picture).
-help.Extra|Test i\u00e7in: ';' ile ayr\u0131lm\u0131\u015f AD=de\u011fer \u00e7iftleri, yukar\u0131daki her \u015feyin \u00fczerine en son uygulan\u0131r, \u00f6rne\u011fin CAPTION=detail ; AMBIENT=0.5. Bir ad tek ba\u015f\u0131na ya da \u00f6n\u00fcnde VICITY_ veya VICITY_ ile yaz\u0131labilir (CAPTION, VICITY_CAPTION ve VICITY_CAPTION ayn\u0131 anahtard\u0131r; sonraki ge\u00e7erli olur). Ba\u015flat\u0131c\u0131 d\u0131\u015f\u0131nda ayarlanan bir de\u011fi\u015fken \u00f6neki gerektirir. Ne yazaca\u011f\u0131n s\u00f6ylenmediyse bo\u015f b\u0131rak. Bir ad yazmak anahtar \u00f6nerir; Anahtarlar d\u00fc\u011fmesi hepsini listeler.
+help.Extra|Test i\u00e7in: ';' ile ayr\u0131lm\u0131\u015f AD=de\u011fer \u00e7iftleri, yukar\u0131daki her \u015feyin \u00fczerine en son uygulan\u0131r, \u00f6rne\u011fin CAPTION=detail ; AMBIENT=0.5. Bir ad tek ba\u015f\u0131na ya da \u00f6n\u00fcnde JAXE_ veya VICITY_ ile yaz\u0131labilir (CAPTION, JAXE_CAPTION ve VICITY_CAPTION ayn\u0131 anahtard\u0131r; sonraki ge\u00e7erli olur). Ba\u015flat\u0131c\u0131 d\u0131\u015f\u0131nda ayarlanan bir de\u011fi\u015fken \u00f6neki gerektirir. Ne yazaca\u011f\u0131n s\u00f6ylenmediyse bo\u015f b\u0131rak. Bir ad yazmak anahtar \u00f6nerir; Anahtarlar d\u00fc\u011fmesi hepsini listeler.
 tool.Compile Shaders|Shader'lar\u0131 Derle
 tooldesc.Compile Shaders|Oyunun kar\u015f\u0131la\u015ft\u0131\u011f\u0131 her shader'\u0131 \u015fimdi, t\u00fcm CPU \u00e7ekirdeklerini kullanarak ilerleme g\u00f6steren bir pencerede derler (ilk seferde 10 ila 30 dakika). Sonras\u0131nda oyun derleme yapmadan ba\u015flar.
 tool.Save Logs|G\u00fcnl\u00fckleri Kaydet
@@ -4760,7 +4872,7 @@ msg.slotFail|Yuva kaydedilemedi: {0}
 ctl.note|Kumanda d\u00fczeni 1/3 i\u00e7in varsay\u0131lan d\u00fczen (v2026.12.09.2). Oyun i\u00e7inde F10 -> Controls ile canl\u0131 yeniden ata (F10 -> Controls -> Reset varsay\u0131lanlar\u0131 geri getirir) veya bin\\bindings.ini dosyas\u0131n\u0131 d\u00fczenle (virg\u00fclle ayr\u0131lm\u0131\u015f tu\u015flar).
 ctl.noBindings|bindings.ini hen\u00fcz olu\u015fturulmad\u0131. Oyunda bir tu\u015fu de\u011fi\u015ftirdi\u011finde (F10 > Controls) ya da bu s\u00fcr\u00fcmle oyunun ilk a\u00e7\u0131l\u0131\u015f\u0131ndan sonra bin klas\u00f6r\u00fcnde belirir.
 sw.title|Anahtarlar - ba\u015fvuru
-sw.note|Geli\u015fmi\u015f anahtarlar, ';' ile ayr\u0131lm\u0131\u015f ANAHTAR=de\u011fer \u00e7iftleridir (listedeki gibi bir ad ya da \u00f6n\u00fcnde VICITY_ veya VICITY_ olan; ba\u015flat\u0131c\u0131 d\u0131\u015f\u0131nda bir de\u011fi\u015fken \u00f6nek gerektirir) ve her \u015feyin \u00fczerine en son uygulan\u0131r. Stock = her se\u00e7im varsay\u0131landayken ba\u015flat\u0131c\u0131n\u0131n ayarlad\u0131\u011f\u0131 de\u011fer; Active = se\u00e7imlerinle bir sonraki a\u00e7\u0131l\u0131\u015fta ayarlanacak de\u011fer (farkl\u0131 bir de\u011fer vurgu renginde g\u00f6r\u00fcn\u00fcr). Bir sat\u0131r se\u00e7, de\u011feri d\u00fczenle, sonra Anahtar Ekle'ye bas.
+sw.note|Geli\u015fmi\u015f anahtarlar, ';' ile ayr\u0131lm\u0131\u015f ANAHTAR=de\u011fer \u00e7iftleridir (listedeki gibi bir ad ya da \u00f6n\u00fcnde JAXE_ veya VICITY_ olan; ba\u015flat\u0131c\u0131 d\u0131\u015f\u0131nda bir de\u011fi\u015fken \u00f6nek gerektirir) ve her \u015feyin \u00fczerine en son uygulan\u0131r. Stock = her se\u00e7im varsay\u0131landayken ba\u015flat\u0131c\u0131n\u0131n ayarlad\u0131\u011f\u0131 de\u011fer; Active = se\u00e7imlerinle bir sonraki a\u00e7\u0131l\u0131\u015fta ayarlanacak de\u011fer (farkl\u0131 bir de\u011fer vurgu renginde g\u00f6r\u00fcn\u00fcr). Bir sat\u0131r se\u00e7, de\u011feri d\u00fczenle, sonra Anahtar Ekle'ye bas.
 sw.colName|Anahtar Ad\u0131
 sw.colStock|Stok Varsay\u0131lan
 sw.colActive|Ge\u00e7erli Etkin De\u011fer
@@ -5673,7 +5785,7 @@ $help = @{
     D_fov_first_vehicle = "First-person field of view in a vehicle, in horizontal degrees at 16:9 (default: the game's own). Profile: as the game's settings file has it. Also live in the game (F10 > Picture)."
     D_hdr_paper_white = "With HDR on: how bright menus and HUD are, in nits. Profile: 200 with HDR on; default: the game's own 150. Also live in the game (F10 > Picture)."
     D_hdr_peak_nits = "With HDR on: the monitor's peak brightness as the game is told it, which its HDR tone mapping aims at (default: what the monitor reports). Profile: as the game's settings file has it. Takes effect at the next start."
-    Extra          = "For testing: NAME=value pairs separated by ';', applied last over everything above, for example CAPTION=detail ; AMBIENT=0.5. A name works alone or with VICITY_ or VICITY_ before it (CAPTION, VICITY_CAPTION and VICITY_CAPTION are the same switch; the later one wins). A variable set outside the launcher needs the prefix. Leave empty unless told what to put here. Typing a name suggests switches; the Switches button lists them all."
+    Extra          = "For testing: NAME=value pairs separated by ';', applied last over everything above, for example CAPTION=detail ; AMBIENT=0.5. A name works alone or with JAXE_ or VICITY_ before it (CAPTION, JAXE_CAPTION and VICITY_CAPTION are the same switch; the later one wins). A variable set outside the launcher needs the prefix. Leave empty unless told what to put here. Typing a name suggests switches; the Switches button lists them all."
 }
 
 # ---- state ----
@@ -6594,7 +6706,7 @@ Add-Tool $pTo 'Reset Game Settings' "Put the in-game (F10) settings back to defa
 Add-Tool $pTo 'Fix Shaders' "Move the shader cache aside when the picture looks broken or the game crashes on load. The next start compiles everything again." { Reset-Shaders; Update-Status $true }
 Add-Tool $pTo 'Shader Cache Folder' "Where the compiled shaders are kept (several GB). Default: %LOCALAPPDATA%\vicity\cache on C:. Pick a folder on another drive to move the cache there; it is moved, nothing is compiled again." {
     Read-Form
-    if (Get-Process vicity-engine -ErrorAction SilentlyContinue) { Show-Msg 'Close the game first.' 'OK' 'Warning' | Out-Null; return }
+    if (Get-Process vicity-engine, jaxe -ErrorAction SilentlyContinue) { Show-Msg 'Close the game first.' 'OK' 'Warning' | Out-Null; return }
     $fd = New-Object Windows.Forms.FolderBrowserDialog -Property @{ Description = "Folder for the shader cache (now: $Cache)"; ShowNewFolderButton = $true }
     if ($fd.ShowDialog() -ne 'OK') { return }
     $new = Join-Path $fd.SelectedPath 'vicity-cache'
@@ -6955,7 +7067,7 @@ function Show-SwitchesGuide {
     )
     $d = New-Object Windows.Forms.Form -Property @{ Text = (TL 'sw.title' 'Switches - reference'); FormBorderStyle = 'Sizable'; MaximizeBox = $true; MinimizeBox = $false; ShowInTaskbar = $false; StartPosition = 'CenterParent'; MinimumSize = (New-Object Drawing.Size(880, 600)); ClientSize = (New-Object Drawing.Size(1020, 702)); BackColor = $Bg; ForeColor = $Text; Font = $fBase; KeyPreview = $true }
     if ($f -and $f.Icon) { $d.Icon = $f.Icon }
-    $swNote = New-Lbl (TL 'sw.note' "Advanced switches are KEY=value pairs separated by ';' (a name as listed, or with VICITY_ or VICITY_ before it; outside the launcher a variable needs the prefix), applied last over everything else. Stock = what the launcher sets with every choice at its default; Active = what the next launch sets with your choices (a different value shows in the accent colour). Pick a row, edit the value, then Insert Switch.") 16 10 988 48 $Muted $script:swFont
+    $swNote = New-Lbl (TL 'sw.note' "Advanced switches are KEY=value pairs separated by ';' (a name as listed, or with JAXE_ or VICITY_ before it; outside the launcher a variable needs the prefix), applied last over everything else. Stock = what the launcher sets with every choice at its default; Active = what the next launch sets with your choices (a different value shows in the accent colour). Pick a row, edit the value, then Insert Switch.") 16 10 988 48 $Muted $script:swFont
     $swNote.AutoSize = $false; $swNote.Anchor = 'Top, Left, Right'
     $d.Controls.Add($swNote)
     $script:swLv = New-Object Windows.Forms.ListView -Property @{ View = 'Details'; FullRowSelect = $true; HideSelection = $false; MultiSelect = $false; OwnerDraw = $true; BorderStyle = 'None'; BackColor = $Card; ForeColor = $Text; Font = $script:swFont; HeaderStyle = 'Nonclickable'; Location = (New-Object Drawing.Point(16, 64)); Size = (New-Object Drawing.Size(988, 440)); Anchor = 'Top, Bottom, Left, Right'; TabStop = $true }
@@ -6969,7 +7081,7 @@ function Show-SwitchesGuide {
     foreach ($swR in $swRows) {
         $swN = [string]$swR[0]
         # Shown and inserted without the prefix, as players type them; the descriptions name other switches so too.
-        $swShort = $swN.Substring(5)
+        $swShort = $swN.Substring(7)
         $swDescT = (TL ('sw.' + $swN) ([string]$swR[2])) -creplace '\bVICITY_(?=[A-Z0-9])', ''
         $swIt = New-Object Windows.Forms.ListViewItem -ArgumentList $swShort
         $swS = if ($script:swStockEnv.Contains($swN)) { [string]$script:swStockEnv[$swN] } elseif ($script:swFallback.ContainsKey($swN)) { $script:swFallback[$swN] } else { '(not set)' }
