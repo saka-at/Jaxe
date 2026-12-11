@@ -437,7 +437,7 @@ fn main() {
     }
 
     let mut threads: HashMap<u32, Thread> = HashMap::new();
-    // (tid, stack) -> (samples, samples): on-CPU samples (the thread Running or Ready at the tick)
+    // (tid, stack) -> (samples, samples): on-CPU samples (the thread ran since the last tick, not in a wait stub)
     let mut stacks: HashMap<(u32, Vec<u64>), (u64, u64)> = HashMap::new();
     // waiting places: (tid, stack) -> ticks
     let mut waits: HashMap<(u32, Vec<u64>), u64> = HashMap::new();
@@ -550,7 +550,7 @@ fn main() {
         *m.entry(*tid).or_default() += c;
         m
     });
-    let _ = writeln!(out, "== threads by CPU (cycles, percent of one core; on-CPU = Running or Ready at the tick)");
+    let _ = writeln!(out, "== threads by CPU (cycles, percent of one core; on-CPU = ran since the last tick, not in a wait stub)");
     for (tid, t) in ts.iter().take(40) {
         let _ = writeln!(out, "{:>7.1}%  on-CPU at {:>5.1}% of ticks  {:>6}  {}", core_cycles(t.cycles), 100.0 * t.ran_ticks as f64 / t.ticks.max(1) as f64, tid, t.name);
     }

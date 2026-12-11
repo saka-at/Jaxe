@@ -2,8 +2,10 @@
 
 A sampling profiler for a running `vicity-engine.exe` that needs no admin
 rights and no ETW (WPR/xperf need both). It suspends each thread that ran
-since the last tick for a moment, copies its registers and the top of its
-stack, resumes it, and walks the copy with DbgHelp. Engine symbols come from
+since the last tick for a moment (and every thread on each `--wait-every`
+tick, default 10, to see where waiting threads wait), copies its registers
+and the top 16 KB of its stack, resumes it, and walks the copy with DbgHelp
+(frames deeper than the copy are read from the live stack). Engine symbols come from
 `vicity_engine.pdb` next to the exe: the release profile already writes line
 tables (`debug = "line-tables-only"`), so a normal release build profiles at
 its normal speed.
@@ -16,7 +18,7 @@ target\release\vicity-sample.exe --gate-out %LOCALAPPDATA%\vicity\vicity-gate --
 
 With `--gate-out` and `--label` it waits until that gate run (see
 `tools/gate`) logs its first segment's start, so the samples cover the same
-stretch the gate measures.
+stretch the gate measures; then it waits `--delay` seconds more, plus 2.
 
 What it writes:
 
