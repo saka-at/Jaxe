@@ -6,6 +6,7 @@
 //! that depends on a number (`key.one`, `key.few`, `key.many`, `key.other`; {n} is passed). Logs, crash reports and
 //! the JSON of `--info` and `--plan` stay English.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::sync::OnceLock;
@@ -127,7 +128,64 @@ fn fill(text: String, args: &[(&str, &dyn Display)]) -> String {
 
 /// The text of `key` in the picked language, its placeholders filled in (see `tr!`).
 pub fn text(key: &str, args: &[(&str, &dyn Display)]) -> String {
-    fill(look(CURRENT.load(Ordering::Relaxed), key), args)
+    text_in(CURRENT.load(Ordering::Relaxed), key, args)
+}
+
+fn text_in(lang: usize, key: &str, args: &[(&str, &dyn Display)]) -> String {
+    let out = fill(look(lang, key), args);
+    twin(lang, &out, || fill(look(0, key), args));
+    out
+}
+
+thread_local! {
+    /// While [`with_english`] runs on this thread: each text made in a language other than English, with its English.
+    static TWINS: RefCell<Option<Vec<(String, String)>>> = const { RefCell::new(None) };
+}
+
+fn twin(lang: usize, shown: &str, english: impl FnOnce() -> String) {
+    if lang == 0 || shown.trim().is_empty() {
+        return;
+    }
+    TWINS.with_borrow_mut(|t| {
+        if let Some(t) = t {
+            let english = english();
+            if english != shown {
+                t.push((shown.to_owned(), english));
+            }
+        }
+    });
+}
+
+/// The English of the texts a call made in the picked language (see [`with_english`]).
+pub struct English(Vec<(String, String)>);
+
+impl English {
+    /// `s` with each text the call made in the picked language put back into English (the longest first, so a text
+    /// made around another one is turned whole, then the one inside it). What the call did not make (a message of
+    /// Windows) stays as it is.
+    pub fn of(&self, s: &str) -> String {
+        let mut out = s.to_owned();
+        for (shown, english) in &self.0 {
+            out = out.replace(shown.as_str(), english);
+        }
+        out
+    }
+}
+
+/// Runs `f` and keeps the English of the texts it makes on this thread: for what goes into a file the developers
+/// read (the Tune report), where `f` gives the player's language.
+pub fn with_english<T>(f: impl FnOnce() -> T) -> (T, English) {
+    let outer = TWINS.with_borrow_mut(|t| t.replace(Vec::new()));
+    let r = f();
+    let mut twins = TWINS.with_borrow_mut(Option::take).unwrap_or_default();
+    TWINS.with_borrow_mut(|t| {
+        *t = outer;
+        if let Some(t) = t {
+            t.extend(twins.iter().cloned());
+        }
+    });
+    twins.sort_by_key(|(shown, _)| std::cmp::Reverse(shown.len()));
+    (r, English(twins))
 }
 
 /// The plural form of a language for `n` (the CLDR categories the eleven languages use); `src/i18n.ts` has the same.
@@ -164,6 +222,12 @@ pub fn plural(code: &str, n: u64) -> &'static str {
 /// The text of `key` for the number `n` (passed as {n}), see `trn!`.
 pub fn text_n(key: &str, n: u64, args: &[(&str, &dyn Display)]) -> String {
     let lang = CURRENT.load(Ordering::Relaxed);
+    let out = text_n_in(lang, key, n, args);
+    twin(lang, &out, || text_n_in(0, key, n, args));
+    out
+}
+
+fn text_n_in(lang: usize, key: &str, n: u64, args: &[(&str, &dyn Display)]) -> String {
     let t = tables();
     let own = t[lang]
         .get(&format!("{key}.{}", plural(LANGUAGES[lang].1, n)))
@@ -356,6 +420,30 @@ mod tests {
             }
         }
         assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
+    #[test]
+    fn english_turns_what_a_call_made_back_into_english() {
+        let de = index("Deutsch");
+        let (made, english) = with_english(|| {
+            let inner = text_in(de, "start.pick_game_dir", &[]);
+            text_in(de, "start.spawn_failed", &[("error", &inner)])
+        });
+        let want = text_in(
+            0,
+            "start.spawn_failed",
+            &[("error", &text_in(0, "start.pick_game_dir", &[]))],
+        );
+        assert_ne!(made, want);
+        assert_eq!(english.of(&made), want);
+        // Around it, what the call did not make stays.
+        assert_eq!(
+            english.of(&format!("x: {made} (5)")),
+            format!("x: {want} (5)")
+        );
+        // Nothing is kept outside the call.
+        let _ = text_in(de, "start.pick_game_dir", &[]);
+        assert!(TWINS.with_borrow(Option::is_none));
     }
 
     #[test]

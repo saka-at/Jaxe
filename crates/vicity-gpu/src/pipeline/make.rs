@@ -1566,9 +1566,10 @@ fn next(worker: usize) -> Arc<Pending> {
 /// 24 / 2.06 = 11.7 compiles' worth at once. Offline, 32 threads made the
 /// 83,579 listed pipelines anew in 253 s.
 ///
-/// The default is also capped by the RAM ([`memory_cap`]); a
-/// setting (`VICITY_PRELOAD_THREADS`, `VICITY_PRELOAD_CPU`, which the launcher
-/// sets on some profiles) wins over it.
+/// The default is also capped by the RAM ([`memory_cap`]), and so is a named
+/// level of the setting (`VICITY_PRELOAD_THREADS`, `VICITY_PRELOAD_CPU`: `low`,
+/// `medium`, `high`, `max`, which the launcher sets on some profiles and
+/// picks); a number given there wins over the cap.
 fn worker_count() -> usize {
     let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
     let ram_gib = usable_ram_gib();
@@ -1588,12 +1589,13 @@ fn workers_from(asked: Option<&str>, logical: usize, ram_gib: Option<u64>) -> us
     } else {
         (logical * 3 / 4).clamp(2, 24)
     };
-    let default_workers = by_processors.min(memory_cap(ram_gib));
+    let cap = memory_cap(ram_gib);
+    let default_workers = by_processors.min(cap);
     match asked.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-        Some("low") => (logical / 4).max(1),
-        Some("medium" | "med") => (logical / 2).max(2),
-        Some("high") => (logical * 3 / 4).clamp(2, 24),
-        Some("max" | "full") => logical.clamp(2, 32),
+        Some("low") => (logical / 4).max(1).min(cap),
+        Some("medium" | "med") => (logical / 2).max(2).min(cap),
+        Some("high") => (logical * 3 / 4).clamp(2, 24).min(cap),
+        Some("max" | "full") => logical.clamp(2, 32).min(cap),
         Some(n) => n.parse::<usize>().ok().map(|v| v.clamp(1, 32)).unwrap_or(default_workers),
         None => default_workers,
     }
@@ -1927,7 +1929,7 @@ mod tests {
     use super::*;
 
     /// The default worker count is capped by the installed RAM (4 at 16 GiB
-    /// or less); a setting wins over the cap.
+    /// or less), and so is a named level; a number wins over the cap.
     #[test]
     fn default_workers_capped_by_ram_unless_set() {
         let default = |logical, gib| workers_from(None, logical, gib);
@@ -1951,11 +1953,19 @@ mod tests {
         // Unknown RAM: at most 8.
         assert_eq!(default(32, None), 8);
         assert_eq!(default(8, None), 4);
-        // A setting wins over the RAM (the launcher's `medium`, `max`, a number).
-        assert_eq!(workers_from(Some("medium"), 32, Some(16)), 16);
-        assert_eq!(workers_from(Some("max"), 32, Some(16)), 32);
-        assert_eq!(workers_from(Some("low"), 32, Some(16)), 8);
-        assert_eq!(workers_from(Some("high"), 32, Some(16)), 24);
+        // A named level (the launcher's `low`, `medium`, `max`) stays within the RAM's cap.
+        assert_eq!(workers_from(Some("medium"), 32, Some(16)), 4);
+        assert_eq!(workers_from(Some("max"), 32, Some(16)), 4);
+        assert_eq!(workers_from(Some("low"), 32, Some(16)), 4);
+        assert_eq!(workers_from(Some("high"), 32, Some(16)), 4);
+        assert_eq!(workers_from(Some("Medium"), 8, Some(16)), 4);
+        assert_eq!(workers_from(Some("low"), 8, Some(16)), 2);
+        assert_eq!(workers_from(Some("medium"), 32, Some(64)), 16);
+        assert_eq!(workers_from(Some("max"), 32, Some(128)), 24);
+        assert_eq!(workers_from(Some("max"), 16, Some(128)), 16);
+        assert_eq!(workers_from(Some("low"), 32, None), 8);
+        assert_eq!(workers_from(Some("max"), 32, None), 8);
+        // A number given wins over the RAM.
         assert_eq!(workers_from(Some(" 12 "), 32, Some(16)), 12);
         assert_eq!(workers_from(Some("99"), 32, Some(16)), 32);
         // Anything else is the default, capped.

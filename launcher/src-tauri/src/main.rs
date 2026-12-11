@@ -106,11 +106,10 @@ fn err(e: impl std::fmt::Display) -> String {
 
 impl App {
     /// The install, if `vicity.ps1` is there (else every action that needs it
-    /// says so).
+    /// says so: `names::not_an_install`).
     fn install(&self) -> Reply<&Path> {
         match &self.root {
-            Some(r) if r.join("vicity.ps1").is_file() => Ok(r),
-            Some(r) => Err(tr!("main.no_vicity_ps1", path = r.display())),
+            Some(r) => names::not_an_install(r).map_or(Ok(r), Err),
             None => Err(tr!("main.no_install")),
         }
     }
@@ -1708,9 +1707,12 @@ fn main() {
     }
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--tune") {
-        let Ok(root) = app.install().map(Path::to_path_buf) else {
-            eprintln!("{}", tr!("main.no_install"));
-            std::process::exit(2);
+        let root = match app.install() {
+            Ok(r) => r.to_path_buf(),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(2);
+            }
         };
         if let Ok(Some(p)) = app.tune_recovered.lock().map(|r| r.clone())
             && !p.is_empty()
@@ -1723,9 +1725,12 @@ fn main() {
     // `vicity.exe --play`: starts the game with the saved settings and no window (for a shortcut), as the classic
     // launcher's -NoGui. Its warnings go to the error output.
     if std::env::args().any(|a| a == "--play") {
-        let Ok(root) = app.install().map(Path::to_path_buf) else {
-            eprintln!("{}", tr!("main.no_install"));
-            std::process::exit(2);
+        let root = match app.install() {
+            Ok(r) => r.to_path_buf(),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(2);
+            }
         };
         if game::running() {
             eprintln!("{}", tr!("main.play_cli.running"));
