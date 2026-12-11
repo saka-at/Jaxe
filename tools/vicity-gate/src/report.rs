@@ -342,6 +342,24 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 }
 
 /// The line without its terminal colour codes (`ESC [ ... letter`).
+/// A line of a build from before the rename to ViCity (or of the gate then) with the names read here as they are
+/// now: its modules (`jaxe_gpu::host`), its own lines (`jaxe: panic on thread`), the gate's (`jaxe.exe exited with`,
+/// `build jaxe_sha256=`) and its switches (`JAXE_NAME=value`). Other mentions (file names) stay.
+fn from_old_names(line: &str) -> std::borrow::Cow<'_, str> {
+    if !line.contains("jaxe") && !line.contains("JAXE_") {
+        return line.into();
+    }
+    let mut out = line
+        .replace(" jaxe_", " vicity_")
+        .replace("jaxe.exe exited with", "vicity-engine.exe exited with")
+        .replace("jaxe.exe ended by itself", "vicity-engine.exe ended by itself")
+        .replace("JAXE_", "VICITY_");
+    for own in ["jaxe: host GPU failure", "jaxe: panic on thread", "jaxe: unhandled exception"] {
+        out = out.replace(own, &own.replacen("jaxe", "vicity", 1));
+    }
+    out.into()
+}
+
 fn strip_ansi(line: &str) -> std::borrow::Cow<'_, str> {
     if !line.contains('\u{1b}') {
         return line.into();
@@ -539,6 +557,7 @@ pub fn summarise(log_name: &str, text: &str, thresholds: &Thresholds) -> Summary
     let mut ended_at: Option<f64> = None;
     for raw in text.lines() {
         let line = strip_ansi(raw);
+        let line = from_old_names(&line);
         // (PowerShell may start what it appends with a byte-order mark.)
         let line = line.trim_start_matches('\u{feff}').trim_end();
         let Some(p) = split(line) else {
@@ -1603,6 +1622,25 @@ mod tests {
     /// A synthetic time: seconds after 2030-01-01T00:00:00Z.
     fn ts(t: f64) -> String {
         format_time(T0 + t)
+    }
+
+    #[test]
+    fn a_log_from_before_the_rename_reads_the_same() {
+        let new = {
+            let mut log = gate(0.0, "build vicity_sha256=abc123");
+            log += &line(1.0, "INFO", "vicity_gpu::host", "57.3 fps, 17.5 ms/frame (1.0 ms preparing), 2.0 ms on the GPU, 9654 draws/frame");
+            log += &line(2.0, "ERROR", "vicity_gpu::host", "vicity: host GPU failure VICITY_RT=off");
+            log += &gate(3.0, "vicity-engine.exe exited with 0x00000000 (ended normally)");
+            log
+        };
+        let old = new.replace("vicity_", "jaxe_").replace("vicity: ", "jaxe: ").replace("vicity-engine.exe", "jaxe.exe").replace("VICITY_", "JAXE_");
+        assert_ne!(old, new);
+        let (a, b) = (summarise("new.log", &new, &Thresholds::default()), summarise("old.log", &old, &Thresholds::default()));
+        assert_eq!(a.exit_code, Some(0));
+        assert_eq!(a.exit_code, b.exit_code);
+        assert_eq!(a.mentioned, b.mentioned);
+        assert_eq!(a.errors, b.errors);
+        assert_eq!(a.reasons, b.reasons);
     }
 
     fn line(t: f64, level: &str, target: &str, msg: &str) -> String {

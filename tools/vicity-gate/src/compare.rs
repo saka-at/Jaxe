@@ -101,7 +101,8 @@ impl Run {
         Ok(Run {
             file: file.to_owned(),
             verdict: s(&["verdict"]).unwrap_or_default(),
-            build: s(&["identity", "build", "vicity_sha256"]),
+            // (`jaxe_sha256`: a run's from before the rename to ViCity.)
+            build: s(&["identity", "build", "vicity_sha256"]).or_else(|| s(&["identity", "build", "jaxe_sha256"])),
             title: s(&["identity", "build", "title_sha256"]),
             launcher: s(&["identity", "build", "launcher_sha256"]),
             input: s(&["identity", "build", "input"]),

@@ -35,12 +35,14 @@ tools/gate/README.md";
 /// The source tree's marker (vicity-core policy.rs): nothing that holds game
 /// data, a run's log or its summary among it, is written below it.
 const ROOT_MARKER: &str = ".vicity-root";
+/// Its name before the rename to ViCity (older trees, upstream's).
+const OLD_ROOT_MARKER: &str = ".jaxe-root";
 
 /// Refuses a path inside the source tree: a summary names the run's files
 /// and settings and quotes its log.
 fn outside_repo(path: &Path) -> Result<(), String> {
     let full = std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    match full.ancestors().skip(1).find(|d| d.join(ROOT_MARKER).is_file()) {
+    match full.ancestors().skip(1).find(|d| d.join(ROOT_MARKER).is_file() || d.join(OLD_ROOT_MARKER).is_file()) {
         Some(root) => Err(format!(
             "{} is inside the source tree ({}): a run's summary is not written there",
             path.display(),
