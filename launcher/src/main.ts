@@ -771,7 +771,7 @@ function playPage(): string {
     const line = p.key === "Auto" ? t("profile.auto.line", { profile: profileName(boot.auto.profile) }) : t(`profile.${p.id}.line`);
     return `<button class="pcard ${values.Profile === p.key ? "on" : ""}" data-profile="${p.key}" ${p.key === "Auto" ? 'data-tip="@auto"' : ""}>
       <span class="bars">${[1, 2, 3, 4].map((n) => `<i class="${n <= lv ? "f" : ""}"></i>`).join("")}</span>
-      <b>${esc((p.key === "Ultra" ? STAR : "") + profileName(p.key))}</b><small>${esc(line)}</small></button>`;
+      <b>${esc((p.key === "Ultra" ? STAR : "") + profileName(p.key))}</b><small title="${esc(line)}">${esc(line)}</small></button>`;
   }).join("");
   const quick = QUICK.map((k) => findSetting(k)).filter((s): s is Setting => !!s).map(row).join("");
   const pct = compiling ? compPct() : cache ? (cache.hasPipelines ? 100 : Math.min(95, Math.round((cache.bytes / 2.2e9) * 100))) : 0;
@@ -982,7 +982,7 @@ function slotsRow(): string {
     return `<div class="pslot ${s ? "on" : ""}"><span class="pl"><b>${esc(t("ui.slots.slot", { n }))}</b><small title="${esc(s?.saved ?? "")}">${esc(line)}</small></span>
       <span class="pb"><button class="btn sm" data-pslot="load:${n}" ${s && !settingsWork ? "" : "disabled"}>${esc(t("ui.slots.load"))}</button><button class="btn sm" data-pslot="save:${n}" ${settingsWork || pslotsErr ? "disabled" : ""}>${esc(t("ui.slots.save"))}</button></span></div>`;
   };
-  return `<div class="pslots-h"><b>${esc(t("ui.slots.title"))}</b><span>${esc(pslotsErr || t("ui.slots.hint"))}</span></div>
+  return `<div class="pslots-h"><b>${esc(t("ui.slots.title"))}</b><span title="${esc(pslotsErr || t("ui.slots.hint"))}">${esc(pslotsErr || t("ui.slots.hint"))}</span></div>
     <div class="pslots">${[1, 2, 3, 4].map(cell).join("")}</div>`;
 }
 
@@ -1219,7 +1219,7 @@ function downloadsCard(i: number): string {
   };
   const has = (id: string) => !!downloads && (id === "xess" ? downloads.xess : id === "anr" ? downloads.anr : false);
   const rows = DOWNLOADS.map((d) => `<div class="dl">
-      <div class="si"><b>${esc(d.title())} <em class="${has(d.id) || (d.id === "sixm" && downloads?.sixm) ? "ok" : ""}">${esc(state(d.id))}</em></b><small>${esc(d.text())}</small></div>
+      <div class="si"><b title="${esc(`${d.title()} ${state(d.id)}`)}">${esc(d.title())} <em class="${has(d.id) || (d.id === "sixm" && downloads?.sixm) ? "ok" : ""}">${esc(state(d.id))}</em></b><small>${esc(d.text())}</small></div>
       <button class="btn sm" data-dl="${d.id}" ${lock ? "disabled" : ""}>${fetchingWhat === d.id ? '<span class="spinner"></span>' : ICON_DOWN}${esc(d.get())}</button>
     </div>`).join("");
   return `<section class="card reveal" style="--i:${i}">
@@ -1288,6 +1288,9 @@ async function loadPreset() {
   let list: Preset[];
   try { list = await call<Preset[]>("list_presets"); } catch (e) { toast(String(e), true); return; }
   if (!list.length) { toast(t("ui.presets.none"), true); return; }
+  // A save downloaded from the catalogue by its name there (as the saves' list and Tune show it), not its file's.
+  const named = cat?.status === "ready" ? cat.saves : [];
+  list = list.map((p) => ({ ...p, name: named.find((e) => e.id === p.name)?.name ?? p.name }));
   let pick = "";
   const r = await modal({
     icon: ICON_IN,
@@ -1735,7 +1738,7 @@ function backupRow(b: Backup): string {
   const lock = savesLocked() || !!savesWork;
   return `<div class="bk">
     <span class="bi ${b.kind}">${b.kind === "play" ? ICON_PLAY : ICON_SHIELD}</span>
-    <div class="si"><b>${esc(what)} <em title="${esc(fullDate(at))}">${esc(ago(at))}</em></b><small title="${esc(line)}">${esc(line)}</small></div>
+    <div class="si"><b title="${esc(`${what} ${fullDate(at)}`)}">${esc(what)} <em title="${esc(fullDate(at))}">${esc(ago(at))}</em></b><small title="${esc(line)}">${esc(line)}</small></div>
     <div class="bb">
       <button class="btn sm" data-restore="${b.kind}:${esc(b.id)}" ${lock ? "disabled" : ""}>${ICON_BACK}${esc(t("ui.saves.restore"))}</button>
       ${b.kind === "own" ? `<button class="btn sm icon" data-delete="${esc(b.id)}" title="${esc(t("ui.saves.delete_tip"))}" aria-label="${esc(t("ui.saves.delete_tip"))}" ${savesWork ? "disabled" : ""}>${ICON_TRASH}</button>` : ""}
@@ -2592,7 +2595,7 @@ function benchCard(i: number): string {
     const e = cat?.status === "ready" ? cat.saves.find((s) => s.id === benchCheck!.save) : undefined;
     save = !cat || catReading || cat.status === "failed" ? catStatus()
       : !e ? `<p class="bproblem">${esc(t("ui.bench.save_not_yet"))}</p><button class="btn sm" data-cat-retry>${esc(t("ui.savecat.retry"))}</button>`
-      : `<p class="fine bsave">${esc(t("ui.bench.save_needed", { size: size(e.size) }))}</p><div class="catact">${catButton(e)}</div>`;
+      : `<div class="bsave"><p class="fine">${esc(t("ui.bench.save_needed", { size: size(e.size) }))}</p><div class="catact">${catButton(e)}</div></div>`;
   }
   const modes: [boolean, string][] = [[false, t("ui.bench.mode_standard")], [true, t("ui.bench.mode_both")]];
   const seg = `<div class="seg bseg" style="--n:2;--i:${benchYours ? 1 : 0}"><span class="thumb"></span>${modes.map(([y, label]) => `<button class="${y === benchYours ? "on" : ""}" data-bench-yours="${y ? "1" : "0"}">${esc(label)}</button>`).join("")}</div>`;
@@ -2916,6 +2919,7 @@ function shell() {
     if (!demo) getCurrentWindow().close();
   };
   document.querySelectorAll<HTMLButtonElement>(".nav").forEach((b) => (b.onclick = () => go(b.dataset.page!)));
+  $(".navs").onscroll = navsMore;
   // The rail's community buttons and Check updates (Play has its own handler).
   $("#launch").addEventListener("click", (e) => {
     const b = (e.target as Element).closest<HTMLButtonElement>("[data-link], [data-rail-upd]");
@@ -3008,6 +3012,21 @@ function movePill() {
   const on = document.querySelector<HTMLElement>(".nav.on");
   const pill = document.querySelector<HTMLElement>(".pill");
   if (on && pill) pill.style.transform = `translateY(${on.offsetTop}px)`;
+  // A window too short for every page: the pages scroll above Play; the picked one is kept in view.
+  const navs = document.querySelector<HTMLElement>(".navs");
+  if (on && navs && navs.scrollHeight > navs.clientHeight) {
+    if (on.offsetTop < navs.scrollTop) navs.scrollTop = on.offsetTop - 4;
+    else if (on.offsetTop + on.offsetHeight > navs.scrollTop + navs.clientHeight) navs.scrollTop = on.offsetTop + on.offsetHeight - navs.clientHeight + 4;
+  }
+  navsMore();
+}
+
+/** The pages' list fades out at an edge with more of it past it (it scrolls only on a very short window). */
+function navsMore() {
+  const navs = document.querySelector<HTMLElement>(".navs");
+  if (!navs) return;
+  navs.classList.toggle("more", navs.scrollTop + navs.clientHeight < navs.scrollHeight - 2);
+  navs.classList.toggle("above", navs.scrollTop > 2);
 }
 
 /** The ambient motion rests while the game runs or the window is not in front (it costs GPU time). */
@@ -3380,7 +3399,7 @@ const bytes = (b: number) => (b >= 1e9 ? gb(b) : size(b));
 function filesLine(): string {
   if (fullCheck) {
     const p = fullCheck.total ? Math.min(100, (fullCheck.done / fullCheck.total) * 100) : 0;
-    return `<div class="files"><div class="ft"><span>${esc(fullStopping ? t("ui.files.stopping") : tn("ui.files.checking_full", fullCheck.files, { n: num(fullCheck.files), done: num(fullCheck.filesDone), pct: Math.floor(p) }))}</span><small>${esc(fullCheck.current)}</small></div>
+    return `<div class="files"><div class="ft"><span>${esc(fullStopping ? t("ui.files.stopping") : tn("ui.files.checking_full", fullCheck.files, { n: num(fullCheck.files), done: num(fullCheck.filesDone), pct: Math.floor(p) }))}</span><small title="${esc(fullCheck.current)}">${esc(fullCheck.current)}</small></div>
       <div class="track"><i style="--p:${p.toFixed(1)}%"></i></div></div>`;
   }
   if (gcheck === undefined) return `<div class="files"><div class="fl">${esc(t("ui.files.checking"))}</div></div>`;
