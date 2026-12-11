@@ -715,7 +715,7 @@ mod tests {
             &["settings", "command"],
             "<game>\\x.exe --res 1080",
         );
-        let ours = set(set(ours, &["settings", "VICITY_GAME_DIR"], "D:\\GTA6\\XboxRelease"), &["settings", "command"], "D:\\GTA6\\x.exe --res 1080");
+        let ours = set(set(ours, &["settings", "VICITY_GAME_DIR"], "E:\\Games\\Title"), &["settings", "command"], "E:\\Games\\x.exe --res 1080");
         let report = Json::obj().with("schema", BENCH_SCHEMA).with(
             "passes",
             Json::Arr(vec![

@@ -92,18 +92,47 @@ impl Scrub {
         mask_ips(&t)
     }
 
-    /// As [`Scrub::all`], but the names only where they stand as words of their own: a user called "Ben" leaves
-    /// "benchmark" whole (the Benchmark's report, whose fixed words a reader and `vicity-gate` must find again).
+    /// As [`Scrub::all`], but outside places the names only where they stand as words of their own: a user called
+    /// "Ben" leaves "benchmark" and hashes whole (the Benchmark's report, whose fixed words a reader and
+    /// `vicity-gate` must find again). Inside a word that looks like a place ([`looks_like_a_place`]: a path, an
+    /// address) the names go wherever they are, as in `C:\Users\robin1`.
     pub(crate) fn words(&self, text: &str) -> String {
-        let mut t = text.to_owned();
-        if self.user.chars().count() >= 2 {
-            t = replace_word_ci(&t, &self.user, "user");
+        let names: Vec<(&str, &str)> = [(&self.user, 2, "user"), (&self.pc, 3, "pc")]
+            .into_iter()
+            .filter(|(n, min, _)| n.chars().count() >= *min)
+            .map(|(n, _, w)| (n.as_str(), w))
+            .collect();
+        let stop = |c: char| c.is_whitespace() || "\"'`,;()[]<>|".contains(c);
+        let flush = |word: &mut String, out: &mut String| {
+            let mut w = std::mem::take(word);
+            for (n, with) in &names {
+                w = if looks_like_a_place(&w) {
+                    replace_ci(&w, n, with)
+                } else {
+                    replace_word_ci(&w, n, with)
+                };
+            }
+            out.push_str(&w);
+        };
+        let mut out = String::with_capacity(text.len());
+        let mut word = String::new();
+        for c in text.chars() {
+            if stop(c) {
+                flush(&mut word, &mut out);
+                out.push(c);
+            } else {
+                word.push(c);
+            }
         }
-        if self.pc.chars().count() >= 3 {
-            t = replace_word_ci(&t, &self.pc, "pc");
-        }
-        mask_ips(&t)
+        flush(&mut word, &mut out);
+        mask_ips(&out)
     }
+}
+
+/// Whether a word looks like a place, where a name may be glued to other letters: a path (`\`, `X:/`), a link or
+/// an address (`://`, `@`).
+pub(crate) fn looks_like_a_place(word: &str) -> bool {
+    word.contains('\\') || word.contains(":/") || word.contains('@')
 }
 
 /// As [`replace_ci`], but only where no letter or digit stands right before or after `needle`.

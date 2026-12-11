@@ -313,7 +313,8 @@ multiplayer or overlay, the intro skipped, controller only, smooth compiles) on 
 second pass, Your settings, keeps the player's own and pins only the intro, the controller and multiplayer off. A
 pass whose measurement still saw shaders being made (more than 2 s of it), or whose board measured under 90% of the
 segment (the city still streaming in: a first run after the PC started or after other games often shows a thinner
-city, about 1250 draws a frame against 2000 to 4500, and some 30% more fps), is run once more; a second such run is
+city, about 1250 draws a frame against 2000 to 4500, and some 30% more fps; Standard only, as a player's own settings
+may draw little in a city that has loaded), is run once more; a second such run is
 marked not comparable, as is one that lost the device, crashed, or saw a person on the pad. (The gate does not run
 again: a gate run whose board left a third of `spin` out is the same thinner city, not a faster build.)
 

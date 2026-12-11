@@ -235,16 +235,17 @@ pub fn has_profile(root: &Path, title_id: &str) -> bool {
         .any(|n| n.starts_with("Player~") || n.starts_with("SettingsProfileSettings~"))
 }
 
-/// A link (junction or symbolic link) on the way to the save's slots or among them, if there is one. The guard's
-/// backup does not follow links, so the Benchmark does not touch a save reached through one: the player's slots
-/// there would be replaced without a copy to put back.
+/// A link (junction or symbolic link) inside the saves folder on the way to the save's slots, or among them, if
+/// there is one. The guard's backup does not follow links below the folder it takes, so the Benchmark does not
+/// touch a save reached through one: the player's slots there would be replaced without a copy to put back.
 pub fn save_link(root: &Path, title_id: &str) -> Option<PathBuf> {
     let sl = slot(root, title_id);
-    let data = root.join("data");
+    // `saves` itself (and the folders above it) may be links: the guard takes and puts back the folder it reaches.
+    let saves = root.join("data").join(title_id).join("saves");
     let is_link = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
     let on_the_way = sl
         .ancestors()
-        .take_while(|a| a.starts_with(&data))
+        .take_while(|a| a.starts_with(&saves) && *a != saves)
         .find(|a| is_link(a));
     on_the_way.map(Path::to_path_buf).or_else(|| {
         fs::read_dir(&sl)
@@ -1096,7 +1097,9 @@ pub fn figures(s: &report::Summary, j: &Value) -> Option<Figures> {
 }
 
 /// Why a pass's numbers are not to be compared (codes; the window and the report file word them).
-pub fn issues(f: Option<&Figures>, stopped: bool, nominal: f64) -> Vec<&'static str> {
+/// `short_of`: the scene's seconds when a short measurement counts (the Standard pass; a player's own settings may
+/// draw under the board's 1000 a frame in a city that has loaded).
+pub fn issues(f: Option<&Figures>, stopped: bool, short_of: Option<f64>) -> Vec<&'static str> {
     let mut v = Vec::new();
     if stopped {
         v.push("stopped");
@@ -1116,7 +1119,7 @@ pub fn issues(f: Option<&Figures>, stopped: bool, nominal: f64) -> Vec<&'static 
     if f.shader_seconds > COLD_SECONDS {
         v.push("shaders");
     }
-    if f.seconds < nominal * SHORT_SHARE {
+    if short_of.is_some_and(|n| f.seconds < n * SHORT_SHARE) {
         v.push("short");
     }
     if f.touched {
@@ -1346,7 +1349,14 @@ pub fn redact_json(
             let old = std::mem::take(o);
             for (k, mut x) in old {
                 redact_json(&mut x, places, scrub);
-                o.insert(redact(&k, places, scrub), x);
+                // The keys are the report's own names (`ram_growth_mb`) and the engine's modules: only one that
+                // looks like a place is redacted, so that a user called Ram leaves `ram_growth_mb` alone.
+                let k = if crate::reports::looks_like_a_place(&k) {
+                    redact(&k, places, scrub)
+                } else {
+                    k
+                };
+                o.insert(k, x);
             }
         }
         _ => {}
@@ -1656,6 +1666,8 @@ pub fn run(cx: &Ctx, yours: bool, on: &dyn Fn(&Progress)) -> R<Report> {
     let mut engine = String::new();
     'passes: for (index, &pass) in passes.iter().enumerate() {
         let mut attempt = 0;
+        // A second run of the pass under way: the first stays in the report until the second has ended.
+        let mut retrying = false;
         loop {
             attempt += 1;
             if cx.stop.load(Ordering::SeqCst) {
@@ -1690,6 +1702,9 @@ pub fn run(cx: &Ctx, yours: bool, on: &dyn Fn(&Progress)) -> R<Report> {
                     rep.failed = Some(shown);
                     rep.failed_english = Some(english);
                     rep.issues = vec!["no_frames"];
+                    if retrying {
+                        out.pop();
+                    }
                     out.push(rep);
                     // A start that fails fails again: the passes end here.
                     break 'passes;
@@ -1713,7 +1728,11 @@ pub fn run(cx: &Ctx, yours: bool, on: &dyn Fn(&Progress)) -> R<Report> {
                             .unwrap_or_default();
                     }
                     let f = if run.stopped { None } else { figures(&s, &j) };
-                    rep.issues = issues(f.as_ref(), run.stopped, sc.nominal());
+                    rep.issues = issues(
+                        f.as_ref(),
+                        run.stopped,
+                        (pass == Pass::Standard).then(|| sc.nominal()),
+                    );
                     if f.is_none() && !run.stopped {
                         // No frame to show: why the game went, when it went by itself.
                         rep.issues.extend(why_gone(&s));
@@ -1727,14 +1746,23 @@ pub fn run(cx: &Ctx, yours: bool, on: &dyn Fn(&Progress)) -> R<Report> {
                     let cold = !rep.issues.is_empty()
                         && rep.issues.iter().all(|c| matches!(*c, "shaders" | "short"));
                     let stop_now = run.stopped;
+                    if stop_now && retrying {
+                        // Stopped in the second run: the first one's figures stay, not comparable as they were.
+                        stopped = true;
+                        break 'passes;
+                    }
+                    if retrying {
+                        out.pop();
+                    }
                     out.push(rep);
                     if stop_now {
                         stopped = true;
                         break 'passes;
                     }
                     if cold && attempt < ATTEMPTS {
-                        // The first run compiled or loaded what it drew: the pass again, the earlier one left out.
-                        out.pop();
+                        // The first run compiled or loaded what it drew: the pass again, the earlier one left out
+                        // once the second has ended.
+                        retrying = true;
                         continue;
                     }
                     break;
@@ -2080,7 +2108,7 @@ mod tests {
         assert_eq!(f.ram_mb, Some(7000.0));
         assert!(!f.device_lost && !f.crashed && !f.touched);
         assert_eq!(f.shader_seconds, 0);
-        assert!(issues(Some(&f), false, 60.0).is_empty());
+        assert!(issues(Some(&f), false, Some(60.0)).is_empty());
         // The same as the gate's own report of the same log (`vicity-gate report`): one judge.
         let again = summarise(&log, Some(&csv), 60.0);
         assert_eq!(summary_json(&again), j);
@@ -2109,14 +2137,16 @@ mod tests {
         );
         let f = figures(&s, &summary_json(&s)).unwrap();
         assert_eq!(f.shader_seconds, 5);
-        assert_eq!(issues(Some(&f), false, 60.0), ["shaders"]);
+        assert_eq!(issues(Some(&f), false, Some(60.0)), ["shaders"]);
         // A city still streaming in: the board left a third of the scene out.
         let mut thin = f.clone();
         thin.shader_seconds = 0;
         thin.seconds = 38.0;
-        assert_eq!(issues(Some(&thin), false, 60.0), ["short"]);
+        assert_eq!(issues(Some(&thin), false, Some(60.0)), ["short"]);
+        // Not on Your settings: a city can be loaded and still draw little.
+        assert!(issues(Some(&thin), false, None).is_empty());
         thin.seconds = 58.0;
-        assert!(issues(Some(&thin), false, 60.0).is_empty());
+        assert!(issues(Some(&thin), false, Some(60.0)).is_empty());
         let log = made_up_log(
             17.5,
             &[(
@@ -2127,7 +2157,7 @@ mod tests {
         let s = summarise(&log, Some(&made_up_perf(98.0, None)), 60.0);
         let f = figures(&s, &summary_json(&s)).unwrap();
         assert!(f.touched);
-        assert!(issues(Some(&f), false, 60.0).contains(&"touched"));
+        assert!(issues(Some(&f), false, Some(60.0)).contains(&"touched"));
         let log = made_up_log(
             17.5,
             &[(
@@ -2138,8 +2168,8 @@ mod tests {
         let s = summarise(&log, Some(&made_up_perf(98.0, None)), 60.0);
         let f = figures(&s, &summary_json(&s)).unwrap();
         assert!(f.device_lost);
-        assert!(issues(Some(&f), false, 60.0).contains(&"device_lost"));
-        assert_eq!(issues(None, true, 60.0), ["stopped"]);
+        assert!(issues(Some(&f), false, Some(60.0)).contains(&"device_lost"));
+        assert_eq!(issues(None, true, Some(60.0)), ["stopped"]);
         // A game that went by itself (here: ended from outside) before there was anything to show.
         let gone = made_up_log(
             17.5,
@@ -2147,7 +2177,7 @@ mod tests {
         );
         assert_eq!(why_gone(&summarise(&gone, None, 60.0)), ["crashed"]);
         assert!(why_gone(&summarise(&made_up_log(17.5, &[]), None, 60.0)).is_empty());
-        assert_eq!(issues(None, false, 60.0), ["no_frames"]);
+        assert_eq!(issues(None, false, Some(60.0)), ["no_frames"]);
     }
 
     #[test]
@@ -2172,7 +2202,7 @@ mod tests {
         // Inside JSON: every string and key.
         let mut j = json!({
             "log": r"C:\Users\Alice Smith\x.log",
-            "settings": { r"D:\Games\ViCity\install": [r"VICITY_GAME_DIR=F:\Steam\GTA6"] },
+            "settings": { r"D:\Games\ViCity\install": [r"VICITY_GAME_DIR=F:\Games\Title"] },
         });
         redact_json(&mut j, &pl, &scrub);
         let s = j.to_string();
@@ -2190,6 +2220,72 @@ mod tests {
             ),
             "vicity-benchmark/1 median standard; user on pc, user's"
         );
+        // Inside places a name goes even when glued to more letters; hashes and the report's keys stay whole.
+        let scrub = crate::reports::Scrub::for_test("robin", "DESKTOP-1");
+        let out = redact(
+            r"mods in D:\My Games\robin1 mods\x, robinson@mail.example, https://example.com/u/robin2/",
+            &[],
+            &scrub,
+        );
+        assert!(!out.to_lowercase().contains("robin"), "{out}");
+        let scrub = crate::reports::Scrub::for_test("Ed", "RAM");
+        assert_eq!(
+            redact("sha256=ab12ed34 ed", &[], &scrub),
+            "sha256=ab12ed34 user"
+        );
+        let mut j = json!({ "ram_growth_mb": 1.0, "board": { "min_draws": 2 }, "who": "ram" });
+        redact_json(&mut j, &[], &scrub);
+        assert_eq!(
+            j,
+            json!({ "ram_growth_mb": 1.0, "board": { "min_draws": 2 }, "who": "pc" })
+        );
+    }
+
+    #[cfg(windows)]
+    fn junction(link: &Path, to: &Path) {
+        let ok = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(to)
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_save_reached_through_a_link_inside_saves_is_left_alone() {
+        let t = tmp("bench-link");
+        let root = t.join("install");
+        let saves = root.join("data").join("7952987A").join("saves");
+        let sl = slot(&root, "7952987A");
+        let below = sl.strip_prefix(&saves).unwrap().to_path_buf();
+        // The player's save on another drive, `saves` a junction to it: the guard takes it whole.
+        let away = t.join("away");
+        write(&away.join(&below).join("Player~1").join("0"), "profile");
+        write(
+            &away.join(&below).join("SARC0000~mine").join("0"),
+            "my story",
+        );
+        fs::create_dir_all(saves.parent().unwrap()).unwrap();
+        junction(&saves, &away);
+        assert_eq!(save_link(&root, "7952987A"), None);
+        fs::remove_dir(&saves).unwrap();
+        // A junction below `saves`: what the guard would not copy, so nothing is touched.
+        let top = below.components().next().unwrap();
+        fs::create_dir_all(&saves).unwrap();
+        junction(&saves.join(top), &away.join(top));
+        assert_eq!(save_link(&root, "7952987A"), Some(saves.join(top)));
+        let zip = t.join("progress-70.zip");
+        zip_of(&zip, &[("saves/SARC0000~new/v1/0", "preset story")]);
+        assert!(install_preset(&root, "7952987A", &zip).is_err());
+        assert_eq!(
+            fs::read_to_string(away.join(&below).join("SARC0000~mine").join("0")).unwrap(),
+            "my story"
+        );
+        fs::remove_dir(saves.join(top)).unwrap();
     }
 
     #[test]
