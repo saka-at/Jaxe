@@ -1459,5 +1459,6 @@
   "ui.savecat.remove": "Kaldır",
   "ui.savecat.remove_ask": "İndirilen {name} kaydı kaldırılsın mı? Kendi kayıtlarına dokunulmaz ve yeniden indirilebilir.",
   "ui.savecat.removed": "{name} kaldırıldı.",
-  "ui.savecat.benchmark": "Benchmark"
+  "ui.savecat.benchmark": "Benchmark",
+  "fetch.zip_too_big": "{path} bir kaydın tutabileceğinden fazlasına açılırdı ({mb} MB veya {entries} dosyadan fazla): kullanılmadı."
 }

@@ -227,12 +227,28 @@ pub fn is_story_slot(name: &str) -> bool {
     })
 }
 
+/// `Player~...` or `SettingsProfileSettings~...`: the player's profile beside the story's slots. A save preset
+/// holds story slots only, so the profile is always the player's own (the Benchmark, Tune and Load Save Preset).
+pub fn is_profile(name: &str) -> bool {
+    name.starts_with("Player~") || name.starts_with("SettingsProfileSettings~")
+}
+
+/// The player's profile folders in the install's save ([`is_profile`]).
+pub fn profile_dirs(root: &Path, title_id: &str) -> Vec<PathBuf> {
+    let sl = slot(root, title_id);
+    let mut v: Vec<PathBuf> = dir_names(&sl)
+        .into_iter()
+        .filter(|n| is_profile(n))
+        .map(|n| sl.join(n))
+        .collect();
+    v.sort();
+    v
+}
+
 /// Whether the save holds the player's profile (`Player~`, `SettingsProfileSettings~`): without it the game opens
 /// with its first-start screens, which pressing one button never gets through.
 pub fn has_profile(root: &Path, title_id: &str) -> bool {
-    dir_names(&slot(root, title_id))
-        .iter()
-        .any(|n| n.starts_with("Player~") || n.starts_with("SettingsProfileSettings~"))
+    !profile_dirs(root, title_id).is_empty()
 }
 
 /// The first link (junction or symbolic link) anywhere below `d`, if there is one.
@@ -310,7 +326,12 @@ pub fn install_preset(root: &Path, title_id: &str, zip: &Path) -> R<()> {
     }
     let sl = slot(root, title_id);
     let t = crate::fetch::TempDir::new("bench-save")?;
-    crate::fetch::unzip(zip, &t.join("x"))?;
+    crate::fetch::unzip_capped(
+        zip,
+        &t.join("x"),
+        crate::fetch::SAVE_UNPACKED,
+        crate::fetch::SAVE_ENTRIES,
+    )?;
     let mut found = Vec::new();
     all_dirs(&t.join("x"), &mut found);
     let slots: Vec<&PathBuf> = found
@@ -1433,8 +1454,11 @@ fn other_paths(text: &str) -> String {
 /// The keys of a gate's summary (and of the settings) whose strings are free text: lines from the game's log, the
 /// gate's reasons and notes, what the player typed. These, and everything inside them, lose the user's and the PC's
 /// names ([`redact`]); every other string is the launcher's or the gate's own and loses places only
-/// ([`redact_paths`]).
+/// ([`redact_paths`]), or goes whole when it is a lone folder ([`structured`]).
 const FREE_TEXT: &[&str] = &[
+    // The summary's `settings`: every `VICITY_*=value` and `game.k=v` line, the values of Advanced switches the
+    // player typed among them (the keys stay: they are the engine's names).
+    "settings",
     "reasons",
     "notes",
     "text",
@@ -1466,6 +1490,26 @@ pub fn redact_json(
     redact_json_in(v, places, Some(scrub), false);
 }
 
+/// A string the launcher or the gate wrote itself ([`redact_paths`]); one that is a folder outside the places goes
+/// whole as `<path>`, so that a last folder's name with a space in it (`E:\Users\Robin Miller`) does not leave
+/// its last word.
+fn structured(s: &str, places: &[(String, &'static str)]) -> String {
+    if lone_folder(s, places) {
+        "<path>".to_owned()
+    } else {
+        redact_paths(s, places)
+    }
+}
+
+/// Whether `s` is a folder outside the places (`X:\...`, `X:/...`, `\\server\...`, one line), which goes whole.
+fn lone_folder(s: &str, places: &[(String, &'static str)]) -> bool {
+    let t = without_places(s, places);
+    let c: Vec<char> = t.trim_start().chars().take(3).collect();
+    let raw = matches!(c[..], [a, ':', '\\' | '/'] if a.is_ascii_alphabetic())
+        || matches!(c[..], ['\\', '\\', a] if a.is_alphanumeric());
+    raw && !t.contains('\n')
+}
+
 /// Every string in a JSON value without places ([`redact_paths`]): no name is looked for.
 pub fn redact_json_paths(v: &mut Value, places: &[(String, &'static str)]) {
     redact_json_in(v, places, None, false);
@@ -1486,6 +1530,13 @@ fn redact_json_in(
         _ => redact_paths(s, places),
     };
     match v {
+        Value::String(s) if !free => {
+            *s = match scrub {
+                // A lone path with no space: names glued inside it go too.
+                Some(_) if crate::reports::looks_like_a_place(s) && !s.contains(' ') => one(s),
+                _ => structured(s, places),
+            }
+        }
         Value::String(s) => *s = one(s),
         Value::Array(a) => a
             .iter_mut()
@@ -1494,6 +1545,20 @@ fn redact_json_in(
             let old = std::mem::take(o);
             for (k, mut x) in old {
                 let free = free || FREE_TEXT.contains(&k.as_str());
+                if k == "settings"
+                    && let Value::Object(m) = &mut x
+                {
+                    // A setting whose value is a folder (one the player typed, `D:\Captures\Robin Miller`) goes
+                    // whole, as a structured field's does; the command line (a program and its switches) is text.
+                    for (sk, sv) in m.iter_mut() {
+                        if let Value::String(s) = sv
+                            && sk != "command"
+                            && lone_folder(s, places)
+                        {
+                            *s = "<path>".to_owned();
+                        }
+                    }
+                }
                 redact_json_in(&mut x, places, scrub, free);
                 // The keys are the report's own names (`ram_growth_mb`) and the engine's modules: only one that
                 // looks like a place is redacted, so that a user called Ram leaves `ram_growth_mb` alone.
@@ -1525,7 +1590,7 @@ fn redact_passes(
             *v = if FREE_TEXT.contains(&k.as_str()) {
                 redact(v, pl, scrub)
             } else {
-                redact_paths(v, pl)
+                structured(v, pl)
             };
         }
         if let Some(f) = p.failed_english.as_mut() {
@@ -2424,6 +2489,50 @@ mod tests {
         assert_eq!(
             j,
             json!({ "ram_growth_mb": 1.0, "board": { "min_draws": 2 }, "who": "ram", "messages": [{ "text": "pc" }] })
+        );
+        // The summary's settings are free text (a name typed into an Advanced switch goes); their keys stay.
+        let scrub = crate::reports::Scrub::for_test("Robin Miller", "DESKTOP-1");
+        let pl = vec![(r"D:\Games\ViCity\install".to_owned(), "<install>")];
+        let mut j = json!({
+            "settings": {
+                "VICITY_SOMETHING": "robin miller",
+                "VICITY_UPSCALER": "fsr",
+                "game.k": "Robin Miller's",
+                "VICITY_CAPTURE": r"D:\Captures\Robin Miller",
+                "VICITY_LOGS": r"D:\Games\ViCity\install\logs",
+                "command": r"E:\Games\x.exe --res 1080",
+            },
+            "log": r"E:\Users\Robin Miller",
+            "out": r"\\nas\share\Robin Miller",
+            "dir": r"D:\Games\ViCity\install\logs",
+            "scene": "spin camera",
+        });
+        redact_json(&mut j, &pl, &scrub);
+        assert_eq!(
+            j,
+            json!({
+                "settings": {
+                    "VICITY_SOMETHING": "user",
+                    "VICITY_UPSCALER": "fsr",
+                    "game.k": "user's",
+                    "VICITY_CAPTURE": "<path>",
+                    "VICITY_LOGS": r"<install>\logs",
+                    "command": "<path> --res 1080",
+                },
+                // A field that is only a folder goes whole: no last word of it is left.
+                "log": "<path>",
+                "out": "<path>",
+                "dir": r"<install>\logs",
+                "scene": "spin camera",
+            })
+        );
+        let mut j = json!({ "log": r"E:/Users/Robin Miller", "sentence": r"saved E:\x y" });
+        redact_json_paths(&mut j, &pl);
+        assert_eq!(j, json!({ "log": "<path>", "sentence": "saved <path> y" }));
+        assert_eq!(structured(r"E:\Users\Robin Miller", &pl), "<path>");
+        assert_eq!(
+            structured(r"D:\Games\ViCity\install\x y", &pl),
+            r"<install>\x y"
         );
     }
 

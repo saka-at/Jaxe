@@ -1448,7 +1448,7 @@ function Load-SavePreset {
     $d = New-Object Windows.Forms.OpenFileDialog -Property @{ Filter = 'Save preset|*.zip'; Title = 'Pick a save to start from'; InitialDirectory = $dir }
     if ($d.ShowDialog() -ne 'OK') { return }
     if ((Show-Msg "Load the save '$([IO.Path]::GetFileNameWithoutExtension($d.FileName))'? The save you have now is backed up first." 'YesNo' 'Question') -ne 'Yes') { return }
-    Import-SaveFrom $d.FileName $false
+    Import-SaveFrom $d.FileName $false $true
 }
 
 function Import-Save {
@@ -1458,7 +1458,18 @@ function Import-Save {
     Import-SaveFrom $d.FileName $false
 }
 
-function Import-SaveFrom($file, $quiet) {
+# Whether a save's zip unpacks to a save's size (saves are 0.5 to 2 MB): at most 64 MB and 512 entries, as the
+# zip's directory declares them.
+function Test-SaveZipSize($zip) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $z = [IO.Compression.ZipFile]::OpenRead($zip)
+    try { $z.Entries.Count -le 512 -and ([long]($z.Entries | Measure-Object -Property Length -Sum).Sum) -le 64MB }
+    finally { $z.Dispose() }
+}
+
+# $preset: a save preset (Load Save Preset), story slots only: unpacked within a save's size, and with no profile of
+# its own the player's (Player~, SettingsProfileSettings~) stays, else the game opens with its first-start screens.
+function Import-SaveFrom($file, $quiet, $preset) {
     $data = Join-Path $Root 'data'; $id = $TitleId
     $d = [pscustomobject]@{ FileName = $file }
     $here = Join-Path $data $id
@@ -1483,12 +1494,21 @@ function Import-SaveFrom($file, $quiet) {
         } else {
             # A save folder as it is (not zipped) is copied the same way as a zip's contents.
             if (Test-Path -LiteralPath $d.FileName -PathType Container) { New-Item -ItemType Directory -Force $tmp | Out-Null; Copy-Item -LiteralPath $d.FileName (Join-Path $tmp 'in') -Recurse }
-            else { Expand-Archive -LiteralPath $d.FileName -DestinationPath $tmp }
+            else {
+                if ($preset -and -not (Test-SaveZipSize $d.FileName)) { Show-Msg "That save preset would unpack to more than a save holds (over 64 MB or 512 files). Nothing was imported." 'OK' 'Error' | Out-Null; return }
+                Expand-Archive -LiteralPath $d.FileName -DestinationPath $tmp
+            }
             $dirs = @(Get-ChildItem -LiteralPath $tmp -Directory -Recurse | Where-Object Name -match '^(SARC\d+|Player)~')
             if (-not $dirs.Count) { Show-Msg 'No save slots found in that zip (expected SARC...~ or Player~ folders). Nothing was imported.' 'OK' 'Error' | Out-Null; return }
             $slot = Join-Path $tmp 'slot'
             New-Item -ItemType Directory -Force $slot | Out-Null
             foreach ($x in $dirs) { Copy-Item -LiteralPath $x.FullName (Join-Path $slot $x.Name) -Recurse }
+            if ($preset -and -not @($dirs | Where-Object Name -match '^(Player|SettingsProfileSettings)~').Count) {
+                # The player's profile, copied before the slot is moved to the backup.
+                $own = Join-Path $here "saves\0009000000000001\00000000-0000-0000-0000-0000$($id.ToLower())"
+                Get-ChildItem -LiteralPath $own -Directory -ErrorAction SilentlyContinue | Where-Object Name -match '^(Player|SettingsProfileSettings)~' |
+                    ForEach-Object { Copy-Item -LiteralPath $_.FullName (Join-Path $slot $_.Name) -Recurse }
+            }
             & $replace $slot "saves\0009000000000001\00000000-0000-0000-0000-0000$($id.ToLower())"
             $storage = @(Get-ChildItem -LiteralPath $tmp -Directory -Recurse | Where-Object Name -eq 'storage') | Select-Object -First 1
             if ($storage) { & $replace $storage.FullName 'storage' }

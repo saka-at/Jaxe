@@ -1459,5 +1459,6 @@
   "ui.savecat.remove": "削除",
   "ui.savecat.remove_ask": "ダウンロードしたセーブ {name} を削除しますか？自分のセーブには影響せず、もう一度ダウンロードできます。",
   "ui.savecat.removed": "{name} を削除しました。",
-  "ui.savecat.benchmark": "ベンチマーク"
+  "ui.savecat.benchmark": "ベンチマーク",
+  "fetch.zip_too_big": "{path} は展開するとセーブの大きさを超えます（{mb} MB または {entries} ファイルより多い）。使用しませんでした。"
 }

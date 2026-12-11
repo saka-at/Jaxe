@@ -1459,5 +1459,6 @@
   "ui.savecat.remove": "Retirer",
   "ui.savecat.remove_ask": "Retirer la sauvegarde téléchargée {name} ? Vos propres sauvegardes ne sont pas touchées, et elle peut être téléchargée à nouveau.",
   "ui.savecat.removed": "{name} a été retirée.",
-  "ui.savecat.benchmark": "Benchmark"
+  "ui.savecat.benchmark": "Benchmark",
+  "fetch.zip_too_big": "{path} se décompresserait en plus que ce que contient une sauvegarde (plus de {mb} Mo ou {entries} fichiers) : il n'a pas été utilisé."
 }

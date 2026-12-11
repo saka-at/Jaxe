@@ -1459,5 +1459,6 @@
   "ui.savecat.remove": "제거",
   "ui.savecat.remove_ask": "내려받은 세이브 {name}을(를) 제거할까요? 내 세이브는 건드리지 않으며 다시 내려받을 수 있습니다.",
   "ui.savecat.removed": "{name}을(를) 제거했습니다.",
-  "ui.savecat.benchmark": "벤치마크"
+  "ui.savecat.benchmark": "벤치마크",
+  "fetch.zip_too_big": "{path}은(는) 압축을 풀면 세이브보다 훨씬 큽니다({mb}MB 또는 파일 {entries}개 초과). 사용하지 않았습니다."
 }

@@ -105,6 +105,59 @@ pub fn unzip(zip: &Path, to: &Path) -> R<()> {
     a.extract(to).map_err(|e| format!("{}: {e}", zip.display()))
 }
 
+/// The most a save's zip may unpack to (saves are 0.5 to 2 MB), and the most entries it may have.
+pub const SAVE_UNPACKED: u64 = 64 << 20;
+pub const SAVE_ENTRIES: usize = 512;
+
+/// Unpacks a save's zip into `to` as [`unzip`] does, refusing one that would unpack to more than `max_bytes` or has
+/// more than `max_entries` entries: the sizes it declares are checked before anything is written, and what is
+/// written is counted too (a zip may declare less than it holds).
+pub fn unzip_capped(zip: &Path, to: &Path, max_bytes: u64, max_entries: usize) -> R<()> {
+    let too_big = || {
+        tr!(
+            "fetch.zip_too_big",
+            path = zip.display(),
+            mb = max_bytes >> 20,
+            entries = max_entries
+        )
+    };
+    let bad = |e: &dyn std::fmt::Display| format!("{}: {e}", zip.display());
+    let f = fs::File::open(zip).map_err(|e| e.to_string())?;
+    let mut a = zip::ZipArchive::new(f).map_err(|e| bad(&e))?;
+    if a.len() > max_entries {
+        return Err(too_big());
+    }
+    let mut declared = 0u64;
+    for i in 0..a.len() {
+        declared = declared.saturating_add(a.by_index_raw(i).map_err(|e| bad(&e))?.size());
+    }
+    if declared > max_bytes {
+        return Err(too_big());
+    }
+    let mut left = max_bytes;
+    for i in 0..a.len() {
+        let mut e = a.by_index(i).map_err(|e| bad(&e))?;
+        let Some(rel) = e.enclosed_name() else {
+            return Err(bad(&format!("{}: outside the folder", e.name())));
+        };
+        let out = to.join(rel);
+        if e.is_dir() {
+            fs::create_dir_all(&out).map_err(|e| bad(&e))?;
+            continue;
+        }
+        if let Some(p) = out.parent() {
+            fs::create_dir_all(p).map_err(|e| bad(&e))?;
+        }
+        let mut w = fs::File::create(&out).map_err(|e| bad(&e))?;
+        let n = io::copy(&mut io::Read::take(&mut e, left + 1), &mut w).map_err(|e| bad(&e))?;
+        if n > left {
+            return Err(too_big());
+        }
+        left -= n;
+    }
+    Ok(())
+}
+
 /// A folder under %TEMP%, removed with everything in it when dropped.
 pub struct TempDir(pub PathBuf);
 

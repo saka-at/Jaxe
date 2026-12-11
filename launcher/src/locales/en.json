@@ -1459,5 +1459,6 @@
   "ui.savecat.remove": "Remove",
   "ui.savecat.remove_ask": "Remove the downloaded save {name}? Your own saves are not touched, and it can be downloaded again.",
   "ui.savecat.removed": "{name} was removed.",
-  "ui.savecat.benchmark": "Benchmark"
+  "ui.savecat.benchmark": "Benchmark",
+  "fetch.zip_too_big": "{path} would unpack to more than a save holds (over {mb} MB or {entries} files): it was not used."
 }

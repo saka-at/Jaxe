@@ -1459,5 +1459,6 @@
   "ui.savecat.remove": "移除",
   "ui.savecat.remove_ask": "移除已下載的存檔 {name}？你自己的存檔不受影響，之後也可以重新下載。",
   "ui.savecat.removed": "已移除 {name}。",
-  "ui.savecat.benchmark": "基準測試"
+  "ui.savecat.benchmark": "基準測試",
+  "fetch.zip_too_big": "{path} 解壓後會超過存檔應有的大小（超過 {mb} MB 或 {entries} 個檔案）：未使用。"
 }

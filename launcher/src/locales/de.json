@@ -1459,5 +1459,6 @@
   "ui.savecat.remove": "Entfernen",
   "ui.savecat.remove_ask": "Den heruntergeladenen Save {name} entfernen? Deine eigenen Saves bleiben unberührt, und er kann erneut heruntergeladen werden.",
   "ui.savecat.removed": "{name} wurde entfernt.",
-  "ui.savecat.benchmark": "Benchmark"
+  "ui.savecat.benchmark": "Benchmark",
+  "fetch.zip_too_big": "{path} würde zu mehr entpackt, als ein Save enthält (über {mb} MB oder {entries} Dateien): Es wurde nicht verwendet."
 }

@@ -4,7 +4,8 @@ Saves are never in the release zip (`tools/package/package.ps1` refuses a `saves
 them for download instead, from one release of this repository kept for saves alone:
 
 - **Tag:** `saves-1` (`launcher/src-tauri/src/savecat.rs`, `TAG`). It is a **prerelease** marked not latest, so
-  the updater (which reads `/releases/latest`) never takes it for a ViCity release.
+  the updater (which reads `/releases/latest`) never takes it for a ViCity release. **It must stay a prerelease:**
+  if `saves-1` ever becomes the latest release, the updater reports "no package" to every player until it is fixed.
 - **Assets:** `saves.json` (the manifest) and one `<id>.zip` per save.
 - **Where they go:** the install's `saves\presets\<id>.zip`, kept only if its size and SHA-256 are the manifest's
   (written as `.part` first, deleted on any mismatch). **Load preset** lists them; Tune can play on one

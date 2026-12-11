@@ -1459,5 +1459,6 @@
   "ui.savecat.remove": "Quitar",
   "ui.savecat.remove_ask": "¿Quitar la partida descargada {name}? Tus propias partidas no se tocan y se puede volver a descargar.",
   "ui.savecat.removed": "Se quitó {name}.",
-  "ui.savecat.benchmark": "Benchmark"
+  "ui.savecat.benchmark": "Benchmark",
+  "fetch.zip_too_big": "{path} se descomprimiría en más de lo que ocupa una partida (más de {mb} MB o {entries} archivos): no se usó."
 }
