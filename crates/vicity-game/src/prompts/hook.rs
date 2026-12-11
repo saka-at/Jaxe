@@ -227,10 +227,11 @@ impl<'a> InMemory<'a> {
 
 /// The address text for one of our movies, tagged with the name the movie
 /// was asked for by. With the store's own tag in the text instead, the
-/// title's screen stayed black (Series 1.0.2.1, measured).
+/// title's screen stayed black (Series 1.0.2.1, measured). The tag is the one measured, from before the rename to
+/// ViCity.
 fn address_text(movie: &[u8], name: &str) -> Option<CString> {
     CString::new(format!(
-        "memory:${:016X},{},0:vicity:{name}",
+        "memory:${:016X},{},0:jaxe:{name}",
         movie.as_ptr().addr(),
         movie.len()
     ))
@@ -532,7 +533,7 @@ mod tests {
             Some(InMemory {
                 address: movie.as_ptr().addr(),
                 len: 9,
-                tag: "vicity:our.movie",
+                tag: "jaxe:our.movie",
             })
         );
     }
@@ -650,7 +651,7 @@ mod tests {
         let served = ask(3, &name, &one);
         assert_eq!(served.len(), 1);
         let ours = InMemory::parse(&served[0]).unwrap();
-        assert_eq!(ours.tag, "vicity:our.movie");
+        assert_eq!(ours.tag, "jaxe:our.movie");
         assert_ne!(ours.address, icons.as_ptr().addr());
         // Only a movie loaded by a movie is answered with the copy.
         assert_eq!(ask(2, &name, &one), [""; 0]);

@@ -16026,7 +16026,8 @@ fn mark_fullscreen(hwnd: HWND, on: bool) {
 }
 
 fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
-    const CLASS: PCWSTR = w!("vicity");
+    // The class keeps its name from before the rename to ViCity: other programs may find the window by it.
+    const CLASS: PCWSTR = w!("jaxe");
     // SAFETY: registers our class once and creates a window of it.
     unsafe {
         let instance = GetModuleHandleW(None)?;

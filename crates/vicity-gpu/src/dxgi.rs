@@ -138,7 +138,8 @@ extern "system" fn adapter_description(_: This, out: *mut AdapterDescription) ->
         return E_INVALIDARG;
     }
     let mut name = [0; 128];
-    for (slot, unit) in name.iter_mut().zip("vicity console GPU".encode_utf16()) {
+    // What the title reads: the text from before the rename to ViCity, unchanged.
+    for (slot, unit) in name.iter_mut().zip("jaxe console GPU".encode_utf16()) {
         *slot = unit;
     }
     // shortcut: memory sizes are the title's split (GPU-optimal, standard),

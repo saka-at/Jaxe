@@ -323,7 +323,7 @@ function Load-Settings {
     # ultra goes to high.
     # Scripted pad presses are the Tune benchmark's alone: one left in the switches (a Tune ended early) would press
     # A by itself in play.
-    if (-not $NoGui) { $s.Extra = (@(($s.Extra -split ';') | Where-Object { $_ -and ([string]$_).TrimStart().ToUpperInvariant() -cnotmatch '^((VICITY|VICITY)_)?INPUT_SCRIPT=' }) -join ';') }
+    if (-not $NoGui) { $s.Extra = (@(($s.Extra -split ';') | Where-Object { $_ -and ([string]$_).TrimStart().ToUpperInvariant() -cnotmatch '^((JAXE|VICITY)_)?INPUT_SCRIPT=' }) -join ';') }
     if ($s.D_global_illumination_quality -eq 'ultra') { $s.D_global_illumination_quality = 'high' }
     if ($s.SmoothOnce -notin '3', '4') { $s.Compile = 'Smooth'; $s.CrashData = 'Off'; $s.SmoothOnce = '3' }
     # Once more for the new defaults: frame generation off, and the profile's picture (FSR 4/3.1 at
@@ -6560,7 +6560,7 @@ function Save-ProfileSlot($num) {
     $slots = Get-ProfileSlots
     $all = [ordered]@{}
     foreach ($nm in 'Slot1', 'Slot2', 'Slot3', 'Slot4') { if ($slots[$nm]) { $all[$nm] = $slots[$nm] } }
-    $extra = (@(($xt.Text -split ';') | Where-Object { $_ -and ([string]$_).TrimStart().ToUpperInvariant() -cnotmatch '^((VICITY|VICITY)_)?INPUT_SCRIPT=' }) -join ';')
+    $extra = (@(($xt.Text -split ';') | Where-Object { $_ -and ([string]$_).TrimStart().ToUpperInvariant() -cnotmatch '^((JAXE|VICITY)_)?INPUT_SCRIPT=' }) -join ';')
     $all["Slot$num"] = [ordered]@{ Profile = [string]$s.Profile; Extra = $extra; Settings = $set; Saved = (Get-Date -Format s) }
     try { $all | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $ProfFile -Encoding UTF8 }
     catch { Show-Msg ((TL 'msg.slotFail' 'Could not save the slot: {0}') -f $_.Exception.Message) 'OK' 'Warning' | Out-Null; return }
@@ -6579,7 +6579,7 @@ function Restore-ProfileSlot($num) {
             if ($ok) { $s[$k] = $v; Set-Val $k }
         }
         if ([string]$slot.Profile -in 'Auto', 'Ultra', 'High end', 'Low end') { $s.Profile = [string]$slot.Profile }
-        $xt.Text = (@(("$($slot.Extra)" -split ';') | Where-Object { $_ -and ([string]$_).TrimStart().ToUpperInvariant() -cnotmatch '^((VICITY|VICITY)_)?INPUT_SCRIPT=' }) -join ';')
+        $xt.Text = (@(("$($slot.Extra)" -split ';') | Where-Object { $_ -and ([string]$_).TrimStart().ToUpperInvariant() -cnotmatch '^((JAXE|VICITY)_)?INPUT_SCRIPT=' }) -join ';')
     } finally { $script:ready = $true }
     Read-Form; Save-Settings $s; Show-Tier
     $profNote.Text = (TL 'msg.slotLoaded' 'Loaded Slot {0}.') -f $num

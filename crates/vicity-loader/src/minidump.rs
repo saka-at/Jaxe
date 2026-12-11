@@ -132,7 +132,8 @@ fn file_name(reason: &str, unix: u64, pid: u32) -> String {
 
 /// Whether `name` is one of our dumps (the only files [`prune`] removes).
 fn is_ours(name: &str) -> bool {
-    name.starts_with("vicity-") && name.ends_with(".dmp")
+    // "jaxe-": dumps written before the rename to ViCity.
+    (name.starts_with("vicity-") || name.starts_with("jaxe-")) && name.ends_with(".dmp")
 }
 
 /// The kind of one of our dumps, for [`prune`]: the reason in its name.
@@ -539,7 +540,7 @@ mod tests {
         assert!(off(Some("0")));
         assert!(off(Some(" off ")));
         assert_eq!(file_name("crash", 17, 42), "vicity-17-42-crash.dmp");
-        assert!(is_ours(&file_name("hang", 1, 2)));
+        assert!(is_ours(&file_name("hang", 1, 2)) && is_ours("jaxe-1-2-hang.dmp"));
         assert_eq!(kind(&file_name("hang", 1, 2)), "hang");
         assert_eq!(kind(&file_name("crash", 1, 2)), "crash");
         assert_eq!(
