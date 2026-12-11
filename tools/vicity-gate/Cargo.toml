@@ -10,6 +10,12 @@ publish = false
 # so it builds in seconds and a change to it rebuilds nothing else.
 [workspace]
 
+# A library too: the launcher's Benchmark (launcher/src-tauri/src/bench.rs) reads its runs with this judge, so that
+# the same log gives the same numbers in both.
+[lib]
+name = "vicity_gate"
+path = "src/lib.rs"
+
 [[bin]]
 name = "vicity-gate"
 path = "src/main.rs"

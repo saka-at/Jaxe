@@ -25,6 +25,9 @@ tauri-plugin-dialog = "2"
 ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
 zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 sha2 = "0.11"
+# The gate's judge (tools/vicity-gate, no dependencies): the Benchmark's runs are read with it, so that the same log
+# gives the same numbers in the launcher and in `vicity-gate report`.
+vicity-gate = { path = "../../tools/vicity-gate" }
 
 [target.'cfg(windows)'.dependencies]
 # The engine's `renamed` (the player's folder taken over from its old name), included by path.

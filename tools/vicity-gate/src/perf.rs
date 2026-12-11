@@ -52,6 +52,9 @@ pub struct Row {
     pub vram_used_mb: f64,
     pub vram_budget_mb: f64,
     pub pipelines_making: f64,
+    /// The card's busy share of the second by its own clock, percent (None in a log without the column): near 100
+    /// the card is what holds the frame rate (GPU-bound), well under it the card waits for work (CPU-bound).
+    pub card_busy_pct: Option<f64>,
 }
 
 /// The rows of a performance log, or why it is none.
@@ -61,7 +64,7 @@ pub fn parse(text: &str) -> Result<Vec<Row>, String> {
     let col = |name: &str| header.iter().position(|h| *h == name);
     let need = |name: &str| col(name).ok_or_else(|| format!("no column {name}: not a performance log (VICITY_PERF_LOG)"));
     let (t, fps, p50, p99, max) = (need("unix_ms")?, need("fps")?, need("present_p50_ms")?, need("present_p99_ms")?, need("present_max_ms")?);
-    let optional = ["draws", "process_cpu_pct", "thread1", "thread1_pct", "submit_pct", "ram_private_mb", "vram_used_mb", "vram_budget_mb", "pipelines_making"].map(col);
+    let optional = ["draws", "process_cpu_pct", "thread1", "thread1_pct", "submit_pct", "ram_private_mb", "vram_used_mb", "vram_budget_mb", "pipelines_making", "card_busy_pct"].map(col);
     let (p95, mark, presents, clock) = (col("present_p95_ms"), col("mark"), col("presents_us"), col("seconds"));
     let mut rows: Vec<Row> = Vec::new();
     // The log's own clock (seconds since it started, a steady clock) of the row before, and its draws.
@@ -115,6 +118,7 @@ pub fn parse(text: &str) -> Result<Vec<Row>, String> {
             vram_used_mb: opt(optional[6]),
             vram_budget_mb: opt(optional[7]),
             pipelines_making: opt(optional[8]),
+            card_busy_pct: optional[9].and_then(num),
         });
     }
     Ok(rows)

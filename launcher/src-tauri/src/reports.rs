@@ -62,6 +62,14 @@ impl Scrub {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn for_test(user: &str, pc: &str) -> Self {
+        Scrub {
+            user: user.to_owned(),
+            pc: pc.to_owned(),
+        }
+    }
+
     /// Only the user name (`Save Logs`: the zip stays on this PC until the
     /// user sends it somewhere).
     fn user_only(&self, text: &str) -> String {
@@ -83,11 +91,88 @@ impl Scrub {
         }
         mask_ips(&t)
     }
+
+    /// As [`Scrub::all`], but outside places the names only where they stand as words of their own: a user called
+    /// "Ben" leaves "benchmark" and hashes whole (the Benchmark's report, whose fixed words a reader and
+    /// `vicity-gate` must find again). Inside a word that looks like a place ([`looks_like_a_place`]: a path, an
+    /// address) the names go wherever they are, as in `C:\Users\robin1`.
+    pub(crate) fn words(&self, text: &str) -> String {
+        let names: Vec<(&str, &str)> = [(&self.user, 2, "user"), (&self.pc, 3, "pc")]
+            .into_iter()
+            .filter(|(n, min, _)| n.chars().count() >= *min)
+            .map(|(n, _, w)| (n.as_str(), w))
+            .collect();
+        let stop = |c: char| c.is_whitespace() || "\"'`,;()[]<>|".contains(c);
+        // A name with a space (or another of the stops) in it ("Robin Miller") is never one word below: it goes
+        // first, wherever it stands as words of its own.
+        let mut text = text.to_owned();
+        for (n, with) in &names {
+            if n.chars().any(stop) {
+                text = replace_word_ci(&text, n, with);
+            }
+        }
+        let flush = |word: &mut String, out: &mut String| {
+            let mut w = std::mem::take(word);
+            for (n, with) in &names {
+                w = if looks_like_a_place(&w) {
+                    replace_ci(&w, n, with)
+                } else {
+                    replace_word_ci(&w, n, with)
+                };
+            }
+            out.push_str(&w);
+        };
+        let mut out = String::with_capacity(text.len());
+        let mut word = String::new();
+        for c in text.chars() {
+            if stop(c) {
+                flush(&mut word, &mut out);
+                out.push(c);
+            } else {
+                word.push(c);
+            }
+        }
+        flush(&mut word, &mut out);
+        mask_ips(&out)
+    }
+}
+
+/// Whether a word looks like a place, where a name may be glued to other letters: a path (`\`, `X:/`), a link or
+/// an address (`://`, `@`).
+pub(crate) fn looks_like_a_place(word: &str) -> bool {
+    word.contains('\\') || word.contains(":/") || word.contains('@')
+}
+
+/// As [`replace_ci`], but only where no letter or digit stands right before or after `needle`.
+fn replace_word_ci(text: &str, needle: &str, with: &str) -> String {
+    let want: Vec<char> = needle.chars().collect();
+    if want.is_empty() {
+        return text.to_owned();
+    }
+    let same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase());
+    let have: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < have.len() {
+        let end = i + want.len();
+        if end <= have.len()
+            && (i == 0 || !have[i - 1].is_alphanumeric())
+            && (end == have.len() || !have[end].is_alphanumeric())
+            && have[i..end].iter().zip(&want).all(|(a, b)| same(*a, *b))
+        {
+            out.push_str(with);
+            i = end;
+        } else {
+            out.push(have[i]);
+            i += 1;
+        }
+    }
+    out
 }
 
 /// Every `needle` in `text`, in any letter case, replaced (as PowerShell's
 /// `-replace` of an escaped name).
-fn replace_ci(text: &str, needle: &str, with: &str) -> String {
+pub(crate) fn replace_ci(text: &str, needle: &str, with: &str) -> String {
     let want: Vec<char> = needle.chars().collect();
     if want.is_empty() {
         return text.to_owned();
@@ -118,7 +203,7 @@ fn is_word(c: char) -> bool {
 }
 
 /// `\b(?:\d{1,3}\.){3}\d{1,3}\b` replaced by `<ip>`.
-fn mask_ips(text: &str) -> String {
+pub(crate) fn mask_ips(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
@@ -361,7 +446,7 @@ pub struct Ctx<'a> {
 
 /// Windows' version as .NET's `Environment.OSVersion` writes it (`10.0.26100.0`).
 #[cfg(windows)]
-fn os_version() -> String {
+pub(crate) fn os_version() -> String {
     use windows::Win32::System::Registry::{
         HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
     };
@@ -415,7 +500,7 @@ fn os_version() -> String {
 }
 
 #[cfg(not(windows))]
-fn os_version() -> String {
+pub(crate) fn os_version() -> String {
     String::new()
 }
 

@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod addons;
+mod bench;
 mod fetch;
 mod game;
 mod hardware;
@@ -17,6 +18,7 @@ mod pcsetup;
 #[path = "../../../crates/vicity-core/src/renamed.rs"]
 mod renamed;
 mod reports;
+mod savecat;
 mod saves;
 mod settings;
 mod shaders;
@@ -87,6 +89,17 @@ struct App {
     tune_last: Mutex<Option<tune::Report>>,
     /// A Tune cut short (the launcher closed mid-run) put back at this start: what could not be.
     tune_recovered: Mutex<Option<Vec<String>>>,
+    /// The Benchmark runs (`bench_start`). It holds `tuning` too (and so `preparing`): it takes Tune's copy of the
+    /// files, its lock and its Stop, and everything that waits for Tune waits for it.
+    benching: AtomicBool,
+    /// How far the Benchmark is, for a window that comes back (`bench_state`).
+    bench_progress: Mutex<Option<bench::Progress>>,
+    /// The last Benchmark's answer, until it is dismissed.
+    bench_last: Mutex<Option<bench::Report>>,
+    /// The saves catalogue as last read (`saves_catalogue`); a read that failed is not kept.
+    catalogue: Mutex<Option<savecat::Fetched>>,
+    /// A save is being downloaded (`saves_download`): one at a time, and Tune and the Benchmark wait for it.
+    downloading: AtomicBool,
 }
 
 /// Clears `preparing` (or `compiling`) however Play (or the compile) ends.
@@ -230,6 +243,9 @@ fn check_game_dir(dir: String) -> Reply<game::Title> {
 /// Tune puts back would undo a change made now, so nothing that it guards is changed meanwhile. With `retry` the
 /// put-back is tried again here (the commands that run off the window's thread; the others only refuse).
 fn tune_free(app: &App, root: &Path, retry: bool) -> Reply<()> {
+    if app.benching.load(Ordering::SeqCst) {
+        return Err(tr!("main.bench_running"));
+    }
     if app.tuning.load(Ordering::SeqCst) || tune::running_elsewhere(root) {
         return Err(tr!("main.tune_running"));
     }
@@ -354,11 +370,13 @@ async fn play(
     .map_err(err)?
 }
 
-/// "compiling" (the shader compile runs), "running" (vicity-engine.exe is there), "preparing" (Play still prepares) or
+/// "benching" (the Benchmark runs), "tuning" (Tune runs), "compiling" (the shader compile runs), "running" (vicity-engine.exe is there), "preparing" (Play still prepares) or
 /// "idle".
 #[tauri::command]
 fn status(app: State<'_, App>) -> &'static str {
-    if app.tuning.load(Ordering::SeqCst) {
+    if app.benching.load(Ordering::SeqCst) {
+        "benching"
+    } else if app.tuning.load(Ordering::SeqCst) {
         "tuning"
     } else if app.compiling.load(Ordering::SeqCst) {
         "compiling"
@@ -654,6 +672,22 @@ fn open_folder(app: State<'_, App>, which: String, extra: Option<String>) -> Rep
                 .ok_or_else(|| tr!("main.no_game_dir"))?,
         ),
         "cache" => game::cache_dir(extra.as_deref().unwrap_or_default()),
+        // The last Benchmark's report (else the folder they are all in).
+        "benchmark" => {
+            let last = app
+                .bench_last
+                .lock()
+                .ok()
+                .and_then(|l| l.as_ref().map(|r| PathBuf::from(&r.dir)))
+                .filter(|d| d.is_dir());
+            match last {
+                Some(d) => d,
+                None => {
+                    let d = bench::report_dir(root, "x");
+                    d.parent().map(Path::to_path_buf).unwrap_or(d)
+                }
+            }
+        }
         _ => return Err(format!("unknown folder {which}")),
     };
     game::open_folder(&dir).map_err(err)
@@ -1404,7 +1438,7 @@ struct TuneState {
 #[tauri::command]
 fn tune_state(app: State<'_, App>) -> TuneState {
     TuneState {
-        running: app.tuning.load(Ordering::SeqCst),
+        running: app.tuning.load(Ordering::SeqCst) && !app.benching.load(Ordering::SeqCst),
         progress: app.tune_progress.lock().ok().and_then(|p| p.clone()),
         last: app.tune_last.lock().ok().and_then(|l| l.clone()),
         recovered: app.tune_recovered.lock().ok().and_then(|mut r| r.take()),
@@ -1414,7 +1448,7 @@ fn tune_state(app: State<'_, App>) -> TuneState {
 /// Tune for `target` fps: runs the game up to six times (`tune::run`), telling the window how far it is
 /// (`tune-progress`). Its answer names the settings to take; nothing is saved here.
 #[tauri::command]
-async fn tune_start(handle: AppHandle, target: u32) -> Reply<tune::Report> {
+async fn tune_start(handle: AppHandle, target: u32, save: Option<String>) -> Reply<tune::Report> {
     let app = handle.state::<App>();
     let root = app.install()?.to_path_buf();
     if app
@@ -1422,7 +1456,11 @@ async fn tune_start(handle: AppHandle, target: u32) -> Reply<tune::Report> {
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
-        return Err(tr!("main.tune.running"));
+        return Err(if app.benching.load(Ordering::SeqCst) {
+            tr!("main.bench_running")
+        } else {
+            tr!("main.tune.running")
+        });
     }
     // Held for the whole run: Play, the compile, the saves', mods' and Tools' actions wait as they do for Play.
     if app
@@ -1448,6 +1486,8 @@ async fn tune_start(handle: AppHandle, target: u32) -> Reply<tune::Report> {
         Err(std::sync::TryLockError::WouldBlock)
     ) {
         Some(tr!("main.tune.saves"))
+    } else if app.downloading.load(Ordering::SeqCst) {
+        Some(tr!("main.saves_dl.wait"))
     } else if matches!(
         app.mods_io.try_lock(),
         Err(std::sync::TryLockError::WouldBlock)
@@ -1484,7 +1524,7 @@ async fn tune_start(handle: AppHandle, target: u32) -> Reply<tune::Report> {
             }
             let _ = h.emit("tune-progress", p);
         };
-        let r = tune::run(&cx, target, &on);
+        let r = tune::run(&cx, target, save.as_deref(), &on);
         if let Ok(mut l) = app.tune_progress.lock() {
             *l = None;
         }
@@ -1516,7 +1556,8 @@ fn tune_forget(app: State<'_, App>) {
 
 /// `vicity.exe --tune <fps>`: Tune with no window (the classic launcher's `-Tune <fps>`); the report on the
 /// output, how far it is on the error output. `--apply` saves the recommended settings (without it nothing is
-/// saved). Ctrl+C stops it; what it changed is put back either way.
+/// saved); `--save <name>` plays on the save preset `saves\presets\<name>.zip` in place of the player's own. Ctrl+C
+/// stops it (in a console build); what it changed is put back either way.
 fn tune_cli(app: &App, root: &Path, args: &[String]) -> i32 {
     static STOP: AtomicBool = AtomicBool::new(false);
     #[cfg(windows)]
@@ -1576,7 +1617,11 @@ fn tune_cli(app: &App, root: &Path, args: &[String]) -> i32 {
             );
         }
     };
-    match tune::run(&cx, target, &on) {
+    let save = args
+        .iter()
+        .position(|a| a == "--save")
+        .map(|i| args.get(i + 1).cloned().unwrap_or_default());
+    match tune::run(&cx, target, save.as_deref(), &on) {
         Ok(r) => {
             print!(
                 "{}",
@@ -1585,7 +1630,8 @@ fn tune_cli(app: &App, root: &Path, args: &[String]) -> i32 {
                     &r.runs,
                     &r.outcome,
                     r.stopped,
-                    r.failed.as_deref()
+                    r.failed.as_deref(),
+                    r.save.as_deref()
                 )
             );
             for p in &r.restore_problems {
@@ -1610,6 +1656,444 @@ fn tune_cli(app: &App, root: &Path, args: &[String]) -> i32 {
             if !r.restore_problems.is_empty() {
                 4
             } else if r.outcome.kept.is_some() {
+                0
+            } else {
+                1
+            }
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
+// ---- the saves catalogue (see `savecat`) ----
+
+/// One save of the catalogue as the window shows it.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct CatalogueSave {
+    id: String,
+    /// In the player's language (English, or the id, when the manifest has none).
+    name: String,
+    description: String,
+    size: u64,
+    /// In `saves\presets` with the catalogue's size and SHA-256.
+    downloaded: bool,
+    /// The Benchmark's save.
+    benchmark: bool,
+}
+
+/// The catalogue for the window.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct CatalogueState {
+    /// "ready", "missing" (nothing published yet) or "failed" (offline, or an answer that could not be read).
+    status: &'static str,
+    error: Option<String>,
+    saves: Vec<CatalogueSave>,
+}
+
+/// A text of the manifest in the player's language: theirs, else English, else any.
+fn in_language(m: &BTreeMap<String, String>) -> Option<String> {
+    m.get(i18n::code())
+        .or_else(|| m.get("en"))
+        .or_else(|| m.values().next())
+        .cloned()
+}
+
+fn catalogue_state(root: &Path, f: &savecat::Fetched) -> CatalogueState {
+    match f {
+        savecat::Fetched::Ready(c) => CatalogueState {
+            status: "ready",
+            error: None,
+            saves: c
+                .saves
+                .iter()
+                .map(|e| CatalogueSave {
+                    id: e.id.clone(),
+                    name: in_language(&e.name).unwrap_or_else(|| e.id.clone()),
+                    description: in_language(&e.description).unwrap_or_default(),
+                    size: e.size,
+                    downloaded: savecat::downloaded(root, e),
+                    benchmark: c.benchmark.as_deref() == Some(e.id.as_str()),
+                })
+                .collect(),
+        },
+        savecat::Fetched::Missing => CatalogueState {
+            status: "missing",
+            error: None,
+            saves: Vec::new(),
+        },
+        savecat::Fetched::Failed(e) => CatalogueState {
+            status: "failed",
+            error: Some(e.clone()),
+            saves: Vec::new(),
+        },
+    }
+}
+
+/// The catalogue as last read, or read now (`refresh`, or none kept). Only a catalogue that was there is kept: one
+/// published while the launcher runs is found at the next look.
+fn catalogue(app: &App, refresh: bool) -> savecat::Fetched {
+    if !refresh && let Ok(Some(f)) = app.catalogue.lock().map(|c| c.clone()) {
+        return f;
+    }
+    let f = savecat::fetch();
+    if let Ok(mut c) = app.catalogue.lock() {
+        *c = matches!(f, savecat::Fetched::Ready(_)).then(|| f.clone());
+    }
+    f
+}
+
+/// The saves offered for download, each with whether it is in `saves\presets`.
+#[tauri::command]
+async fn saves_catalogue(handle: AppHandle, refresh: bool) -> Reply<CatalogueState> {
+    let root = handle.state::<App>().install()?.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = handle.state::<App>();
+        let f = catalogue(&app, refresh);
+        Ok(catalogue_state(&root, &f))
+    })
+    .await
+    .map_err(err)?
+}
+
+/// How far a save's download is (`saves-progress`).
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct SaveProgress {
+    id: String,
+    done: u64,
+    size: u64,
+}
+
+/// Downloads the catalogue's save `id` into `saves\presets` (kept only with the manifest's SHA-256), telling the
+/// window how far it is (`saves-progress`). One at a time; not while Tune or the Benchmark runs.
+#[tauri::command]
+async fn saves_download(handle: AppHandle, id: String) -> Reply<CatalogueState> {
+    let root = handle.state::<App>().install()?.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = handle.state::<App>();
+        // Taken before Tune and the Benchmark are looked at: they take theirs first and then look at this one, so
+        // of a download and a start at the same time one waits.
+        if app
+            .downloading
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err(tr!("main.saves_dl.running"));
+        }
+        let _downloading = Preparing(&app.downloading);
+        if app.tuning.load(Ordering::SeqCst) {
+            return Err(if app.benching.load(Ordering::SeqCst) {
+                tr!("main.bench_running")
+            } else {
+                tr!("main.tune_running")
+            });
+        }
+        let f = catalogue(&app, false);
+        let savecat::Fetched::Ready(c) = &f else {
+            return Err(match &f {
+                savecat::Fetched::Failed(e) => tr!("main.saves_dl.offline", error = e),
+                _ => tr!("main.saves_dl.none"),
+            });
+        };
+        let e = c.get(&id).ok_or_else(|| tr!("main.saves_dl.none"))?;
+        let step = |done: u64| {
+            let _ = handle.emit(
+                "saves-progress",
+                SaveProgress {
+                    id: e.id.clone(),
+                    done,
+                    size: e.size,
+                },
+            );
+        };
+        if let Err(err) = savecat::download(&root, e, &step) {
+            // A zip replaced on the release (another hash) or taken off it: the next try reads the manifest again.
+            let _ = catalogue(&app, true);
+            return Err(err);
+        }
+        Ok(catalogue_state(&root, &f))
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Takes a downloaded save out of `saves\presets` (not while Tune or the Benchmark runs, which may be using it).
+#[tauri::command]
+async fn saves_remove(handle: AppHandle, id: String) -> Reply<CatalogueState> {
+    let root = handle.state::<App>().install()?.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = handle.state::<App>();
+        let _lock = app.saves_io.lock();
+        if app.downloading.load(Ordering::SeqCst) {
+            return Err(tr!("main.saves_dl.running"));
+        }
+        tune_free(&app, &root, false)?;
+        let f = catalogue(&app, false);
+        if let savecat::Fetched::Ready(c) = &f
+            && let Some(e) = c.get(&id)
+        {
+            savecat::remove(&root, e)?;
+        }
+        Ok(catalogue_state(&root, &f))
+    })
+    .await
+    .map_err(err)?
+}
+
+// ---- the Benchmark (see `bench`) ----
+
+/// Where the Benchmark is: running (and how far), the last answer, and what it would meet now.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BenchState {
+    running: bool,
+    progress: Option<bench::Progress>,
+    last: Option<bench::Report>,
+    check: Option<bench::Check>,
+}
+
+#[tauri::command]
+async fn bench_state(handle: AppHandle) -> BenchState {
+    let app = handle.state::<App>();
+    let running = app.benching.load(Ordering::SeqCst);
+    let check = match (running, app.install()) {
+        (false, Ok(root)) => {
+            let root = root.to_path_buf();
+            let h = handle.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let app = h.state::<App>();
+                bench::check(&root, &app.hardware, &app.io)
+            })
+            .await
+            .ok()
+        }
+        _ => None,
+    };
+    BenchState {
+        running,
+        progress: app.bench_progress.lock().ok().and_then(|p| p.clone()),
+        last: app.bench_last.lock().ok().and_then(|l| l.clone()),
+        check,
+    }
+}
+
+/// The Benchmark: Standard, and Your settings with `yours` (`bench::run`), telling the window how far it is
+/// (`bench-progress`). Nothing is changed for good; the report is written to `%LOCALAPPDATA%\vicity\benchmark`.
+#[tauri::command]
+async fn bench_start(handle: AppHandle, yours: bool) -> Reply<bench::Report> {
+    let app = handle.state::<App>();
+    let root = app.install()?.to_path_buf();
+    if app
+        .tuning
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err(if app.benching.load(Ordering::SeqCst) {
+            tr!("main.bench.running")
+        } else {
+            tr!("main.tune_running")
+        });
+    }
+    app.benching.store(true, Ordering::SeqCst);
+    // Held for the whole run: Play, the compile, the saves', mods' and Tools' actions wait as they do for Play.
+    if app
+        .preparing
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        app.benching.store(false, Ordering::SeqCst);
+        app.tuning.store(false, Ordering::SeqCst);
+        return Err(tr!("main.bench.starting"));
+    }
+    let busy = if app.updating.load(Ordering::SeqCst) {
+        Some(tr!("main.bench.updating"))
+    } else if app.moving_cache.load(Ordering::SeqCst) {
+        Some(tr!("main.bench.moving_cache"))
+    } else if app.fetching.load(Ordering::SeqCst) {
+        Some(tr!("main.bench.fetching"))
+    } else if app.compiling.load(Ordering::SeqCst) {
+        Some(tr!("main.bench.compiling"))
+    } else if app.verifying.load(Ordering::SeqCst) {
+        Some(tr!("main.bench.verifying"))
+    } else if matches!(
+        app.saves_io.try_lock(),
+        Err(std::sync::TryLockError::WouldBlock)
+    ) {
+        Some(tr!("main.bench.saves"))
+    } else if app.downloading.load(Ordering::SeqCst) {
+        Some(tr!("main.saves_dl.wait"))
+    } else if matches!(
+        app.mods_io.try_lock(),
+        Err(std::sync::TryLockError::WouldBlock)
+    ) {
+        Some(tr!("main.bench.mods"))
+    } else {
+        None
+    };
+    if let Some(why) = busy {
+        app.preparing.store(false, Ordering::SeqCst);
+        app.benching.store(false, Ordering::SeqCst);
+        app.tuning.store(false, Ordering::SeqCst);
+        return Err(why);
+    }
+    if let Ok(mut l) = app.bench_last.lock() {
+        *l = None;
+    }
+    // Cleared here, not in the run: a Stop pressed while it still prepares counts.
+    app.tune_stop.store(false, Ordering::SeqCst);
+    let h = handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = h.state::<App>();
+        let _preparing = Preparing(&app.preparing);
+        let _tuning = Preparing(&app.tuning);
+        let _benching = Preparing(&app.benching);
+        let cx = tune::Ctx {
+            root: &root,
+            hw: &app.hardware,
+            io: &app.io,
+            stop: &app.tune_stop,
+            game: &app.tune_game,
+        };
+        let on = |p: &bench::Progress| {
+            if let Ok(mut l) = app.bench_progress.lock() {
+                *l = Some(p.clone());
+            }
+            let _ = h.emit("bench-progress", p);
+        };
+        let r = bench::run(&cx, yours, &on);
+        if let Ok(mut l) = app.bench_progress.lock() {
+            *l = None;
+        }
+        if let (Ok(rep), Ok(mut l)) = (&r, app.bench_last.lock()) {
+            *l = Some(rep.clone());
+        }
+        app.tune_stop.store(false, Ordering::SeqCst);
+        r
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Stops the Benchmark: the game closes, everything is put back, and the answer has the passes so far.
+#[tauri::command]
+fn bench_stop(app: State<'_, App>) {
+    if app.benching.load(Ordering::SeqCst) {
+        app.tune_stop.store(true, Ordering::SeqCst);
+    }
+}
+
+/// The last Benchmark's answer is dismissed.
+#[tauri::command]
+fn bench_forget(app: State<'_, App>) {
+    if let Ok(mut l) = app.bench_last.lock() {
+        *l = None;
+    }
+}
+
+/// The Benchmark's save in `saves\presets`: there already, or downloaded from the catalogue with `download`. Not
+/// there and not downloaded: what to do, on the error output.
+fn bench_save(root: &Path, download: bool) -> Result<(), String> {
+    let Some(id) = bench::scenario().ok().and_then(|s| s.save) else {
+        return Ok(());
+    };
+    if bench::preset_zip(root, &id).is_file() {
+        return Ok(());
+    }
+    if !download {
+        return Err(tr!("main.bench_cli.no_save", name = id));
+    }
+    match savecat::fetch() {
+        savecat::Fetched::Ready(c) => {
+            let e = c
+                .get(&id)
+                .ok_or_else(|| tr!("main.bench_cli.not_offered", name = id))?;
+            eprintln!(
+                "{}",
+                tr!(
+                    "main.bench_cli.downloading",
+                    name = id,
+                    mb = format!("{:.1}", e.size as f64 / 1_048_576.0)
+                )
+            );
+            savecat::download(root, e, &|_| {})
+        }
+        savecat::Fetched::Missing => Err(tr!("main.bench_cli.not_offered", name = id)),
+        savecat::Fetched::Failed(e) => Err(tr!("main.saves_dl.offline", error = e)),
+    }
+}
+
+/// `vicity.exe --benchmark [--yours] [--download-save]`: the Benchmark with no window (what the window's button
+/// runs); the report's text on the output, how far it is on the error output. Without its save it says how to get
+/// it and ends with 3; `--download-save` downloads it first. Ctrl+C stops it in a console build; the release's
+/// launcher has no console: closing the game's window (or ending the launcher) stops it, and what it changed is
+/// put back either way (at the latest when the launcher next starts).
+fn bench_cli(app: &App, root: &Path, args: &[String]) -> i32 {
+    if let Err(e) = bench_save(root, args.iter().any(|a| a == "--download-save")) {
+        eprintln!("{e}");
+        return 3;
+    }
+    static STOP: AtomicBool = AtomicBool::new(false);
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Console::SetConsoleCtrlHandler;
+        unsafe extern "system" fn ctrl(_kind: u32) -> windows::core::BOOL {
+            STOP.store(true, Ordering::SeqCst);
+            windows::core::BOOL(1)
+        }
+        // SAFETY: a handler that only sets a flag.
+        unsafe {
+            let _ = SetConsoleCtrlHandler(Some(ctrl), true);
+        }
+    }
+    let game = Mutex::new(None);
+    let cx = tune::Ctx {
+        root,
+        hw: &app.hardware,
+        io: &app.io,
+        stop: &STOP,
+        game: &game,
+    };
+    let last = Mutex::new((usize::MAX, 0u32, ""));
+    let on = |p: &bench::Progress| {
+        if let Ok(mut l) = last.lock()
+            && *l != (p.index, p.attempt, p.phase)
+        {
+            *l = (p.index, p.attempt, p.phase);
+            let pass = match p.pass {
+                bench::Pass::Standard => tr!("main.bench_cli.standard"),
+                bench::Pass::Yours => tr!("main.bench_cli.yours"),
+            };
+            eprintln!(
+                "{}",
+                tr!(
+                    "main.bench_cli.step",
+                    pass = pass,
+                    run = p.attempt,
+                    phase = p.phase
+                )
+            );
+        }
+    };
+    let yours = args.iter().any(|a| a == "--yours");
+    match bench::run(&cx, yours, &on) {
+        Ok(r) => {
+            print!("{}", r.text);
+            for p in &r.restore_problems {
+                eprintln!("{}", tr!("main.tune_cli.not_put_back", problem = p));
+            }
+            match &r.not_written {
+                Some(e) => eprintln!("{e}"),
+                None => println!("{}", tr!("main.bench_cli.report", dir = r.dir)),
+            }
+            if !r.restore_problems.is_empty() {
+                4
+            } else if r.passes.iter().all(|p| p.comparable) && !r.stopped && r.not_written.is_none()
+            {
                 0
             } else {
                 1
@@ -1650,6 +2134,11 @@ fn main() {
         tune_progress: Mutex::new(None),
         tune_last: Mutex::new(None),
         tune_recovered: Mutex::new(None),
+        benching: AtomicBool::new(false),
+        bench_progress: Mutex::new(None),
+        bench_last: Mutex::new(None),
+        catalogue: Mutex::new(None),
+        downloading: AtomicBool::new(false),
     };
     // `vicity.exe --info`: what the launcher sees (install, settings, PC, Auto), as JSON, for bug reports.
     if std::env::args().any(|a| a == "--info") {
@@ -1721,6 +2210,22 @@ fn main() {
             std::process::exit(4);
         }
         std::process::exit(tune_cli(&app, &root, &args));
+    }
+    if args.iter().any(|a| a == "--benchmark") {
+        let root = match app.install() {
+            Ok(r) => r.to_path_buf(),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(2);
+            }
+        };
+        if let Ok(Some(p)) = app.tune_recovered.lock().map(|r| r.clone())
+            && !p.is_empty()
+        {
+            eprintln!("{}", tr!("tune.not_all_put_back", problems = p.join("\n")));
+            std::process::exit(4);
+        }
+        std::process::exit(bench_cli(&app, &root, &args));
     }
     // `vicity.exe --play`: starts the game with the saved settings and no window (for a shortcut), as the classic
     // launcher's -NoGui. Its warnings go to the error output.
@@ -1834,12 +2339,19 @@ fn main() {
             tune_state,
             tune_start,
             tune_stop,
-            tune_forget
+            tune_forget,
+            bench_state,
+            bench_start,
+            bench_stop,
+            bench_forget,
+            saves_catalogue,
+            saves_download,
+            saves_remove
         ])
         .build(tauri::generate_context!())
         .expect("the launcher window could not start") // i18n-ignore: a panic's message, no window to show it
         .run(|h, e| {
-            // Closing while Tune runs: it is stopped first (its game closes, everything is put back), then the
+            // Closing while Tune or the Benchmark runs: it is stopped first (its game closes, everything is put back), then the
             // launcher closes.
             if let tauri::RunEvent::WindowEvent {
                 event: tauri::WindowEvent::CloseRequested { api, .. },

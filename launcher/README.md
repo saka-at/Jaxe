@@ -27,9 +27,14 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   System's foot opens the **Switches guide** (every switch by its short name, with its stock value and the value the
   next Play passes, from `launch.rs`; Insert replaces an earlier entry of the same switch in any spelling) and the
   **Controls guide** (the classic launcher's controls and hotkeys, `src/guides.json` and the language tables).
-- **Saves:** besides backups, restore, import and export, **Load preset** puts one of the saves shipped in
+- **Saves:** besides backups, restore, import and export, **Load preset** puts one of the saves in
   `saves\presets` in place, and Import › **Another install** takes the saves (and the game's storage) of another
   Jaxe or ViCity install on this PC; both keep the saves there now as a backup first and refuse while the game runs.
+  Saves are never in the release zip: **Saves to download** lists the saves catalogue (a manifest and zips on this
+  repository's `saves-1` release, `src-tauri/src/savecat.rs`, `tools/saves/README.md`) with Download, Downloaded
+  and Remove; a download goes to `saves\presets` and is kept only with the manifest's SHA-256. The Benchmark's card
+  offers its save (`progress-70`) the same way, and Tune asks which save to play on: the player's own or a preset,
+  swapped in under Tune's copy of the files and put back with them.
 - **Mods:** every `.dll` and `.asi` mod the engine loads at its start (the top of `mods\`, `bin\mods\` and
   `%LOCALAPPDATA%\vicity\mods\`, as `apps/vicity/src/mods.rs` reads them), with its size, date, version and product name
   (from its version resource) and SHA-256, and the `Mods` setting as the master switch. A mod is turned off by moving
@@ -94,6 +99,20 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   stay the player's (the classic one reset every Detail row); no suggestion without a reading; a run past midnight
   still counts; everything put back; the window offers the classic list of frame rates, the command line takes any
   from 1 to 1000 (the classic `-Tune` took any number) and needs the number.
+- **Benchmark** (Home): the gate's `bench` scenario (`tools/gate/scenarios/bench.scenario`, read with
+  `vicity-gate`'s own reader) on the preset save `progress-70`: menus pressed through, 10 s of warm-up, 60 s of the
+  camera turning, measured. Standard pins the scenario's settings (the same on every PC: 1080p, FSR Quality, no
+  frame generation, uncapped, High end detail); "+ your settings" runs a second pass with the player's own. Played
+  and judged as `gate.ps1 -Scenario bench -Foreground -NoPictures` plays and judges it (the same pad steps, the
+  same lines after the log, `vicity-gate`'s judge), so the figures are the gate's: average, median, 1% and 0.1% low,
+  longest frame and frames over 50 ms from the layer's per-frame times, GPU- or CPU-bound from the card's busy share,
+  the busiest thread, the card's and the process's memory, device loss and crash. A pass that still compiled shaders
+  is run again once. It takes Tune's copy of everything a start changes, its lock and its put-back (after Stop, a
+  crash of the game or of the launcher), and its game is in Tune's job. The report (`report.json`,
+  `vicity-benchmark/1`, with the gate's summary of each pass, and `report.txt`) goes to
+  `%LOCALAPPDATA%\vicity\benchmark\<time>`, with the install's, the game's, the user's folders and the user's and
+  PC's names taken out; the window copies the text and opens the folder. Nothing is uploaded. `tools/gate/README.md`
+  (The launcher's Benchmark) has the details and what was left out.
 - **Languages:** the classic launcher's eleven (English, Español, Português, Français, Русский, Deutsch, Türkçe,
   简体中文, 繁體中文, 한국어, 日本語), picked under System › Look › **Language**, the `Language` setting both launchers
   share in `vicity.ini` (an unknown or missing one is English, as in `vicity.ps1`, which does not look at the system's
@@ -109,9 +128,17 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
 - `vicity.exe --plan`: what Play would hand the engine with the saved settings (environment, command line, the game's
   settings), as JSON; nothing is written or started.
 - `vicity.exe --play`: starts the game with the saved settings and no window (for a shortcut), as `vicity.ps1 -NoGui`.
-- `vicity.exe --tune <fps> [--apply]`: Tune with no window (`vicity.ps1 -Tune <fps>`); how far it is on the error
-  output, the report on the output. `--apply` saves the suggestion to `vicity.ini` (without it nothing is saved).
-  Ctrl+C stops it; what it changed is put back either way.
+- `vicity.exe --benchmark [--yours] [--download-save]`: the Benchmark with no window (what the window's button
+  runs); how far it is on the error output, the report's text on the output. Without its save it says how to get
+  it and ends with 3; `--download-save` downloads it from the saves catalogue first.
+- `vicity.exe --tune <fps> [--apply] [--save <id>]`: Tune with no window (`vicity.ps1 -Tune <fps>`); how far it is
+  on the error output, the report on the output. `--apply` saves the suggestion to `vicity.ini` (without it nothing
+  is saved); `--save <id>` plays on `saves\presets\<id>.zip` instead of the player's own save.
+- Stopping either: the release's `vicity.exe` is a window program, so Ctrl+C in the console does not reach it (it
+  does in a debug build). End it instead: Task Manager, or `taskkill /im vicity.exe /f` (this ends a launcher
+  window too). The game ends with it, and what was changed is put back when `vicity.exe` next starts (until then
+  the classic launcher refuses to play). Closing the game's window ends only the run under way: the Benchmark
+  goes on to its next pass (`--yours`) and Tune to its next step, then each puts everything back and reports.
 
 Keys: F5 or Ctrl+Enter plays, 1-8 switch pages, Esc closes a dialog or a list.
 
@@ -130,7 +157,8 @@ Put `vicity.exe` in the install folder, beside `vicity.ps1` and `bin\`. It finds
 
 `pnpm dev` serves the UI alone at http://127.0.0.1:1420 with made-up data (no backend), for work on the look
 (`?support=0`: no PayPal link set; `?demo=files` game files that differ, `?demo=files&open=play` Play's warning;
-`?demo=tune-running`, `tune-done`, `tune-stopped`, `tune-none`, `tune-failed`: Tune's states);
+`?demo=tune-running`, `tune-done`, `tune-stopped`, `tune-none`, `tune-failed`: Tune's states; `bench-running`,
+`bench-done`: the Benchmark's);
 `pnpm tauri dev` runs the real window with hot reload.
 
 ## Checks
@@ -142,7 +170,10 @@ Put `vicity.exe` in the install folder, beside `vicity.ps1` and `bin\`. It finds
   save presets, another install's saves, sixm's checksums), and Tune (`cargo test tune`: reading made-up log lines
   in the engine's format, the classic median's rounding, the choice and the suggestion, and on temporary folders
   putting everything back, after a run, after the launcher stopped mid-run, with a file still in use, a game running,
-  another window's Tune running, an unreadable journal, a missing copy, new folders with logs, and a junction).
+  another window's Tune running, an unreadable journal, a missing copy, new folders with logs, and a junction), and
+  the Benchmark (`cargo test bench`: the scenario's settings are the launcher's, each pass's settings, the preset
+  save in place of the story's slots, made-up runs judged as the gate judges them, what makes a pass not
+  comparable, the report files, and that nothing names a folder, the user or the PC).
 - `cargo test i18n`: every language has every English key and no other (but its own plural forms), placeholders
   match English's, a missing text falls back to English, every key the code names (`t("…")`, `tr!("…")`, ...) and
   every setting's label and help are in English, and no text a player reads is written into the code without a key (a

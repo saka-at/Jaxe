@@ -72,6 +72,13 @@ pub fn set_language(name: &str) {
     CURRENT.store(index(name), Ordering::Relaxed);
 }
 
+/// The picked language's code (`en`, `de`, `zh-Hans`, ...).
+pub fn code() -> &'static str {
+    LANGUAGES
+        .get(CURRENT.load(Ordering::Relaxed))
+        .map_or("en", |(_, c)| *c)
+}
+
 /// The place of a language in `LANGUAGES` by its saved name (English for one not known).
 fn index(name: &str) -> usize {
     let n = language_name(name);

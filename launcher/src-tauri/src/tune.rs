@@ -450,6 +450,7 @@ pub fn report_text(
     o: &Outcome,
     stopped: bool,
     failed: Option<&str>,
+    save: Option<&str>,
 ) -> String {
     let name = |i: usize| STEPS.get(i).map_or("?", |s| s.name);
     let head = match (o.kept, o.reached) {
@@ -468,6 +469,10 @@ pub fn report_text(
     if let Some(e) = failed {
         lines.push(format!("The game did not start: {e}"));
     }
+    lines.push(match save {
+        Some(n) => format!("Played on the save preset {n}; your own save was put back."),
+        None => "Played on your own save.".into(),
+    });
     lines.push("Nothing was changed: the launcher offers these settings to take.".into());
     lines.push(String::new());
     for r in runs {
@@ -487,6 +492,7 @@ pub fn report_shown(
     o: &Outcome,
     stopped: bool,
     failed: Option<&str>,
+    save: Option<&str>,
 ) -> String {
     let head = match (o.kept, o.reached) {
         (Some(k), true) => tr!("tune.report.reached", step = step_shown(k), target = target),
@@ -505,6 +511,10 @@ pub fn report_shown(
     if let Some(e) = failed {
         lines.push(tr!("tune.report.failed", error = e));
     }
+    lines.push(match save {
+        Some(n) => tr!("tune.report.save_preset", name = n),
+        None => tr!("tune.report.save_own"),
+    });
     lines.push(tr!("tune.report.nothing_changed"));
     lines.push(String::new());
     for r in runs {
@@ -971,7 +981,7 @@ impl Guard {
 /// alone. Gone with the process.
 pub struct Lock(#[allow(dead_code)] fs::File);
 
-fn lock(root: &Path) -> io::Result<Lock> {
+pub(crate) fn lock(root: &Path) -> io::Result<Lock> {
     let dir = work_dir(root);
     fs::create_dir_all(&dir)?;
     let mut o = fs::OpenOptions::new();
@@ -986,7 +996,7 @@ fn lock(root: &Path) -> io::Result<Lock> {
 
 /// After the lock is let go: its file and the folder go if nothing else is in it (another launcher may hold a new
 /// lock by now, and its copy is never touched).
-fn let_go(root: &Path) -> io::Result<()> {
+pub(crate) fn let_go(root: &Path) -> io::Result<()> {
     let dir = work_dir(root);
     fs::remove_file(dir.join("lock"))?;
     fs::remove_dir(&dir)
@@ -998,7 +1008,7 @@ pub fn running_elsewhere(root: &Path) -> bool {
 }
 
 /// Whether another handle holds the lock file `lock` (without sharing).
-fn held_elsewhere(lock: &Path) -> bool {
+pub(crate) fn held_elsewhere(lock: &Path) -> bool {
     if !lock.exists() {
         return false;
     }
@@ -1039,7 +1049,7 @@ fn recover_if(root: &Path, game_runs: fn() -> bool) -> Option<Vec<String>> {
 }
 
 /// [`recover`], the lock held.
-fn recover_held(root: &Path, game_runs: fn() -> bool) -> Option<Vec<String>> {
+pub(crate) fn recover_held(root: &Path, game_runs: fn() -> bool) -> Option<Vec<String>> {
     let dir = work_dir(root);
     if !dir.join("journal.json").exists() {
         // The copy was being made when the launcher stopped (the journal comes last): nothing was changed yet.
@@ -1102,6 +1112,8 @@ pub struct Report {
     pub restore_problems: Vec<String>,
     /// The report file in logs\.
     pub file: String,
+    /// The save preset the runs played on (`saves\presets\<name>.zip`); None: the player's own save.
+    pub save: Option<String>,
 }
 
 /// What a run needs.
@@ -1115,9 +1127,10 @@ pub struct Ctx<'a> {
     pub game: &'a Mutex<Option<Child>>,
 }
 
-/// Runs Tune for `target` fps. Nothing is changed for good: everything a start changes is put back before this
-/// returns (see [`Guard`]).
-pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
+/// Runs Tune for `target` fps, on the player's own save or on the save preset `save` (`saves\presets\<save>.zip`,
+/// swapped in for the story's slots as the Benchmark does). Nothing is changed for good: everything a start
+/// changes, the save among it, is put back before this returns (see [`Guard`]).
+pub fn run(cx: &Ctx, target: u32, save: Option<&str>, on: &dyn Fn(&Progress)) -> R<Report> {
     if !(1..=MAX_TARGET).contains(&target) {
         return Err(tr!("tune.bad_target", target = target, max = MAX_TARGET));
     }
@@ -1141,6 +1154,27 @@ pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
     let title = game::read_title(&game_dir)
         .filter(|t| !saved.get("GameDir").is_empty() && game_dir.join(&t.exe).is_file())
         .ok_or_else(|| tr!("start.pick_game_dir"))?;
+    // A save preset in place of the story's slots: checked before anything is copied.
+    let preset = match save {
+        Some(name) => {
+            let zip = crate::bench::preset_zip(root, name);
+            if name.is_empty()
+                || name.starts_with('.')
+                || name.contains(['/', '\\', ':'])
+                || !zip.is_file()
+            {
+                return Err(tr!("tune.no_preset", name = name));
+            }
+            if !crate::bench::has_profile(root, &title.title_id) {
+                return Err(tr!("tune.preset_no_profile"));
+            }
+            if let Some(l) = crate::bench::save_link(root, &title.title_id) {
+                return Err(tr!("tune.save_link", path = l.display()));
+            }
+            Some((name.to_owned(), zip))
+        }
+        None => None,
+    };
     if held_elsewhere(&root.join(crate::update::WORK).join("lock")) {
         return Err(tr!("main.tune.updating"));
     }
@@ -1180,6 +1214,16 @@ pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
     if let Err(e) = fs::write(&script, INPUT_SCRIPT) {
         let why = format!("{}: {e}", script.display());
         failed = Some((why.clone(), why));
+    }
+    // The preset's story in place of the player's, under the guard: put back with the rest.
+    if failed.is_none()
+        && let Some((_, zip)) = &preset
+    {
+        let (res, english) =
+            crate::i18n::with_english(|| crate::bench::install_preset(root, &title.title_id, zip));
+        if let Err(e) = res {
+            failed = Some((english.of(&e), e));
+        }
     }
     for (i, st) in STEPS.iter().enumerate() {
         if failed.is_some() {
@@ -1330,6 +1374,7 @@ pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
         &outcome,
         stopped,
         failed.as_ref().map(|f| f.0.as_str()),
+        preset.as_ref().map(|p| p.0.as_str()),
     );
     let file = root
         .join("logs")
@@ -1346,6 +1391,7 @@ pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
         failed: failed.map(|f| f.1),
         restore_problems,
         file: file.display().to_string(),
+        save: preset.map(|p| p.0),
     })
 }
 
@@ -1374,11 +1420,11 @@ fn end_game(hold: &Mutex<Option<Child>>, pid: u32, wait: Duration) {
 
 /// The games of the runs, ended with the launcher however it ends (a Windows job object that kills what is in it
 /// once its last handle closes).
-struct Job(#[cfg(windows)] Option<windows::Win32::Foundation::HANDLE>);
+pub(crate) struct Job(#[cfg(windows)] Option<windows::Win32::Foundation::HANDLE>);
 
 impl Job {
     #[cfg(windows)]
-    fn new() -> Job {
+    pub(crate) fn new() -> Job {
         use windows::Win32::System::JobObjects::{
             CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
@@ -1401,13 +1447,13 @@ impl Job {
         }
     }
     #[cfg(not(windows))]
-    fn new() -> Job {
+    pub(crate) fn new() -> Job {
         Job()
     }
 
     /// Whether the game is in the job now.
     #[cfg(windows)]
-    fn add(&self, c: &Child) -> bool {
+    pub(crate) fn add(&self, c: &Child) -> bool {
         use std::os::windows::io::AsRawHandle;
         use windows::Win32::Foundation::HANDLE;
         use windows::Win32::System::JobObjects::AssignProcessToJobObject;
@@ -1416,13 +1462,13 @@ impl Job {
         unsafe { AssignProcessToJobObject(h, HANDLE(c.as_raw_handle())).is_ok() }
     }
     #[cfg(not(windows))]
-    fn add(&self, _c: &Child) -> bool {
+    pub(crate) fn add(&self, _c: &Child) -> bool {
         true
     }
 
     /// Ends every process in the job and waits (up to 10 s) until none is left.
     #[cfg(windows)]
-    fn end_all(&self) {
+    pub(crate) fn end_all(&self) {
         use windows::Win32::System::JobObjects::{
             JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JobObjectBasicAccountingInformation,
             QueryInformationJobObject, TerminateJobObject,
@@ -1455,7 +1501,7 @@ impl Job {
         }
     }
     #[cfg(not(windows))]
-    fn end_all(&self) {}
+    pub(crate) fn end_all(&self) {}
 }
 
 #[cfg(windows)]
@@ -1712,22 +1758,30 @@ mod tests {
     fn report_file_text() {
         let runs = [run(0, Some(48.0)), run(1, None), run(2, Some(61.25))];
         let o = decide(60, &runs);
-        let t = report_text(60, &runs, &o, false, None);
+        let t = report_text(60, &runs, &o, false, None, None);
+        assert!(t.contains("\r\nPlayed on your own save.\r\n"));
         assert!(t.starts_with(
             "Recommended: draw distance 0.75, grass 0.25, small objects 2 (reaches 60 fps).\r\n"
         ));
         assert!(t.contains("\r\nthe profile's detail: 48 fps\r\n"));
         assert!(t.contains("\r\ndraw distance 0.75, grass 0.5: no reading\r\n"));
         assert!(t.contains(": 61.25 fps\r\n"));
-        let t = report_text(90, &runs, &decide(90, &runs), true, Some("boom"));
-        assert!(t.starts_with("No step reached 90 fps; the closest: draw distance 0.75, grass 0.25, small objects 2 (61.25 fps).\r\nStopped before the end.\r\nThe game did not start: boom\r\n"));
-        let t = report_text(60, &[], &decide(60, &[]), false, None);
+        let t = report_text(
+            90,
+            &runs,
+            &decide(90, &runs),
+            true,
+            Some("boom"),
+            Some("progress-70"),
+        );
+        assert!(t.starts_with("No step reached 90 fps; the closest: draw distance 0.75, grass 0.25, small objects 2 (61.25 fps).\r\nStopped before the end.\r\nThe game did not start: boom\r\nPlayed on the save preset progress-70; your own save was put back.\r\n"));
+        let t = report_text(60, &[], &decide(60, &[]), false, None, None);
         assert!(t.starts_with("No run gave a frame rate reading"));
         // `--tune`'s report is the file's, in English word for word.
-        for (target, stopped, failed) in [
-            (60, false, None),
-            (90, true, Some("boom")),
-            (30, false, None),
+        for (target, stopped, failed, save) in [
+            (60, false, None, None),
+            (90, true, Some("boom"), Some("progress-70")),
+            (30, false, None, Some("x")),
         ] {
             let all = [
                 run(0, Some(48.0)),
@@ -1738,8 +1792,8 @@ mod tests {
             for runs in [&all[..], &[]] {
                 let o = decide(target, runs);
                 assert_eq!(
-                    report_shown(target, runs, &o, stopped, failed),
-                    report_text(target, runs, &o, stopped, failed)
+                    report_shown(target, runs, &o, stopped, failed, save),
+                    report_text(target, runs, &o, stopped, failed, save)
                 );
             }
         }

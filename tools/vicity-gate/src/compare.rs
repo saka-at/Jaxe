@@ -24,6 +24,41 @@ pub struct Options {
     pub force: bool,
     /// Compare runs that rendered on different adapters.
     pub allow_other_adapters: bool,
+    /// Runs of two PCs (a player's Benchmark beside a run of ours): other adapters allowed, the launcher and the
+    /// save by content not asked to be the same (each PC has its own launcher program and its own profile in the
+    /// save), and settings that name a place on the PC (a folder, a file) not counted as differences.
+    pub other_pc: bool,
+}
+
+/// The launcher's Benchmark report (`launcher/src-tauri/src/bench.rs`): each of its passes holds the gate summary
+/// of its run.
+pub const BENCH_SCHEMA: &str = "vicity-benchmark/1";
+
+/// A file's summary: the file itself, or of a Benchmark report the summary of its pass `pass` (`standard` when
+/// none is named).
+pub fn summary_of(file: &str, j: Json, pass: Option<&str>) -> Result<Json, String> {
+    if j.get("schema").and_then(Json::str) != Some(BENCH_SCHEMA) {
+        return Ok(j);
+    }
+    let want = pass.unwrap_or("standard");
+    let Some(Json::Arr(passes)) = j.get("passes") else {
+        return Err(format!("{file}: a Benchmark report without passes"));
+    };
+    let found = passes.iter().find(|p| p.get("pass").and_then(Json::str) == Some(want));
+    match found.and_then(|p| p.get("summary")) {
+        Some(sm) if !matches!(sm, Json::Null) => Ok(sm.clone()),
+        _ => {
+            let have: Vec<&str> = passes.iter().filter_map(|p| p.get("pass").and_then(Json::str)).collect();
+            Err(format!("{file}: no pass {want} with a summary in this Benchmark report (it has: {}; --pass names one)", have.join(", ")))
+        }
+    }
+}
+
+/// A setting's value that names a place on the PC: a drive's path, a share's, or a place the Benchmark's report
+/// put in its stead (`<install>`, `<path>`).
+pub fn names_a_place(v: &str) -> bool {
+    let b = v.as_bytes();
+    v.contains(":\\") || v.contains(":/") || v.starts_with("\\\\") || (b.first() == Some(&b'<') && v.contains('>'))
 }
 
 pub struct Outcome {
@@ -136,13 +171,17 @@ impl Run {
 }
 
 /// What two configurations differ in: `build`, then setting names.
-fn differences(a: &Run, b: &Run) -> BTreeSet<String> {
+fn differences(a: &Run, b: &Run, other_pc: bool) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     if a.build != b.build {
         out.insert("build".to_owned());
     }
     if let (Some(x), Some(y)) = (&a.settings, &b.settings) {
         for k in x.keys().chain(y.keys()) {
+            let place = |v: Option<&String>| v.is_some_and(|v| names_a_place(v));
+            if other_pc && (place(x.get(k)) || place(y.get(k))) {
+                continue;
+            }
             if x.get(k) != y.get(k) {
                 out.insert(k.clone());
             }
@@ -241,14 +280,27 @@ pub fn compare(summaries: &[(String, Json)], o: &Options) -> Result<Outcome, Str
         }
     };
     same("the title's executable", &|r| r.title.clone().unwrap_or("?".into()), &mut refusals);
-    same("the launcher (vicity.ps1, by content)", &|r| r.launcher.clone().unwrap_or("not recorded".into()), &mut refusals);
+    // (Two PCs: each has its own launcher program and its own profile in the save; said, not refused.)
+    let mut notes = Vec::new();
+    if o.other_pc {
+        for (what, f) in [("launcher", &(|r: &Run| r.launcher.clone()) as &dyn Fn(&Run) -> Option<String>), ("save", &|r: &Run| r.save.clone())] {
+            let values: BTreeSet<String> = runs.iter().map(|r| f(r).unwrap_or("not recorded".into())).collect();
+            if values.len() > 1 {
+                notes.push(format!("the runs differ in the {what} by content (--other-pc: not compared): {}", values.into_iter().collect::<Vec<_>>().join(" / ")));
+            }
+        }
+    } else {
+        same("the launcher (vicity.ps1, by content)", &|r| r.launcher.clone().unwrap_or("not recorded".into()), &mut refusals);
+    }
     same("run length (gate -Seconds)", &|r| r.nominal.map_or("?".into(), |n| format!("{n} s")), &mut refusals);
     same("skip (--skip-s)", &|r| r.skip_s.map_or("?".into(), |n| format!("{n} s")), &mut refusals);
     same("how gameplay was found", &|r| r.play_source.clone(), &mut refusals);
     same("the input played (the scenario, by content)", &|r| r.input.clone().unwrap_or("not recorded".into()), &mut refusals);
-    same("the save loaded (by content)", &|r| r.save.clone().unwrap_or("not recorded".into()), &mut refusals);
+    if !o.other_pc {
+        same("the save loaded (by content)", &|r| r.save.clone().unwrap_or("not recorded".into()), &mut refusals);
+    }
     // Another card is another machine: its numbers say nothing of this one's.
-    if !o.allow_other_adapters {
+    if !o.allow_other_adapters && !o.other_pc {
         same(
             "the adapter they rendered on (--allow-other-adapters compares them)",
             &|r| r.adapter.as_ref().map_or("not recorded".into(), |a| format!("\"{a}\"")),
@@ -278,13 +330,13 @@ pub fn compare(summaries: &[(String, Json)], o: &Options) -> Result<Outcome, Str
     // Every A alike, every B alike.
     for (side, group) in [("A", &a_runs), ("B", &b_runs)] {
         for r in group.iter().skip(1) {
-            let d = differences(group[0], r);
+            let d = differences(group[0], r, o.other_pc);
             if !d.is_empty() {
                 refusals.push(format!("the {side} runs differ among themselves: {} against {}: {}", group[0].file, r.file, describe(group[0], r, &d)));
             }
         }
     }
-    let diff = differences(a_runs[0], b_runs[0]);
+    let diff = differences(a_runs[0], b_runs[0], o.other_pc);
     let diff_text = if diff.is_empty() { "nothing (an A/A comparison: it measures the noise)".to_owned() } else { describe(a_runs[0], b_runs[0], &diff) };
     match &o.intended {
         Some(intended) => {
@@ -321,6 +373,9 @@ pub fn compare(summaries: &[(String, Json)], o: &Options) -> Result<Outcome, Str
     }
     for r in &refusals {
         let _ = writeln!(text, "warning (--force): {r}");
+    }
+    for n in &notes {
+        let _ = writeln!(text, "note: {n}");
     }
     let _ = writeln!(text, "A: {}  B: {}", a_runs[0].file, b_runs[0].file);
     let _ = writeln!(text, "B differs from A in: {diff_text}");
@@ -640,6 +695,56 @@ mod tests {
         let runs = named(vec![on(with_adapter(summary("x", "1", 25.0, 330.0)), "AMD Radeon RX 9070 XT"), summary("y", "1", 26.0, 330.0)]);
         let out = compare(&runs, &Options::default()).unwrap();
         assert!(out.refused && out.text.contains("not recorded"), "{}", out.text);
+    }
+
+    #[test]
+    fn a_players_report_beside_a_run_of_ours() {
+        let on = |j: Json, name: &str| {
+            let Json::Obj(mut f) = j else { unreachable!() };
+            f.push(("adapter".into(), Json::obj().with("name", name)));
+            Json::Obj(f)
+        };
+        // Ours, and a player's on another card with other paths, another launcher and another profile in the save.
+        let ours = set(set(on(summary("x", "1", 55.0, 330.0), "AMD Radeon RX 9070 XT"), &["identity", "build", "save"], "s1"), &["identity", "build", "launcher_sha256"], "l1");
+        let theirs = set(
+            set(
+                set(set(on(summary("x", "1", 41.0, 330.0), "NVIDIA GeForce RTX 4070"), &["identity", "build", "save"], "preset:p"), &["identity", "build", "launcher_sha256"], "l2"),
+                &["settings", "VICITY_GAME_DIR"],
+                "<game>",
+            ),
+            &["settings", "command"],
+            "<game>\\x.exe --res 1080",
+        );
+        let ours = set(set(ours, &["settings", "VICITY_GAME_DIR"], "E:\\Games\\Title"), &["settings", "command"], "E:\\Games\\x.exe --res 1080");
+        let report = Json::obj().with("schema", BENCH_SCHEMA).with(
+            "passes",
+            Json::Arr(vec![
+                Json::obj().with("pass", "yours").with("summary", summary("x", "0", 30.0, 330.0)),
+                Json::obj().with("pass", "standard").with("summary", theirs),
+            ]),
+        );
+        let standard = summary_of("r.json", report.clone(), None).unwrap();
+        assert!(summary_of("r.json", report.clone(), Some("none")).unwrap_err().contains("yours, standard"));
+        assert_eq!(summary_of("r.json", report, Some("yours")).unwrap().at(&["fps", "median"]).and_then(Json::num), Some(30.0));
+        let runs = named(vec![ours, standard]);
+        let out = compare(&runs, &Options::default()).unwrap();
+        assert!(out.refused, "{}", out.text);
+        let out = compare(&runs, &Options { other_pc: true, ..Options::default() }).unwrap();
+        assert!(!out.refused, "{}", out.text);
+        assert!(out.text.contains("B differs from A in: nothing"), "{}", out.text);
+        assert!(out.text.contains("note: the runs differ in the save"), "{}", out.text);
+        assert!(out.text.contains("median fps 55.0 -> 41.0"), "{}", out.text);
+        // A setting of substance still counts.
+        let theirs = set(summary("x", "1", 41.0, 330.0), &["settings", "VICITY_FAST"], "0");
+        let out = compare(&named(vec![summary("x", "1", 55.0, 330.0), theirs]), &Options { other_pc: true, ..Options::default() }).unwrap();
+        assert!(out.text.contains("VICITY_FAST 1 -> 0"), "{}", out.text);
+        // What names a place.
+        for v in ["D:\\x", "C:/x", "\\\\server\\share", "<install>\\bin", "<path>"] {
+            assert!(names_a_place(v), "{v}");
+        }
+        for v in ["1", "fsr", "High end", "a<b>"] {
+            assert!(!names_a_place(v), "{v}");
+        }
     }
 
     #[test]

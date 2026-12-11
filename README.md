@@ -124,7 +124,7 @@ for this PC**; nothing changes until you take it.
 | **Home** | Your PC, the profile cards with four profile slots, quick settings, the game folder with its file check, **Tune** and Play. |
 | **Graphics** | Console profile, ray tracing, resolution, ultrawide, HDR, upscaler and its quality, FSR version, frame rate cap, frame generation, Anti-Lag 2, streaming memory, the AMD crash fix. |
 | **Detail** | The Detail preset and every single detail setting: textures, shadows, reflections, particles, motion blur, field of view, HDR brightness. |
-| **Saves** | Your saves, the backups made before each Play, bringing a save in from or out to another PC or another install, and the shipped save presets. |
+| **Saves** | Your saves, the backups made before each Play, bringing a save in from or out to another PC or another install, and save presets to download (the Benchmark's among them). |
 | **Mods** | Every mod in the game's mods folders, on or off, with size, date, version and SHA-256. Turn one off or on, add a `.dll`, `.asi` or `.zip`, or remove one to the recycle bin. |
 | **System** | Window mode, controls and button icons, intro videos, the mod menu, mods, multiplayer, shader compiling, crash reports, a field for advanced switches, and the Switches and Controls guides. |
 | **PC setup** | Checks of the driver, GPU scheduling, Game Mode, pagefile, free space, GPU timeout, long paths and Controlled folder access. One button sets the pagefile to Windows-managed, after asking. |

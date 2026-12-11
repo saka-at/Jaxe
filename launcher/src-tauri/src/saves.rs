@@ -445,19 +445,26 @@ pub fn restore(root: &Path, title_id: &str, kind: &str, id: &str) -> R<Option<St
 /// `Player~...`) become the title's saves, its `storage` the game's storage.
 /// The number of save folders and the backup of what was there.
 pub fn import(root: &Path, title_id: &str, path: &Path) -> R<(usize, Option<String>)> {
-    import_noted(root, title_id, path, NOTE_IMPORT)
+    import_noted(root, title_id, path, NOTE_IMPORT, false)
 }
 
+/// `preset`: a save preset (Load Save Preset), which holds the story's slots only: unpacked within a save's size
+/// ([`fetch::SAVE_UNPACKED`]), and with no profile of its own the player's (`Player~`, `SettingsProfileSettings~`)
+/// stays, as for the Benchmark and Tune ([`crate::bench::is_profile`]); without one the game opens with its
+/// first-start screens.
 fn import_noted(
     root: &Path,
     title_id: &str,
     path: &Path,
     note: &str,
+    preset: bool,
 ) -> R<(usize, Option<String>)> {
     let tmp = TempDir::new("import")?;
     let inp = tmp.join("in");
     if path.is_dir() {
         fetch::copy_tree(path, &inp, Existing::Replace, &[]).map_err(|e| e.to_string())?;
+    } else if preset {
+        fetch::unzip_capped(path, &inp, fetch::SAVE_UNPACKED, fetch::SAVE_ENTRIES)?;
     } else {
         fetch::unzip(path, &inp)?;
     }
@@ -485,6 +492,17 @@ fn import_noted(
         let name = d.file_name().unwrap_or_default();
         fetch::copy_tree(d, &container.join(name), Existing::Replace, &[])
             .map_err(|e| e.to_string())?;
+    }
+    let named = |d: &PathBuf| {
+        d.file_name()
+            .is_some_and(|n| crate::bench::is_profile(&n.to_string_lossy()))
+    };
+    if preset && !dirs.iter().any(named) {
+        // The player's profile, copied (the saves there now are still kept whole as a backup first).
+        for p in crate::bench::profile_dirs(root, title_id) {
+            let to = container.join(p.file_name().unwrap_or_default());
+            fetch::copy_tree(&p, &to, Existing::Replace, &[]).map_err(|e| e.to_string())?;
+        }
     }
     let mut storage = Vec::new();
     find_named(&inp, "storage", 6, &mut storage);
@@ -516,7 +534,8 @@ fn presets_dir(root: &Path) -> PathBuf {
     root.join("saves").join("presets")
 }
 
-/// The save presets the install ships (`saves\presets\*.zip`), by name.
+/// The save presets in the install's `saves\presets\*.zip`, by name: downloaded from the saves catalogue
+/// ([`crate::savecat`]; never in the release zip) or put there by the player.
 pub fn presets(root: &Path) -> Vec<Preset> {
     let Ok(rd) = fs::read_dir(presets_dir(root)) else {
         return Vec::new();
@@ -545,12 +564,19 @@ pub fn presets(root: &Path) -> Vec<Preset> {
 }
 
 /// Load Save Preset (`Load-SavePreset`): one of `presets` (named by its file name, nothing else) put in place of
-/// the saves, which are kept as a backup first. As `import`.
+/// the saves, which are kept as a backup first. As `import`, but the player's profile stays when the preset has
+/// none (catalogue presets never do), and the zip may unpack to a save's size only.
 pub fn load_preset(root: &Path, title_id: &str, file: &str) -> R<(usize, Option<String>)> {
     if !presets(root).iter().any(|p| p.file == file) {
         return Err(tr!("saves.preset_gone"));
     }
-    import_noted(root, title_id, &presets_dir(root).join(file), NOTE_PRESET)
+    import_noted(
+        root,
+        title_id,
+        &presets_dir(root).join(file),
+        NOTE_PRESET,
+        true,
+    )
 }
 
 /// Saves found in another install (Import Save with another install's vicity-engine.exe).
@@ -936,6 +962,8 @@ mod tests {
             1,
             &header("SARC0001", 1, "Mine", 12.0, 1),
         );
+        put(&mine, "Player", 1, b"my profile");
+        put(&mine, "SettingsProfileSettings", 1, b"my settings");
         assert!(presets(&root).is_empty());
         let src = t.join("src");
         put(
@@ -979,6 +1007,97 @@ mod tests {
             .unwrap();
         assert_eq!(b.note, "Before loading a preset");
         assert_eq!(b.slots[0].title, "Mine");
+        // The preset holds story slots only: the player's profile stays (else the game opens on its first-start
+        // screens), and is in the backup too.
+        let c = mine.join(USER).join("00000000-0000-0000-0000-00007952987a");
+        let read = |d: &Path, n: &str| {
+            fs::read(d.join(format!("{n}~0123456789abcdef")).join("v1").join("0"))
+        };
+        assert_eq!(read(&c, "Player").unwrap(), b"my profile");
+        assert_eq!(read(&c, "SettingsProfileSettings").unwrap(), b"my settings");
+        let bc = backup_dir(&root, tid, "own", kept.as_ref().unwrap())
+            .unwrap()
+            .join(USER)
+            .join("00000000-0000-0000-0000-00007952987a");
+        assert_eq!(read(&bc, "Player").unwrap(), b"my profile");
+        // A preset with a profile of its own: that one is taken, as Import takes it.
+        put(&src.join("saves"), "Player", 1, b"the preset's profile");
+        zip_of(&src, &dir.join("full.zip"));
+        load_preset(&root, tid, "full.zip").unwrap();
+        assert_eq!(read(&c, "Player").unwrap(), b"the preset's profile");
+        assert_eq!(list(&root, tid).slots[0].title, "(Autosave) Late");
+        fs::remove_file(dir.join("full.zip")).unwrap();
+        // A preset that would unpack to more than a save holds is refused before anything changes.
+        let mut z = zip::ZipWriter::new(fs::File::create(dir.join("many.zip")).unwrap());
+        for i in 0..=fetch::SAVE_ENTRIES {
+            z.start_file(
+                format!("saves/SARC0002~x/v{i}/0"),
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+            z.write_all(b"x").unwrap();
+        }
+        z.finish().unwrap();
+        let before = list(&root, tid).backups.len();
+        let e = load_preset(&root, tid, "many.zip").unwrap_err();
+        assert!(e.contains("many.zip"), "{e}");
+        assert_eq!(list(&root, tid).backups.len(), before);
+        assert_eq!(read(&c, "Player").unwrap(), b"the preset's profile");
+    }
+
+    #[test]
+    fn a_save_zip_unpacks_within_its_cap() {
+        let t = TempDir::new("saves-cap").unwrap();
+        let zip = t.join("s.zip");
+        let mut z = zip::ZipWriter::new(fs::File::create(&zip).unwrap());
+        z.start_file(
+            "saves/SARC0000~x/0",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        z.write_all(&[7u8; 4000]).unwrap();
+        z.finish().unwrap();
+        // Over the size (declared), over the entries: nothing written.
+        assert!(fetch::unzip_capped(&zip, &t.join("a"), 3999, 10).is_err());
+        assert!(!t.join("a").exists());
+        assert!(fetch::unzip_capped(&zip, &t.join("b"), 4000, 0).is_err());
+        assert!(!t.join("b").exists());
+        // A zip that declares less than it holds (stored, its sizes made 10 in both headers): the bytes written are
+        // counted, and it is refused all the same.
+        let lie = t.join("lie.zip");
+        let mut z = zip::ZipWriter::new(fs::File::create(&lie).unwrap());
+        z.start_file(
+            "saves/SARC0000~x/0",
+            zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored),
+        )
+        .unwrap();
+        z.write_all(&[7u8; 4000]).unwrap();
+        z.finish().unwrap();
+        let mut raw = fs::read(&lie).unwrap();
+        let mut patched = 0;
+        for (sig, at) in [([0x50u8, 0x4b, 3, 4], 22), ([0x50, 0x4b, 1, 2], 24)] {
+            let i = raw.windows(4).position(|w| w == sig).unwrap();
+            raw[i + at..i + at + 4].copy_from_slice(&10u32.to_le_bytes());
+            patched += 1;
+        }
+        assert_eq!(patched, 2);
+        fs::write(&lie, &raw).unwrap();
+        let e = fetch::unzip_capped(&lie, &t.join("d"), 100, 10).unwrap_err();
+        assert_eq!(
+            e,
+            crate::i18n::tr!(
+                "fetch.zip_too_big",
+                path = lie.display(),
+                mb = 100u64 >> 20,
+                entries = 10
+            )
+        );
+        fetch::unzip_capped(&zip, &t.join("c"), 4000, 1).unwrap();
+        assert_eq!(
+            fs::read(t.join("c").join("saves").join("SARC0000~x").join("0")).unwrap(),
+            vec![7u8; 4000]
+        );
     }
 
     #[test]

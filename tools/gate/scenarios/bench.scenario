@@ -1,0 +1,74 @@
+# The launcher's Benchmark (Play > Benchmark, its Standard pass): the same scene with the same settings on every PC,
+# so that a player's numbers can be set beside ours. Run it here with
+#   tools\gate\gate.ps1 -Install <install> -Scenario bench -Foreground -NoPictures
+# (-Foreground -NoPictures: as the launcher runs it, the game in front and no pictures saved). tools\gate\README.md,
+# "The launcher's Benchmark". A change to any line but a comment makes it another scenario (`build input=`): a
+# player's report then no longer compares with a run of the new one.
+name bench
+# A preset the release ships in saves\presets: the same place and time of the story on every PC. The player's
+# profile stays; the story's slots are the preset's for the run, and the player's are put back after it.
+save progress-70
+
+# Pinned: the picture and the work it takes. High end is the profile Auto picks with 12 GB of video memory and
+# 24 GB of RAM or more; the world detail is that profile's (the title's own, motion blur off).
+set Profile=High end
+set Console=Profile
+set RayTracing=Profile
+set DetailPreset=Profile
+set D_texture_detail=Profile
+set D_texture_streaming_quality=Profile
+set D_lod_scale=Profile
+set D_grass_lod=Profile
+set D_small_cull_threshold=Profile
+set D_directional_shadow_quality=Profile
+set D_reflection_quality=Profile
+set D_global_illumination_quality=Profile
+set D_volumetrics_quality=Profile
+set D_particle_quality=Profile
+set D_hair_gpu_memory_budget=Profile
+set D_rt_directional_shadows=Profile
+set D_rt_dynamic_shadows=Profile
+set D_motion_blur=Profile
+set D_upscaler_sharpening=Profile
+set D_exposure=Profile
+set D_fov_third_on_foot=Profile
+set D_fov_third_vehicle=Profile
+set D_fov_first_on_foot=Profile
+set D_fov_first_vehicle=Profile
+set D_film_grain=Profile
+set D_lens_flares=Profile
+set D_hdr_paper_white=Profile
+set D_hdr_peak_nits=Profile
+set Resolution=1080p
+set Upscaler=FSR
+set UpscaleQuality=Quality
+set FsrVersion=Auto
+set FrameRate=Uncapped
+set FrameGen=Off
+set AntiLag=Off
+set Window=Borderless
+set Ultrawide=Off
+set Hdr=Off
+set Vignette=Off
+set DepthOfField=Off
+set FirstPerson=Off
+set Ultimate=On
+set CrashFix=Auto
+set Compile=Smooth
+set CompileThreads=Auto
+set StreamBudget=Auto
+set CrashData=Off
+# Nothing of the player's added: no mods, no mod menu, no multiplayer, no overlay, no switches of their own.
+set Mods=Off
+set ModMenu=Off
+set Multiplayer=Off
+set Overlay=Off
+set Extra=
+# The run's own: straight into the game, and the mouse and keyboard do not turn the camera.
+set Intro=Skip
+set Controls=Controller only
+
+warmup 10
+
+segment spin 60
+0 stick r 0.6 0
