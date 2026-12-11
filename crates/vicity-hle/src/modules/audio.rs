@@ -897,26 +897,51 @@ fn decode(context: Context, voice: &mut Voice) -> bool {
 /// How often the decoder's run log line comes (while contexts are enabled).
 const SAY_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// The decoder thread's priority, from `VICITY_XMA_PRIORITY`: `normal` (the
-/// default), `above` or `highest`. On the console the decoder is hardware;
+/// The decoder thread's priority, from `VICITY_XMA_PRIORITY`: `normal`,
+/// `above` or `highest`; unset, it follows `VICITY_RECORD_PRIORITY` (below,
+/// [`decoder_choice`]). On the console the decoder is hardware;
 /// here it is a thread that fills the rings the title's mixer takes from.
 /// The mixer's reads never wait for decoding (the locks' text above), but a
 /// decoder that waits its turn for a processor leaves them fewer blocks to
 /// take; whether it ever does is what the run log's line is for
 /// ([`say_health`]). The switch is the test of it: above normal is over
 /// the layer's frame threads and the storage workers and under the title's
-/// task workers. Off by default: no log yet shows the decoder late, and a
-/// pass after a load fills every ring without a rest.
+/// task workers.
+///
+/// Unset (or empty), it follows `VICITY_RECORD_PRIORITY`
+/// (`placement::recording_on`): highest when the recording and frame threads
+/// are raised, normal otherwise. With them raised and the decoder left at
+/// normal, the decoder waited behind them as well as behind the title's task
+/// workers: its slow passes (over 4 ms) went from 2 to 6 to 26 to 32 in 20 s
+/// (spin, 9800X3D, no ring found empty). At highest it takes turns with them
+/// instead; a pass and its rest take under 2 ms on average (about 11,500
+/// passes in 20 s), so it holds a processor only briefly. Its slow passes
+/// in a minute-long spin run, the same PC and hour: 2 to 7 with both
+/// raised, 70 with only the recording threads raised, 30 to 55 with neither
+/// (two minutes of city: 2 to 4 with both, 17 to 69 with neither).
 fn set_decoder_priority() {
     use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
-    let Some((priority, name)) = decoder_priority(std::env::var("VICITY_XMA_PRIORITY").ok().as_deref()) else {
+    let value = std::env::var("VICITY_XMA_PRIORITY").ok();
+    let Some((priority, name, why)) = decoder_choice(value.as_deref(), super::placement::recording_on) else {
         return;
     };
     // SAFETY: a plain call on our own thread.
     if unsafe { SetThreadPriority(GetCurrentThread(), priority) } == 0 {
         tracing::warn!(error = %std::io::Error::last_os_error(), "XMA decoder: the host refused to raise the thread's priority");
     } else {
-        tracing::info!("XMA decoder: thread priority {name} (VICITY_XMA_PRIORITY: normal, above, highest)");
+        tracing::info!("XMA decoder: thread priority {name} ({why}; VICITY_XMA_PRIORITY: normal, above, highest)");
+    }
+}
+
+/// The decoder's priority, its name and why: `VICITY_XMA_PRIORITY`'s `value`
+/// when it has one ([`decoder_priority`]); unset or empty, highest when
+/// `recording_on` says the recording threads are raised, else as it is.
+fn decoder_choice(value: Option<&str>, recording_on: impl FnOnce() -> bool) -> Option<(i32, &'static str, &'static str)> {
+    use windows_sys::Win32::System::Threading::THREAD_PRIORITY_HIGHEST;
+    match value.filter(|v| !v.trim().is_empty()) {
+        Some(value) => decoder_priority(Some(value)).map(|(priority, name)| (priority, name, "VICITY_XMA_PRIORITY")),
+        None if recording_on() => Some((THREAD_PRIORITY_HIGHEST, "highest", "with the recording threads, VICITY_RECORD_PRIORITY")),
+        None => None,
     }
 }
 
@@ -969,8 +994,23 @@ fn say_health() {
 
 #[cfg(test)]
 mod decoder_priority_tests {
-    use super::decoder_priority;
+    use super::{decoder_choice, decoder_priority};
     use windows_sys::Win32::System::Threading::{THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST};
+
+    /// Unset or empty, the decoder follows the recording threads; a value
+    /// of its own wins either way, `normal` included.
+    #[test]
+    fn the_decoder_follows_the_recording_threads_unless_set() {
+        for unset in [None, Some(""), Some("  ")] {
+            assert_eq!(decoder_choice(unset, || true).map(|c| c.0), Some(THREAD_PRIORITY_HIGHEST), "{unset:?}");
+            assert_eq!(decoder_choice(unset, || false), None, "{unset:?}");
+        }
+        for normal in ["normal", "0", "off"] {
+            assert_eq!(decoder_choice(Some(normal), || true), None, "{normal}");
+        }
+        assert_eq!(decoder_choice(Some("above"), || true).map(|c| c.0), Some(THREAD_PRIORITY_ABOVE_NORMAL));
+        assert_eq!(decoder_choice(Some("highest"), || false).map(|c| c.0), Some(THREAD_PRIORITY_HIGHEST));
+    }
 
     #[test]
     fn the_decoder_keeps_its_priority_unless_asked() {

@@ -498,7 +498,7 @@ extern "system" fn title_start(start: *mut c_void) -> u32 {
 
 /// [`title_thread`] for a thread of the layer's that does a frame's work
 /// (`vicity_gpu::on_frame_thread`), also raised to the task workers' priority
-/// when `VICITY_RECORD_PRIORITY=1` is set ([`raise_frame_thread`]).
+/// when [`recording_on`] ([`raise_frame_thread`]).
 fn frame_thread() {
     bind(current_thread(), Side::Layer);
     raise_frame_thread();
@@ -506,7 +506,7 @@ fn frame_thread() {
 
 /// Raises the calling layer frame thread (relay, helper, lander, memory value
 /// watcher, shadow refresh workers, texture thread, frame pacer) to
-/// `THREAD_PRIORITY_HIGHEST` when `VICITY_RECORD_PRIORITY=1` is enabled, so
+/// `THREAD_PRIORITY_HIGHEST` when [`recording_on`] (`VICITY_RECORD_PRIORITY`), so
 /// the title's task workers do not preempt the render-to-present chain.
 fn raise_frame_thread() {
     if !raised(Kind::Frame, None, recording_on()) {
@@ -703,37 +703,100 @@ const PRIORITY_HIGHEST: i32 = 2;
 /// layer frame threads.
 static RAISED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
-/// `VICITY_RECORD_PRIORITY` unset: off. The source project's measured gain
-/// (the module's text, [`DENORMALS_FLUSH_DEFAULT`]) was for its render and
-/// recording threads raised; this switch also raises the layer's frame
-/// threads and not the render thread, which that gain does not cover.
-const RECORD_PRIORITY_DEFAULT: bool = false;
+/// `VICITY_RECORD_PRIORITY` unset: on when the title's threads have at least
+/// this many logical processors ([`title_processors`]), off with fewer. The
+/// title keeps about eight task workers at highest; with the recording and
+/// frame threads raised beside them, few processors leave the threads at
+/// normal level (the title's and the layer's) little time. vodka
+/// (GPL-3.0-or-later, `host.rs` `boost_mmcss_games`, `placement.rs`
+/// `title_priority_max`) raises its submit threads only above 12 logical
+/// processors for that reason. Measured here (Ryzen 7 9800X3D, the process
+/// held to the first N logical processors, spin, 2 gate pairs each, off
+/// against on): 16, median fps of the frames about +14%; 12, +18% with the
+/// 1% low +4.6 fps and frames over 25 ms from 67 to 367 down to 16 to 25;
+/// 8, +11% on the median but the 1% low -0.9 and the 0.1% low -3.2 fps,
+/// the starving this rule avoids. So 12 and more.
+const RECORD_PRIORITY_MIN_PROCESSORS: u32 = 12;
 
-/// What `VICITY_RECORD_PRIORITY` asks for: on for `1`, `on`, `true`.
-fn record_priority_from(value: Option<&str>) -> bool {
-    match value.map(str::trim) {
-        None => RECORD_PRIORITY_DEFAULT,
-        Some(v) => matches!(v, "1" | "on" | "ON" | "true" | "TRUE"),
+/// What `VICITY_RECORD_PRIORITY` asks for: `Some(true)` on (`1`, `on`,
+/// `true`, `yes`), `Some(false)` off (`0`, `off`, `false`, `no`), `None` the
+/// default rule (unset, empty, `auto`, or a value it does not know, which is
+/// said).
+fn record_priority_from(value: Option<&str>) -> Option<bool> {
+    let v = value.map(str::trim).unwrap_or("");
+    if ["1", "on", "true", "yes"].iter().any(|w| v.eq_ignore_ascii_case(w)) {
+        Some(true)
+    } else if ["0", "off", "false", "no"].iter().any(|w| v.eq_ignore_ascii_case(w)) {
+        Some(false)
+    } else {
+        None
     }
 }
 
-/// Opt-in priority boost for recording threads and layer frame threads
-/// (`VICITY_RECORD_PRIORITY=1`, off by default).
-fn recording_on() -> bool {
+/// The default rule: on with [`RECORD_PRIORITY_MIN_PROCESSORS`] or more.
+fn record_priority_default(processors: u32) -> bool {
+    processors >= RECORD_PRIORITY_MIN_PROCESSORS
+}
+
+/// The logical processors the title's threads run on: those they are bound
+/// to ([`bound_to`]), else the process's; 0 when the host would not say. A
+/// process whose threads are in more than one processor group (over 64
+/// processors) has no mask (0): then every active processor counts.
+fn title_processors() -> u32 {
+    /// `ALL_PROCESSOR_GROUPS`.
+    const ALL_GROUPS: u16 = 0xFFFF;
+    if let Some(mask) = bound_to() {
+        return mask.count_ones();
+    }
+    let process = host!("kernel32.dll", "GetCurrentProcess": extern "system" fn() -> *mut c_void)();
+    let get = host!("kernel32.dll", "GetProcessAffinityMask": extern "system" fn(*mut c_void, *mut usize, *mut usize) -> i32);
+    let (mut allowed, mut system) = (0usize, 0usize);
+    if get(process, &mut allowed, &mut system) == 0 {
+        return 0;
+    }
+    if allowed != 0 {
+        return allowed.count_ones();
+    }
+    host!("kernel32.dll", "GetActiveProcessorCount": extern "system" fn(u16) -> u32)(ALL_GROUPS)
+}
+
+/// Whether the recording threads and the layer's frame threads are raised
+/// to highest (`VICITY_RECORD_PRIORITY`: `1` on, `0` off, unset the default
+/// rule, [`RECORD_PRIORITY_MIN_PROCESSORS`]). Read once. The XMA decoder
+/// follows it (`audio.rs`, `set_decoder_priority`).
+pub(crate) fn recording_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = record_priority_from(std::env::var("VICITY_RECORD_PRIORITY").ok().as_deref());
-        if on {
-            tracing::info!(
-                "recording and frame threads: VICITY_RECORD_PRIORITY=1; raising to task workers' priority (highest)"
+        let value = std::env::var("VICITY_RECORD_PRIORITY").ok();
+        let asked = record_priority_from(value.as_deref());
+        if asked.is_none() && value.as_deref().is_some_and(|v| !v.trim().is_empty() && !v.trim().eq_ignore_ascii_case("auto")) {
+            tracing::warn!(
+                "thread settings: VICITY_RECORD_PRIORITY={} is none of 1 (on, true, yes), 0 (off, false, no) and \
+                 auto; the default rule is used",
+                value.as_deref().unwrap_or_default()
             );
         }
+        let processors = title_processors();
+        let on = asked.unwrap_or_else(|| record_priority_default(processors));
+        tracing::info!(
+            processors,
+            "recording and frame threads: {} ({})",
+            if on { "raised to the task workers' priority (highest)" } else { "as the title and the layer set them" },
+            match asked {
+                Some(true) => "VICITY_RECORD_PRIORITY=1".to_owned(),
+                Some(false) => "VICITY_RECORD_PRIORITY=0".to_owned(),
+                None => format!(
+                    "the default: on with {RECORD_PRIORITY_MIN_PROCESSORS} or more logical processors for the title's \
+                     threads, here {processors}; VICITY_RECORD_PRIORITY=0 turns it off, =1 on"
+                ),
+            }
+        );
         on
     })
 }
 
 /// Raises a thread placed strictly on the console's recording processors
-/// (8 to 12) to `THREAD_PRIORITY_HIGHEST` when `VICITY_RECORD_PRIORITY=1`.
+/// (8 to 12) to `THREAD_PRIORITY_HIGHEST` when [`recording_on`].
 /// On the console recording threads and task workers run on disjoint cores so
 /// their Windows priorities never collide; on a PC they share cores and
 /// highest-priority task workers preempt normal-priority recording threads.
@@ -1104,12 +1167,26 @@ mod thread_settings_tests {
 
     #[test]
     fn record_priority_switch_parses() {
-        assert_eq!(record_priority_from(None), RECORD_PRIORITY_DEFAULT);
-        for on in ["1", " on ", "ON", "true", "TRUE"] {
-            assert!(record_priority_from(Some(on)), "{on:?}");
+        for on in ["1", " on ", "ON", "true", "TRUE", "True", "yes"] {
+            assert_eq!(record_priority_from(Some(on)), Some(true), "{on:?}");
         }
-        for off in ["", "0", "off", "yes"] {
-            assert!(!record_priority_from(Some(off)), "{off:?}");
+        for off in ["0", " off", "OFF", "false", "FALSE", "no", "NO"] {
+            assert_eq!(record_priority_from(Some(off)), Some(false), "{off:?}");
+        }
+        for default in [None, Some(""), Some(" "), Some("auto"), Some("AUTO"), Some("disable"), Some("2")] {
+            assert_eq!(record_priority_from(default), None, "{default:?}");
+        }
+    }
+
+    /// Unset: on with enough processors for the title's threads, off with
+    /// fewer or when the host would not say (0).
+    #[test]
+    fn record_priority_default_by_processors() {
+        for few in [0, 1, 4, 6, 8, RECORD_PRIORITY_MIN_PROCESSORS - 1] {
+            assert!(!record_priority_default(few), "{few}");
+        }
+        for many in [RECORD_PRIORITY_MIN_PROCESSORS, 16, 24, 32, 64] {
+            assert!(record_priority_default(many), "{many}");
         }
     }
 
