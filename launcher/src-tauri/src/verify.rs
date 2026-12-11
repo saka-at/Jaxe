@@ -1082,7 +1082,8 @@ mod tests {
         let other = f.t.join("install");
         let v = unlisted(&other);
         assert!(
-            v.iter().any(|p| p == "vicity.ps1") && v.iter().any(|p| p == "ViCity/bin/vicity-engine.exe"),
+            v.iter().any(|p| p == "vicity.ps1")
+                && v.iter().any(|p| p == "ViCity/bin/vicity-engine.exe"),
             "{v:?}"
         );
     }

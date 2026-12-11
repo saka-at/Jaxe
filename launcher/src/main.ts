@@ -1351,11 +1351,11 @@ const SW_FALLBACK: Record<string, string> = { VICITY_OWNED_SLAB: "0" };
 /** Read when shown and when compared (the language can change while the window is open). */
 const NOT_SET = () => t("ui.switches.not_set");
 
-/** The engine's name of a switch typed as NAME, VICITY_NAME or VICITY_NAME (`Get-SwitchName`, `launch.rs` switch_name). */
+/** The engine's name of a switch typed as NAME, VICITY_NAME or JAXE_NAME (its name before the rename to ViCity) (`Get-SwitchName`, `launch.rs` switch_name). */
 function switchName(name: string): string | null {
   let n = name.toUpperCase();
-  if (n.startsWith("VICITY_")) n = n.slice(5);
-  else if (n.startsWith("VICITY_")) n = n.slice(7);
+  if (n.startsWith("VICITY_")) n = n.slice(7);
+  else if (n.startsWith("JAXE_")) n = n.slice(5);
   return n ? `VICITY_${n}` : null;
 }
 
@@ -1375,7 +1375,7 @@ async function switchesGuide() {
   const read = async () => { try { vals = await call<SwitchValues>("switch_values"); } catch { /* shown as not set */ } };
   await read();
   const hw = hwSwitches();
-  const shortOf = (n: string) => n.slice(5);
+  const shortOf = (n: string) => n.slice("VICITY_".length);
   const textOf = (r: SwitchRow) => switchText(r).replace(/\bVICITY_(?=[A-Z0-9])/g, "");
   const valOf = (env: Record<string, string>, n: string) => env[n] ?? SW_FALLBACK[n] ?? NOT_SET();
   let sel = -1;

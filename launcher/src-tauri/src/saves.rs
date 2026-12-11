@@ -579,6 +579,8 @@ fn other_data(root: &Path, title_id: &str, picked: &Path, local: Option<&Path>) 
     }
     if let Some(l) = local {
         cands.push(l.join("vicity").join("data").join(title_id));
+        // Its name before the rename to ViCity (an older install's, or one not moved yet).
+        cands.push(l.join("jaxe").join("data").join(title_id));
     }
     cands.into_iter().find(|c| {
         c.join("saves").is_dir() && fs::canonicalize(c).is_ok_and(|c| mine.as_ref() != Some(&c))

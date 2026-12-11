@@ -72,8 +72,8 @@ impl Dirs {
     pub fn new(root: &Path) -> Dirs {
         Dirs {
             root: root.to_path_buf(),
-            user: std::env::var_os("LOCALAPPDATA")
-                .map(|l| PathBuf::from(l).join("vicity").join("mods")),
+            // Taken over from `%LOCALAPPDATA%\jaxe\mods` by the engine's rule (`renamed`).
+            user: crate::renamed::local_item("mods"),
         }
     }
 

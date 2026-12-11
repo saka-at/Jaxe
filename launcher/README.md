@@ -21,9 +21,9 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   (point at a row). Rows that do nothing on this card are hidden (Anti-Lag 2, FSR version and the AMD crash fix on
   NVIDIA). A dot marks a setting changed from its default. Changes save by themselves. **Advanced switches**
   (System) takes the engine's switches as `NAME=value ; NAME=value`, a name alone (`CAPTION=detail`) or with
-  `VICITY_` or `VICITY_` before it, in any letter case; each reaches the engine as `VICITY_<NAME>`, the later of two
+  `JAXE_` or `VICITY_` before it, in any letter case; each reaches the engine as `VICITY_<NAME>`, the later of two
   spellings wins (`launch.rs` `switch`, `vicity.ps1` Get-SwitchName). Outside the launcher a variable needs a prefix:
-  the engine copies `VICITY_<NAME>` to `VICITY_<NAME>` when that is not set, and reads no names without one.
+  the engine copies `JAXE_<NAME>` to `VICITY_<NAME>` when that is not set, and reads no names without one.
   System's foot opens the **Switches guide** (every switch by its short name, with its stock value and the value the
   next Play passes, from `launch.rs`; Insert replaces an earlier entry of the same switch in any spelling) and the
   **Controls guide** (the classic launcher's controls and hotkeys, `src/guides.json` and the language tables).

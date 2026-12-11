@@ -18,8 +18,16 @@ use crate::fetch::R;
 use crate::hardware::Hardware;
 use crate::i18n::tr;
 
-/// The relay; `VICITY_REPORT_URL` points the launcher at another (a test relay).
+/// The relay; `VICITY_REPORT_URL` points the launcher at another (a test relay). (Its address is the Cloudflare
+/// account's, named before the rename to ViCity; it stays.)
 const REPORT_URL: &str = "https://vicity-report-relay.jaxe-reports.workers.dev/v1/report";
+
+/// The name the launcher gives the relay (its User-Agent, `<name>/<version>`), and the tester key's header.
+/// STILL THE NAMES FROM BEFORE THE RENAME TO VICITY, on purpose: the relay as deployed takes only these. The relay
+/// in `tools/report-relay` takes both; once it is deployed, these two lines switch to `vicity-launcher` and
+/// `X-ViCity-Tester` (and `vicity.ps1` `$RelayClient` / `$RelayTesterHeader` with them).
+const RELAY_CLIENT: &str = "jaxe-launcher";
+const RELAY_TESTER_HEADER: &str = "X-Jaxe-Tester";
 
 fn report_url() -> String {
     std::env::var("VICITY_REPORT_URL")
@@ -425,7 +433,7 @@ fn agent(version: &str) -> ureq::Agent {
         .timeout_global(Some(Duration::from_secs(25)))
         .http_status_as_error(false)
         // The relay only takes the launcher's own name with a version.
-        .user_agent(format!("jaxe-launcher/{version}"))
+        .user_agent(format!("{RELAY_CLIENT}/{version}"))
         .build()
         .new_agent()
 }
@@ -523,7 +531,7 @@ pub fn send(ctx: &Ctx, kind: &str, message: &str, with_logs: bool) -> Sent {
     );
     let key = ctx.tester_key.trim();
     if !key.is_empty() {
-        req = req.header("X-Jaxe-Tester", key);
+        req = req.header(RELAY_TESTER_HEADER, key);
     }
     let Ok(mut resp) = req.send(&body[..]) else {
         return out;
@@ -718,7 +726,8 @@ mod tests {
             "3323e60c2ea444de"
         );
         assert_eq!(
-            signature_of("panicked at 0x00007FF6A1B2C3D4 in vicity_gpu"),
+            // (A crate's name from before the rename to ViCity: the value was worked out for this text.)
+            signature_of("panicked at 0x00007FF6A1B2C3D4 in jaxe_gpu"),
             "b24f25038e61fe88"
         );
     }

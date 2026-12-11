@@ -10,12 +10,21 @@ mod hardware;
 mod i18n;
 mod launch;
 mod mods;
+mod names;
 mod pcsetup;
+/// The player's folder under its old name (`%LOCALAPPDATA%\jaxe`) taken over: the engine's own rule.
+#[allow(dead_code)]
+#[path = "../../../crates/vicity-core/src/renamed.rs"]
+mod renamed;
 mod reports;
 mod saves;
 mod settings;
 mod shaders;
 mod start;
+/// `JAXE_<NAME>` (a switch's name before the rename to ViCity) as `VICITY_<NAME>`: the engine's own rule.
+#[allow(dead_code)]
+#[path = "../../../crates/vicity-core/src/switches.rs"]
+mod switches;
 mod tools;
 mod tune;
 mod update;
@@ -439,8 +448,9 @@ async fn cache_info(dir: String) -> game::CacheInfo {
 
 /// The saved settings with their defaults, and the game's title id (from the saved or found game folder).
 fn saved(root: &Path) -> (launch::Settings, Option<String>) {
-    let s =
-        launch::Settings::from_entries(&settings::load(&root.join("vicity.ini")).unwrap_or_default());
+    let s = launch::Settings::from_entries(
+        &settings::load(&root.join("vicity.ini")).unwrap_or_default(),
+    );
     let dir = if s.get("GameDir").trim().is_empty() {
         game::guess_game_dir(root)
     } else {
@@ -1614,6 +1624,8 @@ fn tune_cli(app: &App, root: &Path, args: &[String]) -> i32 {
 }
 
 fn main() {
+    // Before anything reads a variable: the old names of the launcher's own (`JAXE_REPORT_URL`) too.
+    switches::apply();
     let app = App {
         root: game::find_root(),
         hardware: hardware::detect(),
@@ -1662,6 +1674,16 @@ fn main() {
             serde_json::to_string_pretty(&plan).unwrap_or_default()
         );
         return;
+    }
+    // An install from before the rename to ViCity: its settings, old programs and desktop shortcut under the new
+    // names (`names::migrate_install`), before anything reads them.
+    if let Some(root) = app.root.as_deref()
+        && names::is_install(root)
+    {
+        let m = names::migrate_install(root);
+        if m != names::Migrated::default() {
+            eprintln!("renamed: {m:?}");
+        }
     }
     // The language the settings name, for what the launcher says from here on (the window tells it again; `--info` and
     // `--plan` above stay English, for bug reports).

@@ -47,7 +47,8 @@ fn write_line(p: &Path, v: &str) -> std::io::Result<()> {
 /// script. Menyoo's dxgi.dll goes only where it is the launcher's copy.
 pub fn remove_old_mods(d: &Dirs) {
     let dll = d.bin.join("dxgi.dll");
-    let mark = d.bin.join("menyooStuff").join("vicity-copy.txt");
+    // Written by installs from before the rename to ViCity (its name stays).
+    let mark = d.bin.join("menyooStuff").join("jaxe-copy.txt");
     let have = fetch::sha256(&dll);
     let reference = if mark.is_file() {
         read_trim(&mark)

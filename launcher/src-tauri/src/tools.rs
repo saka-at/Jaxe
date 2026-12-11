@@ -119,7 +119,14 @@ fn own_file(root: &Path, to: &Path) -> bool {
         return false;
     };
     fs::canonicalize(parent).is_ok_and(|p| p == root)
-        && ["vicity.ini", "profiles.json", "vicity.ps1"].contains(&name.as_str())
+        && [
+            "vicity.ini",
+            "profiles.json",
+            "vicity.ps1",
+            "jaxe.ini",
+            "jaxe.ps1",
+        ]
+        .contains(&name.as_str())
 }
 
 /// Export Settings: the settings with a fixed list of choices (`keys`, the classic launcher's `$choices`), one

@@ -462,14 +462,14 @@ fn refresh_note(fg_pick: &str, rate: &str, switch: &str, hz: u32) -> Option<Stri
     )
 }
 
-/// The engine's name of an Advanced switch typed as `NAME`, `VICITY_NAME` or `VICITY_NAME`, in any letter case:
-/// `VICITY_NAME` (`Get-SwitchName`). The field passes no other variable through, so every name gets the prefix.
-/// None for a prefix with nothing after it.
+/// The engine's name of an Advanced switch typed as `NAME`, `VICITY_NAME` or `JAXE_NAME` (its name before the
+/// rename to ViCity), in any letter case: `VICITY_NAME` (`Get-SwitchName`). The field passes no other variable
+/// through, so every name gets the prefix. None for a prefix with nothing after it.
 pub fn switch_name(k: &str) -> Option<String> {
     let k = k.to_ascii_uppercase();
     let rest = k
         .strip_prefix("VICITY_")
-        .or_else(|| k.strip_prefix("VICITY_"))
+        .or_else(|| k.strip_prefix("JAXE_"))
         .unwrap_or(&k);
     (!rest.is_empty()).then(|| format!("VICITY_{rest}"))
 }
@@ -1090,7 +1090,10 @@ mod tests {
             &hw("NVIDIA GeForce RTX 5050", "Other", true, 8, 16, 12),
             &settings(&[
                 ("StreamBudget", "4000 MB"),
-                ("Extra", "VICITY_FOO=1 ; VICITY_COOP=1;VICITY_CARD_BUDGET_MB=7000"),
+                (
+                    "Extra",
+                    "VICITY_FOO=1 ; VICITY_COOP=1;VICITY_CARD_BUDGET_MB=7000",
+                ),
             ]),
             &Ctx::default(),
         );
@@ -1191,7 +1194,10 @@ mod tests {
         );
         // An Advanced switch gives its own.
         assert_eq!(
-            note(&[("Profile", "High end"), ("Extra", "VICITY_CAPTION_NOTE=Mine")]),
+            note(&[
+                ("Profile", "High end"),
+                ("Extra", "VICITY_CAPTION_NOTE=Mine")
+            ]),
             "Mine"
         );
         assert_eq!(
@@ -1208,7 +1214,8 @@ mod tests {
         for extra in [
             "CAPTION=detail",
             "VICITY_CAPTION=detail",
-            "VICITY_CAPTION=detail",
+            "JAXE_CAPTION=detail",
+            "Jaxe_Caption=detail",
             " caption= detail ",
             "Vicity_Caption=detail",
         ] {
@@ -1220,18 +1227,21 @@ mod tests {
             );
         }
         // The later of two spellings wins.
-        let e = env("CAPTION=one; VICITY_CAPTION=two ;vicity_caption=three");
+        let e = env("CAPTION=one; VICITY_CAPTION=two ;jaxe_caption=three");
         assert_eq!(e.get("VICITY_CAPTION"), Some("three"));
-        assert_eq!(e.0.iter().filter(|(k, _)| is(k, "VICITY_CAPTION")).count(), 1);
+        assert_eq!(
+            e.0.iter().filter(|(k, _)| is(k, "VICITY_CAPTION")).count(),
+            1
+        );
         // Over the launcher's own value, in any spelling.
         assert_eq!(env("AMBIENT=0.5").get("VICITY_AMBIENT"), Some("0.5"));
         assert_eq!(env("upscaler=xess").get("VICITY_UPSCALER"), Some("xess"));
         // One prefix is taken off, not two; a prefix alone or a name that is not one is dropped.
-        assert_eq!(env("VICITY_VICITY_X=1").get("VICITY_VICITY_X"), Some("1"));
-        assert_eq!(env("VICITY_VICITY_X=1").get("VICITY_VICITY_X"), Some("1"));
+        assert_eq!(env("JAXE_VICITY_X=1").get("VICITY_VICITY_X"), Some("1"));
+        assert_eq!(env("VICITY_JAXE_X=1").get("VICITY_JAXE_X"), Some("1"));
         for bad in [
             "VICITY_=1",
-            "VICITY_=1",
+            "JAXE_=1",
             "=1",
             "A B=1",
             "A-B=1",

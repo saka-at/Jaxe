@@ -54,8 +54,17 @@ const MAX_PACKAGE: u64 = 4 << 30;
 const MAX_UNPACKED: u64 = 16 << 30;
 const MAX_ENTRIES: usize = 200_000;
 const MAX_SUMS: u64 = 64 << 10;
-/// Top-level names kept when the install has them: the player's settings, saves, mods, caches and logs.
-const KEEP: &[&str] = &["vicity.ini", "data", "mods", "cache", "logs", "ultrawide"];
+/// Top-level names kept when the install has them: the player's settings (by either name: `jaxe.ini` is theirs
+/// from before the rename to ViCity), saves, mods, caches and logs.
+const KEEP: &[&str] = &[
+    "vicity.ini",
+    "jaxe.ini",
+    "data",
+    "mods",
+    "cache",
+    "logs",
+    "ultrawide",
+];
 /// The updater's own folder in the install: download, unpacked package, previous files, journal.
 pub const WORK: &str = ".vicity-update";
 const JOURNAL: &str = "journal.json";
@@ -517,9 +526,10 @@ pub fn unpack(zip: &Path, to: &Path) -> R<()> {
     Ok(())
 }
 
-/// The unpacked package's own folder: the one with `vicity.ps1`, at its top or one folder down.
+/// The unpacked package's own folder: the one with `vicity.ps1` (or `jaxe.ps1`, a package from before the rename
+/// to ViCity: `names::is_install`), at its top or one folder down.
 fn package_root(dir: &Path) -> R<PathBuf> {
-    if dir.join("vicity.ps1").is_file() {
+    if crate::names::is_install(dir) {
         return Ok(dir.to_path_buf());
     }
     let subs: Vec<PathBuf> = fs::read_dir(dir)
@@ -527,7 +537,7 @@ fn package_root(dir: &Path) -> R<PathBuf> {
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .map(|e| e.path())
-        .filter(|d| d.join("vicity.ps1").is_file())
+        .filter(|d| crate::names::is_install(d))
         .collect();
     match subs.as_slice() {
         [one] => Ok(one.clone()),
@@ -553,6 +563,10 @@ pub struct Journal {
     pub added: Vec<String>,
     /// Folders the package made, outermost first.
     pub dirs: Vec<String>,
+    /// Old program files the package's put out of service (`names::OLD_PROGRAM`, from before the rename to
+    /// ViCity): moved into `.vicity-update\previous` like the replaced ones.
+    #[serde(default)]
+    pub retired: Vec<String>,
 }
 
 fn work(root: &Path) -> PathBuf {
@@ -642,7 +656,24 @@ pub fn plan(pkg: &Path, root: &Path, from: &str, to: &str) -> R<Journal> {
     if j.replaced.is_empty() && j.added.is_empty() {
         return Err(tr!("update.nothing"));
     }
+    j.retired = retired(pkg, root);
     Ok(j)
+}
+
+/// The old program files (`names::OLD_PROGRAM`) the install has whose successor it has, or the package brings,
+/// and the package does not bring itself. `jaxe.ps1` stays while a desktop shortcut starts it (`names::shortcut`).
+fn retired(pkg: &Path, root: &Path) -> Vec<String> {
+    let shortcut = crate::names::shortcut::starts_old_script(&crate::reports::desktop(), root);
+    crate::names::OLD_PROGRAM
+        .iter()
+        .filter(|(old, new)| {
+            fs::symlink_metadata(root.join(old)).is_ok_and(|m| m.is_file())
+                && fs::symlink_metadata(pkg.join(old)).is_err()
+                && (pkg.join(new).is_file() || root.join(new).is_file())
+                && !(*old == crate::names::OLD_SCRIPT && shortcut)
+        })
+        .map(|(old, _)| old.replace('\\', std::path::MAIN_SEPARATOR_STR))
+        .collect()
 }
 
 /// Moves `from` to `to` (its folder made); a copy where a move cannot be done.
@@ -692,6 +723,10 @@ pub fn apply(root: &Path, pkg: &Path, j: &mut Journal) -> R<()> {
         }
         for rel in &j.added {
             move_file(&pkg.join(rel), &root.join(rel)).map_err(|e| format!("{rel}: {e}"))?;
+        }
+        for rel in &j.retired {
+            move_file(&root.join(rel), &prev.join(rel))
+                .map_err(|e| tr!("update.not_replaced", file = rel, error = e))?;
         }
         Ok(())
     })();
@@ -748,6 +783,15 @@ pub fn rollback(root: &Path) -> R<()> {
         }
         let r = discard(root, rel).and_then(|()| move_file(&old, &root.join(rel)));
         if let Err(e) = r {
+            failed.push(format!("{rel}: {e}"));
+        }
+    }
+    for rel in &j.retired {
+        let old = prev.join(rel);
+        if fs::symlink_metadata(&old).is_err() || fs::symlink_metadata(root.join(rel)).is_ok() {
+            continue;
+        }
+        if let Err(e) = move_file(&old, &root.join(rel)) {
             failed.push(format!("{rel}: {e}"));
         }
     }
@@ -1236,8 +1280,8 @@ mod tests {
             j.replaced,
             vec![
                 "bin\\vicity-engine.exe".replace('\\', std::path::MAIN_SEPARATOR_STR),
-                "vicity.ps1".into(),
-                "version.txt".into()
+                "version.txt".into(),
+                "vicity.ps1".into()
             ]
         );
         assert_eq!(j.dirs, vec!["shaders".to_owned()]);
@@ -1310,6 +1354,70 @@ mod tests {
         assert!(read_journal(&root).is_none());
         assert!(!work(&root).join("previous").exists());
         assert_eq!(fs::read_to_string(root.join("vicity.ps1")).unwrap(), "new");
+    }
+
+    /// An install from before the rename to ViCity (its programs and settings under the old names) updated: the
+    /// old programs go with the update (and come back with Go back), the settings stay.
+    #[test]
+    fn an_old_named_install_is_left_with_the_new_programs_only() {
+        let t = TempDir::new("updtest-renamed").unwrap();
+        let root = t.join("install");
+        let w = |p: &str, s: &str| {
+            let p = root.join(p);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, s).unwrap();
+        };
+        w("jaxe.ps1", "old ps");
+        w("jaxe.ico", "old ico");
+        w("jaxe Launcher.cmd", "old cmd");
+        w("bin/jaxe.exe", "old exe");
+        w("jaxe.ini", "Profile=Ultra");
+        w("vicity.exe", "old launcher");
+        let pkg = t.join("pkg");
+        fs::create_dir_all(pkg.join("bin")).unwrap();
+        for (f, s) in [
+            ("vicity.ps1", "new ps"),
+            ("vicity.ico", "new ico"),
+            ("vicity.exe", "new launcher"),
+            ("bin/vicity-engine.exe", "new exe"),
+        ] {
+            fs::write(pkg.join(f), s).unwrap();
+        }
+        // A package of either age is found by its script.
+        assert_eq!(package_root(&pkg).unwrap(), pkg);
+        assert_eq!(package_root(&root).unwrap(), root);
+        let mut j = plan(&pkg, &root, "2026.12.09.3", "2026.12.11.1").unwrap();
+        let sep = |p: &str| p.replace('/', std::path::MAIN_SEPARATOR_STR);
+        // `jaxe Launcher.cmd` has no successor in the package or the install: it stays.
+        assert_eq!(
+            j.retired,
+            vec![sep("bin/jaxe.exe"), "jaxe.ps1".into(), "jaxe.ico".into()]
+        );
+        apply(&root, &pkg, &mut j).unwrap();
+        for old in ["bin/jaxe.exe", "jaxe.ps1", "jaxe.ico"] {
+            assert!(!root.join(old).exists(), "{old}");
+        }
+        assert!(root.join("jaxe Launcher.cmd").is_file());
+        assert_eq!(
+            fs::read_to_string(root.join("bin/vicity-engine.exe")).unwrap(),
+            "new exe"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("jaxe.ini")).unwrap(),
+            "Profile=Ultra"
+        );
+        // Go back: the old programs are back where they were.
+        rollback(&root).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("bin/jaxe.exe")).unwrap(),
+            "old exe"
+        );
+        assert_eq!(fs::read_to_string(root.join("jaxe.ps1")).unwrap(), "old ps");
+        assert_eq!(
+            fs::read_to_string(root.join("vicity.exe")).unwrap(),
+            "old launcher"
+        );
+        assert!(!root.join("bin/vicity-engine.exe").exists());
     }
 
     /// The release source answers (network; reads the newest release, downloads nothing):

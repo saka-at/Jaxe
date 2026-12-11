@@ -57,9 +57,9 @@ $opts = [ordered]@{
     Theme = 'Purple', 'Red', 'Midnight', 'Santos', 'Gold', 'Synth', 'Slate', 'Nope'
     Extra = '', '', '', 'VICITY_FOO=1', 'VICITY_COOP=1; VICITY_FRAME_RATE=90', ' VICITY_CARD_BUDGET_MB=7000 ;VICITY_UPSCALER=xess', 'vicity_lower=a b ;NOTVICITY=1;VICITY_=2', 'VICITY_FG_REFRESH_CAP=0', 'VICITY_FG_REFRESH_CAP=off; VICITY_FRAME_RATE=30', 'VICITY_FRAME_RATE=+45', 'VICITY_FRAME_RATE=00060 ;VICITY_FG_REFRESH_CAP=FALSE', 'VICITY_CAPTION_NOTE=My own; VICITY_CAPTION=detail', ' VICITY_CAPTION_NOTE= ',
         # The three spellings of a switch (any letter case; the later wins), the card budget in each, and names dropped.
-        'CAPTION=detail', 'VICITY_CAPTION=detail', 'caption_note=Mine ; Vicity_Caption=a;VICITY_CAPTION=b ;caption=c', 'AMBIENT=0.5; vicity_rt=off',
-        'upscaler=xess;VICITY_UPSCALER_SCALE=0.5', 'frame_rate=45 ;FG_REFRESH_CAP=0', 'card_budget_mb=6000; VICITY_CARD_BUDGET_MB=7000', 'VICITY_CARD_BUDGET_MB=x;CARD_BUDGET_MB=5000',
-        'VICITY_VICITY_X=1;VICITY_VICITY_Y=2;vicity_=3;A-B=4; X Y=5;COOP=1;caption =z', 'VICITY_CAPTION_NOTE=Mine;VICITY_CAPTION_NOTE=Yours'
+        'CAPTION=detail', 'JAXE_CAPTION=detail', 'caption_note=Mine ; Jaxe_Caption=a;VICITY_CAPTION=b ;caption=c', 'AMBIENT=0.5; jaxe_rt=off',
+        'upscaler=xess;JAXE_UPSCALER_SCALE=0.5', 'frame_rate=45 ;FG_REFRESH_CAP=0', 'card_budget_mb=6000; JAXE_CARD_BUDGET_MB=7000', 'VICITY_CARD_BUDGET_MB=x;CARD_BUDGET_MB=5000',
+        'JAXE_VICITY_X=1;VICITY_JAXE_Y=2;jaxe_=3;A-B=4; X Y=5;COOP=1;caption =z', 'JAXE_CAPTION_NOTE=Mine;VICITY_CAPTION_NOTE=Yours'
     D_texture_detail = 'Profile', 'full', '1 level down', ([char]0x2605 + ' full')
     D_lod_scale = 'Profile', '0.5', '1.5'
     D_global_illumination_quality = 'Profile', 'low', 'high'

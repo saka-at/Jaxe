@@ -472,11 +472,11 @@ fn fall_back_fsr_fg(p: &mut Plan, hw: &Hardware) {
 
 /// The engine to start: `bin\vicity-engine.exe`, with a newer build put beside it while the game ran taken in first.
 pub(crate) fn engine_exe(d: &Dirs, warnings: &mut Vec<String>) -> R<PathBuf> {
-    let exe = d.bin.join("vicity-engine.exe");
+    let exe = d.bin.join(crate::names::ENGINE_EXE);
     // Downloaded files carry Windows' "from the internet" mark: a marked vicity-engine.exe asks before it starts.
     fetch_unblock(d);
     // A newer build put beside the exe while the game ran takes its place now.
-    let new = d.bin.join("vicity-engine.exe.new");
+    let new = d.bin.join(format!("{}.new", crate::names::ENGINE_EXE));
     if new.is_file()
         && let Err(e) = fs::rename(&new, &exe)
     {
@@ -736,7 +736,7 @@ pub fn start_with(inp: &Input, say: &dyn Fn(&str), opts: &Opts) -> R<(Started, C
 }
 
 /// The engine's environment: the install's folders, then the plan's (an empty value takes one away). None of
-/// this process's own VICITY_ or VICITY_ variables go with it (`clear_vicity_env`).
+/// this process's own VICITY_ or JAXE_ variables go with it (`clear_vicity_env`).
 pub(crate) fn engine_env(
     root: &Path,
     d: &Dirs,
@@ -774,12 +774,13 @@ pub(crate) fn engine_env(
     env
 }
 
-/// Takes this process's VICITY_ and VICITY_ variables away from a command (the plan sets the engine's own; the engine
-/// takes `VICITY_<NAME>` as `VICITY_<NAME>`). A gate run's `VICITY_GATE_` ones stay, as `vicity.ps1` keeps them.
+/// Takes this process's VICITY_ and JAXE_ variables away from a command (the plan sets the engine's own; the engine
+/// takes `JAXE_<NAME>`, the name before the rename to ViCity, as `VICITY_<NAME>`). A gate run's `VICITY_GATE_` ones
+/// stay, as `vicity.ps1` keeps them.
 pub(crate) fn clear_vicity_env(cmd: &mut Command) {
     for (k, _) in std::env::vars_os() {
         let k_up = k.to_string_lossy().to_ascii_uppercase();
-        if k_up.starts_with("VICITY_")
+        if k_up.starts_with("JAXE_")
             || (k_up.starts_with("VICITY_") && !k_up.starts_with("VICITY_GATE_"))
         {
             cmd.env_remove(&k);
