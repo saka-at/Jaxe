@@ -420,8 +420,28 @@ fn vignette_status(off: bool) -> Option<&'static str> {
 /// Writes the file's text, through a new file put in its place.
 fn save(path: &Path, text: &str) -> std::io::Result<()> {
     let new = path.with_extension("ini.new");
-    std::fs::write(&new, text)?;
-    std::fs::rename(&new, path)
+    // Tried up to 5 times, 50 ms apart: a launcher reading the file as it is replaced, or an antivirus holding it,
+    // made a change in F10 not saved. Ported from Jaxe v2026.12.10.1 (its F10 work, which upstream's notes thank
+    // DexterZoo for). The callers hold the settings' lock (the input poll waits for it): after a save that failed
+    // every try (a read-only file, a folder it may not write), the next tries once, until one succeeds.
+    static FAILING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let most = if FAILING.load(std::sync::atomic::Ordering::Relaxed) { 1 } else { 5 };
+    let mut tries = 0;
+    loop {
+        let done = std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, path));
+        tries += 1;
+        match done {
+            Ok(()) => {
+                FAILING.store(false, std::sync::atomic::Ordering::Relaxed);
+                return Ok(());
+            }
+            Err(e) if tries >= most => {
+                FAILING.store(true, std::sync::atomic::Ordering::Relaxed);
+                return Err(e);
+            }
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
+    }
 }
 
 /// Reads the settings file at `path`, writing it with its defaults first
