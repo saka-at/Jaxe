@@ -872,6 +872,7 @@
   "ui.bench.issue.device_lost": "显卡丢失（设备丢失）。",
   "ui.bench.issue.crashed": "游戏崩溃或自行关闭。",
   "ui.bench.issue.shaders": "测量时仍在编译着色器。",
+  "ui.bench.issue.short": "城市仍在加载：只测到了不到 90% 的场景。",
   "ui.bench.issue.touched": "测量时使用了手柄。",
   "ui.bench.issue.verdict": "本次运行未通过检查（见报告文件）。",
   "ui.bench.pc": "这台电脑",

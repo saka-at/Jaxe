@@ -872,6 +872,7 @@
   "ui.bench.issue.device_lost": "Se perdió la tarjeta gráfica (pérdida del dispositivo).",
   "ui.bench.issue.crashed": "El juego se bloqueó o se cerró solo.",
   "ui.bench.issue.shaders": "Todavía se compilaban shaders durante la medición.",
+  "ui.bench.issue.short": "La ciudad aún estaba cargando: se pudo medir menos del 90 % de la escena.",
   "ui.bench.issue.touched": "Se usó el mando durante la medición.",
   "ui.bench.issue.verdict": "La ejecución no superó las comprobaciones (mira el archivo del informe).",
   "ui.bench.pc": "Este PC",

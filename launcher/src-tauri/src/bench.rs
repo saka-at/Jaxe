@@ -49,6 +49,10 @@ const STALL_STOP_S: f64 = 30.0;
 pub const COLD_SECONDS: usize = 2;
 /// Runs of a pass at most (the second only when the first still compiled shaders).
 pub const ATTEMPTS: u32 = 2;
+/// Under this share of the scene's seconds measured (the gate's board leaves out seconds under 1000 draws a frame),
+/// the city was still streaming in: a first run after the PC started, or after other games, often sees a thinner
+/// city (fewer draws, more fps) than every run after it.
+pub const SHORT_SHARE: f64 = 0.9;
 /// The card busy this share of the time or more (by its own clock): the card holds the frame rate.
 pub const GPU_BOUND_PCT: f64 = 90.0;
 /// Without the card's busy share: the card's time this share of the frame's or more.
@@ -1092,7 +1096,7 @@ pub fn figures(s: &report::Summary, j: &Value) -> Option<Figures> {
 }
 
 /// Why a pass's numbers are not to be compared (codes; the window and the report file word them).
-pub fn issues(f: Option<&Figures>, stopped: bool) -> Vec<&'static str> {
+pub fn issues(f: Option<&Figures>, stopped: bool, nominal: f64) -> Vec<&'static str> {
     let mut v = Vec::new();
     if stopped {
         v.push("stopped");
@@ -1112,6 +1116,9 @@ pub fn issues(f: Option<&Figures>, stopped: bool) -> Vec<&'static str> {
     if f.shader_seconds > COLD_SECONDS {
         v.push("shaders");
     }
+    if f.seconds < nominal * SHORT_SHARE {
+        v.push("short");
+    }
     if f.touched {
         v.push("touched");
     }
@@ -1130,6 +1137,7 @@ pub fn issue_text(code: &str) -> &'static str {
         "device_lost" => "the graphics card was lost (device loss)",
         "crashed" => "the game crashed or ended by itself",
         "shaders" => "shaders were still being compiled during the measurement",
+        "short" => "the city was still loading: under 90% of the scene could be measured",
         "touched" => "the pad was used during the measurement",
         "verdict" => "the run did not pass the gate's checks",
         _ => "?",
@@ -1691,13 +1699,15 @@ pub fn run(cx: &Ctx, yours: bool, on: &dyn Fn(&Progress)) -> R<Report> {
                             .unwrap_or_default();
                     }
                     let f = if run.stopped { None } else { figures(&s, &j) };
-                    rep.issues = issues(f.as_ref(), run.stopped);
+                    rep.issues = issues(f.as_ref(), run.stopped, sc.nominal());
                     rep.comparable = rep.issues.is_empty();
                     rep.played_with = run.started.summary.clone();
                     rep.settings = run.settings;
                     rep.figures = f;
                     rep.summary = Some(j);
-                    let cold = rep.issues == ["shaders"];
+                    // Still compiling or still loading: the next run finds both done.
+                    let cold = !rep.issues.is_empty()
+                        && rep.issues.iter().all(|c| matches!(*c, "shaders" | "short"));
                     let stop_now = run.stopped;
                     out.push(rep);
                     if stop_now {
@@ -1705,7 +1715,7 @@ pub fn run(cx: &Ctx, yours: bool, on: &dyn Fn(&Progress)) -> R<Report> {
                         break 'passes;
                     }
                     if cold && attempt < ATTEMPTS {
-                        // The first run compiled what it drew: the pass again, the earlier one left out.
+                        // The first run compiled or loaded what it drew: the pass again, the earlier one left out.
                         out.pop();
                         continue;
                     }
@@ -2052,7 +2062,7 @@ mod tests {
         assert_eq!(f.ram_mb, Some(7000.0));
         assert!(!f.device_lost && !f.crashed && !f.touched);
         assert_eq!(f.shader_seconds, 0);
-        assert!(issues(Some(&f), false).is_empty());
+        assert!(issues(Some(&f), false, 60.0).is_empty());
         // The same as the gate's own report of the same log (`vicity-gate report`): one judge.
         let again = summarise(&log, Some(&csv), 60.0);
         assert_eq!(summary_json(&again), j);
@@ -2081,7 +2091,14 @@ mod tests {
         );
         let f = figures(&s, &summary_json(&s)).unwrap();
         assert_eq!(f.shader_seconds, 5);
-        assert_eq!(issues(Some(&f), false), ["shaders"]);
+        assert_eq!(issues(Some(&f), false, 60.0), ["shaders"]);
+        // A city still streaming in: the board left a third of the scene out.
+        let mut thin = f.clone();
+        thin.shader_seconds = 0;
+        thin.seconds = 38.0;
+        assert_eq!(issues(Some(&thin), false, 60.0), ["short"]);
+        thin.seconds = 58.0;
+        assert!(issues(Some(&thin), false, 60.0).is_empty());
         let log = made_up_log(
             17.5,
             &[(
@@ -2092,7 +2109,7 @@ mod tests {
         let s = summarise(&log, Some(&made_up_perf(98.0, None)), 60.0);
         let f = figures(&s, &summary_json(&s)).unwrap();
         assert!(f.touched);
-        assert!(issues(Some(&f), false).contains(&"touched"));
+        assert!(issues(Some(&f), false, 60.0).contains(&"touched"));
         let log = made_up_log(
             17.5,
             &[(
@@ -2103,9 +2120,9 @@ mod tests {
         let s = summarise(&log, Some(&made_up_perf(98.0, None)), 60.0);
         let f = figures(&s, &summary_json(&s)).unwrap();
         assert!(f.device_lost);
-        assert!(issues(Some(&f), false).contains(&"device_lost"));
-        assert_eq!(issues(None, true), ["stopped"]);
-        assert_eq!(issues(None, false), ["no_frames"]);
+        assert!(issues(Some(&f), false, 60.0).contains(&"device_lost"));
+        assert_eq!(issues(None, true, 60.0), ["stopped"]);
+        assert_eq!(issues(None, false, 60.0), ["no_frames"]);
     }
 
     #[test]

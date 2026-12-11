@@ -872,6 +872,7 @@
   "ui.bench.issue.device_lost": "La carte graphique a été perdue (perte du périphérique).",
   "ui.bench.issue.crashed": "Le jeu a planté ou s'est fermé tout seul.",
   "ui.bench.issue.shaders": "Des shaders étaient encore compilés pendant la mesure.",
+  "ui.bench.issue.short": "La ville était encore en chargement : moins de 90 % de la scène a pu être mesurée.",
   "ui.bench.issue.touched": "La manette a été utilisée pendant la mesure.",
   "ui.bench.issue.verdict": "Le passage n'a pas réussi les vérifications (voir le fichier du rapport).",
   "ui.bench.pc": "Ce PC",

@@ -872,6 +872,7 @@
   "ui.bench.issue.device_lost": "Die Grafikkarte ging verloren (Geräteverlust).",
   "ui.bench.issue.crashed": "Das Spiel ist abgestürzt oder hat sich selbst geschlossen.",
   "ui.bench.issue.shaders": "Während der Messung wurden noch Shader kompiliert.",
+  "ui.bench.issue.short": "Die Stadt lud noch: Weniger als 90 % der Szene ließen sich messen.",
   "ui.bench.issue.touched": "Während der Messung wurde der Controller benutzt.",
   "ui.bench.issue.verdict": "Der Lauf hat die Prüfungen nicht bestanden (siehe Berichtsdatei).",
   "ui.bench.pc": "Dieser PC",

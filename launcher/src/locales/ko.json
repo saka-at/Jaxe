@@ -872,6 +872,7 @@
   "ui.bench.issue.device_lost": "그래픽 카드를 잃었습니다 (장치 손실).",
   "ui.bench.issue.crashed": "게임이 충돌했거나 스스로 닫혔습니다.",
   "ui.bench.issue.shaders": "측정하는 동안 셰이더를 아직 컴파일하고 있었습니다.",
+  "ui.bench.issue.short": "도시가 아직 로딩 중이었습니다. 장면의 90% 미만만 측정할 수 있었습니다.",
   "ui.bench.issue.touched": "측정하는 동안 컨트롤러를 사용했습니다.",
   "ui.bench.issue.verdict": "실행이 검사를 통과하지 못했습니다 (보고서 파일 참고).",
   "ui.bench.pc": "이 PC",

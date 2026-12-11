@@ -872,6 +872,7 @@
   "ui.bench.issue.device_lost": "顯示卡遺失（裝置遺失）。",
   "ui.bench.issue.crashed": "遊戲當機或自行關閉。",
   "ui.bench.issue.shaders": "測量時仍在編譯著色器。",
+  "ui.bench.issue.short": "城市仍在載入：只測到了不到 90% 的場景。",
   "ui.bench.issue.touched": "測量時使用了控制器。",
   "ui.bench.issue.verdict": "本次執行未通過檢查（見報告檔案）。",
   "ui.bench.pc": "這台電腦",

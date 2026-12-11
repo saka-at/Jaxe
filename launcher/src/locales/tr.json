@@ -872,6 +872,7 @@
   "ui.bench.issue.device_lost": "Ekran kartı kaybedildi (aygıt kaybı).",
   "ui.bench.issue.crashed": "Oyun çöktü ya da kendi kendine kapandı.",
   "ui.bench.issue.shaders": "Ölçüm sırasında hâlâ shader derleniyordu.",
+  "ui.bench.issue.short": "Şehir hâlâ yükleniyordu: sahnenin %90'ından azı ölçülebildi.",
   "ui.bench.issue.touched": "Ölçüm sırasında kumanda kullanıldı.",
   "ui.bench.issue.verdict": "Çalıştırma denetimleri geçemedi (rapor dosyasına bak).",
   "ui.bench.pc": "Bu PC",

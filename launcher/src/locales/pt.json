@@ -872,6 +872,7 @@
   "ui.bench.issue.device_lost": "A placa de vídeo foi perdida (perda do dispositivo).",
   "ui.bench.issue.crashed": "O jogo travou ou fechou sozinho.",
   "ui.bench.issue.shaders": "Ainda havia shaders sendo compilados durante a medição.",
+  "ui.bench.issue.short": "A cidade ainda estava carregando: menos de 90% da cena pôde ser medida.",
   "ui.bench.issue.touched": "O controle foi usado durante a medição.",
   "ui.bench.issue.verdict": "A execução não passou nas verificações (veja o arquivo do relatório).",
   "ui.bench.pc": "Este PC",

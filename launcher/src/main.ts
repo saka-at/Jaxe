@@ -2451,6 +2451,7 @@ function benchIssue(code: string): string {
     case "device_lost": return t("ui.bench.issue.device_lost");
     case "crashed": return t("ui.bench.issue.crashed");
     case "shaders": return t("ui.bench.issue.shaders");
+    case "short": return t("ui.bench.issue.short");
     case "touched": return t("ui.bench.issue.touched");
     case "verdict": return t("ui.bench.issue.verdict");
     default: return t("ui.bench.issue.no_frames");

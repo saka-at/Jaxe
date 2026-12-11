@@ -872,6 +872,7 @@
   "ui.bench.issue.device_lost": "グラフィックカードが失われました（デバイスロスト）。",
   "ui.bench.issue.crashed": "ゲームがクラッシュしたか、自分で終了しました。",
   "ui.bench.issue.shaders": "計測中にまだシェーダーをコンパイルしていました。",
+  "ui.bench.issue.short": "街の読み込みがまだ続いていました。シーンの 90% 未満しか計測できませんでした。",
   "ui.bench.issue.touched": "計測中にコントローラーが操作されました。",
   "ui.bench.issue.verdict": "実行がチェックに通りませんでした（レポートファイルを参照）。",
   "ui.bench.pc": "この PC",

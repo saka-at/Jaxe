@@ -872,6 +872,7 @@
   "ui.bench.issue.device_lost": "The graphics card was lost (device loss).",
   "ui.bench.issue.crashed": "The game crashed or closed by itself.",
   "ui.bench.issue.shaders": "Shaders were still being compiled while it measured.",
+  "ui.bench.issue.short": "The city was still loading: less than 90% of the scene could be measured.",
   "ui.bench.issue.touched": "The controller was used while it measured.",
   "ui.bench.issue.verdict": "The run did not pass the checks (see the report file).",
   "ui.bench.pc": "This PC",
