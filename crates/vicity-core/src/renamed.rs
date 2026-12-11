@@ -99,15 +99,20 @@ pub fn user_item(base: &Path, item: &str) -> PathBuf {
     // Not moved: another program may have taken it meanwhile; else the old one where it is, and
     // the move begun is noted as not made. The `moving` line just written is not taken as ours
     // here: a new one made meanwhile by another program is not what this move put there.
-    match settled(base, item, &new, &old, false) {
-        Some(p) if p == new => new,
-        _ => {
-            if noted {
-                note(base, &format!("{STAYED}{item}"), false);
-            }
-            old
+    // Asked a few times: a move another program is in the middle of makes ours fail before its
+    // result can be seen.
+    for attempt in 0..6 {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if settled(base, item, &new, &old, false).is_some_and(|p| p == new) {
+            return new;
         }
     }
+    if noted {
+        note(base, &format!("{STAYED}{item}"), false);
+    }
+    old
 }
 
 /// The item's place when no move is to be made: `None` when only the old one is there.
@@ -179,7 +184,8 @@ fn note(base: &Path, line: &str, durable: bool) -> bool {
     else {
         return false;
     };
-    writeln!(f, "{line}").is_ok() && (!durable || f.sync_all().is_ok())
+    // One write for the whole line: two programs adding lines at once must not get theirs mixed.
+    f.write_all(format!("{line}\n").as_bytes()).is_ok() && (!durable || f.sync_all().is_ok())
 }
 
 /// A file's new name: a hard link to it, else a copy put in place in one step. Never replaces
