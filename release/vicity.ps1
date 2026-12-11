@@ -94,9 +94,16 @@ function Update-OldNames {
 # the new one (there or not yet), and it is listed (an old one made later never takes its place). Both there,
 # not listed: the old one (the new one is not ours; left alone). The old one a link to nothing: the new one (the
 # link is never moved). Neither: the new one. Nothing is deleted.
+# The list is written before a move too (crates\vicity-core\src\renamed.rs): 'moving <item>' (on the disk) before
+# the rename or the link, '<item>' once done, 'stayed <item>' when not made. Both there, not listed, the last of
+# those two lines 'moving': a move of ours cut short after the rename (the old place made again since by an older
+# install), so the new one, now listed. No 'moving' line written: nothing is moved.
 function Find-UserItem($base, $item, $new, $old) {
     $list = Join-Path $base 'vicity\moved-from-jaxe.txt'
-    $listed = (Test-Path -LiteralPath $list) -and [bool](@(Get-Content -LiteralPath $list -ErrorAction SilentlyContinue) | Where-Object { $_.Trim() -ieq $item })
+    $lines = @(if (Test-Path -LiteralPath $list) { Get-Content -LiteralPath $list -ErrorAction SilentlyContinue | ForEach-Object { $_.Trim() } })
+    $listed = [bool]($lines | Where-Object { $_ -ieq $item })
+    $last = @($lines | Where-Object { $_ -ieq "moving $item" -or $_ -ieq "stayed $item" }) | Select-Object -Last 1
+    $begun = $last -ieq "moving $item"
     $newThere = [bool](Get-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue)
     $o = Get-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
     if (-not $o) {
@@ -116,8 +123,26 @@ function Find-UserItem($base, $item, $new, $old) {
         try { [void][IO.Directory]::EnumerateFileSystemEntries($o.FullName).GetEnumerator().MoveNext() } catch { $reaches = $false }
         if (-not $reaches) { return $new }
     }
-    if ($newThere) { return $old }
+    if ($newThere) {
+        if ($begun) {
+            try { Add-Content -LiteralPath $list -Value $item -Encoding ASCII -ErrorAction Stop } catch { }
+            return $new
+        }
+        return $old
+    }
     $null
+}
+# One line added to the list of moved items; -Durable: on the disk before this returns. $true when written.
+function Add-MovedLine($list, $line, [switch]$Durable) {
+    try {
+        $fs = New-Object IO.FileStream($list, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+        try {
+            $b = [Text.Encoding]::ASCII.GetBytes("$line`r`n")
+            $fs.Write($b, 0, $b.Length)
+            if ($Durable) { $fs.Flush($true) }
+        } finally { $fs.Dispose() }
+        $true
+    } catch { $false }
 }
 function Get-UserItem($item) {
     $base = $env:LOCALAPPDATA
@@ -127,7 +152,12 @@ function Get-UserItem($item) {
     $o = Get-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
     $list = Join-Path $base 'vicity\moved-from-jaxe.txt'
     $moved = $false
+    $noted = $false
     try {
+        # The move noted first: no note, no move.
+        New-Item -ItemType Directory -Force (Join-Path $base 'vicity') -ErrorAction Stop | Out-Null
+        $noted = Add-MovedLine $list "moving $item" -Durable
+        if (-not $noted) { throw 'not noted' }
         if (-not $o.PSIsContainer) {
             New-Item -ItemType Directory -Force (Split-Path $new) -ErrorAction Stop | Out-Null
             try { New-Item -ItemType HardLink -Path $new -Target $old -ErrorAction Stop | Out-Null }
@@ -139,7 +169,6 @@ function Get-UserItem($item) {
             $moved = $true
             Add-Content -LiteralPath $list -Value $item -Encoding ASCII
         } else {
-            New-Item -ItemType Directory -Force (Join-Path $base 'vicity') -ErrorAction Stop | Out-Null
             [IO.Directory]::Move($old, $new)
             $moved = $true
             Add-Content -LiteralPath $list -Value $item -Encoding ASCII
@@ -148,7 +177,10 @@ function Get-UserItem($item) {
     } catch { }
     if ($moved) { return $new }
     $place = Find-UserItem $base $item $new $old
-    if ($place) { $place } else { $old }
+    if ($place -eq $new) { return $new }
+    # Used where it is: the move begun is noted as not made.
+    if ($noted) { [void](Add-MovedLine $list "stayed $item") }
+    $old
 }
 Update-OldNames
 # This build's releases: saka-at/vicity on GitHub, as the ViCity launcher's updater (launcher\src-tauri\src\update.rs).
@@ -252,6 +284,8 @@ $Defaults = [ordered]@{
 $Cache = Get-UserItem 'cache'
 # Moves (or, across drives, copies) a cache tree into the shared one. On one drive: folder renames, instant. Across
 # drives: robocopy in a window of its own showing progress, so this window never freezes on gigabytes.
+# $true: all of it is there now. On one drive, $false: something stayed in $from (a link, an entry that could not
+# move, or the same in a folder under it), and $from with what stayed in it is kept (as start.rs merge_tree does).
 function Merge-Tree($from, $to, $move) {
     New-Item -ItemType Directory -Force $to | Out-Null
     $same = ([IO.Path]::GetPathRoot($from)) -eq ([IO.Path]::GetPathRoot($to))
@@ -261,15 +295,20 @@ function Merge-Tree($from, $to, $move) {
         # A link as the whole source: nothing is moved, and the caller is told so (its cache stays where it is).
         $self = Get-Item -LiteralPath $from -Force -ErrorAction SilentlyContinue
         if ($self -and ($self.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
-        $links = $false
+        # Anything kept back (a link, an entry that did not move, a folder under it that kept something) keeps $from:
+        # removing it would delete what is still in it.
+        $kept = $false
         foreach ($item in Get-ChildItem -LiteralPath $from -Force) {
             $dest = Join-Path $to $item.Name
-            if (-not (Test-Path -LiteralPath $dest)) { Move-Item -LiteralPath $item.FullName $dest; continue }
-            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { $links = $true; continue }
-            if ($item.PSIsContainer) { [void](Merge-Tree $item.FullName $dest $true) }
+            if (-not (Test-Path -LiteralPath $dest)) {
+                try { Move-Item -LiteralPath $item.FullName $dest -ErrorAction Stop } catch { $kept = $true }
+                continue
+            }
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { $kept = $true; continue }
+            if ($item.PSIsContainer) { if (-not (Merge-Tree $item.FullName $dest $true)) { $kept = $true } }
         }
-        if (-not $links) { Remove-Item -LiteralPath $from -Recurse -Force -ErrorAction SilentlyContinue }
-        return $true
+        if (-not $kept) { Remove-Item -LiteralPath $from -Recurse -Force -ErrorAction SilentlyContinue }
+        return (-not $kept)
     }
     $flags = if ($move) { '/MOVE' } else { '/XO' }
     $p = Start-Process robocopy -ArgumentList "`"$from`"", "`"$to`"", '/E', $flags, '/MT:8', '/R:1', '/W:1', '/NFL', '/NDL' -PassThru -Wait
@@ -6765,7 +6804,7 @@ Add-Tool $pTo 'Shader Cache Folder' "Where the compiled shaders are kept (severa
     if ($fd.ShowDialog() -ne 'OK') { return }
     $new = Join-Path $fd.SelectedPath 'vicity-cache'
     if ([IO.Path]::GetFullPath($new).TrimEnd([char]92) -ieq [IO.Path]::GetFullPath($Cache).TrimEnd([char]92)) { return }
-    if (Test-Path -LiteralPath $Cache) { if ($f) { $f.Hide() }; $ok = Merge-Tree $Cache $new $true; if ($f) { $f.Show() }; if (-not $ok) { Show-Msg 'Moving the cache failed (disk full?). It stays where it was.' 'OK' 'Warning' | Out-Null; return } }
+    if (Test-Path -LiteralPath $Cache) { if ($f) { $f.Hide() }; $ok = Merge-Tree $Cache $new $true; if ($f) { $f.Show() }; if (-not $ok) { Show-Msg 'Moving the cache did not finish (disk full, or a file in use?). The game keeps using it where it was; what did not move is still there. Pick the folder again to move the rest.' 'OK' 'Warning' | Out-Null; return } }
     else { New-Item -ItemType Directory -Force $new | Out-Null }
     $script:Cache = $new; $s.CacheDir = $new; Save-Settings $s
     Show-Msg "The shader cache is now in $new." | Out-Null

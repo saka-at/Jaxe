@@ -347,20 +347,28 @@ pub fn query_heap_mb(exe: &str) -> Option<Option<u32>> {
     Some(bytes.map(|b| b >> 20))
 }
 
+/// The profile the programs in no profile go to: ours, else the one from before the rename to
+/// ViCity when the player has it (so `vicity-engine.exe` joins `jaxe.exe` there and one profile
+/// holds the setting), else ours made new (`None`).
+fn target<H>(ours: Option<H>, old: Option<H>) -> Option<(H, &'static str)> {
+    ours.map(|h| (h, PROFILE)).or(old.map(|h| (h, OLD_PROFILE)))
+}
+
 pub fn install(mb: u32, exes: &[String]) -> Result<()> {
     if !SIZES_MB.contains(&mb) {
         bail!("--mb {mb}: use 1024 or 2048");
     }
     let bytes = bytes_of(mb);
     let drs = Drs::open()?;
-    let ours = match drs.find_profile(PROFILE)? {
-        Some(handle) => handle,
-        None => drs.create_profile(PROFILE)?,
+    let found = target(drs.find_profile(PROFILE)?, drs.find_profile(OLD_PROFILE)?);
+    let (ours, ours_name) = match found {
+        Some(found) => found,
+        None => (drs.create_profile(PROFILE)?, PROFILE),
     };
     drs.set_heap(ours, bytes)?;
     for exe in exes {
         match drs.profile_of(exe)? {
-            Some((_, name)) if name == PROFILE => println!("{exe}: already in \"{PROFILE}\""),
+            Some((_, name)) if name == ours_name => println!("{exe}: already in \"{ours_name}\""),
             Some((handle, name)) if name == OLD_PROFILE => {
                 drs.set_heap(handle, bytes)?;
                 println!(
@@ -375,7 +383,7 @@ pub fn install(mb: u32, exes: &[String]) -> Result<()> {
             }
             None => {
                 drs.add_app(ours, exe)?;
-                println!("{exe}: added to \"{PROFILE}\"");
+                println!("{exe}: added to \"{ours_name}\"");
             }
         }
     }
@@ -401,4 +409,17 @@ pub fn remove() -> Result<()> {
         println!("there is no profile \"{PROFILE}\": nothing to remove");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn programs_go_to_ours_else_the_old_profile_else_a_new_one() {
+        assert_eq!(target(Some(1), Some(2)), Some((1, PROFILE)));
+        assert_eq!(target(None, Some(2)), Some((2, OLD_PROFILE)));
+        assert_eq!(target(Some(1), None), Some((1, PROFILE)));
+        assert_eq!(target::<u8>(None, None), None);
+    }
 }

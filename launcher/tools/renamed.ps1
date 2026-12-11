@@ -14,7 +14,7 @@ $script = Join-Path $here '..\..\release\vicity.ps1'
 $tokens = $null; $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "vicity.ps1 does not parse: $($errors[0].Message)" }
-foreach ($name in 'Find-UserItem', 'Get-UserItem', 'Update-OldNames', 'Merge-Tree') {
+foreach ($name in 'Find-UserItem', 'Add-MovedLine', 'Get-UserItem', 'Update-OldNames', 'Merge-Tree') {
     $f = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     if (-not $f) { throw "vicity.ps1 has no $name" }
     . ([scriptblock]::Create($f.Extent.Text))
@@ -84,6 +84,28 @@ try {
     Put "$b\vicity\cache\entry" 'moved'
     Check 'cut after the move' ((Get-UserItem 'cache') -eq "$b\vicity\cache")
 
+    # Cut after the rename, then an older install made the old place again: the move begun settles it, ours.
+    $b = New-Base 'cut-remade'; $env:LOCALAPPDATA = $b
+    Put "$b\vicity\cache\big" 'moved'; Put "$b\vicity\moved-from-jaxe.txt" "moving cache`r`n"; Put "$b\jaxe\cache\small" 'fresh'
+    Check 'cut, old place made again: the new one' ((Get-UserItem 'cache') -eq "$b\vicity\cache")
+    Check 'cut, old place made again: listed now' ((Get-Content -LiteralPath "$b\vicity\moved-from-jaxe.txt") -contains 'cache')
+    Check 'cut, old place made again: both left whole' (((Get-Content -LiteralPath "$b\vicity\cache\big" -Raw) -eq 'moved') -and ((Get-Content -LiteralPath "$b\jaxe\cache\small" -Raw) -eq 'fresh') -and -not (Is-Link "$b\jaxe\cache"))
+    # Cut before the rename: the old one whole, moved now.
+    Put "$b\jaxe\mods\m.asi" 'mod'; Add-Content -LiteralPath "$b\vicity\moved-from-jaxe.txt" -Value 'moving mods'
+    Check 'cut before the move: moved now' (((Get-UserItem 'mods') -eq "$b\vicity\mods") -and (Test-Path "$b\vicity\mods\m.asi"))
+    # A move begun and not made (noted so), another program's folder at the new place later: not ours.
+    $b = New-Base 'stayed'; $env:LOCALAPPDATA = $b
+    Put "$b\vicity\moved-from-jaxe.txt" "moving cache`r`nstayed cache`r`n"
+    Put "$b\jaxe\cache\mine" 'old'; Put "$b\vicity\cache\theirs" 'foreign'
+    Check 'begun, not made: the old one' ((Get-UserItem 'cache') -eq "$b\jaxe\cache")
+    # The old folder in use (held open without sharing delete): used where it is, noted as not made.
+    Put "$b\jaxe\data\x" 'old'
+    $hold = [IO.File]::Open("$b\jaxe\data\x", 'Open', 'Read', 'Read')
+    try { $got = Get-UserItem 'data' } finally { $hold.Dispose() }
+    $lines = @(Get-Content -LiteralPath "$b\vicity\moved-from-jaxe.txt")
+    Check 'in use: the old one' ($got -eq "$b\jaxe\data")
+    Check 'in use: noted begun, then not made' ((($lines -join '|') -like '*moving data|stayed data*') -and -not ($lines -contains 'data'))
+
     # The new place cannot be made (vicity is a file): the old one used where it is.
     $b = New-Base 'blocked'; $env:LOCALAPPDATA = $b
     Put "$b\jaxe\cache\entry" 'kept'; Put "$b\vicity" 'not a folder'
@@ -128,6 +150,17 @@ try {
     New-Item -ItemType Junction -Path "$b\other\shaders\ab" -Target "$b\shared\shaders\ab" | Out-Null
     [void](Merge-Tree "$b\other" "$b\shared" $true)
     Check 'merge of a folder with a link in it: the cache kept' ((Get-Content -LiteralPath "$b\shared\shaders\ab\entry" -Raw) -eq 'kept')
+    Check 'merge of a folder with a link in it: the folder holding the link kept' (Is-Link "$b\other\shaders\ab")
+    # An entry that cannot move (in use), deeper down: kept where it is with the folders above it, told so.
+    $b = New-Base 'merge-held'
+    Put "$b\shared\shaders\ab\entry" 'kept'
+    Put "$b\install\cache\shaders\ab\held" 'in use'; Put "$b\install\cache\shaders\ab\free" 'moves'
+    $hold = [IO.File]::Open("$b\install\cache\shaders\ab\held", 'Open', 'Read', 'Read')
+    try { $merged = Merge-Tree "$b\install\cache" "$b\shared" $true } finally { $hold.Dispose() }
+    Check 'merge with an entry in use: told not all moved' ($merged -eq $false)
+    Check 'merge with an entry in use: it stays where it was' ((Get-Content -LiteralPath "$b\install\cache\shaders\ab\held" -Raw) -eq 'in use')
+    Check 'merge with an entry in use: the rest moved' ((Get-Content -LiteralPath "$b\shared\shaders\ab\free" -Raw) -eq 'moves')
+    Check 'merge, all moved: told so, the source gone' ((Merge-Tree "$b\install\cache" "$b\shared" $true) -and -not (Test-Path "$b\install\cache"))
 
     # The install: jaxe.ini taken over, old programs gone once their successors are there.
     $Root = New-Base 'install'

@@ -907,6 +907,7 @@
   "ui.upd.no_checksum_toast": "Cette version ne publie pas de somme de contrôle, elle n'est donc pas installée d'ici. Sa page propose le téléchargement.",
   "ui.upd.install_go": "Télécharger et installer",
   "main.no_vicity_ps1": "vicity.ps1 n'est pas dans {path}. Placez ViCity.exe dans le dossier d'installation, à côté de vicity.ps1.",
+  "main.old_install": "{path} est une installation d'avant le changement de nom en ViCity (elle a jaxe.ps1, pas vicity.ps1). Décompressez une fois le paquet ViCity par-dessus, puis relancez ViCity.exe : il reprend les réglages de cette installation (jaxe.ini).",
   "main.no_install": "Le dossier d'installation est introuvable.",
   "main.not_game_dir": "Ce dossier n'a pas de MicrosoftGame.Config : choisissez le dossier du jeu lui-même (celui avec le .exe du jeu).",
   "main.exe_missing": "{exe} est absent de ce dossier.",

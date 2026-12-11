@@ -907,6 +907,7 @@
   "ui.upd.no_checksum_toast": "このリリースはチェックサムを公開していないため、ここからはインストールしません。リリースページからダウンロードできます。",
   "ui.upd.install_go": "ダウンロードしてインストール",
   "main.no_vicity_ps1": "{path} に vicity.ps1 がありません。ViCity.exe をインストールフォルダの vicity.ps1 の隣に置いてください。",
+  "main.old_install": "{path} は ViCity への名前変更より前のインストールです（jaxe.ps1 があり、vicity.ps1 がありません）。ViCity のパッケージを一度その上に展開してから、ViCity.exe をもう一度起動してください。そのインストールの設定（jaxe.ini）を引き継ぎます。",
   "main.no_install": "インストールフォルダが見つかりませんでした。",
   "main.not_game_dir": "このフォルダには MicrosoftGame.Config がありません。ゲーム自体のフォルダ（ゲームの .exe があるフォルダ）を選んでください。",
   "main.exe_missing": "このフォルダに {exe} がありません。",

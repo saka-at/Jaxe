@@ -907,6 +907,7 @@
   "ui.upd.no_checksum_toast": "此版本未发布校验和，因此不会从这里安装。其发布页提供下载。",
   "ui.upd.install_go": "下载并安装",
   "main.no_vicity_ps1": "{path} 中没有 vicity.ps1。请把 ViCity.exe 放在安装文件夹中，与 vicity.ps1 放在一起。",
+  "main.old_install": "{path} 是改名为 ViCity 之前的安装（有 jaxe.ps1，没有 vicity.ps1）。请把 ViCity 安装包解压覆盖到其上一次，然后重新启动 ViCity.exe：它会接管该安装的设置（jaxe.ini）。",
   "main.no_install": "找不到安装文件夹。",
   "main.not_game_dir": "此文件夹中没有 MicrosoftGame.Config：请选择游戏自身的文件夹（包含游戏 .exe 的那个）。",
   "main.exe_missing": "此文件夹中缺少 {exe}。",

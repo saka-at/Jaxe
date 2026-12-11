@@ -907,6 +907,7 @@
   "ui.upd.no_checksum_toast": "Bu sürüm sağlama toplamı yayımlamıyor, bu yüzden buradan kurulmaz. İndirme kendi sayfasında.",
   "ui.upd.install_go": "İndir ve kur",
   "main.no_vicity_ps1": "vicity.ps1, {path} içinde yok. ViCity.exe'yi kurulum klasörüne, vicity.ps1'in yanına koy.",
+  "main.old_install": "{path}, ViCity adına geçilmeden önceki bir kurulum (jaxe.ps1 var, vicity.ps1 yok). ViCity paketini bir kez üzerine çıkar ve ViCity.exe'yi yeniden başlat: o kurulumun ayarlarını (jaxe.ini) devralır.",
   "main.no_install": "Kurulum klasörü bulunamadı.",
   "main.not_game_dir": "Bu klasörde MicrosoftGame.Config yok: oyunun kendi klasörünü seç (oyunun .exe dosyasının olduğu).",
   "main.exe_missing": "{exe} bu klasörde yok.",

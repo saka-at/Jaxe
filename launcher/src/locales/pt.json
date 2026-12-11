@@ -907,6 +907,7 @@
   "ui.upd.no_checksum_toast": "Esta versão não publica checksum, então não é instalada daqui. A página dela tem o download.",
   "ui.upd.install_go": "Baixar e instalar",
   "main.no_vicity_ps1": "O vicity.ps1 não está em {path}. Coloque o ViCity.exe na pasta da instalação, ao lado do vicity.ps1.",
+  "main.old_install": "{path} é uma instalação de antes da mudança de nome para ViCity (tem jaxe.ps1, não vicity.ps1). Descompacte o pacote do ViCity por cima uma vez e inicie o ViCity.exe de novo: ele assume as configurações dessa instalação (jaxe.ini).",
   "main.no_install": "A pasta da instalação não foi encontrada.",
   "main.not_game_dir": "Esta pasta não tem MicrosoftGame.Config: escolha a pasta do próprio jogo (a que tem o .exe do jogo).",
   "main.exe_missing": "{exe} está faltando nesta pasta.",

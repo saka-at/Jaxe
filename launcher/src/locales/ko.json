@@ -907,6 +907,7 @@
   "ui.upd.no_checksum_toast": "이 릴리스는 체크섬을 게시하지 않아 여기서 설치하지 않습니다. 릴리스 페이지에서 다운로드할 수 있습니다.",
   "ui.upd.install_go": "다운로드 및 설치",
   "main.no_vicity_ps1": "{path}에 vicity.ps1이 없습니다. ViCity.exe를 설치 폴더의 vicity.ps1 옆에 두세요.",
+  "main.old_install": "{path}은(는) ViCity로 이름이 바뀌기 전의 설치입니다(jaxe.ps1은 있고 vicity.ps1은 없음). ViCity 패키지를 그 위에 한 번 압축 해제한 뒤 ViCity.exe를 다시 시작하세요. 그 설치의 설정(jaxe.ini)을 이어받습니다.",
   "main.no_install": "설치 폴더를 찾지 못했습니다.",
   "main.not_game_dir": "이 폴더에는 MicrosoftGame.Config가 없습니다. 게임 자체 폴더(게임의 .exe가 있는 폴더)를 고르세요.",
   "main.exe_missing": "이 폴더에 {exe}이(가) 없습니다.",

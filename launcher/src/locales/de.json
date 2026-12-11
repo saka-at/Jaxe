@@ -907,6 +907,7 @@
   "ui.upd.no_checksum_toast": "Dieses Release veröffentlicht keine Prüfsumme und wird daher nicht von hier installiert. Seine Seite hat den Download.",
   "ui.upd.install_go": "Herunterladen und installieren",
   "main.no_vicity_ps1": "vicity.ps1 liegt nicht in {path}. Leg ViCity.exe in den Installationsordner, neben vicity.ps1.",
+  "main.old_install": "{path} ist eine Installation von vor der Umbenennung in ViCity (sie hat jaxe.ps1, kein vicity.ps1). Entpacke das ViCity-Paket einmal darüber und starte ViCity.exe erneut: Es übernimmt die Einstellungen dieser Installation (jaxe.ini).",
   "main.no_install": "Der Installationsordner wurde nicht gefunden.",
   "main.not_game_dir": "Dieser Ordner hat keine MicrosoftGame.Config: Wähle den Ordner des Spiels selbst (den mit der .exe des Spiels).",
   "main.exe_missing": "{exe} fehlt in diesem Ordner.",
