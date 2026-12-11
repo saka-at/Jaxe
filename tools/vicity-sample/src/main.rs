@@ -10,13 +10,17 @@
 //! cycles. A thread that did not run is counted as waiting, at the place it
 //! waits (sampled every `--wait-every` ticks).
 //!
-//! Besides the report it writes `<out>.folded.tsv` (thread, count, stack
-//! root first) and `<out>.threads.tsv` (thread, cycles as percent of a core).
+//! Frames deeper than the copied 16 KB are read from the live stack after
+//! the thread was resumed, so very deep stacks can end in wrong frames.
+//!
+//! Besides the report it writes `<out>.folded.tsv` (thread id, thread name,
+//! count, stack root first) and `<out>.threads.tsv` (thread id, name, cycles
+//! as percent of a core, ticks seen running, ticks).
 //!
 //! ```text
 //! vicity-sample --name vicity-engine.exe --seconds 40 --hz 200 --out prof.txt
-//!     [--gate-out <dir> --label <label>]   start when that gate run's segment starts
-//!     [--delay <s>]                         or this long after the process is found
+//!     [--gate-out <dir> --label <label>]   wait for that gate run's segment to start
+//!     [--delay <s>]                         then wait this long more (plus 2 s)
 //! ```
 
 use std::collections::HashMap;
@@ -76,6 +80,8 @@ fn args() -> Args {
         }
         i += 2;
     }
+    assert!(a.hz > 0.0 && a.hz.is_finite(), "--hz must be above 0");
+    assert!(a.wait_every > 0, "--wait-every must be 1 or more");
     a
 }
 
@@ -179,7 +185,8 @@ unsafe extern "system" fn read_mem(
     let served = SNAP.with(|s| {
         let s = s.borrow();
         let (base, bytes) = (s.0, &s.1);
-        if addr >= base && addr + u64::from(size) <= base + bytes.len() as u64 {
+        let end = addr.checked_add(u64::from(size));
+        if addr >= base && end.is_some_and(|end| end <= base + bytes.len() as u64) {
             let off = (addr - base) as usize;
             // SAFETY: the buffer is DbgHelp's of `size` bytes.
             unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr().add(off), buf as *mut u8, size as usize) };
@@ -223,7 +230,9 @@ fn sample(process: HANDLE, t: HANDLE, depth: usize, want_wait: bool, waitc: &mut
         let ok = GetThreadContext(t, &mut ctx.0) != 0;
         let mut got = 0usize;
         let rip = ctx.0.Rip;
-        let waiting = ok && *waitc.entry(rip).or_insert_with(|| is_wait(process, rip));
+        // Only an answer already cached here: a symbol lookup can load a
+        // PDB, which must not happen while the thread is suspended.
+        let waiting = ok && waitc.get(&rip).copied().unwrap_or(false);
         if ok && waiting && !want_wait {
             ResumeThread(t);
             return Some((vec![rip], false));
@@ -242,7 +251,8 @@ fn sample(process: HANDLE, t: HANDLE, depth: usize, want_wait: bool, waitc: &mut
         }
         stack.truncate(got);
     }
-    let waiting = *waitc.get(&ctx.0.Rip).unwrap_or(&false);
+    let rip = ctx.0.Rip;
+    let waiting = *waitc.entry(rip).or_insert_with(|| is_wait(process, rip));
     let mut frames = vec![ctx.0.Rip];
     SNAP.with(|s| *s.borrow_mut() = (ctx.0.Rsp, stack, process));
     // SAFETY: DbgHelp walk over the copy.
@@ -298,9 +308,9 @@ fn is_wait(process: HANDLE, rip: u64) -> bool {
         if SymFromAddrW(process, rip, &mut disp, info) == 0 {
             return false;
         }
-        let name = String::from_utf16_lossy(std::slice::from_raw_parts((*info).Name.as_ptr(), (*info).NameLen as usize));
+        let name = String::from_utf16_lossy(std::slice::from_raw_parts((*info).Name.as_ptr(), ((*info).NameLen.min((*info).MaxNameLen)) as usize));
         (name.starts_with("Nt") || name.starts_with("Zw"))
-            && ["Wait", "DelayExecution", "RemoveIoCompletion", "ReplyWaitReceivePort", "AlertThreadByThreadId", "GetMessage"].iter().any(|w| name.contains(w))
+            && ["Wait", "DelayExecution", "RemoveIoCompletion", "ReplyWaitReceivePort", "GetMessage"].iter().any(|w| name.contains(w))
     }
 }
 
@@ -325,7 +335,7 @@ fn symbolize(process: HANDLE, addr: u64, cache: &mut HashMap<u64, String>) -> St
                 String::new()
             };
             if SymFromAddrW(process, addr, &mut disp, info) != 0 {
-                let name = String::from_utf16_lossy(std::slice::from_raw_parts((*info).Name.as_ptr(), (*info).NameLen as usize));
+                let name = String::from_utf16_lossy(std::slice::from_raw_parts((*info).Name.as_ptr(), ((*info).NameLen.min((*info).MaxNameLen)) as usize));
                 return format!("{module}!{name}");
             }
             if base != 0 {
@@ -350,7 +360,7 @@ fn symbolize(process: HANDLE, addr: u64, cache: &mut HashMap<u64, String>) -> St
     s
 }
 
-/// The part of a symbol before its generic arguments and hash, for grouping.
+/// The part of a symbol before its generic arguments, for grouping.
 fn short(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut depth = 0;
@@ -412,7 +422,7 @@ fn main() {
 
     // SAFETY: DbgHelp set-up for the target.
     unsafe {
-        SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_FAIL_CRITICAL_ERRORS | SYMOPT_NO_PROMPTS | SYMOPT_IGNORE_NT_SYMPATH);
+        SymSetOptions(SYMOPT_UNDNAME | SYMOPT_FAIL_CRITICAL_ERRORS | SYMOPT_NO_PROMPTS | SYMOPT_IGNORE_NT_SYMPATH);
         let mut exe = [0u16; 1024];
         let n = windows_sys::Win32::System::ProcessStatus::K32GetModuleFileNameExW(process, std::ptr::null_mut(), exe.as_mut_ptr(), 1024);
         let exe = String::from_utf16_lossy(&exe[..n as usize]);
@@ -420,6 +430,8 @@ fn main() {
         eprintln!("vicity-sample: symbols from {dir}");
         let path = wide(&format!("{dir};C:\\Windows\\System32"));
         // The engine's PDB is found by its own path (beside the exe or the build's).
+        // Not deferred: every module's symbols load here, before any thread is
+        // sampled, not while one is suspended.
         SymInitializeW(process, path.as_ptr(), 1);
         windows_sys::Win32::Media::timeBeginPeriod(1);
     }
@@ -479,14 +491,14 @@ fn main() {
                 continue;
             }
             match sample(process, t.handle, a.depth, want_wait, &mut waitc) {
-                Some((frames, true)) => {
+                Some((frames, true)) if d > 0 => {
                     t.ran_ticks += 1;
                     oncpu_total += 1;
                     let e = stacks.entry((tid, frames)).or_default();
                     e.0 += 1;
                     e.1 += 1;
                 }
-                Some((frames, false)) if want_wait && frames.len() > 1 => {
+                Some((frames, _)) if want_wait && frames.len() > 1 => {
                     *waits.entry((tid, frames)).or_default() += 1;
                 }
                 _ => {}
@@ -576,7 +588,7 @@ fn main() {
     for (s, c) in top(&module_self, 25) {
         let _ = writeln!(out, "{:>6.2}%  {:>6.1}% core  {s}", pct(c), core(c));
     }
-    let _ = writeln!(out, "\n== hottest symbols, self, all threads (percent of all CPU; percent of one core)");
+    let _ = writeln!(out, "\n== hottest symbols, self, all threads (percent of on-CPU samples; percent of one core)");
     for (s, c) in top(&selfs, 60) {
         let _ = writeln!(out, "{:>6.2}%  {:>6.1}% core  {s}", pct(c), core(c));
         let cs = top(&callers[&s], 3);

@@ -16,5 +16,5 @@ for d in sys.argv[1:]:
             n+=int(m.group(1));comp+=int(m.group(2));longest=max(longest,float(m.group(3)));summed+=float(m.group(4));lines+=1
         m=re.search(r"not run by the layer in the last .*?in all: (.*)",line)
         if m:
-            drops+=sum(int(x) for x in re.findall(r'\b(\d+) \(pipeline being made',m.group(1)))
+            drops+=sum(int(x) for x in re.findall(r'pipeline being made (\d+)',m.group(1)))
     print(f"{os.path.basename(d)[16:]:20s} pipeline waits {n:4d} (compute {comp}) longest {longest:6.1f} ms, summed {summed:7.1f} ms over {lines*5} s; draws/dispatches skipped for a pipeline being made {drops}")

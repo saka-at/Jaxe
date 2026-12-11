@@ -1,5 +1,4 @@
-import sys,csv,re,datetime,os,glob,statistics as st
-sys.path.insert(0,os.path.dirname(__file__))
+import sys,csv,re,datetime,os
 def t(s): return datetime.datetime.fromisoformat(s).replace(tzinfo=datetime.timezone.utc).timestamp()*1000
 def bounds(d,mode):
     segs=[];play=None;end=None;cur={}

@@ -1,4 +1,4 @@
-import ctypes as C, ctypes.wintypes as W, sys, collections, subprocess
+import ctypes as C, ctypes.wintypes as W, sys, collections
 k=C.WinDLL('kernel32',use_last_error=True); psapi=C.WinDLL('psapi')
 class MBI(C.Structure):
     _fields_=[('BaseAddress',C.c_void_p),('AllocationBase',C.c_void_p),('AllocationProtect',W.DWORD),('PartitionId',W.WORD),('RegionSize',C.c_size_t),('State',W.DWORD),('Protect',W.DWORD),('Type',W.DWORD)]
