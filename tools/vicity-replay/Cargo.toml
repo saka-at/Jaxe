@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 vicity-gpu = { workspace = true, features = ["replay"] }
+vicity-core.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 tracing.workspace = true

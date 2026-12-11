@@ -194,7 +194,8 @@ impl Overlay {
 pub(crate) fn overlay(word: &str) -> Option<Overlay> {
     match word.trim().to_ascii_lowercase().as_str() {
         "auto" => Some(Overlay::Auto),
-        "host" | "vicity" => Some(Overlay::Host),
+        // "jaxe": its name before the rename to ViCity, in older settings.
+        "host" | "vicity" | "jaxe" => Some(Overlay::Host),
         "window" | "own" => Some(Overlay::Window),
         _ => None,
     }

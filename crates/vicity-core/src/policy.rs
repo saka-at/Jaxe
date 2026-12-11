@@ -9,6 +9,12 @@ use std::path::{Component, Path, PathBuf};
 
 /// Marker file at the root of the source tree.
 pub const ROOT_MARKER: &str = ".vicity-root";
+/// Its name before the rename to ViCity, at the root of older trees and of upstream's.
+pub const OLD_ROOT_MARKER: &str = ".jaxe-root";
+
+fn is_root(dir: &Path) -> bool {
+    dir.join(ROOT_MARKER).is_file() || dir.join(OLD_ROOT_MARKER).is_file()
+}
 
 /// The source tree this binary was compiled from. Only a developer build
 /// knows it: a release binary must not embed its build path, and the
@@ -42,14 +48,14 @@ pub enum PolicyError {
 ///
 /// `path` does not have to exist yet. Two checks are made:
 /// 1. it is not below the source tree this binary was built from;
-/// 2. none of its ancestors contains the [`ROOT_MARKER`] file (catches
-///    other clones/copies of the repository).
+/// 2. none of its ancestors contains the [`ROOT_MARKER`] (or [`OLD_ROOT_MARKER`])
+///    file (catches other clones/copies of the repository).
 pub fn ensure_outside_repo(path: &Path) -> Result<(), PolicyError> {
     let resolved = resolve(path)?;
 
     if let Some(root) = compiled_workspace_root()
         && let Ok(root) = std::fs::canonicalize(root)
-        && root.join(ROOT_MARKER).is_file()
+        && is_root(&root)
         && resolved.starts_with(&root)
     {
         return Err(PolicyError::InsideRepo {
@@ -59,7 +65,7 @@ pub fn ensure_outside_repo(path: &Path) -> Result<(), PolicyError> {
     }
 
     for ancestor in resolved.ancestors() {
-        if ancestor.join(ROOT_MARKER).is_file() {
+        if is_root(ancestor) {
             return Err(PolicyError::InsideRepo {
                 path: path.to_path_buf(),
                 root: ancestor.to_path_buf(),
@@ -123,4 +129,21 @@ fn normalize(path: &Path) -> PathBuf {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tree_by_either_marker_is_refused() {
+        let base = std::env::temp_dir().join(format!("vicity-policy-{}", std::process::id()));
+        for marker in [ROOT_MARKER, OLD_ROOT_MARKER] {
+            let _ = std::fs::remove_dir_all(&base);
+            std::fs::create_dir_all(&base).unwrap();
+            std::fs::write(base.join(marker), "").unwrap();
+            assert!(ensure_outside_repo(&base.join("out").join("cache")).is_err(), "{marker}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

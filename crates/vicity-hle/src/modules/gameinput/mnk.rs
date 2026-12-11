@@ -990,8 +990,9 @@ pub(crate) fn bindings_path() -> PathBuf {
             return beside;
         }
     }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
-        return PathBuf::from(local).join("vicity").join("bindings.ini");
+    // Taken over from `%LOCALAPPDATA%\jaxe` (its name before the rename to ViCity).
+    if let Some(path) = vicity_core::renamed::local_item("bindings.ini") {
+        return path;
     }
     PathBuf::from("bindings.ini")
 }

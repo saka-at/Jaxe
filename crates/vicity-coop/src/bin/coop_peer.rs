@@ -36,6 +36,8 @@ use vicity_coop::session::Role;
 const BUILD: u64 = 0xb99f_876b_74d4_a77f;
 
 fn main() {
+    // The switches by their names from before the rename to ViCity (`JAXE_<NAME>`) too.
+    vicity_core::switches::apply();
     if let Err(why) = run() {
         eprintln!("coop-peer: {why}");
         std::process::exit(2);

@@ -58,8 +58,9 @@ fn find_mfg_dll() -> Option<PathBuf> {
             }
         }
     }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-        candidates.push(local.join("vicity").join("mfg").join("winmm.dll"));
+    // Taken over from `%LOCALAPPDATA%\jaxe` (its name before the rename to ViCity).
+    if let Some(mfg) = vicity_core::renamed::local_item("mfg") {
+        candidates.push(mfg.join("winmm.dll"));
     }
     candidates.into_iter().find(|p| p.is_file())
 }
@@ -101,8 +102,9 @@ pub fn load_mods() {
             dirs.push(bin_dir.join("mods"));
         }
     }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-        dirs.push(local.join("vicity").join("mods"));
+    // Taken over from `%LOCALAPPDATA%\jaxe` (its name before the rename to ViCity).
+    if let Some(mods) = vicity_core::renamed::local_item("mods") {
+        dirs.push(mods);
     }
 
     let mut seen_names: HashSet<String> = HashSet::new();

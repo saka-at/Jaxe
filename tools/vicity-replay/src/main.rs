@@ -53,6 +53,8 @@ struct Args {
 }
 
 fn main() -> Result<()> {
+    // The switches by their names from before the rename to ViCity (`JAXE_<NAME>`) too.
+    vicity_core::switches::apply();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),

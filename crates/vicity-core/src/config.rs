@@ -47,12 +47,13 @@ fn subdir(root: &Path, sub: &str) -> Result<PathBuf> {
     Ok(dir)
 }
 
-/// `%LOCALAPPDATA%/vicity/<name>` (elsewhere the XDG or home cache).
+/// `%LOCALAPPDATA%/vicity/<name>` (elsewhere the XDG or home cache), taken over from its name
+/// before the rename to ViCity (`%LOCALAPPDATA%/jaxe/<name>`) by the rule of [`crate::renamed`].
 fn default_dir(name: &str) -> Result<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA")
         .or_else(|| std::env::var_os("XDG_CACHE_HOME"))
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
         .context("cannot determine a user directory; set VICITY_CACHE_DIR and VICITY_DATA_DIR")?;
-    Ok(base.join("vicity").join(name))
+    Ok(crate::renamed::user_item(&base, name))
 }

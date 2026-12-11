@@ -11,6 +11,8 @@ publish.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
 tracing-subscriber.workspace = true
+# The move of the player's folder from its old name (`renamed`).
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl"] }
 
 [features]
 # Lets `VICITY_LOG` enable debug and trace output.

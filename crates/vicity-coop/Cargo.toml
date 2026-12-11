@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 tracing.workspace = true
 vicity-abi.workspace = true
+# The switches by their names from before the rename to ViCity (`coop_peer`).
+vicity-core.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [

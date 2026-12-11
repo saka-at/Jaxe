@@ -598,6 +598,7 @@ version = "0.1.0"
 dependencies = [
  "tracing",
  "vicity-abi",
+ "vicity-core",
  "windows-sys",
 ]
 
@@ -620,6 +621,7 @@ dependencies = [
  "anyhow",
  "thiserror",
  "tracing-subscriber",
+ "windows-sys",
 ]
 
 [[package]]
@@ -723,6 +725,7 @@ dependencies = [
  "clap",
  "tracing",
  "tracing-subscriber",
+ "vicity-core",
  "vicity-gpu",
 ]
 

@@ -1,0 +1,422 @@
+//! The player's folder under its name from before the rename to ViCity: `%LOCALAPPDATA%\jaxe` is
+//! now `%LOCALAPPDATA%\vicity`. Each item in it (the shader cache `cache`, `data`, `mods`, `mfg`,
+//! `bindings.ini`) is taken over the first time a program of ours asks for it ([`user_item`]),
+//! by whichever of the engine and the launcher runs first: this file is the engine's
+//! (`vicity-core`) and the launcher's (`launcher/src-tauri`, by `#[path]`), and the classic
+//! launcher (`release/vicity.ps1`, `Get-UserItem`) follows the same rule.
+//!
+//! The rule, for `<base>\vicity\<item>` (new) and `<base>\jaxe\<item>` (old):
+//!
+//! - Only the old one is there: it is moved to the new place with one rename on the same
+//!   volume (never copied: the cache is many GB), noted in `<base>\vicity\moved-from-jaxe.txt`,
+//!   and a folder gets a junction at its old place pointing to the new one, so that a program
+//!   of an older install still finds it there (the shader cache is shared by every install).
+//!   A file (`bindings.ini`) is not moved: a hard link (else a copy, put in place in one step)
+//!   gives it its new name and leaves the old one as it was.
+//! - The move cannot be made (the item is in use, `<base>\vicity` cannot be made, another
+//!   volume): the old one is used where it is, and the move is tried again next time.
+//! - The new one is there and the old one is not, or is a link (the junction left by the move):
+//!   the new one.
+//! - Both are there as folders of their own: the new one if the list names the item (a move
+//!   was made; an older program has made the old one again since), else the old one (the new
+//!   one is not ours: another program's or one from before; it is left alone).
+//! - Neither is there: the new one.
+//!
+//! Nothing is deleted, and no item is ever half in one place and half in the other: a step
+//! cut short (the PC went off) leaves either the old item or the new one whole, and the next
+//! start goes on from there. Two programs at once: one rename wins, the other finds the new
+//! item there.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+/// The player's folder under `%LOCALAPPDATA%`.
+pub const DATA_DIR: &str = "vicity";
+/// Its name before the rename to ViCity.
+pub const OLD_DATA_DIR: &str = "jaxe";
+/// The items moved from the old folder, one name a line, in the new folder.
+pub const MOVED_LIST: &str = "moved-from-jaxe.txt";
+
+/// `%LOCALAPPDATA%\vicity\<item>` or where it still is ([`user_item`]); `None` without a
+/// `LOCALAPPDATA`.
+pub fn local_item(item: &str) -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty())?;
+    Some(user_item(Path::new(&base), item))
+}
+
+/// Where `item` of the player's folder under `base` is: see the module's notes. Takes the old
+/// one over when it can.
+pub fn user_item(base: &Path, item: &str) -> PathBuf {
+    let new = base.join(DATA_DIR).join(item);
+    let old = base.join(OLD_DATA_DIR).join(item);
+    if let Some(found) = settled(base, item, &new, &old) {
+        return found;
+    }
+    // Only the old one is there: take it over.
+    let moved = match std::fs::symlink_metadata(&old) {
+        Ok(m) if m.is_file() => link_file(&old, &new).is_ok(),
+        Ok(_) => {
+            let ok =
+                std::fs::create_dir_all(base.join(DATA_DIR)).is_ok() && move_no_replace(&old, &new);
+            if ok {
+                note_moved(base, item);
+                // For the programs of older installs (best effort: without it they make a
+                // new one of their own, and this rule keeps using ours).
+                let _ = junction(&old, &new);
+            }
+            ok
+        }
+        Err(_) => false,
+    };
+    if moved {
+        return new;
+    }
+    // Not moved: another program may have taken it meanwhile; else the old one where it is.
+    settled(base, item, &new, &old).unwrap_or(old)
+}
+
+/// The item's place when no move is to be made: `None` when only the old one is there.
+fn settled(base: &Path, item: &str, new: &Path, old: &Path) -> Option<PathBuf> {
+    let old_meta = std::fs::symlink_metadata(old).ok();
+    let new_there = std::fs::symlink_metadata(new).is_ok();
+    match (new_there, old_meta) {
+        (_, None) => Some(new.to_path_buf()),
+        (true, Some(o)) if o.is_dir() && !listed(base, item) => Some(old.to_path_buf()),
+        (true, Some(_)) => Some(new.to_path_buf()),
+        (false, Some(_)) => None,
+    }
+}
+
+/// Whether the list of moved items names `item`.
+fn listed(base: &Path, item: &str) -> bool {
+    std::fs::read_to_string(base.join(DATA_DIR).join(MOVED_LIST))
+        .is_ok_and(|t| t.lines().any(|l| l.trim().eq_ignore_ascii_case(item)))
+}
+
+fn note_moved(base: &Path, item: &str) {
+    let list = base.join(DATA_DIR).join(MOVED_LIST);
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(list)
+    {
+        let _ = writeln!(f, "{item}");
+    }
+}
+
+/// A file's new name: a hard link to it, else a copy put in place in one step. Never replaces
+/// a file that is there.
+fn link_file(old: &Path, new: &Path) -> std::io::Result<()> {
+    if let Some(dir) = new.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    if std::fs::hard_link(old, new).is_ok() {
+        return Ok(());
+    }
+    let tmp = new.with_file_name(format!(
+        "{}.{}.tmp",
+        new.file_name()
+            .map(|n| n.to_string_lossy())
+            .unwrap_or_default(),
+        std::process::id()
+    ));
+    let r = std::fs::copy(old, &tmp).and_then(|_| {
+        if move_no_replace(&tmp, new) {
+            Ok(())
+        } else {
+            Err(std::io::Error::other("not put in place"))
+        }
+    });
+    let _ = std::fs::remove_file(&tmp);
+    r
+}
+
+/// One rename, on the same volume only, never over something that is there.
+#[cfg(windows)]
+pub fn move_no_replace(from: &Path, to: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    let wide = |p: &Path| -> Vec<u16> {
+        p.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    };
+    let (f, t) = (wide(from), wide(to));
+    // SAFETY: two NUL-terminated paths; no flags: no copy, no replacing.
+    unsafe { MoveFileExW(f.as_ptr(), t.as_ptr(), 0) != 0 }
+}
+
+#[cfg(not(windows))]
+pub fn move_no_replace(from: &Path, to: &Path) -> bool {
+    std::fs::symlink_metadata(to).is_err() && std::fs::rename(from, to).is_ok()
+}
+
+/// A junction at `link` (which must not be there) to the folder `target`.
+#[cfg(windows)]
+pub fn junction(link: &Path, target: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_WRITE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, OPEN_EXISTING,
+    };
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    use windows_sys::Win32::System::Ioctl::FSCTL_SET_REPARSE_POINT;
+
+    let target = std::path::absolute(target)?;
+    let target = target.to_string_lossy();
+    let target = target
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&target)
+        .trim_end_matches('\\');
+    let subst: Vec<u16> = format!(r"\??\{target}").encode_utf16().collect();
+    let print: Vec<u16> = target.encode_utf16().collect();
+    let (sb, pb) = (subst.len() * 2, print.len() * 2);
+    let data_len = 8 + sb + 2 + pb + 2;
+    if data_len > 16 * 1024 {
+        return Err(std::io::Error::other("path too long for a junction"));
+    }
+    let mut buf: Vec<u8> = Vec::with_capacity(8 + data_len);
+    buf.extend_from_slice(&0xA000_0003u32.to_le_bytes()); // IO_REPARSE_TAG_MOUNT_POINT
+    for v in [data_len, 0, 0, sb, sb + 2, pb] {
+        buf.extend_from_slice(&(v as u16).to_le_bytes());
+    }
+    for c in subst.iter().chain([&0]).chain(print.iter()).chain([&0]) {
+        buf.extend_from_slice(&c.to_le_bytes());
+    }
+
+    std::fs::create_dir(link)?;
+    let name: Vec<u16> = link
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: a NUL-terminated path; the handle is closed below.
+    let h = unsafe {
+        CreateFileW(
+            name.as_ptr(),
+            GENERIC_WRITE,
+            0,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+            std::ptr::null_mut(),
+        )
+    };
+    if h == INVALID_HANDLE_VALUE {
+        let e = std::io::Error::last_os_error();
+        let _ = std::fs::remove_dir(link);
+        return Err(e);
+    }
+    let mut got = 0u32;
+    // SAFETY: the open folder, a reparse buffer of the length given, no output.
+    let ok = unsafe {
+        DeviceIoControl(
+            h,
+            FSCTL_SET_REPARSE_POINT,
+            buf.as_ptr().cast(),
+            buf.len() as u32,
+            std::ptr::null_mut(),
+            0,
+            &mut got,
+            std::ptr::null_mut(),
+        )
+    } != 0;
+    let e = std::io::Error::last_os_error();
+    // SAFETY: the handle opened above.
+    unsafe { CloseHandle(h) };
+    if !ok {
+        let _ = std::fs::remove_dir(link);
+        return Err(e);
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn junction(link: &Path, target: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder of its own for each test, removed after it.
+    struct Base(PathBuf);
+    impl Base {
+        fn new(name: &str) -> Base {
+            let p =
+                std::env::temp_dir().join(format!("vicity-renamed-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir_all(&p).unwrap();
+            Base(p)
+        }
+        fn old(&self, item: &str) -> PathBuf {
+            self.0.join(OLD_DATA_DIR).join(item)
+        }
+        fn new_(&self, item: &str) -> PathBuf {
+            self.0.join(DATA_DIR).join(item)
+        }
+    }
+    impl Drop for Base {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn put(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn is_link(p: &Path) -> bool {
+        std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+    }
+
+    #[test]
+    fn old_only_is_moved_and_still_found_at_its_old_place() {
+        let b = Base::new("old-only");
+        put(
+            &b.old("cache").join("shaders").join("ab").join("entry"),
+            "translated",
+        );
+        assert_eq!(user_item(&b.0, "cache"), b.new_("cache"));
+        // Moved whole, not copied: the entry is at the new place, the old place is a link to it.
+        let entry = b.new_("cache").join("shaders").join("ab").join("entry");
+        assert_eq!(std::fs::read_to_string(&entry).unwrap(), "translated");
+        assert!(!is_link(&b.new_("cache")));
+        assert!(is_link(&b.old("cache")));
+        let through_link = b.old("cache").join("shaders").join("ab").join("entry");
+        assert_eq!(std::fs::read_to_string(through_link).unwrap(), "translated");
+        assert!(listed(&b.0, "cache"));
+        // Asked again (each start): the same place, nothing more done.
+        assert_eq!(user_item(&b.0, "cache"), b.new_("cache"));
+        assert_eq!(std::fs::read_to_string(&entry).unwrap(), "translated");
+    }
+
+    #[test]
+    fn new_only_or_neither_is_the_new_place() {
+        let b = Base::new("new-only");
+        put(&b.new_("mods").join("a.asi"), "mod");
+        assert_eq!(user_item(&b.0, "mods"), b.new_("mods"));
+        assert!(
+            std::fs::symlink_metadata(b.old("mods")).is_err(),
+            "nothing made at the old place"
+        );
+        assert_eq!(user_item(&b.0, "data"), b.new_("data"));
+        assert!(
+            std::fs::symlink_metadata(b.new_("data")).is_err(),
+            "the caller makes it"
+        );
+    }
+
+    #[test]
+    fn both_present_keeps_the_old_one_unless_ours_was_moved() {
+        // The new place holds another program's folder (one from before): left alone, the
+        // old one used where it is.
+        let b = Base::new("both");
+        put(&b.old("cache").join("mine"), "old");
+        put(&b.new_("cache").join("theirs"), "foreign");
+        assert_eq!(user_item(&b.0, "cache"), b.old("cache"));
+        assert!(b.old("cache").join("mine").is_file());
+        assert!(b.new_("cache").join("theirs").is_file());
+        assert!(!is_link(&b.old("cache")));
+        // An item moved before, whose old place an older program has made again: ours.
+        note_moved(&b.0, "data");
+        put(&b.old("data").join("fresh"), "x");
+        put(&b.new_("data").join("moved"), "y");
+        assert_eq!(user_item(&b.0, "data"), b.new_("data"));
+    }
+
+    #[test]
+    fn an_interrupted_move_goes_on_from_where_it_stopped() {
+        // Cut after the rename, before the list and the junction: the new place has it all.
+        let b = Base::new("cut");
+        put(&b.new_("cache").join("entry"), "moved");
+        assert_eq!(user_item(&b.0, "cache"), b.new_("cache"));
+        assert_eq!(
+            std::fs::read_to_string(b.new_("cache").join("entry")).unwrap(),
+            "moved"
+        );
+        // Cut before the rename: the old place has it all, and it is moved now.
+        put(&b.old("mods").join("m.asi"), "mod");
+        std::fs::create_dir_all(b.0.join(DATA_DIR)).unwrap();
+        assert_eq!(user_item(&b.0, "mods"), b.new_("mods"));
+        assert!(b.new_("mods").join("m.asi").is_file());
+    }
+
+    #[test]
+    fn a_new_place_that_cannot_be_made_leaves_the_old_one_in_use() {
+        // `vicity` is a file here: nothing can go under it.
+        let b = Base::new("read-only");
+        put(&b.old("cache").join("entry"), "kept");
+        put(&b.0.join(DATA_DIR), "not a folder");
+        assert_eq!(user_item(&b.0, "cache"), b.old("cache"));
+        assert_eq!(
+            std::fs::read_to_string(b.old("cache").join("entry")).unwrap(),
+            "kept"
+        );
+        assert!(!is_link(&b.old("cache")));
+    }
+
+    #[test]
+    fn a_file_gets_its_new_name_and_keeps_the_old_one() {
+        let b = Base::new("file");
+        put(&b.old("bindings.ini"), "W=Forward");
+        assert_eq!(user_item(&b.0, "bindings.ini"), b.new_("bindings.ini"));
+        assert_eq!(
+            std::fs::read_to_string(b.new_("bindings.ini")).unwrap(),
+            "W=Forward"
+        );
+        assert_eq!(
+            std::fs::read_to_string(b.old("bindings.ini")).unwrap(),
+            "W=Forward"
+        );
+        // A new one that is there is never replaced.
+        put(&b.old("x.ini"), "old");
+        put(&b.new_("x.ini"), "new");
+        assert_eq!(user_item(&b.0, "x.ini"), b.new_("x.ini"));
+        assert_eq!(std::fs::read_to_string(b.new_("x.ini")).unwrap(), "new");
+    }
+
+    #[test]
+    fn a_link_of_the_players_own_is_moved_as_a_link() {
+        // The player had pointed the old place at a folder elsewhere: the link moves, the
+        // folder stays where it is.
+        let b = Base::new("own-link");
+        let elsewhere = b.0.join("D").join("cache");
+        put(&elsewhere.join("entry"), "far");
+        std::fs::create_dir_all(b.0.join(OLD_DATA_DIR)).unwrap();
+        junction(&b.old("cache"), &elsewhere).unwrap();
+        assert_eq!(user_item(&b.0, "cache"), b.new_("cache"));
+        assert!(is_link(&b.new_("cache")));
+        assert_eq!(
+            std::fs::read_to_string(b.new_("cache").join("entry")).unwrap(),
+            "far"
+        );
+        assert_eq!(
+            std::fs::read_to_string(elsewhere.join("entry")).unwrap(),
+            "far"
+        );
+    }
+
+    #[test]
+    fn two_programs_at_once_agree() {
+        let b = Base::new("race");
+        for i in 0..200 {
+            put(&b.old("cache").join(format!("e{i}")), "x");
+        }
+        let base = b.0.clone();
+        let runs: Vec<_> = (0..4)
+            .map(|_| {
+                let base = base.clone();
+                std::thread::spawn(move || user_item(&base, "cache"))
+            })
+            .collect();
+        for r in runs {
+            assert_eq!(r.join().unwrap(), b.new_("cache"));
+        }
+        assert_eq!(std::fs::read_dir(b.new_("cache")).unwrap().count(), 200);
+        assert!(is_link(&b.old("cache")));
+    }
+}
