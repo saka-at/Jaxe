@@ -482,7 +482,7 @@
   "ui.cachemove.ask_title": "Shader-Cache verschieben?",
   "ui.cachemove.ask_body.one": "{size} in {n} Datei wandert von {from} nach {to}.",
   "ui.cachemove.ask_body.other": "{size} in {n} Dateien wandern von {from} nach {to}.",
-  "ui.cachemove.existing.one": "Dieser Ordner enthält bereits {n} Datei: Gleichnamige Dateien werden durch die des Caches ersetzt.",
+  "ui.cachemove.existing.one": "Dieser Ordner enthält bereits {n} Datei: Hat sie denselben Namen wie eine des Caches, wird sie durch die des Caches ersetzt.",
   "ui.cachemove.existing.other": "Dieser Ordner enthält bereits {n} Dateien: Gleichnamige Dateien werden durch die des Caches ersetzt.",
   "ui.cachemove.ask_fine": "Beide Launcher nutzen dann den neuen Ordner. Nichts wird neu kompiliert. Auf einem anderen Laufwerk werden die Dateien zuerst kopiert und die alten erst gelöscht, wenn alle angekommen sind.",
   "ui.cachemove.cancel": "Abbrechen",

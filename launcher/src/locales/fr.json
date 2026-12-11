@@ -482,7 +482,7 @@
   "ui.cachemove.ask_title": "Déplacer le cache de shaders ?",
   "ui.cachemove.ask_body.one": "{n} fichier ({size}) passe de {from} à {to}.",
   "ui.cachemove.ask_body.other": "{n} fichiers ({size}) passent de {from} à {to}.",
-  "ui.cachemove.existing.one": "Ce dossier contient déjà {n} fichier : ceux qui portent le même nom qu'un fichier du cache sont remplacés par celui du cache.",
+  "ui.cachemove.existing.one": "Ce dossier contient déjà {n} fichier : s'il porte le même nom qu'un fichier du cache, il est remplacé par celui du cache.",
   "ui.cachemove.existing.other": "Ce dossier contient déjà {n} fichiers : ceux qui portent le même nom qu'un fichier du cache sont remplacés par celui du cache.",
   "ui.cachemove.ask_fine": "Les deux launchers utilisent ensuite le nouveau dossier. Rien n'est recompilé. Sur un autre disque, les fichiers sont d'abord copiés, et les anciens supprimés seulement une fois tous arrivés.",
   "ui.cachemove.cancel": "Annuler",

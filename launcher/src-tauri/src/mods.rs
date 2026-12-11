@@ -572,7 +572,6 @@ pub fn stage(src: &Path, d: &Dirs, token: &str) -> R<Staged> {
             top
         }
         "zip" => {
-            // The updater's English words for its package (in another language its own words stay).
             update::unpack(src, &top)?;
             content_root(&top).ok_or_else(|| tr!("mods.zip_no_mod"))?
         }

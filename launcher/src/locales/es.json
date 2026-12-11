@@ -482,7 +482,7 @@
   "ui.cachemove.ask_title": "¿Mover la caché de shaders?",
   "ui.cachemove.ask_body.one": "{size} en {n} archivo pasa de {from} a {to}.",
   "ui.cachemove.ask_body.other": "{size} en {n} archivos pasan de {from} a {to}.",
-  "ui.cachemove.existing.one": "Esa carpeta ya contiene {n} archivo: los que tengan el mismo nombre que los de la caché se sustituyen por los de la caché.",
+  "ui.cachemove.existing.one": "Esa carpeta ya contiene {n} archivo: si tiene el mismo nombre que uno de la caché, se sustituye por el de la caché.",
   "ui.cachemove.existing.other": "Esa carpeta ya contiene {n} archivos: los que tengan el mismo nombre que los de la caché se sustituyen por los de la caché.",
   "ui.cachemove.ask_fine": "Después ambos launchers usan la nueva carpeta. No se compila nada de nuevo. En otra unidad, primero se copian los archivos y los antiguos solo se borran cuando están todos.",
   "ui.cachemove.cancel": "Cancelar",

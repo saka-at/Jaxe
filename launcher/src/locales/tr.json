@@ -482,7 +482,7 @@
   "ui.cachemove.ask_title": "Shader önbelleği taşınsın mı?",
   "ui.cachemove.ask_body.one": "{n} dosyadaki {size}, {from} konumundan {to} konumuna taşınır.",
   "ui.cachemove.ask_body.other": "{n} dosyadaki {size}, {from} konumundan {to} konumuna taşınır.",
-  "ui.cachemove.existing.one": "O klasörde zaten {n} dosya var: önbellektekilerle aynı ada sahip olanların yerini önbellektekiler alır.",
+  "ui.cachemove.existing.one": "O klasörde zaten {n} dosya var: önbellekteki bir dosyayla aynı ada sahipse, yerini önbellekteki alır.",
   "ui.cachemove.existing.other": "O klasörde zaten {n} dosya var: önbellektekilerle aynı ada sahip olanların yerini önbellektekiler alır.",
   "ui.cachemove.ask_fine": "Sonra iki başlatıcı da yeni klasörü kullanır. Hiçbir şey yeniden derlenmez. Başka bir sürücüde dosyalar önce kopyalanır, eskiler ancak hepsi yerine geçince silinir.",
   "ui.cachemove.cancel": "İptal",

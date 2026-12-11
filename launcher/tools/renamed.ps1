@@ -98,6 +98,13 @@ try {
     Put "$b\vicity\moved-from-jaxe.txt" "moving cache`r`nstayed cache`r`n"
     Put "$b\jaxe\cache\mine" 'old'; Put "$b\vicity\cache\theirs" 'foreign'
     Check 'begun, not made: the old one' ((Get-UserItem 'cache') -eq "$b\jaxe\cache")
+    # The rename of this start failed and another program made the new place meanwhile: the move's own 'moving'
+    # line does not make that one ours.
+    $b = New-Base 'failed-other-new'; $env:LOCALAPPDATA = $b
+    Put "$b\jaxe\cache\mine" 'old'; Put "$b\vicity\moved-from-jaxe.txt" "moving cache`r`n"; Put "$b\vicity\cache\theirs" 'foreign'
+    Check 'failed move, a new one made meanwhile: the old one' ((Find-UserItem $b 'cache' "$b\vicity\cache" "$b\jaxe\cache" -NotBegun) -eq "$b\jaxe\cache")
+    Check 'failed move, a new one made meanwhile: not listed' (-not ((Get-Content -LiteralPath "$b\vicity\moved-from-jaxe.txt") -contains 'cache'))
+    $b = New-Base 'stayed2'; $env:LOCALAPPDATA = $b
     # The old folder in use (held open without sharing delete): used where it is, noted as not made.
     Put "$b\jaxe\data\x" 'old'
     $hold = [IO.File]::Open("$b\jaxe\data\x", 'Open', 'Read', 'Read')

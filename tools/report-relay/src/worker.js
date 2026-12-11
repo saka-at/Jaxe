@@ -11,7 +11,7 @@
 //                  signature (16 hex, crash), summary (crash headline), message (the user's words) }
 //   logs   optional .zip of text logs (flat; .log .err .txt .ini entries only)
 //   header User-Agent: vicity-launcher/<version>, or jaxe-launcher/<version> (the launcher's name before the rename
-//          to ViCity: launchers released before this relay send it, and the current ones until it is deployed).
+//          to ViCity, which launchers from before the rename send).
 //   header X-ViCity-Tester, or X-Jaxe-Tester (its name before the rename) (optional): a tester key (made on the
 //          admin page, /admin); X-ViCity-Tester counts where both are sent. A known key gets the tester
 //          limits instead of the address's, every report in full and its tester's name on the message; an

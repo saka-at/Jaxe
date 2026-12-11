@@ -97,8 +97,9 @@ function Update-OldNames {
 # The list is written before a move too (crates\vicity-core\src\renamed.rs): 'moving <item>' (on the disk) before
 # the rename or the link, '<item>' once done, 'stayed <item>' when not made. Both there, not listed, the last of
 # those two lines 'moving': a move of ours cut short after the rename (the old place made again since by an older
-# install), so the new one, now listed. No 'moving' line written: nothing is moved.
-function Find-UserItem($base, $item, $new, $old) {
+# install), so the new one, now listed (not after a rename of this start that failed: -NotBegun). No 'moving' line
+# written: nothing is moved.
+function Find-UserItem($base, $item, $new, $old, [switch]$NotBegun) {
     $list = Join-Path $base 'vicity\moved-from-jaxe.txt'
     $lines = @(if (Test-Path -LiteralPath $list) { Get-Content -LiteralPath $list -ErrorAction SilentlyContinue | ForEach-Object { $_.Trim() } })
     $listed = [bool]($lines | Where-Object { $_ -ieq $item })
@@ -124,7 +125,7 @@ function Find-UserItem($base, $item, $new, $old) {
         if (-not $reaches) { return $new }
     }
     if ($newThere) {
-        if ($begun) {
+        if ($begun -and -not $NotBegun) {
             try { Add-Content -LiteralPath $list -Value $item -Encoding ASCII -ErrorAction Stop } catch { }
             return $new
         }
@@ -176,7 +177,8 @@ function Get-UserItem($item) {
         }
     } catch { }
     if ($moved) { return $new }
-    $place = Find-UserItem $base $item $new $old
+    # Not moved: the 'moving' line just written does not make a new one made meanwhile by another program ours.
+    $place = Find-UserItem $base $item $new $old -NotBegun
     if ($place -eq $new) { return $new }
     # Used where it is: the move begun is noted as not made.
     if ($noted) { [void](Add-MovedLine $list "stayed $item") }
@@ -1113,9 +1115,12 @@ function Update-Sixm {
 $OldMfgUnlockerSha = 'AE31D1D40AD47C017E7A61C94B40EE828475EBC544BF4A84711C70B7FA46DB7C'
 function Remove-OldMfgUnlocker {
     $asi = Join-Path $Bin 'OptiScaler\plugins\MFGUnlocker.asi'
-    if ((Test-Path -LiteralPath $asi -PathType Leaf) -and (Get-FileHash -LiteralPath $asi -Algorithm SHA256).Hash -eq $OldMfgUnlockerSha) {
-        Remove-Item -LiteralPath $asi -Force -ErrorAction SilentlyContinue
-    }
+    # Unreadable (in use): left, and tried again next time; it never stops Play.
+    try {
+        if ((Test-Path -LiteralPath $asi -PathType Leaf) -and (Get-FileHash -LiteralPath $asi -Algorithm SHA256 -ErrorAction Stop).Hash -eq $OldMfgUnlockerSha) {
+            Remove-Item -LiteralPath $asi -Force -ErrorAction SilentlyContinue
+        }
+    } catch { }
 }
 function Set-OptiScaler($opti) {
     Remove-OldMfgUnlocker
@@ -6803,7 +6808,7 @@ Add-Tool $pTo 'Shader Cache Folder' "Where the compiled shaders are kept (severa
     if ($fd.ShowDialog() -ne 'OK') { return }
     $new = Join-Path $fd.SelectedPath 'vicity-cache'
     if ([IO.Path]::GetFullPath($new).TrimEnd([char]92) -ieq [IO.Path]::GetFullPath($Cache).TrimEnd([char]92)) { return }
-    if (Test-Path -LiteralPath $Cache) { if ($f) { $f.Hide() }; $ok = Merge-Tree $Cache $new $true; if ($f) { $f.Show() }; if (-not $ok) { Show-Msg 'Moving the cache did not finish (disk full, or a file in use?). The game keeps using it where it was; what did not move is still there. Pick the folder again to move the rest.' 'OK' 'Warning' | Out-Null; return } }
+    if (Test-Path -LiteralPath $Cache) { if ($f) { $f.Hide() }; $ok = Merge-Tree $Cache $new $true; if ($f) { $f.Show() }; if (-not $ok) { Show-Msg 'Moving the cache did not finish (disk full, or a file in use?). Nothing was deleted: part of it may already be in the new folder, the rest is where it was, and the game keeps using the old folder (it compiles again what moved). Close what uses the cache and pick the same folder again to move the rest.' 'OK' 'Warning' | Out-Null; return } }
     else { New-Item -ItemType Directory -Force $new | Out-Null }
     $script:Cache = $new; $s.CacheDir = $new; Save-Settings $s
     Show-Msg "The shader cache is now in $new." | Out-Null

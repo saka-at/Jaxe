@@ -66,7 +66,7 @@ pub fn local_item(item: &str) -> Option<PathBuf> {
 pub fn user_item(base: &Path, item: &str) -> PathBuf {
     let new = base.join(DATA_DIR).join(item);
     let old = base.join(OLD_DATA_DIR).join(item);
-    if let Some(found) = settled(base, item, &new, &old) {
+    if let Some(found) = settled(base, item, &new, &old, true) {
         return found;
     }
     // Only the old one is there: take it over, the move noted first (no note, no move).
@@ -97,8 +97,9 @@ pub fn user_item(base: &Path, item: &str) -> PathBuf {
         return new;
     }
     // Not moved: another program may have taken it meanwhile; else the old one where it is, and
-    // the move begun is noted as not made.
-    match settled(base, item, &new, &old) {
+    // the move begun is noted as not made. The `moving` line just written is not taken as ours
+    // here: a new one made meanwhile by another program is not what this move put there.
+    match settled(base, item, &new, &old, false) {
         Some(p) if p == new => new,
         _ => {
             if noted {
@@ -110,7 +111,8 @@ pub fn user_item(base: &Path, item: &str) -> PathBuf {
 }
 
 /// The item's place when no move is to be made: `None` when only the old one is there.
-fn settled(base: &Path, item: &str, new: &Path, old: &Path) -> Option<PathBuf> {
+/// `begun_counts`: a move begun and not settled (a `moving` line) makes a new one there ours.
+fn settled(base: &Path, item: &str, new: &Path, old: &Path, begun_counts: bool) -> Option<PathBuf> {
     let new_there = std::fs::symlink_metadata(new).is_ok();
     if std::fs::symlink_metadata(old).is_err() {
         if !listed(base, item) {
@@ -124,7 +126,7 @@ fn settled(base: &Path, item: &str, new: &Path, old: &Path) -> Option<PathBuf> {
         return Some(new.to_path_buf());
     }
     if new_there {
-        if begun(base, item) {
+        if begun_counts && begun(base, item) {
             // A move of ours cut short after the rename, the old place made again since: settled.
             note_moved(base, item);
             return Some(new.to_path_buf());
@@ -495,6 +497,21 @@ mod tests {
             assert!(!begun(&b.0, "data"));
             assert!(!listed(&b.0, "data"));
         }
+    }
+
+    #[test]
+    fn a_new_one_made_by_another_program_while_the_move_fails_is_not_taken() {
+        // The rename did not happen and, meanwhile, something else made the new place: the
+        // move's own `moving` line does not make that one ours.
+        let b = Base::new("failed-other-new");
+        put(&b.old("cache").join("mine"), "old");
+        put(&b.0.join(DATA_DIR).join(MOVED_LIST), "moving cache\n");
+        put(&b.new_("cache").join("theirs"), "foreign");
+        assert_eq!(
+            settled(&b.0, "cache", &b.new_("cache"), &b.old("cache"), false),
+            Some(b.old("cache"))
+        );
+        assert!(!listed(&b.0, "cache"));
     }
 
     #[test]
