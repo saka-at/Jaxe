@@ -7,7 +7,7 @@
     Each <id>.zip in -Folder is one save: <id> is lower-case letters, digits, '-' and '_' (up to 64), and is what the
     launcher, Tune's --save and the Benchmark's report call it. Beside a zip, an optional <id>.json gives its names
     and a line about it by language code:
-        { "name": { "en": "70% story", "de": "70 % der Story" }, "description": { "en": "The Benchmark's save." } }
+        { "name": { "en": "Chapter 3: Car Service", "de": "Kapitel 3: Fahrdienst" }, "description": { "en": "The Benchmark's save." } }
     Each zip must hold the story's slots (SARC<n>~... folders); one that also holds the player's profile
     (Player~..., SettingsProfileSettings~...) is refused: a save to share has none.
 
@@ -15,10 +15,10 @@
     The folder with the zips (and their .json files). The manifest is written there as saves.json.
 
 .PARAMETER Benchmark
-    The id of the Benchmark's save (the scenario's: progress-70). Leave it out for a catalogue without one.
+    The id of the Benchmark's save (the scenario's: chapter-3-car-service). Leave it out for a catalogue without one.
 
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File tools\saves\make-manifest.ps1 -Folder D:\saves-1 -Benchmark progress-70
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\saves\make-manifest.ps1 -Folder D:\saves-1 -Benchmark chapter-3-car-service
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Folder,

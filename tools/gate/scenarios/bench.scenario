@@ -5,9 +5,10 @@
 # "The launcher's Benchmark". A change to any line but a comment makes it another scenario (`build input=`): a
 # player's report then no longer compares with a run of the new one.
 name bench
-# A preset the release ships in saves\presets: the same place and time of the story on every PC. The player's
+# A preset from the saves catalogue (tools\saves\README.md), put in saves\presets: the same place and time of
+# the story on every PC. The player's
 # profile stays; the story's slots are the preset's for the run, and the player's are put back after it.
-save progress-70
+save chapter-3-car-service
 
 # Pinned: the picture and the work it takes. High end is the profile Auto picks with 12 GB of video memory and
 # 24 GB of RAM or more; the world detail is that profile's (the title's own, motion blur off).

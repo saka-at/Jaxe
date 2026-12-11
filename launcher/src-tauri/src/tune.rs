@@ -1772,15 +1772,15 @@ mod tests {
             &decide(90, &runs),
             true,
             Some("boom"),
-            Some("progress-70"),
+            Some("chapter-3-car-service"),
         );
-        assert!(t.starts_with("No step reached 90 fps; the closest: draw distance 0.75, grass 0.25, small objects 2 (61.25 fps).\r\nStopped before the end.\r\nThe game did not start: boom\r\nPlayed on the save preset progress-70; your own save was put back.\r\n"));
+        assert!(t.starts_with("No step reached 90 fps; the closest: draw distance 0.75, grass 0.25, small objects 2 (61.25 fps).\r\nStopped before the end.\r\nThe game did not start: boom\r\nPlayed on the save preset chapter-3-car-service; your own save was put back.\r\n"));
         let t = report_text(60, &[], &decide(60, &[]), false, None, None);
         assert!(t.starts_with("No run gave a frame rate reading"));
         // `--tune`'s report is the file's, in English word for word.
         for (target, stopped, failed, save) in [
             (60, false, None, None),
-            (90, true, Some("boom"), Some("progress-70")),
+            (90, true, Some("boom"), Some("chapter-3-car-service")),
             (30, false, None, Some("x")),
         ] {
             let all = [

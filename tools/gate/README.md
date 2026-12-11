@@ -309,7 +309,7 @@ The launcher's **Benchmark** (Home; `vicity.exe --benchmark [--yours]` without a
 that the same log gives the same numbers in both. The scenario's Standard pass pins every setting it names (1080p,
 FSR Quality, FSR version Auto, uncapped, frame generation off, Anti-Lag off, borderless, ultrawide, HDR, vignette,
 depth of field and first person off, the High end profile with every Detail row at the profile's, no mods, mod menu,
-multiplayer or overlay, the intro skipped, controller only, smooth compiles) on the preset save `progress-70`; a
+multiplayer or overlay, the intro skipped, controller only, smooth compiles) on the preset save `chapter-3-car-service`; a
 second pass, Your settings, keeps the player's own and pins only the intro, the controller and multiplayer off. A
 pass whose measurement still saw shaders being made (more than 2 s of it), or whose board measured under 90% of the
 segment (the city still streaming in: a first run after the PC started or after other games often shows a thinner
@@ -325,7 +325,7 @@ with every folder and IP address taken out, and the user's and the PC's names ta
 lines, the gate's reasons and notes, what was typed: `FREE_TEXT` in `bench.rs`). The launcher's and the gate's own
 words, the settings and the PC's parts are left whole, so that a user or PC called `pass`, `PC` or `AMD` changes
 none of them; a name with a space in it and a folder with spaces in its names are taken out too. The save is the
-saves catalogue's `progress-70` (`tools/saves/README.md`; `scenario.save_id`, `scenario.save_sha256`): without it
+saves catalogue's `chapter-3-car-service` (`tools/saves/README.md`; `scenario.save_id`, `scenario.save_sha256`): without it
 the card offers its download, and `--benchmark` needs `--download-save`. A pass whose game never drew the city
 (no 1000 draws a frame in 600 s) says so (`no_world`), not only that no frame was measured. `compare` takes the report as it is
 and reads the summary of the Standard pass (`--pass yours` for the other):

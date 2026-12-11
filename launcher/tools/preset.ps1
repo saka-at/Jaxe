@@ -58,7 +58,7 @@ try {
     Put 'SettingsProfileSettings~s' 'my settings'
     $presets = Join-Path $Root 'saves\presets'
     New-Item -ItemType Directory -Force $presets | Out-Null
-    $zip = Join-Path $presets 'progress-70.zip'
+    $zip = Join-Path $presets 'chapter-3-car-service.zip'
     New-Zip $zip @{ 'saves/SARC0015~late/0' = 'preset story' }
 
     # Load Save Preset: the preset's story, the player's profile.
