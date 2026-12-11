@@ -31,6 +31,7 @@ mod tools;
 mod tune;
 mod update;
 mod verify;
+mod winfit;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -2279,6 +2280,13 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(app)
+        .setup(|app| {
+            // A small screen at a high display scale: the window inside its work area, Play above the taskbar.
+            if let Some(w) = app.get_webview_window("main") {
+                winfit::apply(&w);
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             boot,
             save_settings,

@@ -71,7 +71,13 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   **Support ViCity** the PayPal page, in the browser; then the build's version with **Check updates** (it runs
   Tools > Updates' check and shows it there). The window passes only a link's id; the address is fixed in
   `src-tauri/src/pcsetup.rs` (`link_target`). Support shows only once `SUPPORT_PAYPAL` there is filled in. A window
-  under 680 pixels tall shows them in one row.
+  under 760 pixels tall shows them on one line each and the pages' rows a little lower, one under 640 shows them as
+  icons in one row with the version; Play and what is above it never shrink, and when even that does not fit (a high
+  display scale on a small screen) the pages scroll in their own area above them.
+- **Window size:** 1080x700 at the start, at least 860x580 (`tauri.conf.json`). On a screen whose work area is
+  smaller (1366x768 at 150% leaves about 910x480 above the taskbar) the start makes the window, and its minimum, fit
+  the work area and moves it inside (`src-tauri/src/winfit.rs`); the launcher keeps no size or position between
+  starts (`winpos.json` is the classic launcher's).
 - **Tune** (Home): the classic launcher's benchmark (`vicity.ps1` `$TuneSteps`, `Measure-RunFps`, `Invoke-Tune`),
   ported in `src-tauri/src/tune.rs`. The player picks a frame rate (30-120); the game runs once per step, up to six
   steps from the profile's detail down to draw distance 0.5, grass 0.25, small objects 4, shadows and reflections
