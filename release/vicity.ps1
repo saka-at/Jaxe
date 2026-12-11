@@ -714,8 +714,12 @@ function Get-Launch($hw, $s) {
     }
     if ($s.CrashData -eq 'On') { $e.VICITY_D3D12_DRED = 1 }
     if ($s.Overlay -eq 'On') { $e.VICITY_PERF_OVERLAY = 1 }
-    # Frame generation shows a frame begun early to catch up as a judder: frames begin evenly with it.
-    if ($s.FrameGen -and $s.FrameGen -ne 'Off') { $e.VICITY_EVEN_PACING = 1 }
+    # Frame generation shows a frame begun early to catch up as a judder: frames begin evenly with it. Not with XeSS's:
+    # Intel's swap chain paces its own frames (XeLL), and our pacing on top of it cut the frame rate (Jaxe v2026.12.11.1).
+    if ($s.FrameGen -and $s.FrameGen -ne 'Off' -and $s.FrameGen -notmatch '^XeSS') { $e.VICITY_EVEN_PACING = 1 }
+    # With 24 GB of RAM or more every compute pipeline is made while loading, none in play (Jaxe v2026.12.11.1: players'
+    # 2-20 s freezes went with it); it costs RAM, so PCs with less keep the lazy preload.
+    if ($hw.RamGB -ge 23) { $e.VICITY_LAZY_COMPUTE = 0 }
     if ($s.Compile -eq 'Smooth') { $e.VICITY_PIPELINE_SMOOTH = 1 }
     # Faster shader translation options (native 16-bit, exact min/max and half rounding; not the plain multiply, bit 256,
     # whose 0 x infinity NaNs drew blue sparks and black flickering patches) and the

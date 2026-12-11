@@ -465,7 +465,9 @@ fn chase_ns() -> f64 {
     /// The panel's CPU rows ([`super::super::threads`]).
     fn cpu_rows(rows: &mut Vec<Row>) {
         use super::super::threads;
-        let Some(f) = threads::figures(|| toggles() % 2 == 1) else {
+        // Sampled while the full panel shows (state 1 of 3, [`toggle`]); `% 2` read the fourth press's full panel as
+        // hidden: its CPU rows said "-" and a sampling thread was started and ended at each refresh.
+        let Some(f) = threads::figures(|| toggles() % 3 == 1) else {
             rows.push(line("CPU", "-", Tone::Dim));
             return;
         };
