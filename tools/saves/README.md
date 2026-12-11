@@ -31,7 +31,7 @@ them for download instead, from one release of this repository kept for saves al
       "file": "chapter-3-car-service.zip",
       "size": 479647,
       "sha256": "230cbbe2ae83e64501eaafc85b86e16ef1dd7c3417749311a2f9ee6958a4e822",
-      "name": { "en": "70% story", "de": "70 % der Story" },
+      "name": { "en": "Chapter 3: Car Service", "de": "Kapitel 3: Fahrdienst" },
       "description": { "en": "The Benchmark's save: the city at night, 70% of the story." }
     }
   ]
@@ -51,7 +51,7 @@ them for download instead, from one release of this repository kept for saves al
    at any depth), never the player's profile (`Player~...`, `SettingsProfileSettings~...`): the script refuses one
    that has it.
 2. Optionally, beside a zip, `<id>.json` with its names and line:
-   `{ "name": { "en": "70% story" }, "description": { "en": "The Benchmark's save." } }`.
+   `{ "name": { "en": "Chapter 3: Car Service" }, "description": { "en": "The Benchmark's save." } }`.
 3. Write the manifest:
 
    ```powershell

@@ -7,7 +7,7 @@
     Each <id>.zip in -Folder is one save: <id> is lower-case letters, digits, '-' and '_' (up to 64), and is what the
     launcher, Tune's --save and the Benchmark's report call it. Beside a zip, an optional <id>.json gives its names
     and a line about it by language code:
-        { "name": { "en": "70% story", "de": "70 % der Story" }, "description": { "en": "The Benchmark's save." } }
+        { "name": { "en": "Chapter 3: Car Service", "de": "Kapitel 3: Fahrdienst" }, "description": { "en": "The Benchmark's save." } }
     Each zip must hold the story's slots (SARC<n>~... folders); one that also holds the player's profile
     (Player~..., SettingsProfileSettings~...) is refused: a save to share has none.
 

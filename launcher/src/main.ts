@@ -186,7 +186,7 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
       recovered: null,
     } : { running: false, progress: null, last: null, recovered: null },
     tune_stop: null, tune_forget: null,
-    bench_state: { running: demoState === "bench-running", progress: demoState === "bench-running" ? { pass: "standard", index: 0, passes: 2, attempt: 1, phase: "measuring", secs: 34, measureS: 60 } : null, last: demoState === "bench-done" ? demoBench() : null, check: { problem: null, cold: false, save: "progress-70", saveMissing: demoState === "bench-nosave" } },
+    bench_state: { running: demoState === "bench-running", progress: demoState === "bench-running" ? { pass: "standard", index: 0, passes: 2, attempt: 1, phase: "measuring", secs: 34, measureS: 60 } : null, last: demoState === "bench-done" ? demoBench() : null, check: { problem: null, cold: false, save: "chapter-3-car-service", saveMissing: demoState === "bench-nosave" } },
     bench_stop: null, bench_forget: null,
     saves_catalogue: demoCat(), saves_download: demoCat(true), saves_remove: demoCat(),
     switch_values: { stock: { VICITY_FRAME_RATE: "60", VICITY_UPSCALER: "fsr", VICITY_UPSCALER_SCALE: "0.5" }, active: { VICITY_FRAME_RATE: "120", VICITY_UPSCALER: "fsr", VICITY_UPSCALER_SCALE: "0.6667", VICITY_FRAME_GENERATION: "2" } },
