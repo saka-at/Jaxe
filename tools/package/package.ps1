@@ -64,6 +64,10 @@ $LauncherBuild = 'vicity.exe'
 # package_root), and the launcher finds its install by it (game.rs find_root).
 $ClassicScript = 'vicity.ps1'
 $ClassicIcon = 'vicity.ico'
+# The classic launcher's script before the rename to ViCity, shipped as a script that starts vicity.ps1: unpacked over
+# an install from before the rename, every shortcut, pin and 'jaxe Launcher.cmd' of it starts the new launcher at once
+# (which then takes the rest over). Its text is OLD_SCRIPT_TEXT in launcher\src-tauri\src\names.rs, byte for byte.
+$OldScript = 'jaxe.ps1'
 # The zip's name: <prefix><version>.zip (update.rs PACKAGE_PREFIX).
 $PackagePrefix = 'vicity-v'
 # The checksum file published beside the zip (update.rs SUMS).
@@ -185,7 +189,7 @@ $Dxc = [ordered]@{
 # Its top: nothing else. bin\: nothing else. Everything a player makes (vicity.ini, data, saves, mods, cache, logs,
 # bindings.ini, the shader pack) and everything the launcher downloads at Play (VISE, sixm, DLSS, XeSS, ANR,
 # ultrawide) stays out.
-$AllowedTop = @($LauncherExe, $ClassicScript, $ClassicIcon, 'LICENSE', 'version.txt', $NoticesFile, 'bin', 'optiscaler', 'licenses')
+$AllowedTop = @($LauncherExe, $ClassicScript, $OldScript, $ClassicIcon, 'LICENSE', 'version.txt', $NoticesFile, 'bin', 'optiscaler', 'licenses')
 $AllowedBin = @($EngineExe, 'SDL3.dll', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'D3D12', 'fsr', 'shader-replace')
 # Never anywhere in it, whatever the lists above say: game data, player data, logs, dumps, captures, source markers.
 $ForbiddenNames = @('saves', 'data', 'cache', 'cache-pack', 'logs', 'mods', 'hashes.txt', 'vicity.ini', 'jaxe.ini', 'bindings.ini',
@@ -295,6 +299,11 @@ function Copy-To([string]$from, [string]$rel) {
 # From the repository.
 Copy-To (Join-Path $Repo "release\$ClassicScript") $ClassicScript
 Copy-To (Join-Path $Repo "release\$ClassicIcon") $ClassicIcon
+$namesRs = [IO.File]::ReadAllText((Join-Path $Repo 'launcher\src-tauri\src\names.rs'))
+$m = [regex]::Match($namesRs, 'pub const OLD_SCRIPT_TEXT: &str = "((?:[^"\\]|\\.)*)"')
+if (-not $m.Success) { throw "launcher\src-tauri\src\names.rs has no OLD_SCRIPT_TEXT" }
+$OldScriptText = $m.Groups[1].Value.Replace('\r', "`r").Replace('\n', "`n")
+[IO.File]::WriteAllText((Join-Path $pkg $OldScript), $OldScriptText, (New-Object Text.ASCIIEncoding))
 Copy-To (Join-Path $Repo 'LICENSE') 'LICENSE'
 $opti = Join-Path $Repo 'release\optiscaler'
 foreach ($f in Get-ChildItem -LiteralPath $opti -Recurse -File) {
@@ -387,7 +396,8 @@ function Test-Package([string]$dir) {
         if ($i.Name -match '[\x00-\x1f<>:"|?*~]' -or $i.Name -match '[. ]$') { $bad.Add("$rel (a name the updater refuses)") }
         if (-not $i.PSIsContainer -and $i.Length -gt $MaxFile) { $bad.Add("$rel ($([math]::Round($i.Length / 1MB)) MB: larger than any file of a package)") }
     }
-    foreach ($need in @($LauncherExe, $ClassicScript, 'version.txt', 'LICENSE', "bin\$EngineExe", 'bin\D3D12\D3D12Core.dll', 'bin\fsr\amd_fidelityfx_loader_dx12.dll', 'bin\shader-replace')) {
+    if ([IO.File]::ReadAllText((Join-Path $dir $OldScript)) -cne $OldScriptText) { $bad.Add("$OldScript (not OLD_SCRIPT_TEXT of names.rs)") }
+    foreach ($need in @($LauncherExe, $ClassicScript, $OldScript, 'version.txt', 'LICENSE', "bin\$EngineExe", 'bin\D3D12\D3D12Core.dll', 'bin\fsr\amd_fidelityfx_loader_dx12.dll', 'bin\shader-replace')) {
         if (-not (Test-Path -LiteralPath (Join-Path $dir $need))) { $bad.Add("$need is missing") }
     }
     if ($bad.Count) { throw "The package has what it must not have, or misses what it needs:`n  $($bad -join "`n  ")" }

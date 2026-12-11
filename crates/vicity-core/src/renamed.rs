@@ -18,7 +18,7 @@
 //! - The list names the item (it was moved, or the new one was in use with no old one there):
 //!   the new one, whatever is at the old place (the junction left by the move, or a folder an
 //!   older program has made again since).
-//! - The new one is there and the old one is not: the new one, and the list now names it, so
+//! - The old one is not there: the new one (there or not yet), and the list now names it, so
 //!   that an old one made later (by an older install) never takes its place.
 //! - Both are there and the list does not name the item: the old one, used where it is (also
 //!   when it is a link of the player's own); the new one is not ours (another program's, or
@@ -90,7 +90,8 @@ pub fn user_item(base: &Path, item: &str) -> PathBuf {
 fn settled(base: &Path, item: &str, new: &Path, old: &Path) -> Option<PathBuf> {
     let new_there = std::fs::symlink_metadata(new).is_ok();
     if std::fs::symlink_metadata(old).is_err() {
-        if new_there && !listed(base, item) {
+        if !listed(base, item) {
+            let _ = std::fs::create_dir_all(base.join(DATA_DIR));
             note_moved(base, item);
         }
         return Some(new.to_path_buf());
@@ -327,6 +328,10 @@ mod tests {
             std::fs::symlink_metadata(b.new_("data")).is_err(),
             "the caller makes it"
         );
+        // Chosen before it is made: an old one made in between does not take its place.
+        assert!(listed(&b.0, "data"));
+        put(&b.old("data").join("x"), "old");
+        assert_eq!(user_item(&b.0, "data"), b.new_("data"));
     }
 
     #[test]

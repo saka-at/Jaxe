@@ -34,8 +34,9 @@ function Update-OldNames {
     $oldScript = Join-Path $Root 'jaxe.ps1'
     $forward = "# Before the rename to ViCity this install's launcher was jaxe.ps1; shortcuts made then still start it.`r`n# It starts vicity.ps1, the launcher now.`r`n" + '& (Join-Path $PSScriptRoot ''vicity.ps1'') @args' + "`r`n"
     if ((Test-Path -LiteralPath $oldScript -PathType Leaf) -and ([IO.File]::ReadAllText($oldScript) -cne $forward)) {
+        # Written beside it, then put in its place in one step (File.Replace): never a moment without jaxe.ps1.
         $tmp = Join-Path $Root 'jaxe.tmp'
-        try { [IO.File]::WriteAllText($tmp, $forward); Move-Item -LiteralPath $tmp $oldScript -Force -ErrorAction Stop }
+        try { [IO.File]::WriteAllText($tmp, $forward); [IO.File]::Replace($tmp, $oldScript, [NullString]::Value) }
         catch { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
     }
     $oldCmd = Join-Path $Root 'jaxe Launcher.cmd'; $newCmd = Join-Path $Root 'ViCity Launcher.cmd'
@@ -89,8 +90,8 @@ function Update-OldNames {
 # bindings.ini) is taken over the first time it is asked for. Only the old one there: moved with one rename on the
 # same drive (never copied), noted in vicity\moved-from-jaxe.txt, and a folder leaves a junction at its old place
 # for older installs (a file gets a hard link, else a copy, and keeps its old name). Not movable (in use, another
-# drive): used where it is, tried again next time. Listed: the new one, whatever is at the old place. The new one
-# there and no old one: the new one, and it is listed (an old one made later never takes its place). Both there,
+# drive): used where it is, tried again next time. Listed: the new one, whatever is at the old place. No old one:
+# the new one (there or not yet), and it is listed (an old one made later never takes its place). Both there,
 # not listed: the old one (the new one is not ours; left alone). The old one a link to nothing: the new one (the
 # link is never moved). Neither: the new one. Nothing is deleted.
 function Find-UserItem($base, $item, $new, $old) {
@@ -99,7 +100,14 @@ function Find-UserItem($base, $item, $new, $old) {
     $newThere = [bool](Get-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue)
     $o = Get-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
     if (-not $o) {
-        if ($newThere -and -not $listed) { try { Add-Content -LiteralPath $list -Value $item -Encoding ASCII -ErrorAction Stop } catch { } }
+        # Chosen with no old one there: listed (made first if need be), so that an old one made later never takes
+        # its place.
+        if (-not $listed) {
+            try {
+                New-Item -ItemType Directory -Force (Split-Path $list) -ErrorAction Stop | Out-Null
+                Add-Content -LiteralPath $list -Value $item -Encoding ASCII -ErrorAction Stop
+            } catch { }
+        }
         return $new
     }
     if ($listed) { return $new }
@@ -250,8 +258,9 @@ function Merge-Tree($from, $to, $move) {
     if ($same -and $move) {
         # A link (a junction, such as the one left where %LOCALAPPDATA%\jaxe\cache was) is never walked into or
         # removed with what it points to: its folder may be the very one merged into.
+        # A link as the whole source: nothing is moved, and the caller is told so (its cache stays where it is).
         $self = Get-Item -LiteralPath $from -Force -ErrorAction SilentlyContinue
-        if ($self -and ($self.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $true }
+        if ($self -and ($self.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
         $links = $false
         foreach ($item in Get-ChildItem -LiteralPath $from -Force) {
             $dest = Join-Path $to $item.Name
@@ -1339,7 +1348,8 @@ function Start-Game($s, $hw) {
     $log = "$Root\logs\run-$stamp.log"
     @("$($hw.Cpu) | $($hw.Threads) threads | $($hw.RamGB) GB RAM | $($hw.Gpu) $($hw.Gen) $($hw.VramGB) GB", $l.Summary, "command: $($l.Cmd -join ' ')") +
         ($l.Game.GetEnumerator() | Sort-Object Name | ForEach-Object { "game: $($_.Name) = $($_.Value)" }) +
-        (Get-ChildItem env: | Where-Object Name -match '^VICITY_' | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) |
+        # (Not a gate run's own VICITY_GATE_ ones: they are the gate's, not the engine's settings.)
+        (Get-ChildItem env: | Where-Object { $_.Name -match '^VICITY_' -and $_.Name -notmatch '^VICITY_GATE_' } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) |
         Set-Content "$Root\logs\settings-$stamp.txt"
     $a = @('run', "`"$(Join-Path $s.GameDir $GameExeName)`"", '--execute') + $l.Cmd + @('--')
     if ($s.Intro -eq 'Skip') { $a += '-skipToIIS' }

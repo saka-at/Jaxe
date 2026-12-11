@@ -58,6 +58,12 @@ try {
     Check 'new only' ((Get-UserItem 'mods') -eq "$b\vicity\mods")
     Check 'new only: nothing at the old place' (-not (Test-Path -LiteralPath "$b\jaxe\mods"))
     Check 'neither' ((Get-UserItem 'data') -eq "$b\vicity\data")
+    Check 'neither: listed, so an old one made later does not take its place' ((Get-Content -LiteralPath "$b\vicity\moved-from-jaxe.txt") -contains 'data')
+    $b2 = New-Base 'nothing'; $saved2 = $env:LOCALAPPDATA; $env:LOCALAPPDATA = $b2
+    Check 'nothing at all: the new place' ((Get-UserItem 'cache') -eq "$b2\vicity\cache")
+    Put "$b2\jaxe\cache\x" 'old'
+    Check 'nothing at all, an old one later: still the new place' ((Get-UserItem 'cache') -eq "$b2\vicity\cache")
+    $env:LOCALAPPDATA = $saved2
     Check 'new only: listed now' ((Get-Content -LiteralPath "$b\vicity\moved-from-jaxe.txt") -contains 'mods')
     # An old one made later (an older install) does not take the place of the new one in use.
     Put "$b\jaxe\mods\b.asi" 'old'
@@ -115,8 +121,9 @@ try {
     Put "$b\shared\shaders\ab\entry" 'kept'
     New-Item -ItemType Directory -Force "$b\install" | Out-Null
     New-Item -ItemType Junction -Path "$b\install\cache" -Target "$b\shared" | Out-Null
-    [void](Merge-Tree "$b\install\cache" "$b\shared" $true)
+    $merged = Merge-Tree "$b\install\cache" "$b\shared" $true
     Check 'merge through a link: the cache kept' ((Get-Content -LiteralPath "$b\shared\shaders\ab\entry" -Raw) -eq 'kept')
+    Check 'merge through a link: told it was not moved' ($merged -eq $false)
     New-Item -ItemType Directory -Force "$b\other\shaders" | Out-Null
     New-Item -ItemType Junction -Path "$b\other\shaders\ab" -Target "$b\shared\shaders\ab" | Out-Null
     [void](Merge-Tree "$b\other" "$b\shared" $true)

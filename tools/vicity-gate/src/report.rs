@@ -35,8 +35,11 @@ pub const SCHEMA: &str = "vicity-gate-summary/1";
 
 /// Settings that name a run's own output files: they differ from run to run
 /// and say nothing about what was measured. (The input played is compared by
-/// the hash gate.ps1 records of it, not by its path.)
-pub const PER_RUN_SETTINGS: &[&str] = &["VICITY_INPUT_LIVE", "VICITY_INPUT_SCRIPT", "VICITY_CAPTURE", "VICITY_INPUT_RECORD"];
+/// the hash gate.ps1 records of it, not by its path.) `VICITY_GATE_SETTINGS`, the gate's own file for the
+/// launcher, is among them: the launcher wrote it into the run's settings from the rename to ViCity on (its
+/// settings were `JAXE_` ones before) until it left the gate's variables out.
+pub const PER_RUN_SETTINGS: &[&str] =
+    &["VICITY_INPUT_LIVE", "VICITY_INPUT_SCRIPT", "VICITY_CAPTURE", "VICITY_INPUT_RECORD", "VICITY_GATE_SETTINGS"];
 /// The frame cap's setting: the launcher's `VICITY_FRAME_RATE`, frames a
 /// second, 0 for none.
 pub const FRAME_CAP_SETTING: &str = "VICITY_FRAME_RATE";
