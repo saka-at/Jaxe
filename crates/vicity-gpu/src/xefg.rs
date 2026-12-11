@@ -348,11 +348,14 @@ pub(crate) fn swap_chain(
         buffers = desc.BufferCount,
         "XeSS frame generation: its swap chain presents"
     );
+    // SAFETY: the SDK hands out an IDXGISwapChain4 with a reference for us. Cast before XeSS FG counts as running:
+    // a failed cast presents through a plain swap chain, which must not be taken for Intel's. (Ported from Jaxe
+    // v2026.12.11.1.)
+    let chain = unsafe { IDXGISwapChain4::from_raw(chain) }.cast().ok()?;
     *held() = Some(Running { fg, xell, id: 0, flags, enabled: false, tagged: false });
     CHAIN_PRESENTS.store(true, Relaxed);
     SHOWN_EACH.store(0, Relaxed);
-    // SAFETY: the SDK hands out an IDXGISwapChain4 with a reference for us.
-    unsafe { IDXGISwapChain4::from_raw(chain) }.cast().ok()
+    Some(chain)
 }
 
 fn flat(m: [[f32; 4]; 4]) -> [f32; 16] {
