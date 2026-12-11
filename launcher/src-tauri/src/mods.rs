@@ -572,8 +572,7 @@ pub fn stage(src: &Path, d: &Dirs, token: &str) -> R<Staged> {
             top
         }
         "zip" => {
-            // The updater's English words for its package (in another language its own words stay).
-            update::unpack(src, &top).map_err(|e| e.replace("The package", "The zip"))?; // i18n-ignore
+            update::unpack(src, &top)?;
             content_root(&top).ok_or_else(|| tr!("mods.zip_no_mod"))?
         }
         _ => return Err(tr!("mods.wrong_type")),

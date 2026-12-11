@@ -8,6 +8,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::i18n::tr;
+
 /// The engine's program, in `bin\`.
 pub const ENGINE_EXE: &str = "vicity-engine.exe";
 /// The engine's program before the rename (an older install's, or one still running from it).
@@ -44,6 +46,20 @@ pub const OLD_SCRIPT_TEXT: &str = "# Before the rename to ViCity this install's 
 /// Whether `dir` is an install (has the classic launcher's script, by either name).
 pub fn is_install(dir: &Path) -> bool {
     dir.join(SCRIPT).is_file() || dir.join(OLD_SCRIPT).is_file()
+}
+
+/// Why `root` is not an install the launcher can work in, or `None` when it is (`vicity.ps1` is there). An install
+/// from before the rename to ViCity without the package put over it (only `jaxe.ps1`) is refused with its own words:
+/// nothing of it is taken over or written there ([`migrate_install`] waits for `vicity.ps1` too), so its `jaxe.ini`
+/// is taken over whole once the package is unpacked over it, never shadowed by a `vicity.ini` of defaults.
+pub fn not_an_install(root: &Path) -> Option<String> {
+    if root.join(SCRIPT).is_file() {
+        None
+    } else if root.join(OLD_SCRIPT).is_file() {
+        Some(tr!("main.old_install", path = root.display()))
+    } else {
+        Some(tr!("main.no_vicity_ps1", path = root.display()))
+    }
 }
 
 /// Whether the file name is the engine's program, by either name.
@@ -380,6 +396,31 @@ mod tests {
         assert!(!migrate_install(&t.0).settings);
         assert_eq!(t.read("vicity.ini").as_deref(), Some("Profile=Auto\r\n"));
         assert_eq!(t.read("jaxe.ini").as_deref(), Some("Profile=Ultra\r\n"));
+    }
+
+    #[test]
+    fn an_old_install_without_the_package_is_refused_and_keeps_its_settings() {
+        let t = T::new("old-only");
+        t.put("jaxe.ini", "Profile=Ultra\r\n");
+        t.put("jaxe.ps1", "old script");
+        assert_eq!(
+            not_an_install(&t.0),
+            Some(tr!("main.old_install", path = t.0.display()))
+        );
+        assert_eq!(migrate_install(&t.0), Migrated::default());
+        assert!(!t.0.join("vicity.ini").exists());
+        assert_eq!(t.read("jaxe.ini").as_deref(), Some("Profile=Ultra\r\n"));
+        // Once the package is over it: an install, and its settings are taken over.
+        t.put("vicity.ps1", "new script");
+        assert_eq!(not_an_install(&t.0), None);
+        assert!(migrate_install(&t.0).settings);
+        assert_eq!(t.read("vicity.ini").as_deref(), Some("Profile=Ultra\r\n"));
+        // A folder of neither.
+        let e = T::new("neither");
+        assert_eq!(
+            not_an_install(&e.0),
+            Some(tr!("main.no_vicity_ps1", path = e.0.display()))
+        );
     }
 
     #[test]

@@ -1203,10 +1203,12 @@ pub fn run(cx: &Ctx, target: u32, on: &dyn Fn(&Progress)) -> R<Report> {
             adjust: Some(&adjust),
             tune: true,
         };
-        let (started, child) = match start::start_with(&inp, &|_| {}, &opts) {
+        // The report file is read by the developers: its line in English, the window's in the player's language.
+        let (res, english) = crate::i18n::with_english(|| start::start_with(&inp, &|_| {}, &opts));
+        let (started, child) = match res {
             Ok(x) => x,
             Err(e) => {
-                failed = Some((e.clone(), e));
+                failed = Some((english.of(&e), e));
                 break;
             }
         };

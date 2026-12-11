@@ -276,6 +276,11 @@ jobs:
           by itself: unpack the zip over that install once and start **@LAUNCHER@**. It takes over `jaxe.ini`, the
           shader cache and the other files under `%LOCALAPPDATA%\jaxe`, removes the old engine and keeps `jaxe.ps1` as a script that starts `vicity.ps1`.
 
+          NVIDIA cards: if you set the shader heap with `nv-profile` before the rename, run it once more from an
+          administrator prompt in the install's `bin` folder, with the size you chose:
+          `.\vicity-engine.exe nv-profile --mb 1024` (or `--mb 2048`). The driver's profile names the old engine
+          (`jaxe.exe`); this adds `vicity-engine.exe` to it.
+
           EOF
           sed -i -e "s/@ZIP@/$zip/g" -e "s/@LAUNCHER@/$LAUNCHER_EXE/g" notes.md
           gh release create "$tag" "${args[@]}" "dist/$zip" dist/SHA256SUMS.txt

@@ -220,6 +220,11 @@ cache and the other files under `%LOCALAPPDATA%\jaxe` are moved to `%LOCALAPPDAT
 needed (never copied; a junction stays at the old place). If `%LOCALAPPDATA%\vicity` already has a folder of the
 same name that ViCity did not put there, the one under `jaxe` is used where it is and nothing is moved.
 
+NVIDIA cards: if you set the shader heap with `nv-profile` before the rename, run it once more from an administrator
+prompt in the install's `bin` folder, with the size you chose: `.\vicity-engine.exe nv-profile --mb 1024` (or
+`--mb 2048`). The driver's profile "Jaxe (shader heap)" names the old engine (`jaxe.exe`); this adds
+`vicity-engine.exe` to it.
+
 </details>
 
 <details>
@@ -346,7 +351,7 @@ of GPL-3.0 code. Parts from others keep their own licences:
 
 | Part | From | How it gets to you |
 |---|---|---|
-| OptiScaler, MFG Unlocker | OptiScaler (GPL-3.0), dashdogy/MFG-Unlocker (MIT) | In this repository, under `release/optiscaler` |
+| OptiScaler | OptiScaler (GPL-3.0) | In this repository, under `release/optiscaler` |
 | D3D12 Memory Allocator | AMD GPUOpen (MIT) | Source in `crates/vicity-gpu/d3d12ma` |
 | NVIDIA Image Scaling | NVIDIA (MIT) | Source in `crates/vicity-gpu/src/nis` |
 | AMD FidelityFX (FSR) | AMD | In the package (`bin\fsr`), loaded when the game runs |

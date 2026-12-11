@@ -31,6 +31,13 @@
 //! cut short (the PC went off) leaves either the old item or the new one whole, and the next
 //! start goes on from there. Two programs at once: one rename wins, the other finds the new
 //! item there.
+//!
+//! The list is written before the move too: `moving <item>` (flushed to disk) before the rename
+//! or the link, `<item>` once it is done, `stayed <item>` when it was not made. A move cut short
+//! after the rename and before `<item>` is settled at the next start by that first line: the new
+//! one is ours even when an older install has made an old one again in between (without it, that
+//! old one would be taken and the moved item, the whole shader cache, left as not ours). Programs
+//! from before read only the `<item>` lines. Without `moving <item>` written, nothing is moved.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -39,8 +46,13 @@ use std::path::{Path, PathBuf};
 pub const DATA_DIR: &str = "vicity";
 /// Its name before the rename to ViCity.
 pub const OLD_DATA_DIR: &str = "jaxe";
-/// The items moved from the old folder, one name a line, in the new folder.
+/// The items moved from the old folder, one name a line, in the new folder (and the moves begun
+/// and not made, see the module's notes).
 pub const MOVED_LIST: &str = "moved-from-jaxe.txt";
+/// The line written before a move: this, then the item.
+const MOVING: &str = "moving ";
+/// The line written after a move that was not made.
+const STAYED: &str = "stayed ";
 
 /// `%LOCALAPPDATA%\vicity\<item>` or where it still is ([`user_item`]); `None` without a
 /// `LOCALAPPDATA`.
@@ -54,11 +66,14 @@ pub fn local_item(item: &str) -> Option<PathBuf> {
 pub fn user_item(base: &Path, item: &str) -> PathBuf {
     let new = base.join(DATA_DIR).join(item);
     let old = base.join(OLD_DATA_DIR).join(item);
-    if let Some(found) = settled(base, item, &new, &old) {
+    if let Some(found) = settled(base, item, &new, &old, true) {
         return found;
     }
-    // Only the old one is there: take it over.
+    // Only the old one is there: take it over, the move noted first (no note, no move).
+    let noted = std::fs::create_dir_all(base.join(DATA_DIR)).is_ok()
+        && note(base, &format!("{MOVING}{item}"), true);
     let moved = match std::fs::symlink_metadata(&old) {
+        _ if !noted => false,
         Ok(m) if m.is_file() => {
             let ok = link_file(&old, &new).is_ok();
             if ok {
@@ -67,8 +82,7 @@ pub fn user_item(base: &Path, item: &str) -> PathBuf {
             ok
         }
         Ok(_) => {
-            let ok =
-                std::fs::create_dir_all(base.join(DATA_DIR)).is_ok() && move_no_replace(&old, &new);
+            let ok = move_no_replace(&old, &new);
             if ok {
                 note_moved(base, item);
                 // For the programs of older installs (best effort: without it they make a
@@ -82,12 +96,28 @@ pub fn user_item(base: &Path, item: &str) -> PathBuf {
     if moved {
         return new;
     }
-    // Not moved: another program may have taken it meanwhile; else the old one where it is.
-    settled(base, item, &new, &old).unwrap_or(old)
+    // Not moved: another program may have taken it meanwhile; else the old one where it is, and
+    // the move begun is noted as not made. The `moving` line just written is not taken as ours
+    // here: a new one made meanwhile by another program is not what this move put there.
+    // Asked a few times: a move another program is in the middle of makes ours fail before its
+    // result can be seen.
+    for attempt in 0..6 {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if settled(base, item, &new, &old, false).is_some_and(|p| p == new) {
+            return new;
+        }
+    }
+    if noted {
+        note(base, &format!("{STAYED}{item}"), false);
+    }
+    old
 }
 
 /// The item's place when no move is to be made: `None` when only the old one is there.
-fn settled(base: &Path, item: &str, new: &Path, old: &Path) -> Option<PathBuf> {
+/// `begun_counts`: a move begun and not settled (a `moving` line) makes a new one there ours.
+fn settled(base: &Path, item: &str, new: &Path, old: &Path, begun_counts: bool) -> Option<PathBuf> {
     let new_there = std::fs::symlink_metadata(new).is_ok();
     if std::fs::symlink_metadata(old).is_err() {
         if !listed(base, item) {
@@ -101,27 +131,61 @@ fn settled(base: &Path, item: &str, new: &Path, old: &Path) -> Option<PathBuf> {
         return Some(new.to_path_buf());
     }
     if new_there {
+        if begun_counts && begun(base, item) {
+            // A move of ours cut short after the rename, the old place made again since: settled.
+            note_moved(base, item);
+            return Some(new.to_path_buf());
+        }
         Some(old.to_path_buf())
     } else {
         None
     }
 }
 
+fn list_lines(base: &Path) -> Vec<String> {
+    std::fs::read_to_string(base.join(DATA_DIR).join(MOVED_LIST))
+        .map(|t| t.lines().map(|l| l.trim().to_string()).collect())
+        .unwrap_or_default()
+}
+
 /// Whether the list of moved items names `item`.
 fn listed(base: &Path, item: &str) -> bool {
-    std::fs::read_to_string(base.join(DATA_DIR).join(MOVED_LIST))
-        .is_ok_and(|t| t.lines().any(|l| l.trim().eq_ignore_ascii_case(item)))
+    list_lines(base)
+        .iter()
+        .any(|l| l.eq_ignore_ascii_case(item))
+}
+
+/// Whether a move of `item` was begun and is not known as not made: the last of its `moving`
+/// and `stayed` lines is `moving`.
+fn begun(base: &Path, item: &str) -> bool {
+    let of = |l: &str, word: &str| {
+        l.get(..word.len())
+            .is_some_and(|w| w.eq_ignore_ascii_case(word))
+            && l[word.len()..].trim().eq_ignore_ascii_case(item)
+    };
+    list_lines(base)
+        .iter()
+        .rev()
+        .find(|l| of(l, MOVING) || of(l, STAYED))
+        .is_some_and(|l| of(l, MOVING))
 }
 
 fn note_moved(base: &Path, item: &str) {
+    note(base, item, false);
+}
+
+/// One line added to the list; `durable`: on the disk before this returns.
+fn note(base: &Path, line: &str, durable: bool) -> bool {
     let list = base.join(DATA_DIR).join(MOVED_LIST);
-    if let Ok(mut f) = std::fs::OpenOptions::new()
+    let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(list)
-    {
-        let _ = writeln!(f, "{item}");
-    }
+    else {
+        return false;
+    };
+    // One write for the whole line: two programs adding lines at once must not get theirs mixed.
+    f.write_all(format!("{line}\n").as_bytes()).is_ok() && (!durable || f.sync_all().is_ok())
 }
 
 /// A file's new name: a hard link to it, else a copy put in place in one step. Never replaces
@@ -367,6 +431,93 @@ mod tests {
         std::fs::create_dir_all(b.0.join(DATA_DIR)).unwrap();
         assert_eq!(user_item(&b.0, "mods"), b.new_("mods"));
         assert!(b.new_("mods").join("m.asi").is_file());
+    }
+
+    #[test]
+    fn a_move_cut_short_after_the_rename_stays_ours_when_the_old_place_is_made_again() {
+        // The PC went off after the rename, before the list named it and before the junction;
+        // an older install then made a fresh old folder. The moved cache is ours, the fresh one
+        // is left alone.
+        let b = Base::new("cut-remade");
+        put(&b.new_("cache").join("big"), "moved");
+        put(&b.0.join(DATA_DIR).join(MOVED_LIST), "moving cache\r\n");
+        put(&b.old("cache").join("small"), "fresh");
+        assert_eq!(user_item(&b.0, "cache"), b.new_("cache"));
+        assert!(listed(&b.0, "cache"));
+        assert_eq!(
+            std::fs::read_to_string(b.new_("cache").join("big")).unwrap(),
+            "moved"
+        );
+        assert_eq!(
+            std::fs::read_to_string(b.old("cache").join("small")).unwrap(),
+            "fresh"
+        );
+        assert!(!is_link(&b.old("cache")));
+        // Cut before the rename: the old one whole and the new one not there; moved now.
+        put(&b.0.join(DATA_DIR).join(MOVED_LIST), "moving mods\n");
+        put(&b.old("mods").join("m.asi"), "mod");
+        assert_eq!(user_item(&b.0, "mods"), b.new_("mods"));
+        assert!(b.new_("mods").join("m.asi").is_file());
+        assert!(listed(&b.0, "mods"));
+    }
+
+    #[test]
+    fn a_move_not_made_is_not_taken_for_one_cut_short() {
+        // The move was begun and failed (in use); another program's folder at the new place
+        // later: not ours, the old one stays in use.
+        let b = Base::new("stayed");
+        put(
+            &b.0.join(DATA_DIR).join(MOVED_LIST),
+            "moving cache\nstayed cache\n",
+        );
+        put(&b.old("cache").join("mine"), "old");
+        put(&b.new_("cache").join("theirs"), "foreign");
+        assert_eq!(user_item(&b.0, "cache"), b.old("cache"));
+        assert!(!listed(&b.0, "cache"));
+        // A move that cannot be made (the new place cannot be made) notes nothing as begun.
+        let c = Base::new("stayed-file");
+        put(&c.old("cache").join("entry"), "kept");
+        put(&c.0.join(DATA_DIR), "not a folder");
+        assert_eq!(user_item(&c.0, "cache"), c.old("cache"));
+        assert!(!begun(&c.0, "cache"));
+    }
+
+    #[test]
+    fn a_failed_move_is_noted_as_not_made() {
+        // The old folder cannot be renamed (in use): used where it is, and the move begun is
+        // noted as not made.
+        let b = Base::new("not-made");
+        put(&b.old("data").join("x"), "old");
+        std::fs::create_dir_all(b.0.join(DATA_DIR)).unwrap();
+        // Hold the old folder open without sharing delete, so the rename fails (Windows).
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let _hold = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1) // FILE_SHARE_READ only
+                .custom_flags(0x0200_0000) // FILE_FLAG_BACKUP_SEMANTICS: open the folder
+                .open(b.old("data"))
+                .unwrap();
+            assert_eq!(user_item(&b.0, "data"), b.old("data"));
+            assert!(!begun(&b.0, "data"));
+            assert!(!listed(&b.0, "data"));
+        }
+    }
+
+    #[test]
+    fn a_new_one_made_by_another_program_while_the_move_fails_is_not_taken() {
+        // The rename did not happen and, meanwhile, something else made the new place: the
+        // move's own `moving` line does not make that one ours.
+        let b = Base::new("failed-other-new");
+        put(&b.old("cache").join("mine"), "old");
+        put(&b.0.join(DATA_DIR).join(MOVED_LIST), "moving cache\n");
+        put(&b.new_("cache").join("theirs"), "foreign");
+        assert_eq!(
+            settled(&b.0, "cache", &b.new_("cache"), &b.old("cache"), false),
+            Some(b.old("cache"))
+        );
+        assert!(!listed(&b.0, "cache"));
     }
 
     #[test]

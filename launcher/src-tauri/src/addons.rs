@@ -606,6 +606,7 @@ pub enum OptiState {
 /// `Set-OptiScaler`: OptiScaler (as winmm.dll) and its ini for an OptiScaler
 /// pick; without one, only what the launcher itself wrote is taken away.
 pub fn set_optiscaler(d: &Dirs, opti: Option<&Opti>) -> OptiState {
+    remove_old_mfg_unlocker(d);
     let src = d.root.join("optiscaler");
     let dll = d.bin.join("winmm.dll");
     let ini = d.bin.join("OptiScaler.ini");
@@ -620,7 +621,7 @@ pub fn set_optiscaler(d: &Dirs, opti: Option<&Opti>) -> OptiState {
     {
         let n = o.count.saturating_sub(1);
         let own = d.bin.join("OptiScaler");
-        let _ = fs::create_dir_all(own.join("plugins"));
+        let _ = fs::create_dir_all(&own);
         let mut set: Vec<(&str, &str, String)> = vec![
             (
                 "Upscalers",
@@ -723,11 +724,8 @@ pub fn set_optiscaler(d: &Dirs, opti: Option<&Opti>) -> OptiState {
                     ("EnableFfxInputs", "false"),
                 ],
             );
-            put("Plugins", &[("LoadAsiPlugins", "true")]);
-            let _ = fs::copy(
-                src.join("plugins").join("MFGUnlocker.asi"),
-                own.join("plugins").join("MFGUnlocker.asi"),
-            );
+            // OptiScaler loads its own XeSS FG files from bin\OptiScaler\ (copies of ours).
+            put("Plugins", &[("LoadAsiPlugins", "false")]);
             for f in ["libxess_fg.dll", "libxell.dll"] {
                 let from = d.bin.join("xess").join(f);
                 if from.is_file() && !own.join(f).exists() {
@@ -752,6 +750,30 @@ pub fn set_optiscaler(d: &Dirs, opti: Option<&Opti>) -> OptiState {
     }
     let _ = fs::remove_file(&mark);
     OptiState::Off
+}
+
+/// SHA-256 of the MFG Unlocker (v1.7.3) that earlier packages shipped in optiscaler\plugins\ and the
+/// launcher copied to bin\OptiScaler\plugins\ for its XeSS 3x/4x (OptiScaler) picks.
+const OLD_MFG_UNLOCKER_SHA: &str =
+    "AE31D1D40AD47C017E7A61C94B40EE828475EBC544BF4A84711C70B7FA46DB7C";
+
+/// The MFG Unlocker is no longer shipped or put in place: the copy an earlier launcher made goes, only
+/// that file at that path and only while it is still the file the launcher copied (a player's own file
+/// there, or anything under mods\, stays).
+fn remove_old_mfg_unlocker(d: &Dirs) {
+    let asi = d
+        .bin
+        .join("OptiScaler")
+        .join("plugins")
+        .join("MFGUnlocker.asi");
+    remove_if_sha(&asi, OLD_MFG_UNLOCKER_SHA);
+}
+
+/// Removes `path` only when it is a file with that SHA-256.
+fn remove_if_sha(path: &Path, sha: &str) {
+    if path.is_file() && fetch::sha256(path).eq_ignore_ascii_case(sha) {
+        let _ = fs::remove_file(path);
+    }
 }
 
 fn word(s: &str) -> bool {
@@ -1128,6 +1150,29 @@ mod tests {
                 .is_none()
         );
         assert!(sixm_asset(&rel, &|n| n == "none").is_none());
+    }
+
+    #[test]
+    fn old_mfg_unlocker_copy_goes_only_when_it_is_the_launchers() {
+        let t = TempDir::new("addons-mfg").unwrap();
+        let d = Dirs::new(&t.0);
+        let plugins = d.bin.join("OptiScaler").join("plugins");
+        fs::create_dir_all(&plugins).unwrap();
+        let asi = plugins.join("MFGUnlocker.asi");
+        let mods = d.root.join("mods").join("MFGUnlocker.asi");
+        fs::create_dir_all(mods.parent().unwrap()).unwrap();
+        fs::write(&mods, b"x").unwrap();
+        // Another file at that path (a player's own build) stays, at every start.
+        fs::write(&asi, b"player's own").unwrap();
+        assert_eq!(set_optiscaler(&d, None), OptiState::Off);
+        assert!(asi.is_file() && mods.is_file());
+        // The launcher's copy (here: a file whose hash is the one asked for) goes; mods\ is not looked at.
+        fs::write(&asi, b"x").unwrap();
+        let sha = fetch::sha256(&asi);
+        remove_if_sha(&asi, &sha);
+        assert!(!asi.exists());
+        assert!(mods.is_file());
+        assert!(plugins.is_dir());
     }
 
     #[test]

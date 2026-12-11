@@ -22,12 +22,11 @@ use crate::i18n::tr;
 /// account's, named before the rename to ViCity; it stays.)
 const REPORT_URL: &str = "https://vicity-report-relay.jaxe-reports.workers.dev/v1/report";
 
-/// The name the launcher gives the relay (its User-Agent, `<name>/<version>`), and the tester key's header.
-/// STILL THE NAMES FROM BEFORE THE RENAME TO VICITY, on purpose: the relay as deployed takes only these. The relay
-/// in `tools/report-relay` takes both; once it is deployed, these two lines switch to `vicity-launcher` and
-/// `X-ViCity-Tester` (and `vicity.ps1` `$RelayClient` / `$RelayTesterHeader` with them).
-const RELAY_CLIENT: &str = "jaxe-launcher";
-const RELAY_TESTER_HEADER: &str = "X-Jaxe-Tester";
+/// The name the launcher gives the relay (its User-Agent, `<name>/<version>`), and the tester key's header; the
+/// same as `vicity.ps1` `$RelayClient` / `$RelayTesterHeader`. The relay (`tools/report-relay`) also takes the names
+/// from before the rename to ViCity (`jaxe-launcher`, `X-Jaxe-Tester`), which older launchers send.
+const RELAY_CLIENT: &str = "vicity-launcher";
+const RELAY_TESTER_HEADER: &str = "X-ViCity-Tester";
 
 fn report_url() -> String {
     std::env::var("VICITY_REPORT_URL")
