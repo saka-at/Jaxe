@@ -15014,6 +15014,40 @@ static TITLE_WINDOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicU
 /// clicks) is handled by that procedure only, and a window of ours passes none of it on.
 pub fn note_title_window(hwnd: *mut std::ffi::c_void) {
     TITLE_WINDOW.store(hwnd as usize, Ordering::Release);
+    // The title registered its window class without an icon (the system's showed in the title bar, the taskbar and
+    // Alt+Tab): the class gets the program's, as our own class does. A program without one (a test) leaves it as it is.
+    let hwnd = HWND(hwnd);
+    let (large, small) = (program_icon(SM_CXICON, SM_CYICON), program_icon(SM_CXSMICON, SM_CYSMICON));
+    // SAFETY: the title's window, just made on this thread; the icons are shared ones, never destroyed.
+    unsafe {
+        if !large.is_invalid() {
+            SetClassLongPtrW(hwnd, GCLP_HICON, large.0 as isize);
+        }
+        if !small.is_invalid() {
+            SetClassLongPtrW(hwnd, GCLP_HICONSM, small.0 as isize);
+        }
+    }
+}
+
+/// The program's icon (its icon group 1, `apps/vicity/build.rs`) at the size the system asks for: the large one for
+/// Alt+Tab and the taskbar, the small one for the title bar. Null in a program without one (a test).
+fn program_icon(w: SYSTEM_METRICS_INDEX, h: SYSTEM_METRICS_INDEX) -> HICON {
+    // SAFETY: plain queries; a shared icon is owned by the system and stays for the life of the module.
+    unsafe {
+        let Ok(instance) = GetModuleHandleW(None) else {
+            return HICON::default();
+        };
+        LoadImageW(
+            Some(instance.into()),
+            PCWSTR(1 as _),
+            IMAGE_ICON,
+            GetSystemMetrics(w),
+            GetSystemMetrics(h),
+            LR_DEFAULTCOLOR | LR_SHARED,
+        )
+        .map(|image| HICON(image.0))
+        .unwrap_or_default()
+    }
 }
 
 /// [`TITLE_WINDOW`] if it is still a window, shown if the title left it hidden: the title shows its window with a
@@ -16091,29 +16125,14 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
     // SAFETY: registers our class once and creates a window of it.
     unsafe {
         let instance = GetModuleHandleW(None)?;
-        // The program's icon (its icon group 1, `apps/vicity/build.rs`), each at the size the system asks for: the
-        // large one for Alt+Tab and the taskbar, the small one for the title bar. A program without one (a test)
-        // gets the system's.
-        let icon = |w: SYSTEM_METRICS_INDEX, h: SYSTEM_METRICS_INDEX| {
-            LoadImageW(
-                Some(instance.into()),
-                PCWSTR(1 as _),
-                IMAGE_ICON,
-                GetSystemMetrics(w),
-                GetSystemMetrics(h),
-                LR_DEFAULTCOLOR | LR_SHARED,
-            )
-            .map(|image| HICON(image.0))
-            .unwrap_or_default()
-        };
         let class = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(window_proc),
             hInstance: instance.into(),
             lpszClassName: CLASS,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            hIcon: icon(SM_CXICON, SM_CYICON),
-            hIconSm: icon(SM_CXSMICON, SM_CYSMICON),
+            hIcon: program_icon(SM_CXICON, SM_CYICON),
+            hIconSm: program_icon(SM_CXSMICON, SM_CYSMICON),
             ..Default::default()
         };
         RegisterClassExW(&class);

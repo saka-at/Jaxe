@@ -113,7 +113,28 @@ fn turn(c: [u8; 3], degrees: f32) -> [u8; 3] {
     [channel(h + 1.0 / 3.0), channel(h), channel(h - 1.0 / 3.0)].map(|v| (v * 255.0).round().clamp(0.0, 255.0) as u8)
 }
 
+/// `c`, or `c` moved toward `ink` in tenths until it has a contrast of 3 on `plate` (text in a colour of its own).
+fn readable(c: [u8; 3], ink: [u8; 3], plate: [u8; 3]) -> [u8; 3] {
+    if contrast(c, plate) >= 3.0 {
+        return c;
+    }
+    let mut moved = c;
+    for step in 1..=10 {
+        moved = mix(c, ink, step as f32 / 10.0);
+        if contrast(moved, plate) >= 3.0 {
+            break;
+        }
+    }
+    moved
+}
+
 impl Theme {
+    /// Text in the colour `c` (a memory pool's), made readable on the plate: moved toward the text colour until it
+    /// has a contrast of 3 (on a light theme's plate the pools' brighter colours come out darker).
+    pub(crate) fn text_in(&self, c: [u8; 3]) -> [u8; 3] {
+        readable(c, self.ink, self.plate)
+    }
+
     /// The cards' colours from the launcher's accent and background (each its default when not given).
     pub(crate) fn of(accent: Option<[u8; 3]>, bg: Option<[u8; 3]>) -> Theme {
         let accent = accent.unwrap_or(DEFAULT_ACCENT);
@@ -126,18 +147,7 @@ impl Theme {
             ([0xF5, 0xF3, 0xF8], [0xC4, 0xBE, 0xD0], [0x9C, 0x94, 0xAC])
         };
         let plate = if light { mix(bg, [255; 3], 0.55) } else { mix(bg, [0; 3], 0.30) };
-        let accent_text = if contrast(accent, plate) >= 3.0 {
-            accent
-        } else {
-            let mut c = accent;
-            for step in 1..=10 {
-                c = mix(accent, ink, step as f32 / 10.0);
-                if contrast(c, plate) >= 3.0 {
-                    break;
-                }
-            }
-            c
-        };
+        let accent_text = readable(accent, ink, plate);
         let (good, warn, bad) = if light {
             ([0x12, 0x7A, 0x55], [0x9A, 0x5B, 0x00], [0xC2, 0x26, 0x38])
         } else {

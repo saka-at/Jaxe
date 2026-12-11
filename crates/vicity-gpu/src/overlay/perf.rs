@@ -671,7 +671,7 @@ fn pools(l: &mut Layout, budget: u64, used: u64, detailed: bool) {
         parts.push((vicity_core::i18n::text("perf.smaller_pools"), small, OTHER));
     }
     for (name, bytes, c) in parts {
-        let c = if c == UNNAMED { l.t.dim } else { c };
+        let c = if c == UNNAMED { l.t.dim } else { l.t.text_in(c) };
         l.sub_row(name, size(bytes), c);
     }
 }
