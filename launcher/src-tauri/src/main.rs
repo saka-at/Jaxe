@@ -1451,7 +1451,11 @@ async fn tune_start(handle: AppHandle, target: u32) -> Reply<tune::Report> {
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
-        return Err(tr!("main.tune.running"));
+        return Err(if app.benching.load(Ordering::SeqCst) {
+            tr!("main.bench_running")
+        } else {
+            tr!("main.tune.running")
+        });
     }
     // Held for the whole run: Play, the compile, the saves', mods' and Tools' actions wait as they do for Play.
     if app

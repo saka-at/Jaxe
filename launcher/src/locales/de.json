@@ -1146,6 +1146,8 @@
   "bench.no_preset": "Der Save des Benchmarks ({name}) fehlt im Ordner saves\\presets dieser Installation. Installiere das Release erneut, um ihn zurückzubekommen.",
   "bench.no_profile": "Starte das Spiel zuerst einmal mit Spielen und geh bis ins Hauptmenü: Der Benchmark braucht dein Spielprofil.",
   "bench.save_link": "Dein Spielstand liegt hinter einer Verknüpfung ({path}). Einen solchen Spielstand fasst der Benchmark nicht an, weil seine Sicherung Verknüpfungen nicht folgt.",
+  "bench.game_running": "Das Spiel läuft: Was der Benchmark geändert hat, wird zurückgespielt, sobald es geschlossen ist.",
+  "bench.elsewhere": "Das Abstimmen oder der Benchmark läuft bereits in einem anderen ViCity-Fenster (oder spielt die Dateien eines früheren Laufs zurück).",
   "bench.preset_empty": "{path} enthält keine Speicherplätze.",
   "bench.outside": "Das Spiel wurde außerhalb des Benchmarks gestartet, daher wurde der Benchmark gestoppt.",
   "bench.no_job": "Windows hat dem Launcher nicht erlaubt, das Spiel zu verfolgen, daher wurde der Benchmark gestoppt.",

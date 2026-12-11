@@ -1589,7 +1589,7 @@ pub fn run(cx: &Ctx, yours: bool, on: &dyn Fn(&Progress)) -> R<Report> {
     if tune::held_elsewhere(&root.join(crate::update::WORK).join("lock")) {
         return Err(tr!("bench.updating"));
     }
-    let held = tune::lock(root).map_err(|_| tr!("tune.elsewhere"))?;
+    let held = tune::lock(root).map_err(|_| tr!("bench.elsewhere"))?;
     if let Some(p) = tune::recover_held(root, game::running)
         && !p.is_empty()
     {
@@ -1725,7 +1725,7 @@ pub fn run(cx: &Ctx, yours: bool, on: &dyn Fn(&Progress)) -> R<Report> {
     job.end_all();
     drop(job);
     let restore_problems = if game::running() {
-        vec![tr!("tune.game_running")]
+        vec![tr!("bench.game_running")]
     } else {
         guard.restore()
     };

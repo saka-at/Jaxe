@@ -1146,6 +1146,8 @@
   "bench.no_preset": "此安裝的 saves\\presets 資料夾中缺少基準測試的存檔（{name}）。請重新安裝此版本以恢復它。",
   "bench.no_profile": "請先用「開始遊戲」啟動一次遊戲並進入主選單：基準測試需要你的遊戲設定檔。",
   "bench.save_link": "你的存檔位於一個連結之後（{path}）。基準測試的備份不會跟隨連結，因此不會更動這樣的存檔。",
+  "bench.game_running": "遊戲正在執行：基準測試所做的變更會在遊戲關閉後還原。",
+  "bench.elsewhere": "調校或基準測試已在另一個 ViCity 視窗中執行（或正在還原上一次執行的檔案）。",
   "bench.preset_empty": "{path} 中沒有存檔欄位。",
   "bench.outside": "遊戲是在基準測試之外啟動的，因此基準測試已停止。",
   "bench.no_job": "Windows 不允許啟動器追蹤遊戲，因此基準測試已停止。",

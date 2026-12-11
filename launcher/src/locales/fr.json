@@ -1146,6 +1146,8 @@
   "bench.no_preset": "La sauvegarde du benchmark ({name}) manque dans le dossier saves\\presets de cette installation. Réinstallez la version pour la récupérer.",
   "bench.no_profile": "Lancez d'abord le jeu une fois avec Jouer et allez jusqu'au menu principal : le benchmark a besoin de votre profil de jeu.",
   "bench.save_link": "Votre sauvegarde se trouve derrière un lien ({path}). Le benchmark ne touche pas à une telle sauvegarde, car sa copie de secours ne suit pas les liens.",
+  "bench.game_running": "Le jeu tourne : ce que le benchmark a changé sera remis en place une fois le jeu fermé.",
+  "bench.elsewhere": "L'optimisation ou le benchmark tourne déjà dans une autre fenêtre de ViCity (ou remet en place les fichiers d'une exécution précédente).",
   "bench.preset_empty": "{path} ne contient aucun emplacement de sauvegarde.",
   "bench.outside": "Le jeu a été lancé en dehors du benchmark, le benchmark s'est donc arrêté.",
   "bench.no_job": "Windows n'a pas laissé le launcher suivre le jeu, le benchmark s'est donc arrêté.",

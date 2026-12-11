@@ -1146,6 +1146,8 @@
   "bench.no_preset": "此安装的 saves\\presets 文件夹中缺少基准测试的存档（{name}）。请重新安装此版本以恢复它。",
   "bench.no_profile": "请先用“开始游戏”启动一次游戏并进入主菜单：基准测试需要你的游戏档案。",
   "bench.save_link": "你的存档位于一个链接之后（{path}）。基准测试的备份不会跟随链接，因此不会改动这样的存档。",
+  "bench.game_running": "游戏正在运行：基准测试所做的更改会在游戏关闭后还原。",
+  "bench.elsewhere": "调优或基准测试已在另一个 ViCity 窗口中运行（或正在还原上一次运行的文件）。",
   "bench.preset_empty": "{path} 中没有存档槽位。",
   "bench.outside": "游戏是在基准测试之外启动的，因此基准测试已停止。",
   "bench.no_job": "Windows 不允许启动器跟踪游戏，因此基准测试已停止。",

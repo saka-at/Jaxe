@@ -1146,6 +1146,8 @@
   "bench.no_preset": "O save do benchmark ({name}) não está na pasta saves\\presets desta instalação. Instale a versão de novo para recuperá-lo.",
   "bench.no_profile": "Primeiro inicie o jogo uma vez com Jogar e chegue ao menu principal: o benchmark precisa do seu perfil do jogo.",
   "bench.save_link": "Seu save está atrás de um link ({path}). O benchmark não mexe em um save assim, porque a cópia de segurança dele não segue links.",
+  "bench.game_running": "O jogo está aberto: o que o benchmark mudou será restaurado quando ele fechar.",
+  "bench.elsewhere": "O ajuste ou o benchmark já está rodando em outra janela do ViCity (ou restaurando os arquivos de uma execução anterior).",
   "bench.preset_empty": "{path} não tem slots de save.",
   "bench.outside": "O jogo foi iniciado fora do benchmark, então o benchmark parou.",
   "bench.no_job": "O Windows não deixou o launcher acompanhar o jogo, então o benchmark parou.",
