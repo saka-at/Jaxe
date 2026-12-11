@@ -298,14 +298,18 @@ mod tests {
     #[test]
     fn a_manifest_is_read_and_checked() {
         let c = parse(&manifest(
-            &[("progress-70", "progress-70.zip", b"zip one")],
-            Some("progress-70"),
+            &[(
+                "chapter-3-car-service",
+                "chapter-3-car-service.zip",
+                b"zip one",
+            )],
+            Some("chapter-3-car-service"),
         ))
         .unwrap();
-        assert_eq!(c.benchmark.as_deref(), Some("progress-70"));
-        let e = c.get("progress-70").unwrap();
+        assert_eq!(c.benchmark.as_deref(), Some("chapter-3-car-service"));
+        let e = c.get("chapter-3-car-service").unwrap();
         assert_eq!(e.size, 7);
-        assert_eq!(e.name["de"], "Spielstand progress-70");
+        assert_eq!(e.name["de"], "Spielstand chapter-3-car-service");
         // Another schema, a bad name, a path in the file name, two of one id, a Benchmark save not listed.
         assert!(parse(&manifest(&[], None).replace(SCHEMA, "vicity-saves/2")).is_err());
         assert!(parse(&manifest(&[("Progress 70", "p.zip", b"x")], None)).is_err());

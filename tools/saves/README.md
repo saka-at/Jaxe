@@ -9,7 +9,7 @@ them for download instead, from one release of this repository kept for saves al
 - **Assets:** `saves.json` (the manifest) and one `<id>.zip` per save.
 - **Where they go:** the install's `saves\presets\<id>.zip`, kept only if its size and SHA-256 are the manifest's
   (written as `.part` first, deleted on any mismatch). **Load preset** lists them; Tune can play on one
-  (`--save <id>`); the Benchmark plays on `progress-70`.
+  (`--save <id>`); the Benchmark plays on `chapter-3-car-service`.
 - **Trust:** the manifest is trusted because this repository serves it over HTTPS (GitHub's hosts only, each
   redirect checked), the same trust the updater gives a release's checksums. A zip is trusted only through the
   manifest's SHA-256.
@@ -24,11 +24,11 @@ them for download instead, from one release of this repository kept for saves al
 ```json
 {
   "schema": "vicity-saves/1",
-  "benchmark": "progress-70",
+  "benchmark": "chapter-3-car-service",
   "saves": [
     {
-      "id": "progress-70",
-      "file": "progress-70.zip",
+      "id": "chapter-3-car-service",
+      "file": "chapter-3-car-service.zip",
       "size": 479647,
       "sha256": "230cbbe2ae83e64501eaafc85b86e16ef1dd7c3417749311a2f9ee6958a4e822",
       "name": { "en": "70% story", "de": "70 % der Story" },
@@ -42,7 +42,7 @@ them for download instead, from one release of this repository kept for saves al
 - `size` (bytes, at most 1 GiB) and `sha256` (hex) are the zip's.
 - `name` and `description` by language code (`en`, `es`, `pt`, `fr`, `ru`, `de`, `tr`, `zh-Hans`, `zh-Hant`, `ko`,
   `ja`); the player's language, else English, else the id.
-- `benchmark`: the id of the Benchmark's save. It must be `progress-70`, the save `scenarios/bench.scenario` names.
+- `benchmark`: the id of the Benchmark's save. It must be `chapter-3-car-service`, the save `scenarios/bench.scenario` names.
 - One entry that is not well formed refuses the whole manifest (a mistake shows; it is not half used).
 
 ## Making one
@@ -55,7 +55,7 @@ them for download instead, from one release of this repository kept for saves al
 3. Write the manifest:
 
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File tools\saves\make-manifest.ps1 -Folder D:\saves-1 -Benchmark progress-70
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools\saves\make-manifest.ps1 -Folder D:\saves-1 -Benchmark chapter-3-car-service
    ```
 
 4. Try it before publishing: `VICITY_SAVES_DIR` makes the launcher read that folder instead of the release.
@@ -71,7 +71,7 @@ them for download instead, from one release of this repository kept for saves al
 gh release create saves-1 -R saka-at/vicity --prerelease --latest=false --title "ViCity saves" `
   --notes "Saves for the launcher (Saves to download, Tune, the Benchmark). Not a ViCity release."
 # The zips and the manifest.
-gh release upload saves-1 D:\saves-1\progress-70.zip D:\saves-1\saves.json -R saka-at/vicity
+gh release upload saves-1 D:\saves-1\chapter-3-car-service.zip D:\saves-1\saves.json -R saka-at/vicity
 ```
 
 Adding a save: put its zip in the folder, run the script again, then upload the new zip and the new manifest
@@ -91,7 +91,7 @@ gh release delete-asset saves-1 prologue.zip -R saka-at/vicity -y
 
 Players keep a save they downloaded until they remove it (Saves › Saves to download › Remove).
 
-Do not change the contents of `progress-70.zip` once it is published: Benchmark reports name the save by id and
+Do not change the contents of `chapter-3-car-service.zip` once it is published: Benchmark reports name the save by id and
 SHA-256 (`scenario.save_id`, `scenario.save_sha256`), and a different save makes results incomparable. A changed
 zip under the same id shows as not downloaded to players who have the old one (its hash no longer matches), but
-the Benchmark runs on whichever `progress-70.zip` the install has.
+the Benchmark runs on whichever `chapter-3-car-service.zip` the install has.

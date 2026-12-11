@@ -1,5 +1,5 @@
 //! The Benchmark: the game run on the gate's `bench` scenario (tools/gate/scenarios/bench.scenario: the preset save
-//! progress-70, ten seconds of warm-up, then sixty seconds of the camera turning), judged by the gate's own judge
+//! chapter-3-car-service, ten seconds of warm-up, then sixty seconds of the camera turning), judged by the gate's own judge
 //! (`vicity_gate`), so that the same log gives the same numbers here and in `vicity-gate report`.
 //!
 //! Two passes: Standard (the scenario's settings, the same on every PC: 1080p, FSR Quality, no frame generation, no
@@ -1802,7 +1802,7 @@ pub struct Check {
     pub problem: Option<String>,
     /// No compiled shaders yet: the first pass compiles them, and is run again.
     pub cold: bool,
-    /// The Benchmark's save (its id in the saves catalogue, `progress-70`).
+    /// The Benchmark's save (its id in the saves catalogue, `chapter-3-car-service`).
     pub save: String,
     /// That save is not downloaded yet: the window offers its download.
     pub save_missing: bool,
@@ -2106,7 +2106,7 @@ mod tests {
     fn the_scenario_is_the_gates_and_its_settings_are_the_launchers() {
         let sc = sc();
         assert_eq!(sc.name, "bench");
-        assert_eq!(sc.save.as_deref(), Some("progress-70"));
+        assert_eq!(sc.save.as_deref(), Some("chapter-3-car-service"));
         assert_eq!(sc.nominal(), 60.0);
         // Every setting the scenario pins is one the launcher has (an unknown one would be dropped unseen).
         for (k, _) in sc.set.iter() {
@@ -2236,7 +2236,7 @@ mod tests {
         write(&sl.join("SARC0000~old").join("0"), "old story");
         write(&sl.join("SARC0015~old").join("0"), "old story 15");
         assert!(has_profile(&root, "7952987A"));
-        let zip = t.join("progress-70.zip");
+        let zip = t.join("chapter-3-car-service.zip");
         zip_of(
             &zip,
             &[
@@ -2573,7 +2573,7 @@ mod tests {
         fs::create_dir_all(&saves).unwrap();
         junction(&saves.join(top), &away.join(top));
         assert_eq!(save_link(&root, "7952987A"), Some(saves.join(top)));
-        let zip = t.join("progress-70.zip");
+        let zip = t.join("chapter-3-car-service.zip");
         zip_of(&zip, &[("saves/SARC0000~new/v1/0", "preset story")]);
         assert!(install_preset(&root, "7952987A", &zip).is_err());
         assert_eq!(
@@ -2770,7 +2770,7 @@ mod tests {
         assert_eq!(j["passes"][1]["issues"][0]["code"], "shaders");
         assert_eq!(j["pc"]["logical_processors"], 16);
         assert_eq!(j["scenario"]["sha256"], sha256_text(&sc.hashed_text()));
-        assert_eq!(j["scenario"]["save_id"], "progress-70");
+        assert_eq!(j["scenario"]["save_id"], "chapter-3-car-service");
         // `vicity-gate compare` reads the pass's summary out of it.
         let as_gate = vicity_gate::json::Json::parse(&j.to_string()).unwrap();
         let summary = vicity_gate::compare::summary_of("report.json", as_gate, None).unwrap();

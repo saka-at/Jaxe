@@ -33,7 +33,7 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   Saves are never in the release zip: **Saves to download** lists the saves catalogue (a manifest and zips on this
   repository's `saves-1` release, `src-tauri/src/savecat.rs`, `tools/saves/README.md`) with Download, Downloaded
   and Remove; a download goes to `saves\presets` and is kept only with the manifest's SHA-256. The Benchmark's card
-  offers its save (`progress-70`) the same way, and Tune asks which save to play on: the player's own or a preset,
+  offers its save (`chapter-3-car-service`) the same way, and Tune asks which save to play on: the player's own or a preset,
   swapped in under Tune's copy of the files and put back with them.
 - **Mods:** every `.dll` and `.asi` mod the engine loads at its start (the top of `mods\`, `bin\mods\` and
   `%LOCALAPPDATA%\vicity\mods\`, as `apps/vicity/src/mods.rs` reads them), with its size, date, version and product name
@@ -100,7 +100,7 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   still counts; everything put back; the window offers the classic list of frame rates, the command line takes any
   from 1 to 1000 (the classic `-Tune` took any number) and needs the number.
 - **Benchmark** (Home): the gate's `bench` scenario (`tools/gate/scenarios/bench.scenario`, read with
-  `vicity-gate`'s own reader) on the preset save `progress-70`: menus pressed through, 10 s of warm-up, 60 s of the
+  `vicity-gate`'s own reader) on the preset save `chapter-3-car-service`: menus pressed through, 10 s of warm-up, 60 s of the
   camera turning, measured. Standard pins the scenario's settings (the same on every PC: 1080p, FSR Quality, no
   frame generation, uncapped, High end detail); "+ your settings" runs a second pass with the player's own. Played
   and judged as `gate.ps1 -Scenario bench -Foreground -NoPictures` plays and judges it (the same pad steps, the

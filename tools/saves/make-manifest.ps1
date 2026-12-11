@@ -15,10 +15,10 @@
     The folder with the zips (and their .json files). The manifest is written there as saves.json.
 
 .PARAMETER Benchmark
-    The id of the Benchmark's save (the scenario's: progress-70). Leave it out for a catalogue without one.
+    The id of the Benchmark's save (the scenario's: chapter-3-car-service). Leave it out for a catalogue without one.
 
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File tools\saves\make-manifest.ps1 -Folder D:\saves-1 -Benchmark progress-70
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\saves\make-manifest.ps1 -Folder D:\saves-1 -Benchmark chapter-3-car-service
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Folder,

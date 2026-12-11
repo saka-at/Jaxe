@@ -2831,7 +2831,7 @@ function catCard(i: number): string {
 function demoCat(done = false): CatState {
   return {
     status: "ready", error: null, saves: [
-      { id: "progress-70", name: "70% story", description: "The Benchmark's save: the city at night, 70% of the story.", size: 6_200_000, downloaded: done || demoState !== "bench-nosave", benchmark: true },
+      { id: "chapter-3-car-service", name: "Chapter 3: Car Service", description: "The Benchmark's save: chapter 3, at the mission Car Service.", size: 6_200_000, downloaded: done || demoState !== "bench-nosave", benchmark: true },
       { id: "prologue", name: "Prologue", description: "The start of the story.", size: 1_850_000, downloaded: false, benchmark: false },
     ],
   };
