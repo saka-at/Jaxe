@@ -341,7 +341,6 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
-/// The line without its terminal colour codes (`ESC [ ... letter`).
 /// A line of a build from before the rename to ViCity (or of the gate then) with the names read here as they are
 /// now: its modules (`jaxe_gpu::host`), its own lines (`jaxe: panic on thread`), the gate's (`jaxe.exe exited with`,
 /// `build jaxe_sha256=`) and its switches (`JAXE_NAME=value`). Other mentions (file names) stay.
@@ -360,6 +359,7 @@ fn from_old_names(line: &str) -> std::borrow::Cow<'_, str> {
     out.into()
 }
 
+/// The line without its terminal colour codes (`ESC [ ... letter`).
 fn strip_ansi(line: &str) -> std::borrow::Cow<'_, str> {
     if !line.contains('\u{1b}') {
         return line.into();

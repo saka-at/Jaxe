@@ -361,6 +361,12 @@ pub fn install(mb: u32, exes: &[String]) -> Result<()> {
     for exe in exes {
         match drs.profile_of(exe)? {
             Some((_, name)) if name == PROFILE => println!("{exe}: already in \"{PROFILE}\""),
+            Some((handle, name)) if name == OLD_PROFILE => {
+                drs.set_heap(handle, bytes)?;
+                println!(
+                    "{exe}: is in \"{name}\" (from before the rename to ViCity); the shader heap is set there (remove takes it away)"
+                );
+            }
             Some((handle, name)) => {
                 drs.set_heap(handle, bytes)?;
                 println!(

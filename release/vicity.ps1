@@ -17,33 +17,45 @@ $Ini = Join-Path $Root 'vicity.ini'
 
 # ---- names from before the rename to ViCity (the same rules as launcher\src-tauri\src\names.rs and the engine's
 # crates\vicity-core\src\renamed.rs; the ViCity launcher and the engine follow them too) ----
-# An install from before the rename (the package put over it): jaxe.ini becomes vicity.ini when there is none (one
-# rename, never over a file; with both, vicity.ini counts and jaxe.ini is left as it is); jaxe Launcher.cmd gets a
-# successor; the desktop shortcut the launcher made (jaxe.lnk, starting this install's jaxe.ps1) is made again as
-# vicity.lnk; the old programs go, each only once its successor is there (jaxe.ps1 only when no shortcut starts it).
+# An install from before the rename (the package put over it; nothing is done before vicity.ps1 is there):
+# jaxe.ini becomes vicity.ini when there is none (one rename, never over a file; with both, vicity.ini counts and
+# jaxe.ini is left as it is); jaxe.ps1 becomes a script that starts vicity.ps1 (so jaxe Launcher.cmd, shortcuts and
+# pins made before still start the launcher) and jaxe Launcher.cmd gets a successor; the desktop shortcut the
+# launcher made (jaxe.lnk, starting this install's jaxe.ps1) is made again as vicity.lnk unless one is there; the old
+# programs go, each only once its successor is there (jaxe.ico only when no jaxe.lnk of this install is left).
 function Update-OldNames {
+    $script = Join-Path $Root 'vicity.ps1'
+    if (-not (Test-Path -LiteralPath $script -PathType Leaf)) { return }
     $oldIni = Join-Path $Root 'jaxe.ini'
     if (-not (Test-Path -LiteralPath $Ini) -and (Test-Path -LiteralPath $oldIni -PathType Leaf)) {
         try { [IO.File]::Move($oldIni, $Ini) } catch { }
     }
-    $script = Join-Path $Root 'vicity.ps1'
+    # The same text as OLD_SCRIPT_TEXT in names.rs.
+    $oldScript = Join-Path $Root 'jaxe.ps1'
+    $forward = "# Before the rename to ViCity this install's launcher was jaxe.ps1; shortcuts made then still start it.`r`n# It starts vicity.ps1, the launcher now.`r`n" + '& (Join-Path $PSScriptRoot ''vicity.ps1'') @args' + "`r`n"
+    if ((Test-Path -LiteralPath $oldScript -PathType Leaf) -and ([IO.File]::ReadAllText($oldScript) -cne $forward)) {
+        $tmp = Join-Path $Root 'jaxe.tmp'
+        try { [IO.File]::WriteAllText($tmp, $forward); Move-Item -LiteralPath $tmp $oldScript -Force -ErrorAction Stop }
+        catch { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    }
     $oldCmd = Join-Path $Root 'jaxe Launcher.cmd'; $newCmd = Join-Path $Root 'ViCity Launcher.cmd'
-    if ((Test-Path -LiteralPath $oldCmd) -and (Test-Path -LiteralPath $script) -and -not (Test-Path -LiteralPath $newCmd)) {
+    if ((Test-Path -LiteralPath $oldCmd) -and -not (Test-Path -LiteralPath $newCmd)) {
         $text = "@echo off`r`nrem The launcher hides this window once it is running. If it stays open, it shows why the launcher could not start.`r`nstart `"vicity launcher`" powershell -NoProfile -NoExit -ExecutionPolicy Bypass -File `"%~dp0vicity.ps1`"`r`n"
         $tmp = "$newCmd.tmp"
         try { [IO.File]::WriteAllText($tmp, $text); [IO.File]::Move($tmp, $newCmd) } catch { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
     }
     $shortcutLeft = $false
     try {
-        $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'jaxe.lnk'
+        $desk = [Environment]::GetFolderPath('Desktop')
+        $lnk = Join-Path $desk 'jaxe.lnk'; $newLnk = Join-Path $desk 'vicity.lnk'
         if (Test-Path -LiteralPath $lnk) {
             $sh = New-Object -ComObject WScript.Shell
             $l = $sh.CreateShortcut($lnk)
-            $oldScript = Join-Path $Root 'jaxe.ps1'
             $at = $l.Arguments.IndexOf($oldScript, [StringComparison]::OrdinalIgnoreCase)
             if ($at -ge 0) {
                 $shortcutLeft = $true
-                $newLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'vicity.lnk'
+                # A vicity.lnk there (another install's, or the player's own) is left alone, and so is jaxe.lnk: it
+                # still starts this install through jaxe.ps1.
                 if (-not (Test-Path -LiteralPath $newLnk)) {
                     $n = $sh.CreateShortcut($newLnk)
                     $n.TargetPath = $l.TargetPath
@@ -52,16 +64,16 @@ function Update-OldNames {
                     $n.IconLocation = "$(Join-Path $Root 'vicity.ico'),0"
                     $n.Description = 'ViCity launcher'
                     $n.Save()
+                    Remove-Item -LiteralPath $lnk -Force
+                    $shortcutLeft = $false
                 }
-                Remove-Item -LiteralPath $lnk -Force
-                $shortcutLeft = $false
             }
         }
     } catch { }
-    foreach ($p in @(@('bin\jaxe.exe', 'bin\vicity-engine.exe'), @('bin\jaxe.exe.new', 'bin\vicity-engine.exe'), @('jaxe.ps1', 'vicity.ps1'), @('jaxe.ico', 'vicity.ico'), @('jaxe Launcher.cmd', 'ViCity Launcher.cmd'))) {
+    foreach ($p in @(@('bin\jaxe.exe', 'bin\vicity-engine.exe'), @('bin\jaxe.exe.new', 'bin\vicity-engine.exe'), @('jaxe.ico', 'vicity.ico'))) {
         $old = Join-Path $Root $p[0]
         if (-not (Test-Path -LiteralPath $old -PathType Leaf) -or -not (Test-Path -LiteralPath (Join-Path $Root $p[1]) -PathType Leaf)) { continue }
-        if ($p[0] -eq 'jaxe.ps1' -and $shortcutLeft) { continue }
+        if ($p[0] -eq 'jaxe.ico' -and $shortcutLeft) { continue }
         try { Remove-Item -LiteralPath $old -Force -ErrorAction Stop }
         catch {
             # A program that still runs: moved out of the way (the next start of the ViCity launcher clears it).
@@ -77,17 +89,27 @@ function Update-OldNames {
 # bindings.ini) is taken over the first time it is asked for. Only the old one there: moved with one rename on the
 # same drive (never copied), noted in vicity\moved-from-jaxe.txt, and a folder leaves a junction at its old place
 # for older installs (a file gets a hard link, else a copy, and keeps its old name). Not movable (in use, another
-# drive): used where it is, tried again next time. Both there as folders of their own: the new one if the list
-# names it, else the old one (the new one is not ours; left alone). Neither: the new one. Nothing is deleted.
+# drive): used where it is, tried again next time. Listed: the new one, whatever is at the old place. The new one
+# there and no old one: the new one, and it is listed (an old one made later never takes its place). Both there,
+# not listed: the old one (the new one is not ours; left alone). The old one a link to nothing: the new one (the
+# link is never moved). Neither: the new one. Nothing is deleted.
 function Find-UserItem($base, $item, $new, $old) {
-    $o = Get-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
-    if (-not $o) { return $new }
-    if (-not (Get-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue)) { return $null }
-    $realDir = $o.PSIsContainer -and -not ($o.Attributes -band [IO.FileAttributes]::ReparsePoint)
     $list = Join-Path $base 'vicity\moved-from-jaxe.txt'
     $listed = (Test-Path -LiteralPath $list) -and [bool](@(Get-Content -LiteralPath $list -ErrorAction SilentlyContinue) | Where-Object { $_.Trim() -ieq $item })
-    if ($realDir -and -not $listed) { return $old }
-    $new
+    $newThere = [bool](Get-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue)
+    $o = Get-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+    if (-not $o) {
+        if ($newThere -and -not $listed) { try { Add-Content -LiteralPath $list -Value $item -Encoding ASCII -ErrorAction Stop } catch { } }
+        return $new
+    }
+    if ($listed) { return $new }
+    if ($o.PSIsContainer -and ($o.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        $reaches = $true
+        try { [void][IO.Directory]::EnumerateFileSystemEntries($o.FullName).GetEnumerator().MoveNext() } catch { $reaches = $false }
+        if (-not $reaches) { return $new }
+    }
+    if ($newThere) { return $old }
+    $null
 }
 function Get-UserItem($item) {
     $base = $env:LOCALAPPDATA
@@ -95,6 +117,7 @@ function Get-UserItem($item) {
     $place = Find-UserItem $base $item $new $old
     if ($place) { return $place }
     $o = Get-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+    $list = Join-Path $base 'vicity\moved-from-jaxe.txt'
     $moved = $false
     try {
         if (-not $o.PSIsContainer) {
@@ -106,11 +129,12 @@ function Get-UserItem($item) {
                 finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
             }
             $moved = $true
+            Add-Content -LiteralPath $list -Value $item -Encoding ASCII
         } else {
             New-Item -ItemType Directory -Force (Join-Path $base 'vicity') -ErrorAction Stop | Out-Null
             [IO.Directory]::Move($old, $new)
             $moved = $true
-            Add-Content -LiteralPath (Join-Path $base 'vicity\moved-from-jaxe.txt') -Value $item -Encoding ASCII
+            Add-Content -LiteralPath $list -Value $item -Encoding ASCII
             try { New-Item -ItemType Junction -Path $old -Target $new -ErrorAction Stop | Out-Null } catch { }
         }
     } catch { }
@@ -224,12 +248,18 @@ function Merge-Tree($from, $to, $move) {
     New-Item -ItemType Directory -Force $to | Out-Null
     $same = ([IO.Path]::GetPathRoot($from)) -eq ([IO.Path]::GetPathRoot($to))
     if ($same -and $move) {
+        # A link (a junction, such as the one left where %LOCALAPPDATA%\jaxe\cache was) is never walked into or
+        # removed with what it points to: its folder may be the very one merged into.
+        $self = Get-Item -LiteralPath $from -Force -ErrorAction SilentlyContinue
+        if ($self -and ($self.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $true }
+        $links = $false
         foreach ($item in Get-ChildItem -LiteralPath $from -Force) {
             $dest = Join-Path $to $item.Name
             if (-not (Test-Path -LiteralPath $dest)) { Move-Item -LiteralPath $item.FullName $dest; continue }
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { $links = $true; continue }
             if ($item.PSIsContainer) { [void](Merge-Tree $item.FullName $dest $true) }
         }
-        Remove-Item -LiteralPath $from -Recurse -Force -ErrorAction SilentlyContinue
+        if (-not $links) { Remove-Item -LiteralPath $from -Recurse -Force -ErrorAction SilentlyContinue }
         return $true
     }
     $flags = if ($move) { '/MOVE' } else { '/XO' }
@@ -241,7 +271,12 @@ function Initialize-Cache {
     $old = Join-Path $Root 'cache'
     # An install in %LOCALAPPDATA%\vicity has the shared cache as its own cache folder: moving it into itself
     # deleted the whole cache at every start (minutes of compiling, nothing kept).
-    $isShared = [IO.Path]::GetFullPath($old).TrimEnd('\') -ieq [IO.Path]::GetFullPath($Cache).TrimEnd('\')
+    # The same through a link (an install in %LOCALAPPDATA%\jaxe, whose cache\ is the junction to the shared cache
+    # left when it moved to %LOCALAPPDATA%\vicity): a cache\ that is a link is never merged (walked through it, the
+    # merge deleted the cache it points to).
+    $oldItem = Get-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+    $isShared = ([IO.Path]::GetFullPath($old).TrimEnd('\') -ieq [IO.Path]::GetFullPath($Cache).TrimEnd('\')) -or
+        ($oldItem -and [bool]($oldItem.Attributes -band [IO.FileAttributes]::ReparsePoint))
     # On another drive: used where it is (made the cache folder) instead of copying gigabytes across drives, which
     # sat at 0% for minutes and, left unfinished, started again at every start.
     $otherDrive = ([IO.Path]::GetPathRoot($old)) -ne ([IO.Path]::GetPathRoot($Cache))
@@ -1029,7 +1064,7 @@ function Set-OptiScaler($opti) {
     $src = Join-Path $Root 'optiscaler'
     $dll = Join-Path $Bin 'winmm.dll'
     $ini = Join-Path $Bin 'OptiScaler.ini'
-    $mark = Join-Path $Bin 'OptiScaler.vicity'
+    $mark = Join-Path $Bin 'OptiScaler.jaxe'
     # A pick of ours over the player's own OptiScaler (no mark: not written by the launcher) is refused: theirs stays.
     if ($opti -and (Test-Path -LiteralPath $ini) -and -not (Test-Path -LiteralPath $mark)) {
         Show-Msg "Your own OptiScaler is installed in bin\ (winmm.dll and OptiScaler.ini). The launcher leaves it as it is, so the launcher's frame generation is off this time: your OptiScaler's own menu (Insert) sets it. Remove your files (winmm.dll, OptiScaler.ini) to use the launcher's picks instead." 'OK' 'Information' | Out-Null

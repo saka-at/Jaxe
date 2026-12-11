@@ -661,7 +661,8 @@ pub fn plan(pkg: &Path, root: &Path, from: &str, to: &str) -> R<Journal> {
 }
 
 /// The old program files (`names::OLD_PROGRAM`) the install has whose successor it has, or the package brings,
-/// and the package does not bring itself. `jaxe.ps1` stays while a desktop shortcut starts it (`names::shortcut`).
+/// and the package does not bring itself. `jaxe.ico` stays while a desktop shortcut of this install shows it
+/// (`names::shortcut`).
 fn retired(pkg: &Path, root: &Path) -> Vec<String> {
     let shortcut = crate::names::shortcut::starts_old_script(&crate::reports::desktop(), root);
     crate::names::OLD_PROGRAM
@@ -670,7 +671,7 @@ fn retired(pkg: &Path, root: &Path) -> Vec<String> {
             fs::symlink_metadata(root.join(old)).is_ok_and(|m| m.is_file())
                 && fs::symlink_metadata(pkg.join(old)).is_err()
                 && (pkg.join(new).is_file() || root.join(new).is_file())
-                && !(*old == crate::names::OLD_SCRIPT && shortcut)
+                && !(*old == crate::names::OLD_ICON && shortcut)
         })
         .map(|(old, _)| old.replace('\\', std::path::MAIN_SEPARATOR_STR))
         .collect()
@@ -1388,16 +1389,15 @@ mod tests {
         assert_eq!(package_root(&root).unwrap(), root);
         let mut j = plan(&pkg, &root, "2026.12.09.3", "2026.12.11.1").unwrap();
         let sep = |p: &str| p.replace('/', std::path::MAIN_SEPARATOR_STR);
-        // `jaxe Launcher.cmd` has no successor in the package or the install: it stays.
-        assert_eq!(
-            j.retired,
-            vec![sep("bin/jaxe.exe"), "jaxe.ps1".into(), "jaxe.ico".into()]
-        );
+        // `jaxe.ps1` and `jaxe Launcher.cmd` stay (shortcuts start them; the launcher's start makes `jaxe.ps1` start
+        // `vicity.ps1`, `names::migrate_install`).
+        assert_eq!(j.retired, vec![sep("bin/jaxe.exe"), "jaxe.ico".into()]);
         apply(&root, &pkg, &mut j).unwrap();
-        for old in ["bin/jaxe.exe", "jaxe.ps1", "jaxe.ico"] {
+        for old in ["bin/jaxe.exe", "jaxe.ico"] {
             assert!(!root.join(old).exists(), "{old}");
         }
         assert!(root.join("jaxe Launcher.cmd").is_file());
+        assert!(root.join("jaxe.ps1").is_file());
         assert_eq!(
             fs::read_to_string(root.join("bin/vicity-engine.exe")).unwrap(),
             "new exe"

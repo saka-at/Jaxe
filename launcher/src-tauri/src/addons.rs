@@ -609,7 +609,7 @@ pub fn set_optiscaler(d: &Dirs, opti: Option<&Opti>) -> OptiState {
     let src = d.root.join("optiscaler");
     let dll = d.bin.join("winmm.dll");
     let ini = d.bin.join("OptiScaler.ini");
-    let mark = d.bin.join("OptiScaler.vicity");
+    let mark = d.bin.join("OptiScaler.jaxe");
     if opti.is_some() && exists(&ini) && !exists(&mark) {
         return OptiState::Theirs;
     }

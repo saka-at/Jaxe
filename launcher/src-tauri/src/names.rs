@@ -20,6 +20,7 @@ pub const OLD_SETTINGS: &str = "jaxe.ini";
 pub const SCRIPT: &str = "vicity.ps1";
 pub const OLD_SCRIPT: &str = "jaxe.ps1";
 pub const ICON: &str = "vicity.ico";
+pub const OLD_ICON: &str = "jaxe.ico";
 /// What older installs started the classic launcher with, and its successor.
 pub const OLD_LAUNCHER_CMD: &str = "jaxe Launcher.cmd";
 pub const LAUNCHER_CMD: &str = "ViCity Launcher.cmd";
@@ -28,14 +29,17 @@ pub const SHORTCUT: &str = "vicity.lnk";
 pub const OLD_SHORTCUT: &str = "jaxe.lnk";
 
 /// The old program files and the new file that takes each one's place: an old one goes once its successor is
-/// there (never before: the install keeps a program that starts).
+/// there (never before: the install keeps a program that starts). `jaxe.ps1` and `jaxe Launcher.cmd` are not
+/// among them: shortcuts and pins of the player's own start them, so `jaxe.ps1` stays, made a script that starts
+/// `vicity.ps1` ([`OLD_SCRIPT_TEXT`]), and `jaxe Launcher.cmd` (which starts `jaxe.ps1`) stays as it is.
 pub const OLD_PROGRAM: &[(&str, &str)] = &[
     (r"bin\jaxe.exe", r"bin\vicity-engine.exe"),
     (r"bin\jaxe.exe.new", r"bin\vicity-engine.exe"),
-    ("jaxe.ps1", "vicity.ps1"),
     ("jaxe.ico", "vicity.ico"),
-    ("jaxe Launcher.cmd", "ViCity Launcher.cmd"),
 ];
+
+/// `jaxe.ps1` once `vicity.ps1` is there: it starts `vicity.ps1` (`Update-OldNames` writes the same text).
+pub const OLD_SCRIPT_TEXT: &str = "# Before the rename to ViCity this install's launcher was jaxe.ps1; shortcuts made then still start it.\r\n# It starts vicity.ps1, the launcher now.\r\n& (Join-Path $PSScriptRoot 'vicity.ps1') @args\r\n"; // i18n-ignore
 
 /// Whether `dir` is an install (has the classic launcher's script, by either name).
 pub fn is_install(dir: &Path) -> bool {
@@ -51,6 +55,7 @@ pub fn is_engine_exe(name: &str) -> bool {
 #[derive(Debug, Default, PartialEq)]
 pub struct Migrated {
     pub settings: bool,
+    pub old_script: bool,
     pub retired: Vec<String>,
     pub shortcut: bool,
 }
@@ -58,33 +63,44 @@ pub struct Migrated {
 /// Takes over what an install from before the rename has under its old names. Safe to run at every start and to
 /// cut short: each step is one rename, or a removal of an old program whose successor is in place.
 ///
+/// Nothing is done before `vicity.ps1` is there (the package was put over the install): until then the old
+/// launcher, with its own names, is the install's.
+///
 /// - `jaxe.ini` becomes `vicity.ini` when there is no `vicity.ini` (one rename, never over a file). With both,
 ///   `vicity.ini` is the settings and `jaxe.ini` is left as it is.
-/// - `jaxe Launcher.cmd` gets a successor that starts `vicity.ps1`; the desktop shortcut the classic launcher made
-///   (`jaxe.lnk`, starting this install's `jaxe.ps1`) is made again as `vicity.lnk`.
-/// - The old programs go ([`OLD_PROGRAM`]), each only once its successor is there; `jaxe.ps1` only when no
-///   desktop shortcut starts it any more. One that cannot be deleted (it runs) is moved into
+/// - `jaxe.ps1` becomes a script that starts `vicity.ps1` ([`OLD_SCRIPT_TEXT`]): what starts it (`jaxe
+///   Launcher.cmd`, a shortcut or pin) starts the launcher now. `jaxe Launcher.cmd` gets a successor that starts
+///   `vicity.ps1`; the desktop shortcut the classic launcher made (`jaxe.lnk`, starting this install's
+///   `jaxe.ps1`) is made again as `vicity.lnk`, unless a `vicity.lnk` is there (then it is left as it is).
+/// - The old programs go ([`OLD_PROGRAM`]), each only once its successor is there; `jaxe.ico` only when no
+///   desktop `jaxe.lnk` of this install is left (it shows it). One that cannot be deleted (it runs) is moved into
 ///   `.vicity-update\rejected`, which the next start clears.
 pub fn migrate_install(root: &Path) -> Migrated {
     let mut done = Migrated::default();
+    if !root.join(SCRIPT).is_file() {
+        return done;
+    }
     if !root.join(SETTINGS).exists() && root.join(OLD_SETTINGS).is_file() {
         done.settings =
             crate::renamed::move_no_replace(&root.join(OLD_SETTINGS), &root.join(SETTINGS));
     }
-    let old_cmd = root.join(OLD_LAUNCHER_CMD);
-    if old_cmd.is_file() && root.join(SCRIPT).is_file() && !root.join(LAUNCHER_CMD).exists() {
+    let old_script = root.join(OLD_SCRIPT);
+    if old_script.is_file()
+        && fs::read_to_string(&old_script).ok().as_deref() != Some(OLD_SCRIPT_TEXT)
+    {
+        done.old_script = replace_text(&old_script, OLD_SCRIPT_TEXT).is_ok();
+    }
+    if root.join(OLD_LAUNCHER_CMD).is_file() && !root.join(LAUNCHER_CMD).exists() {
         let _ = write_new(&root.join(LAUNCHER_CMD), &launcher_cmd());
     }
-    if root.join(SCRIPT).is_file() {
-        done.shortcut = shortcut::remake(&crate::reports::desktop(), root);
-    }
+    done.shortcut = shortcut::remake(&crate::reports::desktop(), root);
     let shortcut_left = shortcut::starts_old_script(&crate::reports::desktop(), root);
     for (old, new) in OLD_PROGRAM {
         let p = root.join(old);
         if !p.is_file() || !root.join(new).is_file() {
             continue;
         }
-        if *old == OLD_SCRIPT && shortcut_left {
+        if *old == OLD_ICON && shortcut_left {
             continue;
         }
         if retire(root, old).is_ok() {
@@ -119,6 +135,15 @@ fn write_new(path: &Path, text: &str) -> std::io::Result<()> {
     }
 }
 
+/// A file of ours given new text in one step (written beside it, then renamed over it).
+fn replace_text(path: &Path, text: &str) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, text)?;
+    fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })
+}
+
 /// An old program out of the install: deleted, or (it runs) moved into `.vicity-update\rejected`.
 fn retire(root: &Path, rel: &str) -> std::io::Result<()> {
     let p = root.join(rel);
@@ -147,8 +172,9 @@ pub mod shortcut {
     /// start this install's `jaxe.ps1` (another install's shortcut, or the player's own).
     pub fn new_arguments(args: &str, root: &Path) -> Option<String> {
         let old = root.join(super::OLD_SCRIPT).display().to_string();
-        let lower = args.to_lowercase();
-        let at = lower.find(&old.to_lowercase())?;
+        // ASCII case only, so that a place in `lower` is the same place in `args`.
+        let lower = args.to_ascii_lowercase();
+        let at = lower.find(&old.to_ascii_lowercase())?;
         Some(format!(
             "{}{}{}",
             &args[..at],
@@ -163,18 +189,22 @@ pub mod shortcut {
             .is_some_and(|a| new_arguments(&a, root).is_some())
     }
 
-    /// `desktop\jaxe.lnk`, if it starts this install's `jaxe.ps1`, made again as `vicity.lnk` (unless that is
-    /// there) and then removed. Whether it was.
+    /// `desktop\jaxe.lnk`, if it starts this install's `jaxe.ps1`, made again as `vicity.lnk` and then removed.
+    /// A `vicity.lnk` that is there (another install's, or the player's own) is left alone, and so is `jaxe.lnk`
+    /// then: it still starts this install (`jaxe.ps1` starts `vicity.ps1`). Whether it was made again.
     pub fn remake(desktop: &Path, root: &Path) -> bool {
         let old = desktop.join(super::OLD_SHORTCUT);
+        let new = desktop.join(super::SHORTCUT);
+        if new.exists() {
+            return false;
+        }
         let Some(args) = read_arguments(&old) else {
             return false;
         };
         let Some(args) = new_arguments(&args, root) else {
             return false;
         };
-        let new = desktop.join(super::SHORTCUT);
-        if !new.exists() && !write(&old, &new, &args, &root.join(super::ICON)) {
+        if !write(&old, &new, &args, &root.join(super::ICON)) {
             return false;
         }
         std::fs::remove_file(&old).is_ok()
@@ -325,12 +355,16 @@ mod tests {
         t.put(r"bin\vicity-engine.exe", "new engine");
         let m = migrate_install(&t.0);
         assert!(m.settings);
+        assert!(m.old_script);
         assert_eq!(t.read("vicity.ini").as_deref(), Some("Profile=Ultra\r\n"));
         assert_eq!(t.read("jaxe.ini"), None);
         for (old, _) in OLD_PROGRAM {
             assert_eq!(t.read(old), None, "{old}");
         }
         assert!(t.read(LAUNCHER_CMD).unwrap().contains("%~dp0vicity.ps1"));
+        // What starts the old script (its .cmd, a pin) starts the launcher now.
+        assert_eq!(t.read("jaxe.ps1").as_deref(), Some(OLD_SCRIPT_TEXT));
+        assert_eq!(t.read("jaxe Launcher.cmd").as_deref(), Some("old cmd"));
         // Every start again: nothing more to do.
         let again = migrate_install(&t.0);
         assert_eq!(again, Migrated::default());
@@ -340,6 +374,7 @@ mod tests {
     #[test]
     fn both_settings_files_keep_the_new_one() {
         let t = T::new("both");
+        t.put("vicity.ps1", "new script");
         t.put("jaxe.ini", "Profile=Ultra\r\n");
         t.put("vicity.ini", "Profile=Auto\r\n");
         assert!(!migrate_install(&t.0).settings);
@@ -351,11 +386,16 @@ mod tests {
     fn an_old_program_stays_until_its_successor_is_there() {
         // Cut short while the package was put over the install: the old engine still starts the game.
         let t = T::new("cut");
+        t.put("jaxe.ini", "Profile=Ultra\r\n");
         t.put("jaxe.ps1", "old script");
         t.put(r"bin\jaxe.exe", "old engine");
+        // Not even the new script yet: the old launcher keeps everything of its own.
+        assert_eq!(migrate_install(&t.0), Migrated::default());
+        assert_eq!(t.read("jaxe.ini").as_deref(), Some("Profile=Ultra\r\n"));
+        assert_eq!(t.read("jaxe.ps1").as_deref(), Some("old script"));
         t.put("vicity.ps1", "new script");
         let m = migrate_install(&t.0);
-        assert_eq!(m.retired, vec!["jaxe.ps1".to_owned()]);
+        assert!(m.retired.is_empty());
         assert_eq!(t.read(r"bin\jaxe.exe").as_deref(), Some("old engine"));
     }
 
@@ -363,6 +403,7 @@ mod tests {
     fn a_settings_file_that_cannot_take_the_new_name_stays_where_it_is() {
         // `vicity.ini` is a folder here (nothing can be renamed over it): the old file is left whole.
         let t = T::new("blocked");
+        t.put("vicity.ps1", "new script");
         t.put("jaxe.ini", "Profile=Ultra\r\n");
         fs::create_dir_all(t.0.join("vicity.ini")).unwrap();
         assert!(!migrate_install(&t.0).settings);

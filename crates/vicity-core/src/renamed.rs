@@ -15,11 +15,16 @@
 //!   gives it its new name and leaves the old one as it was.
 //! - The move cannot be made (the item is in use, `<base>\vicity` cannot be made, another
 //!   volume): the old one is used where it is, and the move is tried again next time.
-//! - The new one is there and the old one is not, or is a link (the junction left by the move):
-//!   the new one.
-//! - Both are there as folders of their own: the new one if the list names the item (a move
-//!   was made; an older program has made the old one again since), else the old one (the new
-//!   one is not ours: another program's or one from before; it is left alone).
+//! - The list names the item (it was moved, or the new one was in use with no old one there):
+//!   the new one, whatever is at the old place (the junction left by the move, or a folder an
+//!   older program has made again since).
+//! - The new one is there and the old one is not: the new one, and the list now names it, so
+//!   that an old one made later (by an older install) never takes its place.
+//! - Both are there and the list does not name the item: the old one, used where it is (also
+//!   when it is a link of the player's own); the new one is not ours (another program's, or
+//!   one from before) and is left alone.
+//! - The old one is a link to nothing (its folder was moved or deleted since): the new one; the
+//!   link is never moved (a junction moved onto its own target would point to itself).
 //! - Neither is there: the new one.
 //!
 //! Nothing is deleted, and no item is ever half in one place and half in the other: a step
@@ -54,7 +59,13 @@ pub fn user_item(base: &Path, item: &str) -> PathBuf {
     }
     // Only the old one is there: take it over.
     let moved = match std::fs::symlink_metadata(&old) {
-        Ok(m) if m.is_file() => link_file(&old, &new).is_ok(),
+        Ok(m) if m.is_file() => {
+            let ok = link_file(&old, &new).is_ok();
+            if ok {
+                note_moved(base, item);
+            }
+            ok
+        }
         Ok(_) => {
             let ok =
                 std::fs::create_dir_all(base.join(DATA_DIR)).is_ok() && move_no_replace(&old, &new);
@@ -77,13 +88,21 @@ pub fn user_item(base: &Path, item: &str) -> PathBuf {
 
 /// The item's place when no move is to be made: `None` when only the old one is there.
 fn settled(base: &Path, item: &str, new: &Path, old: &Path) -> Option<PathBuf> {
-    let old_meta = std::fs::symlink_metadata(old).ok();
     let new_there = std::fs::symlink_metadata(new).is_ok();
-    match (new_there, old_meta) {
-        (_, None) => Some(new.to_path_buf()),
-        (true, Some(o)) if o.is_dir() && !listed(base, item) => Some(old.to_path_buf()),
-        (true, Some(_)) => Some(new.to_path_buf()),
-        (false, Some(_)) => None,
+    if std::fs::symlink_metadata(old).is_err() {
+        if new_there && !listed(base, item) {
+            note_moved(base, item);
+        }
+        return Some(new.to_path_buf());
+    }
+    if listed(base, item) || std::fs::metadata(old).is_err() {
+        // Ours, or a link to nothing.
+        return Some(new.to_path_buf());
+    }
+    if new_there {
+        Some(old.to_path_buf())
+    } else {
+        None
     }
 }
 
@@ -372,11 +391,57 @@ mod tests {
             std::fs::read_to_string(b.old("bindings.ini")).unwrap(),
             "W=Forward"
         );
-        // A new one that is there is never replaced.
+        assert!(listed(&b.0, "bindings.ini"));
+        // Both there, not ours: the old one; neither is replaced.
         put(&b.old("x.ini"), "old");
         put(&b.new_("x.ini"), "new");
-        assert_eq!(user_item(&b.0, "x.ini"), b.new_("x.ini"));
+        assert_eq!(user_item(&b.0, "x.ini"), b.old("x.ini"));
         assert_eq!(std::fs::read_to_string(b.new_("x.ini")).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(b.old("x.ini")).unwrap(), "old");
+    }
+
+    #[test]
+    fn a_new_one_in_use_is_kept_when_an_old_one_turns_up_later() {
+        // A ViCity install with no old folder fills the new one; later an older install makes
+        // an old one: the new one stays in use.
+        let b = Base::new("later");
+        put(&b.new_("cache").join("big"), "many shaders");
+        assert_eq!(user_item(&b.0, "cache"), b.new_("cache"));
+        assert!(listed(&b.0, "cache"));
+        put(&b.old("cache").join("small"), "few");
+        assert_eq!(user_item(&b.0, "cache"), b.new_("cache"));
+        assert!(b.old("cache").join("small").is_file(), "left alone");
+    }
+
+    #[test]
+    fn a_link_to_nothing_is_never_moved() {
+        // The cache moved away (or the new folder deleted) after the move: the junction left at
+        // the old place points to nothing. Not moved onto its own target; the new place is used.
+        let b = Base::new("dangling");
+        put(&b.old("cache").join("entry"), "x");
+        assert_eq!(user_item(&b.0, "cache"), b.new_("cache"));
+        std::fs::remove_dir_all(b.0.join(DATA_DIR)).unwrap();
+        assert!(is_link(&b.old("cache")));
+        assert_eq!(user_item(&b.0, "cache"), b.new_("cache"));
+        assert!(
+            std::fs::symlink_metadata(b.new_("cache")).is_err(),
+            "nothing moved there"
+        );
+        std::fs::create_dir_all(b.new_("cache")).unwrap();
+        assert!(!is_link(&b.new_("cache")));
+        assert!(std::fs::read_dir(b.new_("cache")).is_ok());
+    }
+
+    #[test]
+    fn a_link_of_the_players_own_wins_over_a_new_one_not_ours() {
+        let b = Base::new("own-link-both");
+        let elsewhere = b.0.join("D").join("cache");
+        put(&elsewhere.join("entry"), "far");
+        std::fs::create_dir_all(b.0.join(OLD_DATA_DIR)).unwrap();
+        junction(&b.old("cache"), &elsewhere).unwrap();
+        put(&b.new_("cache").join("leftover"), "x");
+        assert_eq!(user_item(&b.0, "cache"), b.old("cache"));
+        assert!(elsewhere.join("entry").is_file());
     }
 
     #[test]

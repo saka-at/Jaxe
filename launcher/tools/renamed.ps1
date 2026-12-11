@@ -14,7 +14,7 @@ $script = Join-Path $here '..\..\release\vicity.ps1'
 $tokens = $null; $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "vicity.ps1 does not parse: $($errors[0].Message)" }
-foreach ($name in 'Find-UserItem', 'Get-UserItem', 'Update-OldNames') {
+foreach ($name in 'Find-UserItem', 'Get-UserItem', 'Update-OldNames', 'Merge-Tree') {
     $f = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     if (-not $f) { throw "vicity.ps1 has no $name" }
     . ([scriptblock]::Create($f.Extent.Text))
@@ -58,6 +58,11 @@ try {
     Check 'new only' ((Get-UserItem 'mods') -eq "$b\vicity\mods")
     Check 'new only: nothing at the old place' (-not (Test-Path -LiteralPath "$b\jaxe\mods"))
     Check 'neither' ((Get-UserItem 'data') -eq "$b\vicity\data")
+    Check 'new only: listed now' ((Get-Content -LiteralPath "$b\vicity\moved-from-jaxe.txt") -contains 'mods')
+    # An old one made later (an older install) does not take the place of the new one in use.
+    Put "$b\jaxe\mods\b.asi" 'old'
+    Check 'new only, an old one later: still the new one' ((Get-UserItem 'mods') -eq "$b\vicity\mods")
+    Check 'new only, an old one later: left alone' (Test-Path "$b\jaxe\mods\b.asi")
 
     # Both, the new one not ours: the old one where it is, both left alone. Both, ours moved before: the new one.
     $b = New-Base 'both'; $env:LOCALAPPDATA = $b
@@ -84,6 +89,38 @@ try {
     Put "$b\jaxe\bindings.ini" 'W=Forward'
     Check 'file: the new name' ((Get-UserItem 'bindings.ini') -eq "$b\vicity\bindings.ini")
     Check 'file: both names read it' (((Get-Content -LiteralPath "$b\vicity\bindings.ini" -Raw) -eq 'W=Forward') -and ((Get-Content -LiteralPath "$b\jaxe\bindings.ini" -Raw) -eq 'W=Forward'))
+    Check 'file: listed' ((Get-Content -LiteralPath "$b\vicity\moved-from-jaxe.txt") -contains 'bindings.ini')
+    Put "$b\jaxe\x.ini" 'old'; Put "$b\vicity\x.ini" 'new'
+    Check 'file, both not ours: the old one, neither replaced' (((Get-UserItem 'x.ini') -eq "$b\jaxe\x.ini") -and ((Get-Content -LiteralPath "$b\vicity\x.ini" -Raw) -eq 'new'))
+
+    # The junction left by the move, pointing to nothing (the new folder deleted since): never moved.
+    $b = New-Base 'dangling'; $env:LOCALAPPDATA = $b
+    Put "$b\jaxe\cache\entry" 'x'
+    [void](Get-UserItem 'cache')
+    Remove-Item -LiteralPath "$b\vicity" -Recurse -Force
+    Check 'dangling: still a link at the old place' (Is-Link "$b\jaxe\cache")
+    Check 'dangling: the new place' ((Get-UserItem 'cache') -eq "$b\vicity\cache")
+    Check 'dangling: nothing moved there' (-not (Get-Item -LiteralPath "$b\vicity\cache" -Force -ErrorAction SilentlyContinue))
+
+    # A link of the player's own at the old place, a leftover not ours at the new one: the player's.
+    $b = New-Base 'own-link'; $env:LOCALAPPDATA = $b
+    Put "$b\D\cache\entry" 'far'
+    New-Item -ItemType Directory -Force "$b\jaxe" | Out-Null
+    New-Item -ItemType Junction -Path "$b\jaxe\cache" -Target "$b\D\cache" | Out-Null
+    Put "$b\vicity\cache\leftover" 'x'
+    Check "own link: the player's" ((Get-UserItem 'cache') -eq "$b\jaxe\cache")
+
+    # An install's cache\ that is the junction to the shared cache: a merge through it deletes nothing.
+    $b = New-Base 'merge-link'
+    Put "$b\shared\shaders\ab\entry" 'kept'
+    New-Item -ItemType Directory -Force "$b\install" | Out-Null
+    New-Item -ItemType Junction -Path "$b\install\cache" -Target "$b\shared" | Out-Null
+    [void](Merge-Tree "$b\install\cache" "$b\shared" $true)
+    Check 'merge through a link: the cache kept' ((Get-Content -LiteralPath "$b\shared\shaders\ab\entry" -Raw) -eq 'kept')
+    New-Item -ItemType Directory -Force "$b\other\shaders" | Out-Null
+    New-Item -ItemType Junction -Path "$b\other\shaders\ab" -Target "$b\shared\shaders\ab" | Out-Null
+    [void](Merge-Tree "$b\other" "$b\shared" $true)
+    Check 'merge of a folder with a link in it: the cache kept' ((Get-Content -LiteralPath "$b\shared\shaders\ab\entry" -Raw) -eq 'kept')
 
     # The install: jaxe.ini taken over, old programs gone once their successors are there.
     $Root = New-Base 'install'
@@ -92,12 +129,27 @@ try {
     Put "$Root\bin\jaxe.exe" 'old'; Put "$Root\vicity.ps1" 'new'; Put "$Root\vicity.ico" 'new'
     Update-OldNames
     Check 'install: settings taken over' (((Get-Content -LiteralPath $Ini -Raw) -eq "Profile=Ultra`r`n") -and -not (Test-Path "$Root\jaxe.ini"))
-    Check 'install: old script, icon and .cmd gone' (-not (Test-Path "$Root\jaxe.ps1") -and -not (Test-Path "$Root\jaxe.ico") -and -not (Test-Path "$Root\jaxe Launcher.cmd"))
+    Check 'install: old icon gone, old .cmd kept' (-not (Test-Path "$Root\jaxe.ico") -and ((Get-Content -LiteralPath "$Root\jaxe Launcher.cmd" -Raw) -eq 'old'))
+    # jaxe.ps1 starts vicity.ps1 now, with the very text names.rs writes (OLD_SCRIPT_TEXT).
+    $rs = [IO.File]::ReadAllText((Join-Path $here '..\src-tauri\src\names.rs'))
+    $m = [regex]::Match($rs, 'pub const OLD_SCRIPT_TEXT: &str = "((?:[^"\\]|\\.)*)"')
+    $want = $m.Groups[1].Value.Replace('\r', "`r").Replace('\n', "`n")
+    Check 'install: jaxe.ps1 the same as names.rs writes' ($m.Success -and ([IO.File]::ReadAllText("$Root\jaxe.ps1") -ceq $want))
+    Put "$Root\vicity.ps1" 'param([switch]$NoGui) "started vicity.ps1 NoGui=$NoGui"'
+    $out = & powershell -NoProfile -ExecutionPolicy Bypass -File "$Root\jaxe.ps1" -NoGui
+    Check 'install: jaxe.ps1 starts vicity.ps1' ($out -eq 'started vicity.ps1 NoGui=True')
     Check 'install: the new .cmd starts vicity.ps1' ((Get-Content -LiteralPath "$Root\ViCity Launcher.cmd" -Raw) -match '%~dp0vicity\.ps1')
     Check 'install: an old engine stays until its successor is there' (Test-Path "$Root\bin\jaxe.exe")
     Put "$Root\jaxe.ini" "Profile=Low end`r`n"
     Update-OldNames
     Check 'install: both settings files: vicity.ini counts' (((Get-Content -LiteralPath $Ini -Raw) -eq "Profile=Ultra`r`n") -and (Test-Path "$Root\jaxe.ini"))
+
+    # Before vicity.ps1 is there (the package not put over it yet, or cut short): nothing of the old one changes.
+    $Root = New-Base 'install-early'
+    $Ini = Join-Path $Root 'vicity.ini'
+    Put "$Root\jaxe.ini" 'Profile=Ultra'; Put "$Root\jaxe.ps1" 'old'; Put "$Root\bin\jaxe.exe" 'old'
+    Update-OldNames
+    Check 'install, no vicity.ps1 yet: left as it is' ((Test-Path "$Root\jaxe.ini") -and -not (Test-Path $Ini) -and ((Get-Content -LiteralPath "$Root\jaxe.ps1" -Raw) -eq 'old'))
 } finally {
     $env:LOCALAPPDATA = $saved
     Get-ChildItem -LiteralPath $env:TEMP -Filter "vicity-renamed-ps-*-$PID" -Directory -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue

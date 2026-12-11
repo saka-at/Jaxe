@@ -163,7 +163,8 @@ fn is_slot_dir(name: &str) -> bool {
 /// Open folder shows) holds them; only its `saves` are the saves.
 fn beside_saves(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
-    n == "backups" || n == "auto-backups" || n.contains(".vicity-")
+    // (`.jaxe-`: set aside by a launcher from before the rename to ViCity.)
+    n == "backups" || n == "auto-backups" || n.contains(".vicity-") || n.contains(".jaxe-")
 }
 
 /// The save folders (`SARC0003~...`, `Player~...`) under `dir`, a few levels
