@@ -1065,11 +1065,22 @@ function Update-Sixm {
     Show-Msg "Multiplayer (sixm) updated to $v." | Out-Null
 }
 
-# OptiScaler (GPL-3.0, nightly, shipped in optiscaler\): drives (a) OptiFG -> XeFG with XeLL low latency and MFG
-# Unlocker (3x/4x on any card) and (b) Apex ANR FG V.B20 via FGInput=nvngxfg + FGNvngxReplacement. Loaded as
-# winmm.dll beside the exe only while an OptiScaler pick is on; its ini is written each start with no GPU spoofing
-# (spoofed, the layer would take an AMD card for another and drop its AMD crash fixes).
+# OptiScaler (GPL-3.0, nightly, shipped in optiscaler\): drives (a) OptiFG -> XeFG with XeLL low latency and
+# (b) Apex ANR FG V.B20 via FGInput=nvngxfg + FGNvngxReplacement. Loaded as winmm.dll beside the exe only while an
+# OptiScaler pick is on; its ini is written each start with no GPU spoofing (spoofed, the layer would take an AMD
+# card for another and drop its AMD crash fixes).
+# The MFG Unlocker that earlier packages shipped (optiscaler\plugins\MFGUnlocker.asi, copied to bin\OptiScaler\plugins\
+# for the XeSS 3x/4x picks) is no longer shipped or put in place: the launcher's copy goes, only that file at that path
+# and only while it is the file the launcher copied (its SHA-256). A player's own file there or under mods\ stays.
+$OldMfgUnlockerSha = 'AE31D1D40AD47C017E7A61C94B40EE828475EBC544BF4A84711C70B7FA46DB7C'
+function Remove-OldMfgUnlocker {
+    $asi = Join-Path $Bin 'OptiScaler\plugins\MFGUnlocker.asi'
+    if ((Test-Path -LiteralPath $asi -PathType Leaf) -and (Get-FileHash -LiteralPath $asi -Algorithm SHA256).Hash -eq $OldMfgUnlockerSha) {
+        Remove-Item -LiteralPath $asi -Force -ErrorAction SilentlyContinue
+    }
+}
 function Set-OptiScaler($opti) {
+    Remove-OldMfgUnlocker
     $src = Join-Path $Root 'optiscaler'
     $dll = Join-Path $Bin 'winmm.dll'
     $ini = Join-Path $Bin 'OptiScaler.ini'
@@ -1085,7 +1096,7 @@ function Set-OptiScaler($opti) {
         $n = [int]$opti.Count - 1
         $text = (Get-Content -LiteralPath (Join-Path $src 'OptiScaler.ini') -Raw)
         $own = Join-Path $Bin 'OptiScaler'
-        New-Item -ItemType Directory -Force (Join-Path $own 'plugins') | Out-Null
+        New-Item -ItemType Directory -Force $own | Out-Null
         $libs = @{
             FfxDx12Path = 'fsr\amd_fidelityfx_loader_dx12.dll'
             FfxDx12SRPath = 'fsr\amd_fidelityfx_upscaler_dx12.dll'
@@ -1108,17 +1119,15 @@ function Set-OptiScaler($opti) {
             $set['fakenvapi'] = @{ UseFakenvapi = 'true'; ForceReflex = '0'; LowLatencyInput = 'auto'; LowLatencyOutput = 'auto' }
             $set['Plugins'] = @{ LoadAsiPlugins = 'false' }
         } else {
-            # ViCity's own XeSS FG (xefg.rs, with XeLL sleep and markers each frame) fed through OptiScaler's XeFG with the
-            # MFG Unlocker for 3x/4x on any card, as in 07.1. (OptiFG over ViCity's upscaler failed: XeFG could not make
-            # its swap chain over the window's own, 80004005, and the title stayed at the menu; tested 12-07.)
+            # ViCity's own XeSS FG (xefg.rs, with XeLL sleep and markers each frame) fed through OptiScaler's XeFG for
+            # 3x/4x. (OptiFG over ViCity's upscaler failed: XeFG could not make its swap chain over the window's own,
+            # 80004005, and the title stayed at the menu; tested 12-07.)
             $set['FrameGen'] = @{ Enabled = 'true'; FGInput = 'xefg'; FGOutput = 'xefg' }
             $set['XeFG'] = @{ InterpolationCount = "$n"; OverrideInterpolationCount = "$n"; IgnoreInitChecks = 'true' }
             $set['Inputs'] = @{ EnableDlssInputs = 'false'; EnableXeSSInputs = 'false'; EnableFsr2Inputs = 'false'; EnableFsr3Inputs = 'false'; EnableFfxInputs = 'false' }
-            # MFG Unlocker (MIT, optiscaler\plugins\MFGUnlocker.asi); OptiScaler loads its own XeSS FG files from
-            # bin\OptiScaler\ (copies of ours), else its hooks never see ViCity's calls and the 2x limit holds.
-            $set['Plugins'] = @{ LoadAsiPlugins = 'true' }
-            $asi = Join-Path $src 'plugins\MFGUnlocker.asi'
-            if (Test-Path -LiteralPath $asi) { Copy-Item -LiteralPath $asi (Join-Path $own 'plugins') -Force }
+            # OptiScaler loads its own XeSS FG files from bin\OptiScaler\ (copies of ours), else its hooks never see
+            # ViCity's calls and the 2x limit holds.
+            $set['Plugins'] = @{ LoadAsiPlugins = 'false' }
             foreach ($f in 'libxess_fg.dll', 'libxell.dll') {
                 $from = Join-Path $Bin "xess\$f"
                 if ((Test-Path -LiteralPath $from) -and -not (Test-Path -LiteralPath (Join-Path $own $f))) { Copy-Item -LiteralPath $from $own -Force }

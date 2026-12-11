@@ -196,7 +196,7 @@ $ForbiddenNames = @('saves', 'data', 'cache', 'cache-pack', 'logs', 'mods', 'has
     'winpos.json', 'profiles.json', '.vicity-root', '.jaxe-root', '.vicity-update', 'MicrosoftGame.Config', 'e', 'vise', 'vise-scripts',
     'sixm', 'dlss', 'xess', 'ultrawide', 'plugins', 'profiles', 'scripts')
 $ForbiddenExtensions = @('.log', '.dmp', '.mdmp', '.jxcap', '.pdb', '.part', '.tmp', '.rpf', '.xvd', '.xvc', '.msixvc', '.bk2', '.ini.bak')
-# OptiScaler's own folder keeps its layout (release\optiscaler: plugins\ is MFG Unlocker), so the name rules for
+# OptiScaler's own folder keeps its layout (release\optiscaler, as OptiScaler ships it), so the name rules for
 # folders apply outside it.
 $NameRulesSkip = @('optiscaler')
 # No single file is larger than this (the biggest, the FSR upscaler, is 58 MB): a game archive would be.
@@ -340,8 +340,8 @@ $notice = New-Object System.Text.StringBuilder
 [void]$notice.AppendLine('ViCity itself is licensed under the GNU General Public License v3.0 or later (LICENSE). The files below are')
 [void]$notice.AppendLine('not built from its source: each comes unchanged from its maker''s own download at a fixed version, checked')
 [void]$notice.AppendLine('against the SHA-256 given here when the package was made, and keeps its own licence (in licenses\).')
-[void]$notice.AppendLine('OptiScaler and MFG Unlocker (optiscaler\) come from ViCity''s repository: optiscaler\version.txt and')
-[void]$notice.AppendLine('optiscaler\Licenses name them. Parts the launcher downloads when a setting needs them (the mod menu,')
+[void]$notice.AppendLine('OptiScaler (optiscaler\) comes from ViCity''s repository: optiscaler\version.txt and')
+[void]$notice.AppendLine('optiscaler\Licenses name it. Parts the launcher downloads when a setting needs them (the mod menu,')
 [void]$notice.AppendLine('multiplayer, DLSS, XeSS, ANR, ultrawide) are not in this package.')
 foreach ($part in $Parts) {
     Write-Host "  $($part.Name) $($part.Version)"

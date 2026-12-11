@@ -346,7 +346,7 @@ of GPL-3.0 code. Parts from others keep their own licences:
 
 | Part | From | How it gets to you |
 |---|---|---|
-| OptiScaler, MFG Unlocker | OptiScaler (GPL-3.0), dashdogy/MFG-Unlocker (MIT) | In this repository, under `release/optiscaler` |
+| OptiScaler | OptiScaler (GPL-3.0) | In this repository, under `release/optiscaler` |
 | D3D12 Memory Allocator | AMD GPUOpen (MIT) | Source in `crates/vicity-gpu/d3d12ma` |
 | NVIDIA Image Scaling | NVIDIA (MIT) | Source in `crates/vicity-gpu/src/nis` |
 | AMD FidelityFX (FSR) | AMD | In the package (`bin\fsr`), loaded when the game runs |
