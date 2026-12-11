@@ -8,7 +8,13 @@ counters. No KV, R2 or paid feature is used.
 
 ## What it does with a report
 
-- Takes only `POST /v1/report` from a `jaxe-launcher/<version>` client; requests made by a web page are refused.
+- Takes only `POST /v1/report` from a `vicity-launcher/<version>` client, or `jaxe-launcher/<version>` (the
+  launcher's name before the rename to ViCity); requests made by a web page are refused. The tester key comes in
+  `X-ViCity-Tester`, or `X-Jaxe-Tester` (its old name); the new one counts when both are sent.
+  Launchers send the old names until this version of the relay is deployed: then `RELAY_CLIENT` and
+  `RELAY_TESTER_HEADER` in `launcher/src-tauri/src/reports.rs` and `$RelayClient` / `$RelayTesterHeader` in
+  `release/vicity.ps1` switch to the new names. The relay's address (`*.jaxe-reports.workers.dev`) is the
+  Cloudflare account's subdomain and stays.
 - Rate limits per address (3 an hour, 8 a day) and caps the channel at 300 messages a day. Addresses are kept only
   as a salted hash, for a day.
 - Checks the fields against a fixed schema, cuts each to size and shows them inside code blocks, with mentions

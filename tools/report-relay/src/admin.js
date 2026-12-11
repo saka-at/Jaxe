@@ -107,7 +107,7 @@ const ERRORS = {
   name_taken: 'That name has a key already.',
   unknown_name: 'That tester is gone (reload the page).',
 };
-let password = sessionStorage.getItem('jaxeAdmin') || '';
+let password = sessionStorage.getItem('vicityAdmin') || sessionStorage.getItem('jaxeAdmin') || '';
 let testers = [];
 const shown = new Set();
 
@@ -229,6 +229,7 @@ function csvField(v) { v = String(v); return /[",\\n]/.test(v) ? '"' + v.replace
 
 function logout() {
   password = '';
+  sessionStorage.removeItem('vicityAdmin');
   sessionStorage.removeItem('jaxeAdmin');
   testers = [];
   $('main').hidden = true;
@@ -245,7 +246,7 @@ async function start() {
 $('loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   password = $('pw').value;
-  sessionStorage.setItem('jaxeAdmin', password);
+  sessionStorage.setItem('vicityAdmin', password);
   await start();
 });
 $('logout').addEventListener('click', () => { logout(); status('Logged out.', ''); });
