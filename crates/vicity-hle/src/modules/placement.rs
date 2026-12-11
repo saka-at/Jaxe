@@ -262,6 +262,10 @@ fn better() -> Option<u64> {
     Some(if under & fast != 0 { under & fast } else { fast })
 }
 
+/// Fewest processors the title's threads are bound to ([`chosen`]): fewer better ones bind nothing. (One L3 domain
+/// that `VICITY_CCD_SINGLE=1` pins to has 14 or more: [`largest_cache_mask`].) Ported from Jaxe v2026.12.11.1.
+const MIN_BOUND: u32 = 12;
+
 /// What `VICITY_CORES` asks for (the module's text).
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -335,6 +339,15 @@ fn chosen() -> Option<usize> {
         tracing::info!(
             processors = listed(allowed as u64),
             "thread placement: the host's cores are all alike to the process; nothing is bound"
+        );
+        return None;
+    }
+    // The console gives the title 14 processors: squeezed onto fewer (a laptop's four fast cores, Core Ultra 5
+    // class) its threads queue behind each other and the game stutters; the host's scheduler does better with all.
+    if wanted.count_ones() < MIN_BOUND {
+        tracing::info!(
+            better = listed(wanted),
+            "thread placement: the host's better cores are too few for the title's threads; nothing is bound"
         );
         return None;
     }
