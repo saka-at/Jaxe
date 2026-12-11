@@ -1274,6 +1274,8 @@ fn progress() {
 struct Pace {
     samples: std::collections::VecDeque<(Instant, u64)>,
     said: Option<f64>,
+    /// When the count last went up (or the first look).
+    moved: Option<Instant>,
 }
 
 impl Pace {
@@ -1281,10 +1283,22 @@ impl Pace {
     const OVER: Duration = Duration::from_secs(15);
     /// No estimate before the batch has run this long.
     const LEAST: Duration = Duration::from_secs(3);
+    /// With nothing made for this long, no estimate: the rate before says nothing of a pipeline that takes long (the
+    /// time left stood still at its last value), and it is taken anew once they come again.
+    const STALL: Duration = Duration::from_secs(5);
 
     /// The seconds left for `waiting` more at the rate since [`Pace::OVER`]
     /// ago, with `made` made of the batch now; `None` while not known.
     fn left(&mut self, now: Instant, made: u64, waiting: u64) -> Option<f64> {
+        if self.samples.back().is_none_or(|&(_, m)| made > m) {
+            self.moved = Some(now);
+        }
+        if waiting > 0 && self.moved.is_some_and(|at| now.duration_since(at) >= Self::STALL) {
+            self.said = None;
+            self.samples.clear();
+            self.samples.push_back((now, made));
+            return None;
+        }
         self.samples.push_back((now, made));
         while self.samples.len() > 2 && self.samples.front().is_some_and(|&(t, _)| now.duration_since(t) > Self::OVER) {
             self.samples.pop_front();
@@ -1378,6 +1392,24 @@ mod progress_card_tests {
         let left = pace.left(start + Duration::from_secs(4), 40, 60).expect("known after 3 s");
         assert!((left - 6.0).abs() < 0.01);
         assert_eq!(pace.left(start + Duration::from_secs(5), 100, 0), Some(0.0));
+    }
+
+    #[test]
+    fn a_stall_says_no_time_left_until_the_rate_is_taken_anew() {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let mut pace = Pace::default();
+        pace.left(at(0), 0, 100);
+        assert!(pace.left(at(4), 40, 60).is_some());
+        // Nothing made from 4 s on: still the estimate at 8 s, none from 9 s.
+        assert!(pace.left(at(8), 40, 60).is_some());
+        assert_eq!(pace.left(at(9), 40, 60), None);
+        assert_eq!(pace.left(at(20), 40, 60), None);
+        // Made again: a new rate after 3 s of it, the stall's none of it.
+        assert_eq!(pace.left(at(21), 50, 50), None);
+        let left = pace.left(at(24), 80, 20).expect("taken anew");
+        // 40 made in the 4 s since the stall was seen, 20 waiting: 2 s.
+        assert!((left - 2.0).abs() < 0.01, "{left}");
     }
 
     /// The card at the scales of 1080p, 1440p and 4K, into `VICITY_CARD_PREVIEW` (a folder): to look at.

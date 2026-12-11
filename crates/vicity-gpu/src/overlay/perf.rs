@@ -75,8 +75,9 @@ fn toggles() -> u32 {
     TOGGLES.load(Ordering::Acquire)
 }
 
-/// Whether the panel shows the threads' figures (compact and detailed): the threads are sampled while it does.
-fn sampling() -> bool {
+/// Whether the panel shows the threads' figures (compact and detailed): the threads and the card's 3D engine are
+/// sampled while it does.
+pub(super) fn sampling() -> bool {
     matches!(Mode::of(toggles()), Mode::Compact | Mode::Detailed)
 }
 
@@ -106,15 +107,11 @@ pub(crate) fn presented_besides(pictures: u32) {
     PRESENTS.fetch_add(u64::from(pictures), Ordering::Relaxed);
 }
 
-/// The frame line's figures of its last second, as f32 bits (NaN before
-/// the first): the card's busy share in percent, and the megabytes of title
-/// memory a frame copied.
-static BUSY: AtomicU32 = AtomicU32::new(u32::MAX);
+/// The frame line's megabytes of title memory a frame copied in its last second, as f32 bits (NaN before the first).
 static COPIED: AtomicU32 = AtomicU32::new(u32::MAX);
 
 /// The frame line's figures of the second just counted (`host`'s meter).
-pub(crate) fn second(busy_percent: f64, copied_mb: f64) {
-    BUSY.store((busy_percent as f32).to_bits(), Ordering::Relaxed);
+pub(crate) fn second(copied_mb: f64) {
     COPIED.store((copied_mb as f32).to_bits(), Ordering::Relaxed);
 }
 
@@ -474,20 +471,22 @@ fn last_ms(times: &[f32], ms: f32) -> &[f32] {
     &times[from..]
 }
 
-/// What holds the frame up, as far as the layer knows: the card when it was busy nearly the whole last second; a
-/// thread of the processor when one was (it holds the frame up on its own); else neither (a frame cap, V-Sync, or
-/// waits such as loading).
-fn limit(busy: f32, threads: Option<&super::threads::Figures>, t: &Theme) -> (String, [u8; 3]) {
-    if busy.is_nan() {
-        return ("-".to_owned(), t.dim);
-    }
-    if busy >= 92.0 {
-        return (format!("GPU-bound  (GPU {busy:.0}%)"), t.warn);
+/// What holds the frame up, as far as the layer knows: the card when its 3D engine ran this process's work nearly the
+/// whole last second (the system's figure, [`super::gpuload`]); a thread of the processor when one was busy as long
+/// (it holds the frame up on its own); else neither (a frame cap, V-Sync, or waits such as loading). Without the
+/// card's figure nothing is said of the card: no "capped" either, which needs it.
+fn limit(threads: Option<&super::threads::Figures>, t: &Theme) -> (String, [u8; 3]) {
+    let gpu = threads.and_then(|f| f.gpu);
+    if let Some(gpu) = gpu.filter(|&g| g >= 92.0) {
+        return (format!("GPU-bound  (GPU 3D {gpu:.0}%)"), t.warn);
     }
     if let Some(top) = threads.and_then(|f| f.top.first()).filter(|b| b.percent >= 90.0) {
         return (format!("CPU-bound  ({} {:.0}%)", cut(&top.name, 16), top.percent), t.warn);
     }
-    (format!("capped or waiting  (GPU {busy:.0}%)"), t.sub)
+    match gpu {
+        Some(gpu) => (format!("capped or waiting  (GPU 3D {gpu:.0}%)"), t.sub),
+        None => ("-".to_owned(), t.dim),
+    }
 }
 
 fn gb(bytes: u64) -> f64 {
@@ -596,8 +595,7 @@ fn compact(s: &Snapshot, f: &Figures) -> Card {
     }
     l.graph(&s.times);
     let threads = super::threads::figures(sampling);
-    let busy = f32::from_bits(BUSY.load(Ordering::Relaxed));
-    let (text, colour) = limit(busy, threads.as_ref(), t);
+    let (text, colour) = limit(threads.as_ref(), t);
     l.y -= 4.0;
     l.row("Limit", text, colour);
     vram(&mut l, false);
@@ -716,11 +714,14 @@ fn detailed(s: &Snapshot, f: &Figures) -> Card {
 
     l.section("Frame");
     let threads = super::threads::figures(sampling);
-    let [busy, copied] = [&BUSY, &COPIED].map(|v| f32::from_bits(v.load(Ordering::Relaxed)));
-    let (text, colour) = limit(busy, threads.as_ref(), t);
+    let copied = f32::from_bits(COPIED.load(Ordering::Relaxed));
+    let (text, colour) = limit(threads.as_ref(), t);
     l.row("Limit", text, colour);
-    if !busy.is_nan() {
-        l.row("GPU", format!("{busy:.0}% busy  {copied:.0} MB/frame"), t.ink);
+    let gpu = threads.as_ref().and_then(|f| f.gpu).map(|g| format!("{g:.0}% 3D"));
+    let copied = (!copied.is_nan()).then(|| format!("{copied:.0} MB/frame"));
+    match (gpu, copied) {
+        (None, None) => {}
+        (gpu, copied) => l.row("GPU", [gpu, copied].into_iter().flatten().collect::<Vec<_>>().join("  "), t.ink),
     }
     match &threads {
         Some(th) => {
@@ -997,16 +998,20 @@ mod tests {
 
     #[test]
     fn the_limit_is_said_only_when_known() {
+        use super::super::threads::{Busy, Figures};
         let t = Theme::of(None, None);
-        assert_eq!(limit(f32::NAN, None, &t).0, "-");
-        assert!(limit(97.0, None, &t).0.starts_with("GPU-bound"));
-        let busy = super::super::threads::Figures {
+        assert_eq!(limit(None, &t).0, "-");
+        let of = |gpu: Option<f32>, thread: f32| Figures {
             process: 20.0,
-            top: vec![super::super::threads::Busy { id: 1, name: "render".into(), percent: 98.0 }],
+            top: vec![Busy { id: 1, name: "render".into(), percent: thread }],
             submitter: None,
+            gpu,
         };
-        assert!(limit(60.0, Some(&busy), &t).0.starts_with("CPU-bound  (render"));
-        assert!(limit(60.0, None, &t).0.starts_with("capped"));
+        assert_eq!(limit(Some(&of(None, 40.0)), &t).0, "-");
+        assert!(limit(Some(&of(Some(97.0), 40.0)), &t).0.starts_with("GPU-bound  (GPU 3D 97%"));
+        assert!(limit(Some(&of(Some(60.0), 98.0)), &t).0.starts_with("CPU-bound  (render"));
+        assert!(limit(Some(&of(None, 98.0)), &t).0.starts_with("CPU-bound  (render"));
+        assert!(limit(Some(&of(Some(80.0), 40.0)), &t).0.starts_with("capped or waiting  (GPU 3D 80%"));
     }
 
     /// The three cards from made-up frames, at the scales of 1080p and 4K, into `VICITY_CARD_PREVIEW` (a folder).
@@ -1016,7 +1021,7 @@ mod tests {
         let Some(dir) = std::env::var_os("VICITY_CARD_PREVIEW") else { return };
         let dir = std::path::PathBuf::from(dir);
         let times: Vec<f32> = (0..3000).map(|i| if i % 97 == 0 { 38.0 } else { 15.0 + (i % 7) as f32 * 0.6 }).collect();
-        second(97.0, 12.0);
+        second(12.0);
         for mode in [Mode::Compact, Mode::Detailed, Mode::FpsOnly] {
             let s = Snapshot { mode, times: times[times.len() - sampler::GRAPH..].to_vec(), minute: times.clone(), presented: Some(118.0) };
             let card = card_of(&s);

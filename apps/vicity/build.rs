@@ -59,11 +59,25 @@ fn main() {
 fn resources() {
     println!("cargo:rerun-if-changed=vicity-engine.ico");
     let ico = std::fs::read("vicity-engine.ico").expect("apps/vicity/vicity-engine.ico (tools/icon/engine_icon.py makes it)");
-    let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
+    let version = release_version();
     let res = res::file(&ico, &version).expect("vicity-engine.ico is an icon file");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR")).join("vicity-engine.res");
     std::fs::write(&out, res).expect("the resource file is written");
     println!("cargo:rustc-link-arg-bins={}", out.display());
+}
+
+/// The version the program's version block names: the release's (`VICITY_VERSION`, which the release workflow sets
+/// to the version it packages and writes to version.txt, two to four numbers), else the crate's for a local build.
+fn release_version() -> String {
+    println!("cargo:rerun-if-env-changed=VICITY_VERSION");
+    std::env::var("VICITY_VERSION")
+        .ok()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| {
+            let parts: Vec<&str> = v.split('.').collect();
+            (2..=4).contains(&parts.len()) && parts.iter().all(|p| p.parse::<u16>().is_ok())
+        })
+        .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap_or_default())
 }
 
 /// A compiled resource file (`.res`, the resource compiler's output), with an icon group and a version block.

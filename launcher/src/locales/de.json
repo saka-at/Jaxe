@@ -209,7 +209,7 @@
   "controls.vicity.1.key": "F10",
   "controls.vicity.1.does": "Spieleinstellungen und Tastenbelegung",
   "controls.vicity.2.key": "F3",
-  "controls.vicity.2.does": "Leistungspanel (Voll -> Nur FPS -> Aus)",
+  "controls.vicity.2.does": "Leistungspanel (Kompakt -> Ausführlich -> Nur FPS -> Aus)",
   "controls.vicity.3.key": "Shift + 2",
   "controls.vicity.3.does": "Aktuelles Bild (samt Panel) in die Zwischenablage kopieren",
   "controls.vicity.4.key": "F7",

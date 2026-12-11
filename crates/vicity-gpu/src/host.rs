@@ -1697,8 +1697,9 @@ fn presents_ahead_line() {
 }
 
 /// For the frame-rate line: [`CARD_CLOCK_US`] per frame, `ms` being the
-/// frame's time. Returns the card's busy share by this count, in percent.
-fn card_clock_line(frames: f64, ms: f64) -> f64 {
+/// frame's time. Its busy share counts the time something of ours stood queued, waits at fences included: not the
+/// card's engine running (the performance panel takes the system's figure, `overlay::gpuload`).
+fn card_clock_line(frames: f64, ms: f64) {
     let [idle, behind, stood, both, graphics, compute] =
         CARD_CLOCK_US.each_ref().map(|c| c.swap(0, Ordering::Relaxed) as f64 / 1000.0 / frames);
     let busy = if ms > 0.0 { (100.0 * (1.0 - idle / ms)).clamp(0.0, 100.0) } else { 0.0 };
@@ -1711,7 +1712,6 @@ fn card_clock_line(frames: f64, ms: f64) -> f64 {
          the other queue: the graphics queue {graphics:.1} ms, the compute queue {compute:.1} ms",
         busy
     );
-    busy
 }
 
 /// Of the preparing: title memory copies (microseconds, bytes), since the
@@ -13998,7 +13998,8 @@ impl Meter {
         crate::skinstat::line(frames);
         #[cfg(feature = "diagnostics")]
         crate::nullviews::line(frames);
-        crate::overlay::perf::second(card_clock_line(frames, ms), copy_mb);
+        card_clock_line(frames, ms);
+        crate::overlay::perf::second(copy_mb);
         crate::hostmem::second();
         crate::sessionwatch::second(&mut self.session, elapsed.as_secs_f64(), fps, gpu, draws);
         crate::heapfeed::line(frames);

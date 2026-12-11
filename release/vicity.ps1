@@ -2181,7 +2181,7 @@ g.Accept / Back|Aceptar / Atr\u00e1s
 g.Mouse moves the right stick (lockpicking, carjacking, fishing)|El rat\u00f3n mueve el stick derecho (ganz\u00faa, robo de coches, pesca)
 g.Right stick by keys|Stick derecho con teclas
 g.In-game settings and key rebinding|Ajustes del juego y reasignaci\u00f3n de teclas
-g.Performance panel (Full -> FPS only -> Off)|Panel de rendimiento (Completo -> Solo FPS -> Off)
+g.Performance panel (Compact -> Detailed -> FPS only -> Off)|Panel de rendimiento (Compacto -> Detallado -> Solo FPS -> Off)
 g.Copy the current frame (panel included) to the clipboard|Copia el fotograma actual (con el panel) al portapapeles
 g.First-person toggle (also the mod menu when enabled)|Alterna primera persona (tambi\u00e9n el men\u00fa de mods si est\u00e1 activado)
 g.Mouse capture toggle|Alterna la captura del rat\u00f3n
@@ -2497,7 +2497,7 @@ g.Accept / Back|Valider / Retour
 g.Mouse moves the right stick (lockpicking, carjacking, fishing)|La souris d\u00e9place le stick droit (crochetage, vol de voiture, p\u00eache)
 g.Right stick by keys|Stick droit au clavier
 g.In-game settings and key rebinding|R\u00e9glages du jeu et r\u00e9assignation des touches
-g.Performance panel (Full -> FPS only -> Off)|Panneau de performance (Complet -> FPS seul -> Off)
+g.Performance panel (Compact -> Detailed -> FPS only -> Off)|Panneau de performance (Compact -> D\u00e9taill\u00e9 -> FPS seul -> Off)
 g.Copy the current frame (panel included) to the clipboard|Copie l'image actuelle (panneau inclus) dans le presse-papiers
 g.First-person toggle (also the mod menu when enabled)|Bascule la premi\u00e8re personne (aussi le menu de mods s'il est activ\u00e9)
 g.Mouse capture toggle|Bascule la capture de la souris
@@ -2813,7 +2813,7 @@ g.Accept / Back|Aceitar / Voltar
 g.Mouse moves the right stick (lockpicking, carjacking, fishing)|O mouse move o anal\u00f3gico direito (arrombar, roubar carros, pescar)
 g.Right stick by keys|Anal\u00f3gico direito pelas teclas
 g.In-game settings and key rebinding|Ajustes do jogo e reatribui\u00e7\u00e3o de teclas
-g.Performance panel (Full -> FPS only -> Off)|Painel de desempenho (Completo -> S\u00f3 FPS -> Off)
+g.Performance panel (Compact -> Detailed -> FPS only -> Off)|Painel de desempenho (Compacto -> Detalhado -> S\u00f3 FPS -> Off)
 g.Copy the current frame (panel included) to the clipboard|Copia o quadro atual (com o painel) para a \u00e1rea de transfer\u00eancia
 g.First-person toggle (also the mod menu when enabled)|Alterna a primeira pessoa (tamb\u00e9m o menu de mods, se ativado)
 g.Mouse capture toggle|Alterna a captura do mouse
@@ -3114,7 +3114,7 @@ g.Accept / Back|\u786e\u8ba4 / \u8fd4\u56de
 g.Mouse moves the right stick (lockpicking, carjacking, fishing)|\u9f20\u6807\u63a7\u5236\u53f3\u6447\u6746\uff08\u64ac\u9501\u3001\u52ab\u8f66\u3001\u9493\u9c7c\uff09
 g.Right stick by keys|\u7528\u6309\u952e\u4ee3\u66ff\u53f3\u6447\u6746
 g.In-game settings and key rebinding|\u6e38\u620f\u5185\u8bbe\u7f6e\u4e0e\u6309\u952e\u91cd\u7ed1\u5b9a
-g.Performance panel (Full -> FPS only -> Off)|\u6027\u80fd\u9762\u677f\uff08\u5b8c\u6574 -> \u4ec5 FPS -> \u5173\u95ed\uff09
+g.Performance panel (Compact -> Detailed -> FPS only -> Off)|\u6027\u80fd\u9762\u677f\uff08\u7b80\u6d01 -> \u8be6\u7ec6 -> \u4ec5 FPS -> \u5173\u95ed\uff09
 g.Copy the current frame (panel included) to the clipboard|\u628a\u5f53\u524d\u753b\u9762\uff08\u542b\u9762\u677f\uff09\u590d\u5236\u5230\u526a\u8d34\u677f
 g.First-person toggle (also the mod menu when enabled)|\u5207\u6362\u7b2c\u4e00\u4eba\u79f0\uff08\u542f\u7528\u65f6\u4e5f\u662f Mod \u83dc\u5355\uff09
 g.Mouse capture toggle|\u5207\u6362\u9f20\u6807\u6355\u83b7
@@ -3433,7 +3433,7 @@ g.Accept / Back|\u78ba\u8a8d / \u8fd4\u56de
 g.Mouse moves the right stick (lockpicking, carjacking, fishing)|\u6ed1\u9f20\u63a7\u5236\u53f3\u6416\u687f\uff08\u64ac\u9396\u3001\u52ab\u8eca\u3001\u91e3\u9b5a\uff09
 g.Right stick by keys|\u7528\u6309\u9375\u4ee3\u66ff\u53f3\u6416\u687f
 g.In-game settings and key rebinding|\u904a\u6232\u5167\u8a2d\u5b9a\u8207\u6309\u9375\u91cd\u7d81\u5b9a
-g.Performance panel (Full -> FPS only -> Off)|\u6548\u80fd\u9762\u677f\uff08\u5b8c\u6574 -> \u50c5 FPS -> \u95dc\u9589\uff09
+g.Performance panel (Compact -> Detailed -> FPS only -> Off)|\u6548\u80fd\u9762\u677f\uff08\u7cbe\u7c21 -> \u8a73\u7d30 -> \u50c5 FPS -> \u95dc\u9589\uff09
 g.Copy the current frame (panel included) to the clipboard|\u628a\u76ee\u524d\u756b\u9762\uff08\u542b\u9762\u677f\uff09\u8907\u88fd\u5230\u526a\u8cbc\u7c3f
 g.First-person toggle (also the mod menu when enabled)|\u5207\u63db\u7b2c\u4e00\u4eba\u7a31\uff08\u555f\u7528\u6642\u4e5f\u662f Mod \u9078\u55ae\uff09
 g.Mouse capture toggle|\u5207\u63db\u6ed1\u9f20\u9396\u5b9a
@@ -3813,7 +3813,7 @@ g.Accept / Back|\ud655\uc778 / \ub4a4\ub85c
 g.Mouse moves the right stick (lockpicking, carjacking, fishing)|\ub9c8\uc6b0\uc2a4\uac00 \uc624\ub978\ucabd \uc2a4\ud2f1\uc744 \ub300\uc2e0\ud569\ub2c8\ub2e4 (\uc790\ubb3c\uc1e0 \ub530\uae30, \ucc28\ub7c9 \ud0c8\ucde8, \ub09a\uc2dc)
 g.Right stick by keys|\ud0a4\ub85c \uc624\ub978\ucabd \uc2a4\ud2f1 \uc870\uc791
 g.In-game settings and key rebinding|\uac8c\uc784 \ub0b4 \uc124\uc815 \ubc0f \ud0a4 \uc7ac\uc9c0\uc815
-g.Performance panel (Full -> FPS only -> Off)|\uc131\ub2a5 \ud328\ub110 (\uc804\uccb4 -> FPS\ub9cc -> \ub054)
+g.Performance panel (Compact -> Detailed -> FPS only -> Off)|\uc131\ub2a5 \ud328\ub110 (\uac04\ub2e8\ud788 -> \uc790\uc138\ud788 -> FPS\ub9cc -> \ub054)
 g.Copy the current frame (panel included) to the clipboard|\ud604\uc7ac \ud654\uba74(\ud328\ub110 \ud3ec\ud568)\uc744 \ud074\ub9bd\ubcf4\ub4dc\uc5d0 \ubcf5\uc0ac
 g.First-person toggle (also the mod menu when enabled)|1\uc778\uce6d \uc804\ud658 (\ud65c\uc131\ud654 \uc2dc \ubaa8\ub4dc \uba54\ub274 \uacb8\uc6a9)
 g.Mouse capture toggle|\ub9c8\uc6b0\uc2a4 \ucea1\ucc98 \uc804\ud658
@@ -4132,7 +4132,7 @@ g.Accept / Back|\u6c7a\u5b9a / \u623b\u308b
 g.Mouse moves the right stick (lockpicking, carjacking, fishing)|\u30de\u30a6\u30b9\u304c\u53f3\u30b9\u30c6\u30a3\u30c3\u30af\u306e\u4ee3\u308f\u308a\u306b\u306a\u308a\u307e\u3059\uff08\u30d4\u30c3\u30ad\u30f3\u30b0\u3001\u8eca\u306e\u5f37\u596a\u3001\u91e3\u308a\uff09
 g.Right stick by keys|\u30ad\u30fc\u3067\u53f3\u30b9\u30c6\u30a3\u30c3\u30af\u64cd\u4f5c
 g.In-game settings and key rebinding|\u30b2\u30fc\u30e0\u5185\u8a2d\u5b9a\u3068\u30ad\u30fc\u5272\u308a\u5f53\u3066\u5909\u66f4
-g.Performance panel (Full -> FPS only -> Off)|\u30d1\u30d5\u30a9\u30fc\u30de\u30f3\u30b9\u30d1\u30cd\u30eb\uff08\u30d5\u30eb -> FPS\u306e\u307f -> \u30aa\u30d5\uff09
+g.Performance panel (Compact -> Detailed -> FPS only -> Off)|\u30d1\u30d5\u30a9\u30fc\u30de\u30f3\u30b9\u30d1\u30cd\u30eb\uff08\u30b3\u30f3\u30d1\u30af\u30c8 -> \u8a73\u7d30 -> FPS\u306e\u307f -> \u30aa\u30d5\uff09
 g.Copy the current frame (panel included) to the clipboard|\u73fe\u5728\u306e\u753b\u9762\uff08\u30d1\u30cd\u30eb\u8fbc\u307f\uff09\u3092\u30af\u30ea\u30c3\u30d7\u30dc\u30fc\u30c9\u306b\u30b3\u30d4\u30fc
 g.First-person toggle (also the mod menu when enabled)|\u4e00\u4eba\u79f0\u5207\u308a\u66ff\u3048\uff08\u6709\u52b9\u6642\u306f Mod\u30e1\u30cb\u30e5\u30fc\u3082\u517c\u306d\u308b\uff09
 g.Mouse capture toggle|\u30de\u30a6\u30b9\u30ad\u30e3\u30d7\u30c1\u30e3\u306e\u5207\u308a\u66ff\u3048
@@ -4411,7 +4411,7 @@ g.Accept / Back|\u041f\u0440\u0438\u043d\u044f\u0442\u044c / \u041d\u0430\u0437\
 g.Mouse moves the right stick (lockpicking, carjacking, fishing)|\u041c\u044b\u0448\u044c \u0434\u0432\u0438\u0433\u0430\u0435\u0442 \u043f\u0440\u0430\u0432\u044b\u0439 \u0441\u0442\u0438\u043a (\u0432\u0437\u043b\u043e\u043c \u0437\u0430\u043c\u043a\u043e\u0432, \u0443\u0433\u043e\u043d \u043c\u0430\u0448\u0438\u043d, \u0440\u044b\u0431\u0430\u043b\u043a\u0430)
 g.Right stick by keys|\u041f\u0440\u0430\u0432\u044b\u0439 \u0441\u0442\u0438\u043a \u043d\u0430 \u043a\u043b\u0430\u0432\u0438\u0448\u0430\u0445
 g.In-game settings and key rebinding|\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438 \u0438\u0433\u0440\u044b \u0438 \u043f\u0435\u0440\u0435\u043d\u0430\u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 \u043a\u043b\u0430\u0432\u0438\u0448
-g.Performance panel (Full -> FPS only -> Off)|\u041f\u0430\u043d\u0435\u043b\u044c \u043f\u0440\u043e\u0438\u0437\u0432\u043e\u0434\u0438\u0442\u0435\u043b\u044c\u043d\u043e\u0441\u0442\u0438 (\u041f\u043e\u043b\u043d\u0430\u044f -> \u0422\u043e\u043b\u044c\u043a\u043e FPS -> \u0412\u044b\u043a\u043b.)
+g.Performance panel (Compact -> Detailed -> FPS only -> Off)|\u041f\u0430\u043d\u0435\u043b\u044c \u043f\u0440\u043e\u0438\u0437\u0432\u043e\u0434\u0438\u0442\u0435\u043b\u044c\u043d\u043e\u0441\u0442\u0438 (\u041a\u043e\u043c\u043f\u0430\u043a\u0442\u043d\u0430\u044f -> \u041f\u043e\u0434\u0440\u043e\u0431\u043d\u0430\u044f -> \u0422\u043e\u043b\u044c\u043a\u043e FPS -> \u0412\u044b\u043a\u043b.)
 g.Copy the current frame (panel included) to the clipboard|\u041a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u0442\u044c \u0442\u0435\u043a\u0443\u0449\u0438\u0439 \u043a\u0430\u0434\u0440 (\u0432\u043c\u0435\u0441\u0442\u0435 \u0441 \u043f\u0430\u043d\u0435\u043b\u044c\u044e) \u0432 \u0431\u0443\u0444\u0435\u0440 \u043e\u0431\u043c\u0435\u043d\u0430
 g.First-person toggle (also the mod menu when enabled)|\u0412\u0438\u0434 \u043e\u0442 \u043f\u0435\u0440\u0432\u043e\u0433\u043e \u043b\u0438\u0446\u0430 (\u0430 \u0442\u0430\u043a\u0436\u0435 \u043c\u043e\u0434-\u043c\u0435\u043d\u044e, \u0435\u0441\u043b\u0438 \u0432\u043a\u043b\u044e\u0447\u0435\u043d\u043e)
 g.Mouse capture toggle|\u0417\u0430\u0445\u0432\u0430\u0442 \u043c\u044b\u0448\u0438 \u0432\u043a\u043b/\u0432\u044b\u043a\u043b
@@ -4730,7 +4730,7 @@ g.Accept / Back|Best\u00e4tigen / Zur\u00fcck
 g.Mouse moves the right stick (lockpicking, carjacking, fishing)|Die Maus bewegt den rechten Stick (Schlossknacken, Autoklau, Angeln)
 g.Right stick by keys|Rechter Stick per Tasten
 g.In-game settings and key rebinding|Spieleinstellungen und Tastenbelegung
-g.Performance panel (Full -> FPS only -> Off)|Leistungspanel (Voll -> Nur FPS -> Aus)
+g.Performance panel (Compact -> Detailed -> FPS only -> Off)|Leistungspanel (Kompakt -> Ausf\u00fchrlich -> Nur FPS -> Aus)
 g.Copy the current frame (panel included) to the clipboard|Aktuelles Bild (samt Panel) in die Zwischenablage kopieren
 g.First-person toggle (also the mod menu when enabled)|Ego-Perspektive umschalten (auch das Mod-Men\u00fc, wenn aktiv)
 g.Mouse capture toggle|Mausfang umschalten
@@ -5050,7 +5050,7 @@ g.Accept / Back|Kabul / Geri
 g.Mouse moves the right stick (lockpicking, carjacking, fishing)|Fare sa\u011f \u00e7ubu\u011fu hareket ettirir (maymuncuk, ara\u00e7 gasb\u0131, bal\u0131k tutma)
 g.Right stick by keys|Sa\u011f \u00e7ubuk tu\u015flarla
 g.In-game settings and key rebinding|Oyun i\u00e7i ayarlar ve tu\u015f atama
-g.Performance panel (Full -> FPS only -> Off)|Performans paneli (Tam -> Yaln\u0131zca FPS -> Kapal\u0131)
+g.Performance panel (Compact -> Detailed -> FPS only -> Off)|Performans paneli (Kompakt -> Ayr\u0131nt\u0131l\u0131 -> Yaln\u0131zca FPS -> Kapal\u0131)
 g.Copy the current frame (panel included) to the clipboard|Ge\u00e7erli kareyi (panel dahil) panoya kopyala
 g.First-person toggle (also the mod menu when enabled)|Birinci \u015fah\u0131s ge\u00e7i\u015fi (etkinse mod men\u00fcs\u00fc de)
 g.Mouse capture toggle|Fare yakalama ge\u00e7i\u015fi
@@ -7007,7 +7007,7 @@ function Show-ControlsGuide {
         @('Esc / M', 'Pause menu / Map'), @('Up Arrow / 1', 'Phone'), @('Down Arrow / 2', 'D-pad down'), @('Right Arrow / E / 4', 'D-pad right'),
         @('Enter / Backspace', 'Accept / Back'), @('Alt (hold)', 'Mouse moves the right stick (lockpicking, carjacking, fishing)'), @('I J K L', 'Right stick by keys'))
     $jk = @(
-        @('F10', 'In-game settings and key rebinding'), @('F3', 'Performance panel (Full -> FPS only -> Off)'),
+        @('F10', 'In-game settings and key rebinding'), @('F3', 'Performance panel (Compact -> Detailed -> FPS only -> Off)'),
         @('Shift + 2', 'Copy the current frame (panel included) to the clipboard'), @('F7', 'First-person toggle (also the mod menu when enabled)'),
         @('F11', 'Mouse capture toggle'), @('F6', 'Co-op menu (when enabled)'), @('Alt + Enter', 'Fullscreen / Window'))
     $lk = @(

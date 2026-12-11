@@ -248,7 +248,7 @@ one wins. The ones asked for most:
 | `XESS_FG` | `2`, `3`, `4` | XeSS frame generation |
 | `ANTILAG2` | `1` | Anti-Lag 2 on Radeon |
 | `HDR` | `1` | HDR10 output |
-| `PERF_OVERLAY` | `1` | Shows the F3 overlay from the start |
+| `PERF_OVERLAY` | `1`, `detail`, `fps` | Shows the F3 overlay from the start: compact, detailed, or the frame rate alone (F3 then goes on: compact, detailed, FPS only, off) |
 | `CAPTION` | `detail`, `short`, `off` | Window title: with frame time and draws, the old short form, or left alone |
 | `DS_HAPTICS` | `0`, `1` | DualSense haptics off, or forced on |
 | `NO_MODS` | `1` | Loads no mods |

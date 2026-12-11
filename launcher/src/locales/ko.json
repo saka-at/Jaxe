@@ -209,7 +209,7 @@
   "controls.vicity.1.key": "F10",
   "controls.vicity.1.does": "게임 내 설정 및 키 재지정",
   "controls.vicity.2.key": "F3",
-  "controls.vicity.2.does": "성능 패널 (전체 -> FPS만 -> 끔)",
+  "controls.vicity.2.does": "성능 패널 (간단히 -> 자세히 -> FPS만 -> 끔)",
   "controls.vicity.3.key": "Shift + 2",
   "controls.vicity.3.does": "현재 화면(패널 포함)을 클립보드에 복사",
   "controls.vicity.4.key": "F7",

@@ -19,6 +19,7 @@
 pub(crate) mod card;
 mod font;
 pub mod perf;
+mod gpuload;
 pub(crate) mod threads;
 
 pub(crate) use font::Weight as FontWeight;
