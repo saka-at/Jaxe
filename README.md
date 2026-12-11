@@ -213,6 +213,13 @@ Nothing is uploaded, and none of the game's files is changed.
 
 An update keeps your settings, saves, mods, caches and logs.
 
+An install from before the rename to ViCity (with `jaxe.ps1`, `jaxe.ini` and `bin\jaxe.exe`) finds no update by
+itself: unpack the package over it once and start the launcher. It takes over `jaxe.ini` as `vicity.ini`, keeps
+`jaxe.ps1` as a script that starts `vicity.ps1` (so old shortcuts still work) and removes the old engine. The shader
+cache and the other files under `%LOCALAPPDATA%\jaxe` are moved to `%LOCALAPPDATA%\vicity` the first time they are
+needed (never copied; a junction stays at the old place). If `%LOCALAPPDATA%\vicity` already has a folder of the
+same name that ViCity did not put there, the one under `jaxe` is used where it is and nothing is moved.
+
 </details>
 
 <details>
