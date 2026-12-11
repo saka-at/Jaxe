@@ -212,12 +212,11 @@ $Version = if (Test-Path "$Root\version.txt") { $v = (Get-Content "$Root\version
 # button are not shown and nothing is ever sent.
 $ReportUrl = 'https://vicity-report-relay.jaxe-reports.workers.dev/v1/report'
 if ($env:VICITY_REPORT_URL) { $ReportUrl = $env:VICITY_REPORT_URL } elseif ($env:JAXE_REPORT_URL) { $ReportUrl = $env:JAXE_REPORT_URL }
-# The name the launcher gives the relay (User-Agent <name>/<version>) and the tester key's header. STILL THE NAMES
-# FROM BEFORE THE RENAME TO VICITY, on purpose: the relay as deployed takes only these. The relay in
-# tools\report-relay takes both; once it is deployed, these two lines switch to 'vicity-launcher' and
-# 'X-ViCity-Tester' (and RELAY_CLIENT / RELAY_TESTER_HEADER in launcher\src-tauri\src\reports.rs with them).
-$RelayClient = 'jaxe-launcher'
-$RelayTesterHeader = 'X-Jaxe-Tester'
+# The name the launcher gives the relay (User-Agent <name>/<version>) and the tester key's header; the same as
+# RELAY_CLIENT / RELAY_TESTER_HEADER in launcher\src-tauri\src\reports.rs. The relay (tools\report-relay) also takes
+# the names from before the rename to ViCity ('jaxe-launcher', 'X-Jaxe-Tester'), which older launchers send.
+$RelayClient = 'vicity-launcher'
+$RelayTesterHeader = 'X-ViCity-Tester'
 # A gate run (tools\gate\gate.ps1; nobody is at the PC) gets no message box: the text goes to the file beside its
 # settings file, and a question is answered No.
 function Show-Msg($text, $buttons = 'OK', $icon = 'Information') {
