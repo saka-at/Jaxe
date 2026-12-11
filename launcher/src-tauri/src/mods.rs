@@ -1,13 +1,13 @@
 //! The Mods page: the native mods (.dll and .asi) the engine loads as it starts.
 //!
-//! apps/jaxe `mods.rs` loads every `.dll` and `.asi` file at the top of `<install>\mods`, `<install>\bin\mods` and
-//! `%LOCALAPPDATA%\jaxe\mods`, in that order (the first file of a name wins), and looks into no subfolder. So a mod
+//! apps/vicity `mods.rs` loads every `.dll` and `.asi` file at the top of `<install>\mods`, `<install>\bin\mods` and
+//! `%LOCALAPPDATA%\vicity\mods`, in that order (the first file of a name wins), and looks into no subfolder. So a mod
 //! is turned off by moving it, with its companion files, into the `disabled` subfolder of its folder, and on by
-//! moving it back: a state the engine, this launcher and `jaxe.ps1` (which counts only the files at the top of
-//! `mods\`) all see alike, with no setting of its own. The `Mods` setting (`JAXE_NO_MODS`) stays the master switch.
+//! moving it back: a state the engine, this launcher and `vicity.ps1` (which counts only the files at the top of
+//! `mods\`) all see alike, with no setting of its own. The `Mods` setting (`VICITY_NO_MODS`) stays the master switch.
 //!
 //! Files the launchers put into `mods\` themselves (multiplayer: sixm's host DLL and its tree, see
-//! `addons::set_sixm` and `jaxe.ps1` Set-Sixm) are shown as managed and never changed here. Nothing here runs a
+//! `addons::set_sixm` and `vicity.ps1` Set-Sixm) are shown as managed and never changed here. Nothing here runs a
 //! mod: its version is read from its version resource as data.
 
 use std::collections::{HashMap, HashSet};
@@ -56,7 +56,7 @@ impl Place {
         match self {
             Place::Install => "mods",
             Place::Bin => "bin\\mods",
-            Place::User => "%LOCALAPPDATA%\\jaxe\\mods",
+            Place::User => "%LOCALAPPDATA%\\vicity\\mods",
         }
     }
 }
@@ -64,7 +64,7 @@ impl Place {
 /// The install and the per-user mods folder.
 pub struct Dirs {
     pub root: PathBuf,
-    /// `%LOCALAPPDATA%\jaxe\mods`, when Windows names a LOCALAPPDATA.
+    /// `%LOCALAPPDATA%\vicity\mods`, when Windows names a LOCALAPPDATA.
     pub user: Option<PathBuf>,
 }
 
@@ -72,8 +72,8 @@ impl Dirs {
     pub fn new(root: &Path) -> Dirs {
         Dirs {
             root: root.to_path_buf(),
-            user: std::env::var_os("LOCALAPPDATA")
-                .map(|l| PathBuf::from(l).join("jaxe").join("mods")),
+            // Taken over from `%LOCALAPPDATA%\jaxe\mods` by the engine's rule (`renamed`).
+            user: crate::renamed::local_item("mods"),
         }
     }
 
@@ -128,7 +128,7 @@ fn there(p: &Path) -> bool {
 }
 
 /// What the files of the engine's own order would load: every mod file at the top of the three folders, the first
-/// of a name (case-insensitive) only. The same walk as apps/jaxe `mods.rs` `load_mods`.
+/// of a name (case-insensitive) only. The same walk as apps/vicity `mods.rs` `load_mods`.
 #[cfg(test)]
 pub fn engine_loads(d: &Dirs) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
@@ -906,7 +906,7 @@ mod tests {
         fs::create_dir_all(root.join("bin").join("mods")).unwrap();
         Dirs {
             root,
-            user: Some(t.join("local").join("jaxe").join("mods")),
+            user: Some(t.join("local").join("vicity").join("mods")),
         }
     }
 

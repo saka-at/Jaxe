@@ -163,7 +163,7 @@ test('a crash report with logs is posted once, safely', async () => {
     assert.equal(r.body.ok, true);
     assert.equal(posts.length, 1);
     const { payload, file } = posts[0];
-    assert.match(file.name, /^jaxe-crash-[0-9a-f]{8}\.zip$/);
+    assert.match(file.name, /^vicity-crash-[0-9a-f]{8}\.zip$/);
     assert.equal(file.size, zip.length);
     assert.equal(payload.attachments[0].filename, file.name);
     assert.deepEqual(payload.allowed_mentions.parse, []);
@@ -188,6 +188,23 @@ test('an address is limited to 3 an hour', async () => {
     const st = [];
     for (let i = 0; i < 4; i++) st.push((await send(env, { meta: crash({ signature: `000000000000000${i}` }) })).status);
     assert.deepEqual(st, [200, 200, 200, 429]);
+});
+
+test('both names of the launcher and of the tester header are taken (before and after the rename to ViCity)', async () => {
+    const env = makeEnv();
+    for (const ua of ['vicity-launcher/2026.12.11.1', 'jaxe-launcher/2026.12.09.3']) {
+        const r = await send(env, { meta: crash({ signature: ua.startsWith('v') ? 'bbbbbbbbbbbbbbb1' : 'bbbbbbbbbbbbbbb2' }), headers: { 'user-agent': ua } });
+        assert.equal(r.status, 200, ua);
+    }
+    assert.equal((await send(env, { meta: crash(), headers: { 'user-agent': 'other-launcher/1.0' } })).status, 403);
+    for (const h of ['x-vicity-tester', 'x-jaxe-tester']) {
+        assert.equal((await send(env, { meta: crash(), headers: { [h]: TESTER_KEY } })).status, 200, h);
+        assert.equal((await send(env, { meta: crash(), headers: { [h]: 'jxt_guess' }, ip: '9.9.9.9' })).body.error, 'bad_tester_key', h);
+    }
+    // Both sent: the new header's key counts.
+    const both = { 'x-vicity-tester': 'jxt_guess', 'x-jaxe-tester': TESTER_KEY };
+    assert.equal((await send(env, { meta: crash(), headers: both, ip: '9.9.9.8' })).body.error, 'bad_tester_key');
+    assert.match(posts.at(-1).payload.content, /ViCity/);
 });
 
 test('a tester key lifts the address limit, posts every repeat and names the tester', async () => {

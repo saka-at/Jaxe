@@ -11,7 +11,7 @@ use std::fmt::Display;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// The languages in the classic launcher's order: the name jaxe.ini stores, and the file's code.
+/// The languages in the classic launcher's order: the name vicity.ini stores, and the file's code.
 pub const LANGUAGES: [(&str, &str); 11] = [
     ("English", "en"),
     ("Español", "es"),
@@ -54,9 +54,9 @@ fn tables() -> &'static [Table] {
 
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
 
-/// A saved value as jaxe.ps1 reads it: a " (Spanish)" an older classic launcher left is dropped.
+/// A saved value as vicity.ps1 reads it: a " (Spanish)" an older classic launcher left is dropped.
 pub fn language_name(v: &str) -> &str {
-    // As jaxe.ps1: `-replace '\s*\([^)]+\)$', ''` (the window's languageName does the same).
+    // As vicity.ps1: `-replace '\s*\([^)]+\)$', ''` (the window's languageName does the same).
     let v = v.trim();
     match (v.strip_suffix(')'), v.rfind('(')) {
         (Some(inner), Some(i)) if i + 1 < inner.len() && !inner[i + 1..].contains(')') => {
@@ -66,7 +66,7 @@ pub fn language_name(v: &str) -> &str {
     }
 }
 
-/// Picks the language by its saved name; an unknown one is English, as in jaxe.ps1.
+/// Picks the language by its saved name; an unknown one is English, as in vicity.ps1.
 pub fn set_language(name: &str) {
     CURRENT.store(index(name), Ordering::Relaxed);
 }

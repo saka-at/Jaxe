@@ -1,0 +1,149 @@
+//! Rule #1, enforced at runtime: game-derived data never lands in the repo.
+//!
+//! Everything ViCity produces from the user's files (converted assets,
+//! prepared images, shader caches, crash dumps) is as much "from the game"
+//! as the files themselves. Every tool that writes such output must call
+//! [`ensure_outside_repo`] on the destination first.
+
+use std::path::{Component, Path, PathBuf};
+
+/// Marker file at the root of the source tree.
+pub const ROOT_MARKER: &str = ".vicity-root";
+/// Its name before the rename to ViCity, at the root of older trees and of upstream's.
+pub const OLD_ROOT_MARKER: &str = ".jaxe-root";
+
+fn is_root(dir: &Path) -> bool {
+    dir.join(ROOT_MARKER).is_file() || dir.join(OLD_ROOT_MARKER).is_file()
+}
+
+/// The source tree this binary was compiled from. Only a developer build
+/// knows it: a release binary must not embed its build path, and the
+/// `.vicity-root` marker check below still catches every source tree.
+#[cfg(debug_assertions)]
+fn compiled_workspace_root() -> Option<PathBuf> {
+    // crates/vicity-core -> workspace root
+    Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(".."))
+}
+
+#[cfg(not(debug_assertions))]
+fn compiled_workspace_root() -> Option<PathBuf> {
+    None
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum PolicyError {
+    #[error(
+        "refusing to use {path} for game-derived data: it is inside the ViCity source tree \
+         ({root}). Keep game files, caches and outputs outside the repository"
+    )]
+    InsideRepo { path: PathBuf, root: PathBuf },
+    #[error("cannot resolve {path}: {source}")]
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+}
+
+/// Returns `Ok` only if `path` is outside every ViCity source tree.
+///
+/// `path` does not have to exist yet. Two checks are made:
+/// 1. it is not below the source tree this binary was built from;
+/// 2. none of its ancestors contains the [`ROOT_MARKER`] (or [`OLD_ROOT_MARKER`])
+///    file (catches other clones/copies of the repository).
+pub fn ensure_outside_repo(path: &Path) -> Result<(), PolicyError> {
+    let resolved = resolve(path)?;
+
+    if let Some(root) = compiled_workspace_root()
+        && let Ok(root) = std::fs::canonicalize(root)
+        && is_root(&root)
+        && resolved.starts_with(&root)
+    {
+        return Err(PolicyError::InsideRepo {
+            path: path.to_path_buf(),
+            root,
+        });
+    }
+
+    for ancestor in resolved.ancestors() {
+        if is_root(ancestor) {
+            return Err(PolicyError::InsideRepo {
+                path: path.to_path_buf(),
+                root: ancestor.to_path_buf(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Canonicalizes the longest existing prefix of `path` and re-appends the
+/// rest, so that paths which do not exist yet can still be compared.
+fn resolve(path: &Path) -> Result<PathBuf, PolicyError> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|source| PolicyError::Io {
+                path: path.to_path_buf(),
+                source,
+            })?
+            .join(path)
+    };
+
+    let mut existing = absolute.as_path();
+    let mut rest = Vec::new();
+    loop {
+        match std::fs::canonicalize(existing) {
+            Ok(canon) => {
+                let mut out = canon;
+                for component in rest.iter().rev() {
+                    out.push(component);
+                }
+                return Ok(normalize(&out));
+            }
+            Err(source) => match (existing.parent(), existing.file_name()) {
+                (Some(parent), Some(name)) => {
+                    rest.push(name.to_os_string());
+                    existing = parent;
+                }
+                _ => {
+                    return Err(PolicyError::Io {
+                        path: path.to_path_buf(),
+                        source,
+                    });
+                }
+            },
+        }
+    }
+}
+
+/// Removes `.` and resolves `..` lexically (only used on the non-existing tail).
+fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tree_by_either_marker_is_refused() {
+        let base = std::env::temp_dir().join(format!("vicity-policy-{}", std::process::id()));
+        for marker in [ROOT_MARKER, OLD_ROOT_MARKER] {
+            let _ = std::fs::remove_dir_all(&base);
+            std::fs::create_dir_all(&base).unwrap();
+            std::fs::write(base.join(marker), "").unwrap();
+            assert!(ensure_outside_repo(&base.join("out").join("cache")).is_err(), "{marker}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

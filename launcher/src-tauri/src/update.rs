@@ -15,8 +15,8 @@
 //! - HTTPS only, to GitHub's hosts only, redirects included (each is checked
 //!   before it is followed). The request says `vicity-launcher` and nothing
 //!   about the PC or its user.
-//! - Kept: `jaxe.ini`, `data` (saves), `mods`, `cache`, `logs` and the
-//!   ultrawide mod (as `jaxe.ps1`'s Install-Update keeps them), and every file
+//! - Kept: `vicity.ini`, `data` (saves), `mods`, `cache`, `logs` and the
+//!   ultrawide mod (as `vicity.ps1`'s Install-Update keeps them), and every file
 //!   the package does not have.
 //! - Every file the package replaces is moved to `.vicity-update\previous`
 //!   first; a journal lists them and the files it adds. The new launcher says
@@ -37,9 +37,9 @@ use crate::i18n::tr;
 
 /// Where releases are published: the project's repository on GitHub.
 pub const REPO: &str = "saka-at/vicity";
-/// The package of a release: `jaxe-v<version>.zip` (the name `jaxe.ps1`'s
+/// The package of a release: `vicity-v<version>.zip` (the name `vicity.ps1`'s
 /// Check Updates looks for, too).
-const PACKAGE_PREFIX: &str = "jaxe-v";
+const PACKAGE_PREFIX: &str = "vicity-v";
 const PACKAGE_SUFFIX: &str = ".zip";
 /// The checksums published with a release: `<sha256>  <file>` lines.
 const SUMS: &str = "SHA256SUMS.txt";
@@ -54,8 +54,17 @@ const MAX_PACKAGE: u64 = 4 << 30;
 const MAX_UNPACKED: u64 = 16 << 30;
 const MAX_ENTRIES: usize = 200_000;
 const MAX_SUMS: u64 = 64 << 10;
-/// Top-level names kept when the install has them: the player's settings, saves, mods, caches and logs.
-const KEEP: &[&str] = &["jaxe.ini", "data", "mods", "cache", "logs", "ultrawide"];
+/// Top-level names kept when the install has them: the player's settings (by either name: `jaxe.ini` is theirs
+/// from before the rename to ViCity), saves, mods, caches and logs.
+const KEEP: &[&str] = &[
+    "vicity.ini",
+    "jaxe.ini",
+    "data",
+    "mods",
+    "cache",
+    "logs",
+    "ultrawide",
+];
 /// The updater's own folder in the install: download, unpacked package, previous files, journal.
 pub const WORK: &str = ".vicity-update";
 const JOURNAL: &str = "journal.json";
@@ -73,7 +82,7 @@ fn releases_page() -> String {
 // ---------- versions ----------
 
 /// `2026.12.09.2` (a `v` before it allowed) as numbers: two to four of them at
-/// the start (as `jaxe.ps1`'s ConvertTo-Version), what follows them ignored.
+/// the start (as `vicity.ps1`'s ConvertTo-Version), what follows them ignored.
 pub fn parse_version(s: &str) -> Option<Vec<u64>> {
     let s = s.trim();
     let s = s.strip_prefix(['v', 'V']).unwrap_or(s);
@@ -109,7 +118,7 @@ pub fn newer(current: &str, latest: &str) -> bool {
     pad(&l) > pad(&c)
 }
 
-/// The version in a package's name, `jaxe-v<version>.zip`.
+/// The version in a package's name, `vicity-v<version>.zip`.
 fn package_version(name: &str) -> Option<&str> {
     let lower = name.to_ascii_lowercase();
     if !lower.starts_with(PACKAGE_PREFIX) || !lower.ends_with(PACKAGE_SUFFIX) {
@@ -517,9 +526,10 @@ pub fn unpack(zip: &Path, to: &Path) -> R<()> {
     Ok(())
 }
 
-/// The unpacked package's own folder: the one with `jaxe.ps1`, at its top or one folder down.
+/// The unpacked package's own folder: the one with `vicity.ps1` (or `jaxe.ps1`, a package from before the rename
+/// to ViCity: `names::is_install`), at its top or one folder down.
 fn package_root(dir: &Path) -> R<PathBuf> {
-    if dir.join("jaxe.ps1").is_file() {
+    if crate::names::is_install(dir) {
         return Ok(dir.to_path_buf());
     }
     let subs: Vec<PathBuf> = fs::read_dir(dir)
@@ -527,7 +537,7 @@ fn package_root(dir: &Path) -> R<PathBuf> {
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .map(|e| e.path())
-        .filter(|d| d.join("jaxe.ps1").is_file())
+        .filter(|d| crate::names::is_install(d))
         .collect();
     match subs.as_slice() {
         [one] => Ok(one.clone()),
@@ -553,6 +563,10 @@ pub struct Journal {
     pub added: Vec<String>,
     /// Folders the package made, outermost first.
     pub dirs: Vec<String>,
+    /// Old program files the package's put out of service (`names::OLD_PROGRAM`, from before the rename to
+    /// ViCity): moved into `.vicity-update\previous` like the replaced ones.
+    #[serde(default)]
+    pub retired: Vec<String>,
 }
 
 fn work(root: &Path) -> PathBuf {
@@ -642,7 +656,25 @@ pub fn plan(pkg: &Path, root: &Path, from: &str, to: &str) -> R<Journal> {
     if j.replaced.is_empty() && j.added.is_empty() {
         return Err(tr!("update.nothing"));
     }
+    j.retired = retired(pkg, root);
     Ok(j)
+}
+
+/// The old program files (`names::OLD_PROGRAM`) the install has whose successor it has, or the package brings,
+/// and the package does not bring itself. `jaxe.ico` stays while a desktop shortcut of this install shows it
+/// (`names::shortcut`).
+fn retired(pkg: &Path, root: &Path) -> Vec<String> {
+    let shortcut = crate::names::shortcut::starts_old_script(&crate::reports::desktop(), root);
+    crate::names::OLD_PROGRAM
+        .iter()
+        .filter(|(old, new)| {
+            fs::symlink_metadata(root.join(old)).is_ok_and(|m| m.is_file())
+                && fs::symlink_metadata(pkg.join(old)).is_err()
+                && (pkg.join(new).is_file() || root.join(new).is_file())
+                && !(*old == crate::names::OLD_ICON && shortcut)
+        })
+        .map(|(old, _)| old.replace('\\', std::path::MAIN_SEPARATOR_STR))
+        .collect()
 }
 
 /// Moves `from` to `to` (its folder made); a copy where a move cannot be done.
@@ -693,6 +725,10 @@ pub fn apply(root: &Path, pkg: &Path, j: &mut Journal) -> R<()> {
         for rel in &j.added {
             move_file(&pkg.join(rel), &root.join(rel)).map_err(|e| format!("{rel}: {e}"))?;
         }
+        for rel in &j.retired {
+            move_file(&root.join(rel), &prev.join(rel))
+                .map_err(|e| tr!("update.not_replaced", file = rel, error = e))?;
+        }
         Ok(())
     })();
     if let Err(e) = r {
@@ -711,7 +747,7 @@ pub fn apply(root: &Path, pkg: &Path, j: &mut Journal) -> R<()> {
     Ok(())
 }
 
-/// Whether `rel` lies in a folder or file the player keeps (`jaxe.ini`, `data`, ...).
+/// Whether `rel` lies in a folder or file the player keeps (`vicity.ini`, `data`, ...).
 fn players(rel: &str) -> bool {
     let first = rel.split(['/', '\\']).next().unwrap_or(rel);
     KEEP.iter().any(|k| k.eq_ignore_ascii_case(first))
@@ -733,7 +769,7 @@ pub fn rollback(root: &Path) -> R<()> {
     let prev = work(root).join("previous");
     let mut failed = Vec::new();
     for rel in &j.added {
-        // A file the package brought into the player's folders (a first jaxe.ini, data) is theirs now.
+        // A file the package brought into the player's folders (a first vicity.ini, data) is theirs now.
         if players(rel) {
             continue;
         }
@@ -748,6 +784,15 @@ pub fn rollback(root: &Path) -> R<()> {
         }
         let r = discard(root, rel).and_then(|()| move_file(&old, &root.join(rel)));
         if let Err(e) = r {
+            failed.push(format!("{rel}: {e}"));
+        }
+    }
+    for rel in &j.retired {
+        let old = prev.join(rel);
+        if fs::symlink_metadata(&old).is_err() || fs::symlink_metadata(root.join(rel)).is_ok() {
+            continue;
+        }
+        if let Err(e) = move_file(&old, &root.join(rel)) {
             failed.push(format!("{rel}: {e}"));
         }
     }
@@ -992,14 +1037,14 @@ mod tests {
             Some(vec![2026, 12, 10, 1])
         );
         assert_eq!(
-            package_version("jaxe-v2026.12.10.1.zip"),
+            package_version("vicity-v2026.12.10.1.zip"),
             Some("2026.12.10.1")
         );
         assert_eq!(
-            package_version("JAXE-V2026.12.10.1.ZIP"),
+            package_version("VICITY-V2026.12.10.1.ZIP"),
             Some("2026.12.10.1")
         );
-        assert_eq!(package_version("jaxe-vlatest.zip"), None);
+        assert_eq!(package_version("vicity-vlatest.zip"), None);
         assert_eq!(package_version("other-v1.2.zip"), None);
     }
 
@@ -1007,7 +1052,7 @@ mod tests {
 
     #[test]
     fn checksum_files() {
-        let pkg = "jaxe-v2026.12.10.1.zip";
+        let pkg = "vicity-v2026.12.10.1.zip";
         assert_eq!(
             parse_sums(&format!("# sums\n{HASH}  {pkg}\n"), pkg).as_deref(),
             Some(HASH)
@@ -1033,8 +1078,8 @@ mod tests {
             "published_at": "2026-12-10T10:00:00Z",
             "assets": [
                 { "name": "SHA256SUMS.txt", "size": 90, "browser_download_url": "https://github.com/saka-at/vicity/releases/download/v2026.12.10.1/SHA256SUMS.txt" },
-                { "name": "jaxe-v2026.12.10.1.zip", "size": 1234, "digest": format!("sha256:{HASH}"),
-                  "browser_download_url": "https://github.com/saka-at/vicity/releases/download/v2026.12.10.1/jaxe-v2026.12.10.1.zip" }
+                { "name": "vicity-v2026.12.10.1.zip", "size": 1234, "digest": format!("sha256:{HASH}"),
+                  "browser_download_url": "https://github.com/saka-at/vicity/releases/download/v2026.12.10.1/vicity-v2026.12.10.1.zip" }
             ]
         });
         let r = release_from_json(&v).unwrap();
@@ -1063,7 +1108,7 @@ mod tests {
             "https://api.github.com/repos/saka-at/vicity/releases/latest"
         ));
         assert!(allowed(
-            "https://github.com/saka-at/vicity/releases/download/v1.2/jaxe-v1.2.zip"
+            "https://github.com/saka-at/vicity/releases/download/v1.2/vicity-v1.2.zip"
         ));
         assert!(allowed(
             "https://release-assets.githubusercontent.com/github-production-release-asset/1?x=y"
@@ -1114,12 +1159,12 @@ mod tests {
     #[test]
     fn entry_names() {
         assert_eq!(
-            entry_path("bin/jaxe.exe").unwrap(),
-            Path::new("bin").join("jaxe.exe")
+            entry_path("bin/vicity-engine.exe").unwrap(),
+            Path::new("bin").join("vicity-engine.exe")
         );
         assert_eq!(
-            entry_path("ViCity\\jaxe.ps1").unwrap(),
-            Path::new("ViCity").join("jaxe.ps1")
+            entry_path("ViCity\\vicity.ps1").unwrap(),
+            Path::new("ViCity").join("vicity.ps1")
         );
         assert!(entry_path("bin/").is_ok());
         for bad in [
@@ -1170,8 +1215,8 @@ mod tests {
             &ok,
             &[
                 ("ViCity/", b""),
-                ("ViCity/jaxe.ps1", b"ps"),
-                ("ViCity/bin/jaxe.exe", b"exe"),
+                ("ViCity/vicity.ps1", b"ps"),
+                ("ViCity/bin/vicity-engine.exe", b"exe"),
             ],
         );
         unpack(&ok, &t.join("ok")).unwrap();
@@ -1180,11 +1225,11 @@ mod tests {
             t.join("ok").join("ViCity")
         );
         let bad = t.join("bad.zip");
-        make_zip(&bad, &[("jaxe.ps1", b"ps"), ("../escape.txt", b"no")]);
+        make_zip(&bad, &[("vicity.ps1", b"ps"), ("../escape.txt", b"no")]);
         assert!(unpack(&bad, &t.join("bad")).is_err());
         assert!(!t.join("escape.txt").exists());
         let stream = t.join("stream.zip");
-        make_zip(&stream, &[("jaxe.ps1:evil", b"x")]);
+        make_zip(&stream, &[("vicity.ps1:evil", b"x")]);
         assert!(unpack(&stream, &t.join("stream")).is_err());
         let twice = t.join("twice.zip");
         make_zip(&twice, &[("A.txt", b"1"), ("a.TXT", b"2")]);
@@ -1208,10 +1253,10 @@ mod tests {
             fs::create_dir_all(p.parent().unwrap()).unwrap();
             fs::write(p, s).unwrap();
         };
-        w("jaxe.ps1", "old ps");
-        w("bin/jaxe.exe", "old exe");
+        w("vicity.ps1", "old ps");
+        w("bin/vicity-engine.exe", "old exe");
         w("version.txt", "2026.12.09.2");
-        w("jaxe.ini", "Profile=Ultra");
+        w("vicity.ini", "Profile=Ultra");
         w("data/1A2B3C4D/saves/slot", "save");
         w("mods/my.asi", "mod");
         w("cache/x.bin", "cache");
@@ -1222,11 +1267,11 @@ mod tests {
             fs::create_dir_all(p.parent().unwrap()).unwrap();
             fs::write(p, s).unwrap();
         };
-        p("jaxe.ps1", "new ps");
-        p("bin/jaxe.exe", "new exe");
+        p("vicity.ps1", "new ps");
+        p("bin/vicity-engine.exe", "new exe");
         p("bin/new.dll", "dll");
         p("version.txt", "2026.12.10.1");
-        p("jaxe.ini", "Profile=Auto");
+        p("vicity.ini", "Profile=Auto");
         p("data/1A2B3C4D/saves/slot", "empty");
         p("mods/readme.txt", "x");
         p("shaders/pack.bin", "pack");
@@ -1235,19 +1280,19 @@ mod tests {
         assert_eq!(
             j.replaced,
             vec![
-                "bin\\jaxe.exe".replace('\\', std::path::MAIN_SEPARATOR_STR),
-                "jaxe.ps1".into(),
-                "version.txt".into()
+                "bin\\vicity-engine.exe".replace('\\', std::path::MAIN_SEPARATOR_STR),
+                "version.txt".into(),
+                "vicity.ps1".into()
             ]
         );
         assert_eq!(j.dirs, vec!["shaders".to_owned()]);
         assert_eq!(j.added.len(), 2);
         apply(&root, &pkg, &mut j).unwrap();
         let r = |p: &str| fs::read_to_string(root.join(p)).unwrap();
-        assert_eq!(r("jaxe.ps1"), "new ps");
-        assert_eq!(r("bin/jaxe.exe"), "new exe");
+        assert_eq!(r("vicity.ps1"), "new ps");
+        assert_eq!(r("bin/vicity-engine.exe"), "new exe");
         assert_eq!(r("bin/new.dll"), "dll");
-        assert_eq!(r("jaxe.ini"), "Profile=Ultra");
+        assert_eq!(r("vicity.ini"), "Profile=Ultra");
         assert_eq!(r("data/1A2B3C4D/saves/slot"), "save");
         assert_eq!(r("mods/my.asi"), "mod");
         assert!(!root.join("mods/readme.txt").exists());
@@ -1259,12 +1304,12 @@ mod tests {
         mark_started(&root);
         assert_eq!(read_journal(&root).unwrap().state, "started");
         rollback(&root).unwrap();
-        assert_eq!(r("jaxe.ps1"), "old ps");
-        assert_eq!(r("bin/jaxe.exe"), "old exe");
+        assert_eq!(r("vicity.ps1"), "old ps");
+        assert_eq!(r("bin/vicity-engine.exe"), "old exe");
         assert_eq!(r("version.txt"), "2026.12.09.2");
         assert!(!root.join("bin/new.dll").exists());
         assert!(!root.join("shaders").exists());
-        assert_eq!(r("jaxe.ini"), "Profile=Ultra");
+        assert_eq!(r("vicity.ini"), "Profile=Ultra");
         assert!(read_journal(&root).is_none());
         assert!(rollback(&root).is_err());
     }
@@ -1274,12 +1319,12 @@ mod tests {
         let t = TempDir::new("updtest-cut").unwrap();
         let root = t.join("install");
         fs::create_dir_all(root.join("bin")).unwrap();
-        fs::write(root.join("jaxe.ps1"), "old").unwrap();
-        fs::write(root.join("bin/jaxe.exe"), "old exe").unwrap();
+        fs::write(root.join("vicity.ps1"), "old").unwrap();
+        fs::write(root.join("bin/vicity-engine.exe"), "old exe").unwrap();
         let pkg = t.join("pkg");
         fs::create_dir_all(pkg.join("bin")).unwrap();
-        fs::write(pkg.join("jaxe.ps1"), "new").unwrap();
-        fs::write(pkg.join("bin/jaxe.exe"), "new exe").unwrap();
+        fs::write(pkg.join("vicity.ps1"), "new").unwrap();
+        fs::write(pkg.join("bin/vicity-engine.exe"), "new exe").unwrap();
         fs::write(pkg.join("vicity.exe"), "launcher").unwrap();
         let j = plan(&pkg, &root, "1.0", "1.1").unwrap();
         assert!(replaced_launcher(&j));
@@ -1291,10 +1336,10 @@ mod tests {
         move_file(&pkg.join(first), &root.join(first)).unwrap();
         tidy(&root);
         assert_eq!(
-            fs::read_to_string(root.join("bin/jaxe.exe")).unwrap(),
+            fs::read_to_string(root.join("bin/vicity-engine.exe")).unwrap(),
             "old exe"
         );
-        assert_eq!(fs::read_to_string(root.join("jaxe.ps1")).unwrap(), "old");
+        assert_eq!(fs::read_to_string(root.join("vicity.ps1")).unwrap(), "old");
         assert!(!root.join("vicity.exe").exists());
         assert!(read_journal(&root).is_none());
         // Installed, started, then the game started: the previous version goes.
@@ -1309,7 +1354,70 @@ mod tests {
         game_started(&root);
         assert!(read_journal(&root).is_none());
         assert!(!work(&root).join("previous").exists());
-        assert_eq!(fs::read_to_string(root.join("jaxe.ps1")).unwrap(), "new");
+        assert_eq!(fs::read_to_string(root.join("vicity.ps1")).unwrap(), "new");
+    }
+
+    /// An install from before the rename to ViCity (its programs and settings under the old names) updated: the
+    /// old programs go with the update (and come back with Go back), the settings stay.
+    #[test]
+    fn an_old_named_install_is_left_with_the_new_programs_only() {
+        let t = TempDir::new("updtest-renamed").unwrap();
+        let root = t.join("install");
+        let w = |p: &str, s: &str| {
+            let p = root.join(p);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, s).unwrap();
+        };
+        w("jaxe.ps1", "old ps");
+        w("jaxe.ico", "old ico");
+        w("jaxe Launcher.cmd", "old cmd");
+        w("bin/jaxe.exe", "old exe");
+        w("jaxe.ini", "Profile=Ultra");
+        w("vicity.exe", "old launcher");
+        let pkg = t.join("pkg");
+        fs::create_dir_all(pkg.join("bin")).unwrap();
+        for (f, s) in [
+            ("vicity.ps1", "new ps"),
+            ("vicity.ico", "new ico"),
+            ("vicity.exe", "new launcher"),
+            ("bin/vicity-engine.exe", "new exe"),
+        ] {
+            fs::write(pkg.join(f), s).unwrap();
+        }
+        // A package of either age is found by its script.
+        assert_eq!(package_root(&pkg).unwrap(), pkg);
+        assert_eq!(package_root(&root).unwrap(), root);
+        let mut j = plan(&pkg, &root, "2026.12.09.3", "2026.12.11.1").unwrap();
+        let sep = |p: &str| p.replace('/', std::path::MAIN_SEPARATOR_STR);
+        // `jaxe.ps1` and `jaxe Launcher.cmd` stay (shortcuts start them; the launcher's start makes `jaxe.ps1` start
+        // `vicity.ps1`, `names::migrate_install`).
+        assert_eq!(j.retired, vec![sep("bin/jaxe.exe"), "jaxe.ico".into()]);
+        apply(&root, &pkg, &mut j).unwrap();
+        for old in ["bin/jaxe.exe", "jaxe.ico"] {
+            assert!(!root.join(old).exists(), "{old}");
+        }
+        assert!(root.join("jaxe Launcher.cmd").is_file());
+        assert!(root.join("jaxe.ps1").is_file());
+        assert_eq!(
+            fs::read_to_string(root.join("bin/vicity-engine.exe")).unwrap(),
+            "new exe"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("jaxe.ini")).unwrap(),
+            "Profile=Ultra"
+        );
+        // Go back: the old programs are back where they were.
+        rollback(&root).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("bin/jaxe.exe")).unwrap(),
+            "old exe"
+        );
+        assert_eq!(fs::read_to_string(root.join("jaxe.ps1")).unwrap(), "old ps");
+        assert_eq!(
+            fs::read_to_string(root.join("vicity.exe")).unwrap(),
+            "old launcher"
+        );
+        assert!(!root.join("bin/vicity-engine.exe").exists());
     }
 
     /// The release source answers (network; reads the newest release, downloads nothing):
@@ -1328,26 +1436,26 @@ mod tests {
         let t = TempDir::new("updtest-back").unwrap();
         let root = t.join("install");
         fs::create_dir_all(&root).unwrap();
-        fs::write(root.join("jaxe.ps1"), "old").unwrap();
+        fs::write(root.join("vicity.ps1"), "old").unwrap();
         let pkg = t.join("pkg");
         fs::create_dir_all(pkg.join("data")).unwrap();
-        fs::write(pkg.join("jaxe.ps1"), "new").unwrap();
-        // The install had no jaxe.ini and no data: the package's first ones are taken, and kept on going back.
-        fs::write(pkg.join("jaxe.ini"), "Profile=Auto").unwrap();
+        fs::write(pkg.join("vicity.ps1"), "new").unwrap();
+        // The install had no vicity.ini and no data: the package's first ones are taken, and kept on going back.
+        fs::write(pkg.join("vicity.ini"), "Profile=Auto").unwrap();
         fs::write(pkg.join("data").join("x.txt"), "x").unwrap();
         let mut j = plan(&pkg, &root, "1", "2").unwrap();
         apply(&root, &pkg, &mut j).unwrap();
-        fs::write(root.join("jaxe.ini"), "Profile=Ultra").unwrap();
+        fs::write(root.join("vicity.ini"), "Profile=Ultra").unwrap();
         // Going back cut short after it began: the journal says so, and nothing drops the previous files.
         let mut j = read_journal(&root).unwrap();
         j.state = "rolling-back".into();
         write_journal(&root, &j).unwrap();
         game_started(&root);
-        assert!(work(&root).join("previous").join("jaxe.ps1").is_file());
+        assert!(work(&root).join("previous").join("vicity.ps1").is_file());
         tidy(&root);
-        assert_eq!(fs::read_to_string(root.join("jaxe.ps1")).unwrap(), "old");
+        assert_eq!(fs::read_to_string(root.join("vicity.ps1")).unwrap(), "old");
         assert_eq!(
-            fs::read_to_string(root.join("jaxe.ini")).unwrap(),
+            fs::read_to_string(root.join("vicity.ini")).unwrap(),
             "Profile=Ultra"
         );
         assert!(root.join("data").join("x.txt").is_file());
@@ -1359,17 +1467,17 @@ mod tests {
         let t = TempDir::new("updtest-wait").unwrap();
         let root = t.join("install");
         fs::create_dir_all(&root).unwrap();
-        fs::write(root.join("jaxe.ps1"), "old").unwrap();
+        fs::write(root.join("vicity.ps1"), "old").unwrap();
         let pkg = t.join("pkg");
         fs::create_dir_all(&pkg).unwrap();
-        fs::write(pkg.join("jaxe.ps1"), "new").unwrap();
+        fs::write(pkg.join("vicity.ps1"), "new").unwrap();
         let mut j = plan(&pkg, &root, "1", "2").unwrap();
         apply(&root, &pkg, &mut j).unwrap();
         tidy(&root);
         tidy(&root);
-        assert_eq!(fs::read_to_string(root.join("jaxe.ps1")).unwrap(), "new");
+        assert_eq!(fs::read_to_string(root.join("vicity.ps1")).unwrap(), "new");
         tidy(&root);
-        assert_eq!(fs::read_to_string(root.join("jaxe.ps1")).unwrap(), "old");
+        assert_eq!(fs::read_to_string(root.join("vicity.ps1")).unwrap(), "old");
         // While an update holds the lock, a start does not count.
         let mut j = plan(&pkg_again(&t), &root, "1", "2").unwrap();
         apply(&root, &t.join("pkg2"), &mut j).unwrap();
@@ -1386,7 +1494,7 @@ mod tests {
     fn pkg_again(t: &TempDir) -> PathBuf {
         let p = t.join("pkg2");
         fs::create_dir_all(&p).unwrap();
-        fs::write(p.join("jaxe.ps1"), "new").unwrap();
+        fs::write(p.join("vicity.ps1"), "new").unwrap();
         p
     }
 
@@ -1414,7 +1522,7 @@ mod tests {
         assert!(plan(&pkg, &root, "1", "2").is_err());
     }
 
-    /// A real release package through this updater: `VICITY_PACKAGE=<folder>\jaxe-v<version>.zip`, with the
+    /// A real release package through this updater: `VICITY_PACKAGE=<folder>\vicity-v<version>.zip`, with the
     /// `SHA256SUMS.txt` that `tools/package/package.ps1` writes beside it (the release workflow runs this on every
     /// package it makes). Its name, its checksum line, the checked copy, unpacking, the package's root, and putting it
     /// over an older install keep the player's files and go back.
@@ -1425,7 +1533,7 @@ mod tests {
         };
         let name = zip.file_name().unwrap().to_str().unwrap().to_owned();
         let version = package_version(&name)
-            .expect("named jaxe-v<version>.zip")
+            .expect("named vicity-v<version>.zip")
             .to_owned();
         let sums = fs::read_to_string(zip.with_file_name(SUMS)).expect("SHA256SUMS.txt beside it");
         let sha = parse_sums(&sums, &name).expect("one SHA-256 for the package");
@@ -1454,8 +1562,8 @@ mod tests {
         );
         for need in [
             LAUNCHER,
-            "jaxe.ps1",
-            "bin/jaxe.exe",
+            "vicity.ps1",
+            "bin/vicity-engine.exe",
             "bin/D3D12/D3D12Core.dll",
         ] {
             assert!(pkg.join(need).is_file(), "{need} is in the package");
@@ -1473,11 +1581,11 @@ mod tests {
             fs::create_dir_all(p.parent().unwrap()).unwrap();
             fs::write(p, s).unwrap();
         };
-        w("jaxe.ps1", "old ps");
+        w("vicity.ps1", "old ps");
         w(LAUNCHER, "old launcher");
-        w("bin/jaxe.exe", "old exe");
+        w("bin/vicity-engine.exe", "old exe");
         w("version.txt", "2026.12.09.3");
-        w("jaxe.ini", "Profile=Ultra");
+        w("vicity.ini", "Profile=Ultra");
         w("data/1A2B3C4D/saves/slot", "save");
         w("mods/my.asi", "mod");
         w("bin/bindings.ini", "MoveUp = Up");
@@ -1486,13 +1594,13 @@ mod tests {
         apply(&root, &pkg, &mut j).unwrap();
         let r = |p: &str| fs::read(root.join(p)).unwrap();
         assert_eq!(r("version.txt"), version.as_bytes());
-        assert_ne!(r("bin/jaxe.exe"), b"old exe");
-        assert_eq!(r("jaxe.ini"), b"Profile=Ultra");
+        assert_ne!(r("bin/vicity-engine.exe"), b"old exe");
+        assert_eq!(r("vicity.ini"), b"Profile=Ultra");
         assert_eq!(r("data/1A2B3C4D/saves/slot"), b"save");
         assert_eq!(r("mods/my.asi"), b"mod");
         assert_eq!(r("bin/bindings.ini"), b"MoveUp = Up");
         rollback(&root).unwrap();
-        assert_eq!(r("bin/jaxe.exe"), b"old exe");
+        assert_eq!(r("bin/vicity-engine.exe"), b"old exe");
         assert_eq!(r(LAUNCHER), b"old launcher");
         assert!(!root.join("bin/D3D12").exists());
     }

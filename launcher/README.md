@@ -2,14 +2,14 @@
 
 A desktop launcher for the install (Tauri 2: Rust backend, HTML/TypeScript UI in Microsoft Edge WebView2, which
 Windows 10 and 11 already have). It replaces the PowerShell window step by step; until it does everything,
-`jaxe.ps1` stays in the install and both work on the same `jaxe.ini`.
+`vicity.ps1` stays in the install and both work on the same `vicity.ini`.
 
 ## What it does now
 
 - **Play:** your PC (card, video memory, RAM, processor) and what **Auto** picks on it and why; profile cards; quick
   settings; the game folder; the shader cache's size. **Play** (or F5) prepares and starts the game itself, with no
   PowerShell: the same steps, files and downloads as the classic launcher's Play (`src-tauri/src/start.rs`, a port of
-  `jaxe.ps1` Start-Game): the engine's environment and command line from the settings (`launch.rs`, Get-Launch), the
+  `vicity.ps1` Start-Game): the engine's environment and command line from the settings (`launch.rs`, Get-Launch), the
   game's own settings file (a value changed in the game's F10 menu is kept and taken into the Detail page), the mod
   menu (VISE) and multiplayer (sixm), DLSS / XeSS / Apex ANR / the ultrawide mod fetched when a pick needs them
   (pinned and hash-checked; a failed download falls back as the classic launcher does and says so), OptiScaler, the
@@ -21,20 +21,20 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   (point at a row). Rows that do nothing on this card are hidden (Anti-Lag 2, FSR version and the AMD crash fix on
   NVIDIA). A dot marks a setting changed from its default. Changes save by themselves. **Advanced switches**
   (System) takes the engine's switches as `NAME=value ; NAME=value`, a name alone (`CAPTION=detail`) or with
-  `VICITY_` or `JAXE_` before it, in any letter case; each reaches the engine as `JAXE_<NAME>`, the later of two
-  spellings wins (`launch.rs` `switch`, `jaxe.ps1` Get-SwitchName). Outside the launcher a variable needs a prefix:
-  the engine copies `VICITY_<NAME>` to `JAXE_<NAME>` when that is not set, and reads no names without one.
+  `JAXE_` or `VICITY_` before it, in any letter case; each reaches the engine as `VICITY_<NAME>`, the later of two
+  spellings wins (`launch.rs` `switch`, `vicity.ps1` Get-SwitchName). Outside the launcher a variable needs a prefix:
+  the engine copies `JAXE_<NAME>` to `VICITY_<NAME>` when that is not set, and reads no names without one.
   System's foot opens the **Switches guide** (every switch by its short name, with its stock value and the value the
   next Play passes, from `launch.rs`; Insert replaces an earlier entry of the same switch in any spelling) and the
   **Controls guide** (the classic launcher's controls and hotkeys, `src/guides.json` and the language tables).
 - **Saves:** besides backups, restore, import and export, **Load preset** puts one of the saves shipped in
   `saves\presets` in place, and Import › **Another install** takes the saves (and the game's storage) of another
-  ViCity or jaxe install on this PC; both keep the saves there now as a backup first and refuse while the game runs.
+  Jaxe or ViCity install on this PC; both keep the saves there now as a backup first and refuse while the game runs.
 - **Mods:** every `.dll` and `.asi` mod the engine loads at its start (the top of `mods\`, `bin\mods\` and
-  `%LOCALAPPDATA%\jaxe\mods\`, as `apps/jaxe/src/mods.rs` reads them), with its size, date, version and product name
+  `%LOCALAPPDATA%\vicity\mods\`, as `apps/vicity/src/mods.rs` reads them), with its size, date, version and product name
   (from its version resource) and SHA-256, and the `Mods` setting as the master switch. A mod is turned off by moving
   it, with its companion files (`Foo.ini`, a `Foo\` folder), into `disabled\` beside it, which the engine does not
-  load from, and on by moving it back; `jaxe.ps1` sees the same. Remove moves it to the recycle bin after asking.
+  load from, and on by moving it back; `vicity.ps1` sees the same. Remove moves it to the recycle bin after asking.
   Add takes a `.dll`, `.asi` or `.zip` (picked or dropped on the page; a zip is unpacked with the updater's checks)
   and shows its SHA-256 and a warning first: nothing is added or turned on without a tick and a click, and nothing
   changes while the game runs. Multiplayer's files (sixm) are the launcher's own and shown as managed.
@@ -45,17 +45,17 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   thread, with progress and Stop. Hashes are kept in `data\vicity-game-check.json` per file by size and dates, so
   a file is read again only once it changed. With files missing or different, Play (and `--play`) names them and
   starts only after "I understand the risk" is ticked, remembered for exactly that set. Nothing is uploaded and
-  nothing in the game folder changes. `jaxe.ps1` has no such check.
+  nothing in the game folder changes. `vicity.ps1` has no such check.
 - **PC setup:** read-only checks of the graphics driver (against a known minimum), hardware-accelerated GPU
   scheduling, Game Mode, the pagefile against the RAM, free space for the shader cache, the GPU timeout (TDR), long
   paths and Controlled folder access, each with what to do and a link to the Windows setting. One fix button: the
   pagefile to "system managed" (it lists what it changes, and Windows asks for administrator rights).
 - **Tools:** updates (the newest release of `saka-at/vicity` and its notes; on Install the package is downloaded,
   checked against the SHA-256 in the release's `SHA256SUMS.txt`, and put in place with the replaced files kept in
-  `.vicity-update\previous` until the game has started once; `jaxe.ini`, saves, mods, caches and logs stay);
-  **Settings**: Export / Import a `*.jaxe.ini` file (the classic launcher's format), Reset all settings (game folder,
+  `.vicity-update\previous` until the game has started once; `vicity.ini`, saves, mods, caches and logs stay);
+  **Settings**: Export / Import a `*.vicity.ini` file (the classic launcher's format), Reset all settings (game folder,
   cache folder and theme stay) and Reset game settings (`data\<title>\settings.ini` renamed to `settings.ini.old`),
-  each asking first; **Shader cache folder**: moves the cache (`CacheDir`) to `jaxe-cache` in a picked folder,
+  each asking first; **Shader cache folder**: moves the cache (`CacheDir`) to `vicity-cache` in a picked folder,
   with the game and compiles closed, renaming on one drive and copying then deleting across drives, put back as it
   was if a file fails; **Downloads**: Get XeSS, Get ANR FG and Update multiplayer (sixm is checked against the
   SHA-256 GitHub publishes for the asset and against the release's `SHA256SUMS.txt` when it has one); Copy launch
@@ -67,18 +67,18 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   Tools > Updates' check and shows it there). The window passes only a link's id; the address is fixed in
   `src-tauri/src/pcsetup.rs` (`link_target`). Support shows only once `SUPPORT_PAYPAL` there is filled in. A window
   under 680 pixels tall shows them in one row.
-- **Tune** (Home): the classic launcher's benchmark (`jaxe.ps1` `$TuneSteps`, `Measure-RunFps`, `Invoke-Tune`),
+- **Tune** (Home): the classic launcher's benchmark (`vicity.ps1` `$TuneSteps`, `Measure-RunFps`, `Invoke-Tune`),
   ported in `src-tauri/src/tune.rs`. The player picks a frame rate (30-120); the game runs once per step, up to six
   steps from the profile's detail down to draw distance 0.5, grass 0.25, small objects 4, shadows and reflections
   medium and the upscaler on Quality, each time at 1080p with DLSS (GeForce RTX) or FSR at native size, uncapped, no
-  frame generation, with scripted pad presses (`JAXE_INPUT_SCRIPT`: A at 45, 60, 75 and 90 s through the start
+  frame generation, with scripted pad presses (`VICITY_INPUT_SCRIPT`: A at 45, 60, 75 and 90 s through the start
   screens and Continue, the right stick turning the camera from 20 s). A run gets up to 7 minutes to reach the world
   (a log line with 1000+ draws a frame), then 100 s in it, then the game is closed (ended after 25 s). Its frame
   rate is the median of the engine's `fps, ... draws/frame` lines at 1500+ draws, from 40 s after the first, with 8
   lines at least. Tune keeps the first (most detailed) step that reaches the target, else the fastest; with no
   reading at all it suggests nothing. The window shows each step's frame rate against the target and the settings
   taking it would change; nothing is saved until **Use these settings** (the classic launcher saved its pick by
-  itself). Before the first run it copies everything a start can change into `data\vicity-tune` (`jaxe.ini`,
+  itself). Before the first run it copies everything a start can change into `data\vicity-tune` (`vicity.ini`,
   `profiles.json`, `bin\`, `mods\`, the add-ons' folders, the game's `settings.ini` and `launcher-wrote.ini`, the
   saves, the game's storage and its temporary drive) and puts it back after the last run, after Stop, a crash of the
   game, or (at the launcher's next start) a crash or close of the launcher; a run's logs (`*.log`, `logs\`) and the
@@ -96,21 +96,21 @@ Windows 10 and 11 already have). It replaces the PowerShell window step by step;
   from 1 to 1000 (the classic `-Tune` took any number) and needs the number.
 - **Languages:** the classic launcher's eleven (English, Español, Português, Français, Русский, Deutsch, Türkçe,
   简体中文, 繁體中文, 한국어, 日本語), picked under System › Look › **Language**, the `Language` setting both launchers
-  share in `jaxe.ini` (an unknown or missing one is English, as in `jaxe.ps1`, which does not look at the system's
+  share in `vicity.ini` (an unknown or missing one is English, as in `vicity.ps1`, which does not look at the system's
   language either). A pick changes the window at once, without a restart (English is in the bundle; another table loads when picked). Every text is in `src/locales/<code>.json`
   (one flat table per language, `{name}` placeholders, `.one` / `.few` / `.many` / `.other` for texts with a
   number), read by the window (`src/i18n.ts`: `t`, `tn`, `th`) and by the backend (`src-tauri/src/i18n.rs`:
   `tr!`, `trn!`) alike. English is the source and the fallback: a text a language lacks shows in English. The
-  setting values the engine reads (Profile, Off, On, DLSS, ...) stay as they are, as in `jaxe.ps1`. Logs, crash
+  setting values the engine reads (Profile, Off, On, DLSS, ...) stay as they are, as in `vicity.ps1`. Logs, crash
   reports and `--info` / `--plan` stay English. Cyrillic and Turkish letters come with the bundled fonts; Chinese,
   Japanese and Korean use the Windows font of the language (`style.css`, `:lang`). The engine's own texts
-  (`locales/`, `JAXE_LANGUAGE`) are separate and not set by the launcher.
+  (`locales/`, `VICITY_LANGUAGE`) are separate and not set by the launcher.
 - `vicity.exe --info > info.json`: what the launcher detects (install, settings, PC, Auto), for bug reports.
 - `vicity.exe --plan`: what Play would hand the engine with the saved settings (environment, command line, the game's
   settings), as JSON; nothing is written or started.
-- `vicity.exe --play`: starts the game with the saved settings and no window (for a shortcut), as `jaxe.ps1 -NoGui`.
-- `vicity.exe --tune <fps> [--apply]`: Tune with no window (`jaxe.ps1 -Tune <fps>`); how far it is on the error
-  output, the report on the output. `--apply` saves the suggestion to `jaxe.ini` (without it nothing is saved).
+- `vicity.exe --play`: starts the game with the saved settings and no window (for a shortcut), as `vicity.ps1 -NoGui`.
+- `vicity.exe --tune <fps> [--apply]`: Tune with no window (`vicity.ps1 -Tune <fps>`); how far it is on the error
+  output, the report on the output. `--apply` saves the suggestion to `vicity.ini` (without it nothing is saved).
   Ctrl+C stops it; what it changed is put back either way.
 
 Keys: F5 or Ctrl+Enter plays, 1-8 switch pages, Esc closes a dialog or a list.
@@ -125,8 +125,8 @@ pnpm install
 pnpm tauri build --no-bundle        # -> src-tauri\target\release\vicity.exe
 ```
 
-Put `vicity.exe` in the install folder, beside `jaxe.ps1` and `bin\`. It finds the install by looking for
-`jaxe.ps1` in its own folder and the folders above it; `VICITY_ROOT` names another one.
+Put `vicity.exe` in the install folder, beside `vicity.ps1` and `bin\`. It finds the install by looking for
+`vicity.ps1` in its own folder and the folders above it; `VICITY_ROOT` names another one.
 
 `pnpm dev` serves the UI alone at http://127.0.0.1:1420 with made-up data (no backend), for work on the look
 (`?support=0`: no PayPal link set; `?demo=files` game files that differ, `?demo=files&open=play` Play's warning;
@@ -153,14 +153,14 @@ Put `vicity.exe` in the install folder, beside `jaxe.ps1` and `bin\`. It finds t
   install): the quick and the full check of this PC's game folder, timed (reads only; the hashes go to a temporary
   folder).
 - `powershell -File tools\parity.ps1`, then `$env:VICITY_PARITY="$env:TEMP\vicity-parity"; cargo test parity`: the
-  launch plan against `jaxe.ps1`'s own Get-Launch for 3000 random settings and PCs (environment, command line, game
+  launch plan against `vicity.ps1`'s own Get-Launch for 3000 random settings and PCs (environment, command line, game
   settings, summary, OptiScaler pick).
 - `powershell -File tools\e2e-play.ps1 -Stub <exe> -Vicity <vicity.exe> -GameDir <game> [-Install <install>]
-  [-WithDownloads]`: Play end to end from both launchers into one test install whose `bin\jaxe.exe` is a stub that
+  [-WithDownloads]`: Play end to end from both launchers into one test install whose `bin\vicity-engine.exe` is a stub that
   records its arguments and environment; the stub's record, the game settings file, OptiScaler's ini and the files
   put in place are compared.
 - `cargo test downloads -- --ignored`: every download for real (about 200 MB) into a temporary folder.
-- `$env:VICITY_PACKAGE="<folder>\jaxe-v<version>.zip"; cargo test update::tests::release_package`: a package made
+- `$env:VICITY_PACKAGE="<folder>\vicity-v<version>.zip"; cargo test update::tests::release_package`: a package made
   by `tools\package\package.ps1` through the updater (its name, `SHA256SUMS.txt` beside it, unpacking, putting it over
   an install that has a player's files, going back). The release workflow runs it on every package.
 
@@ -179,7 +179,7 @@ git push origin v2026.12.10.1
 
 The Release workflow (`.github/workflows/release.yml`) builds the engine and the launcher, makes the package with
 `tools\package\package.ps1`, checks it with the updater's test above, and publishes the release with
-`jaxe-v<version>.zip`, `SHA256SUMS.txt`, GitHub's generated notes and how to install. Every launcher's Check updates
+`vicity-v<version>.zip`, `SHA256SUMS.txt`, GitHub's generated notes and how to install. Every launcher's Check updates
 offers it from then on. Releases, drafts included, come only from commits on `main` (a tag elsewhere publishes
 nothing), and never twice for one version. To look at a release before it is public, run the workflow by hand
 (Actions, Release, Run workflow) with the version: it makes a draft, published on its page. For a test package without
@@ -189,4 +189,4 @@ artifact.
 ## Next steps
 
 1. Signing: the release's files are not signed, so Windows SmartScreen warns at the first start.
-2. Retire `jaxe.ps1` once nothing needs it.
+2. Retire `vicity.ps1` once nothing needs it.

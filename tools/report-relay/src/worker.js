@@ -1,4 +1,4 @@
-// jaxe report relay: a Cloudflare Worker between the launcher and a Fluxer channel.
+// ViCity report relay: a Cloudflare Worker between the launcher and a Fluxer channel.
 //
 // The launcher is open source, so it can hold no secret: it posts crash reports and feedback here, and only this
 // Worker knows the channel's webhook URL (the FLUXER_WEBHOOK_URL secret). Everything a client sends is untrusted:
@@ -10,7 +10,10 @@
 //   meta   JSON: { kind: "crash" | "feedback", version, gpu, cpu, vram_gb, ram_gb, os, profile, lang,
 //                  signature (16 hex, crash), summary (crash headline), message (the user's words) }
 //   logs   optional .zip of text logs (flat; .log .err .txt .ini entries only)
-//   header X-Jaxe-Tester (optional): a tester key (made on the admin page, /admin). A known key gets the tester
+//   header User-Agent: vicity-launcher/<version>, or jaxe-launcher/<version> (the launcher's name before the rename
+//          to ViCity: launchers released before this relay send it, and the current ones until it is deployed).
+//   header X-ViCity-Tester, or X-Jaxe-Tester (its name before the rename) (optional): a tester key (made on the
+//          admin page, /admin); X-ViCity-Tester counts where both are sent. A known key gets the tester
 //          limits instead of the address's, every report in full and its tester's name on the message; an
 //          unknown one is refused (bad_tester_key), so a tester notices a mistyped key.
 // Answers JSON: { ok: true, id, duplicate } or { ok: false, error }.
@@ -367,12 +370,12 @@ async function askLimiter(env, body) {
 
 export function renderMessage(meta, id, admit, hasLogs, tester = '') {
     if (admit.action === 'count') {
-        return `**Crash \`${meta.signature}\`** reported **${admit.seen}x** today. Latest: jaxe ${meta.version}, ${meta.gpu || 'unknown card'}.`;
+        return `**Crash \`${meta.signature}\`** reported **${admit.seen}x** today. Latest: ViCity ${meta.version}, ${meta.gpu || 'unknown card'}.`;
     }
     const title = (meta.kind === 'crash' ? 'Crash report' : 'Feedback') + (tester ? ` from tester ${cleanLine(tester, 32)}` : '');
     const sig = meta.signature ? ` \`${meta.signature}\`${admit.seen > 1 ? ` (#${admit.seen} today)` : ''}` : '';
     const facts = [
-        `jaxe:    ${meta.version}${meta.profile ? `  (profile ${meta.profile})` : ''}`,
+        `ViCity:  ${meta.version}${meta.profile ? `  (profile ${meta.profile})` : ''}`,
         `GPU:     ${meta.gpu || '?'}${meta.vramGb ? `, ${meta.vramGb} GB` : ''}`,
         `CPU:     ${meta.cpu || '?'}${meta.ramGb ? `, ${meta.ramGb} GB RAM` : ''}`,
         `Windows: ${meta.os || '?'}${meta.lang ? `  (${meta.lang})` : ''}`,
@@ -467,7 +470,7 @@ export default {
         if (request.method !== 'POST') return fail(405, 'method');
         // The launcher is no browser: a request a web page made (it carries Origin) is not one of ours.
         if (request.headers.has('origin')) return fail(403, 'forbidden');
-        if (!/^jaxe-launcher\/[\w.+-]{1,32}$/.test(request.headers.get('user-agent') || '')) return fail(403, 'forbidden');
+        if (!/^(?:vicity|jaxe)-launcher\/[\w.+-]{1,32}$/.test(request.headers.get('user-agent') || '')) return fail(403, 'forbidden');
         if (!env.FLUXER_WEBHOOK_URL) return fail(503, 'not_configured');
         if (!(request.headers.get('content-type') || '').toLowerCase().startsWith('multipart/form-data')) return fail(415, 'content_type');
 
@@ -479,7 +482,7 @@ export default {
         const ip = request.headers.get('cf-connecting-ip') || 'unknown';
         const day = Math.floor(Date.now() / DAY_MS);
         const ipHash = (await sha256Hex(`${env.IP_SALT || ''}:${day}:${ip}`)).slice(0, 24);
-        const key = (request.headers.get('x-jaxe-tester') || '').trim().slice(0, 128);
+        const key = (request.headers.get('x-vicity-tester') || request.headers.get('x-jaxe-tester') || '').trim().slice(0, 128);
         let admitted;
         try {
             admitted = key
@@ -530,7 +533,7 @@ export default {
         const content = renderMessage(meta, id, admit, Boolean(withLogs), tester);
         let sent = false;
         try {
-            sent = await postToChannel(env, content, withLogs, `jaxe-${meta.kind}-${id}.zip`);
+            sent = await postToChannel(env, content, withLogs, `vicity-${meta.kind}-${id}.zip`);
         } catch {
             sent = false;
         }

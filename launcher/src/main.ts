@@ -108,7 +108,7 @@ const demoChecks = (): SetupCheck[] => [
   { id: "gamemode", title: t("pcsetup.gamemode.title"), status: "ok", detail: t("pcsetup.on"), advice: null, links: [{ id: "gamemode", label: t("pcsetup.link.gamemode") }], fix: null },
   { id: "pagefile", title: t("pcsetup.pagefile.title"), status: "warn", detail: `${t("pcsetup.pagefile.fixed", { size: "4.0" })} ${t("pcsetup.pagefile.now", { pagefile: "4.0 GB", ram: "16 GB", total: "20 GB" })} ${t("pcsetup.pagefile.why")}`, advice: t("pcsetup.pagefile.advice"), links: [{ id: "virtualmemory", label: t("pcsetup.link.virtualmemory") }],
     fix: { label: t("pcsetup.pagefile.fix"), admin: true, restart: true, undo: t("pcsetup.pagefile.undo"), changes: [t("pcsetup.pagefile.change_auto"), t("pcsetup.pagefile.change_replace", { setting: "C:\\pagefile.sys 1024 4096" })] } },
-  { id: "disk", title: t("pcsetup.disk.title"), status: "ok", detail: t("pcsetup.disk.free", { size: "212 GB", path: "C:\\Users\\you\\AppData\\Local\\jaxe\\cache" }), advice: null, links: [{ id: "open:cache", label: t("pcsetup.link.cache") }], fix: null },
+  { id: "disk", title: t("pcsetup.disk.title"), status: "ok", detail: t("pcsetup.disk.free", { size: "212 GB", path: "C:\\Users\\you\\AppData\\Local\\vicity\\cache" }), advice: null, links: [{ id: "open:cache", label: t("pcsetup.link.cache") }], fix: null },
   { id: "tdr", title: t("pcsetup.tdr.title"), status: "ok", detail: t("pcsetup.tdr.defaults"), advice: null, links: [{ id: "tdr", label: t("pcsetup.link.tdr") }], fix: null },
   { id: "longpaths", title: t("pcsetup.longpaths.title"), status: "ok", detail: tn("pcsetup.longpaths.longest", 168), advice: null, links: [], fix: null },
   { id: "cfa", title: t("pcsetup.cfa.title"), status: "ok", detail: t("pcsetup.off"), advice: null, links: [], fix: null },
@@ -116,12 +116,12 @@ const demoChecks = (): SetupCheck[] => [
 
 /** Made-up mods: one on with its files, one off, one of multiplayer's (managed), one loaded in its place elsewhere. */
 const demoMods = () => ({
-  folders: [{ place: "install", label: "mods", path: "D:\\Games\\ViCity\\mods" }, { place: "bin", label: "bin\\mods", path: "D:\\Games\\ViCity\\bin\\mods" }, { place: "user", label: "%LOCALAPPDATA%\\jaxe\\mods", path: "C:\\Users\\you\\AppData\\Local\\jaxe\\mods" }],
+  folders: [{ place: "install", label: "mods", path: "D:\\Games\\ViCity\\mods" }, { place: "bin", label: "bin\\mods", path: "D:\\Games\\ViCity\\bin\\mods" }, { place: "user", label: "%LOCALAPPDATA%\\vicity\\mods", path: "C:\\Users\\you\\AppData\\Local\\vicity\\mods" }],
   mods: [
     { place: "install", folder: "mods", name: "FasterCars.asi", enabled: true, size: 412_672, modified: 1765300000, version: "1.2.0.0", product: "Faster Cars", description: "Faster Cars mod", sha256: "9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08", companions: ["FasterCars.ini"], managed: null, shadowed: null },
     { place: "install", folder: "mods", name: "sixm_host.dll", enabled: true, size: 88_064, modified: 1765100000, version: "", product: "", description: "", sha256: "60303AE22B998861BCE3B28F33EEC1BE758A213C86C93C076DBE9F558C11C752", companions: [], managed: t("mods.sixm_managed"), shadowed: null },
     { place: "install", folder: "mods\\disabled", name: "NoHud.dll", enabled: false, size: 51_200, modified: 1764900000, version: "0.9.3.0", product: "NoHud", description: "", sha256: "FD61A03AF4F77D870FC21E05E7E80678095C92D808CFB3B5C279EE04C74ACA13", companions: ["NoHud", "NoHud.log"], managed: null, shadowed: null },
-    { place: "user", folder: "%LOCALAPPDATA%\\jaxe\\mods", name: "fastercars.asi", enabled: true, size: 409_600, modified: 1763000000, version: "1.1.0.0", product: "Faster Cars", description: "", sha256: "A665A45920422F9D417E4867EFDC4FB8A04A1F3FFF1FA07E998E86F7F7A27AE3", companions: [], managed: null, shadowed: t("mods.shadowed", { name: "fastercars.asi", folder: "mods" }) },
+    { place: "user", folder: "%LOCALAPPDATA%\\vicity\\mods", name: "fastercars.asi", enabled: true, size: 409_600, modified: 1763000000, version: "1.1.0.0", product: "Faster Cars", description: "", sha256: "A665A45920422F9D417E4867EFDC4FB8A04A1F3FFF1FA07E998E86F7F7A27AE3", companions: [], managed: null, shadowed: t("mods.shadowed", { name: "fastercars.asi", folder: "mods" }) },
   ],
 });
 const demoAdd = {
@@ -154,8 +154,8 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
     boot: demoBoot(), status: ["running", "preparing", "compiling"].includes(demoState) ? demoState : "idle", save_settings: null, play: null, open_folder: null,
     compile_shaders: null, stop_compile: null,
     crash_check: demoState === "crash" ? { deviceRemoved: false } : null, send_report: t("reports.sent"),
-    save_logs: "C:\\Users\\you\\Desktop\\jaxe-logs-20261210-101500.zip",
-    cache_info: { path: "C:\\Users\\you\\AppData\\Local\\jaxe\\cache", bytes: 2.3e9, files: 41000, hasPipelines: true },
+    save_logs: "C:\\Users\\you\\Desktop\\vicity-logs-20261210-101500.zip",
+    cache_info: { path: "C:\\Users\\you\\AppData\\Local\\vicity\\cache", bytes: 2.3e9, files: 41000, hasPipelines: true },
     check_game_dir: { exe: "game.exe", titleId: "1A2B3C4D" },
     list_saves: demoSaves(), backup_saves: "20261210-101500", restore_backup: null, delete_backup: null, import_saves: 3,
     export_saves: "C:\\Users\\you\\Desktop\\ViCity-saves-20261210-101500.zip",
@@ -173,9 +173,9 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
       { file: "70 Percent.zip", name: "70 Percent", size: 6_200_000 }, { file: "100 Percent.zip", name: "100 Percent", size: 7_900_000 },
     ],
     load_preset: 3,
-    other_install: { from: "D:\\Games\\jaxe-old\\data\\1A2B3C4D", slots: demoSaves().slots, storage: true }, import_other: "D:\\Games\\jaxe-old\\data\\1A2B3C4D",
-    cache_move_plan: { from: "C:\\Users\\you\\AppData\\Local\\jaxe\\cache", to: "D:\\Games\\jaxe-cache", bytes: 2.3e9, files: 41000, same: false, existing: 0 },
-    cache_move: "D:\\Games\\jaxe-cache",
+    other_install: { from: "D:\\Games\\vicity-old\\data\\1A2B3C4D", slots: demoSaves().slots, storage: true }, import_other: "D:\\Games\\vicity-old\\data\\1A2B3C4D",
+    cache_move_plan: { from: "C:\\Users\\you\\AppData\\Local\\vicity\\cache", to: "D:\\Games\\vicity-cache", bytes: 2.3e9, files: 41000, same: false, existing: 0 },
+    cache_move: "D:\\Games\\vicity-cache",
     downloads_state: { xess: true, anr: false, sixm: "p11.34" }, get_download: t("main.download.sixm_done", { version: "p11.34" }),
     launch_info: "", open_amd_software: null, open_bindings: null,
     tune_state: demoState.startsWith("tune-") ? {
@@ -186,7 +186,7 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
       recovered: null,
     } : { running: false, progress: null, last: null, recovered: null },
     tune_stop: null, tune_forget: null,
-    switch_values: { stock: { JAXE_FRAME_RATE: "60", JAXE_UPSCALER: "fsr", JAXE_UPSCALER_SCALE: "0.5" }, active: { JAXE_FRAME_RATE: "120", JAXE_UPSCALER: "fsr", JAXE_UPSCALER_SCALE: "0.6667", JAXE_FRAME_GENERATION: "2" } },
+    switch_values: { stock: { VICITY_FRAME_RATE: "60", VICITY_UPSCALER: "fsr", VICITY_UPSCALER_SCALE: "0.5" }, active: { VICITY_FRAME_RATE: "120", VICITY_UPSCALER: "fsr", VICITY_UPSCALER_SCALE: "0.6667", VICITY_FRAME_GENERATION: "2" } },
   };
   return fake[cmd] as T;
 }
@@ -198,7 +198,7 @@ let boot: Boot;
 const values: Record<string, string> = { ...DEFAULTS };
 let page = "play";
 let running = false;
-/** Play prepares the game (downloads, settings) and has not started jaxe.exe yet. */
+/** Play prepares the game (downloads, settings) and has not started vicity-engine.exe yet. */
 let preparing = false;
 /** The step Play is at, while it prepares. */
 let progress = demoState === "preparing" ? "Downloading the mod menu (VISE)" : ""; // i18n-ignore
@@ -288,7 +288,7 @@ const LOOKS = [
   { id: "gold", name: () => t("ui.look.gold"), a1: "#f59e0b", a2: "#fde047" },
   { id: "mono", name: () => t("ui.look.mono"), a1: "#fafafa", a2: "#a1a1aa" },
 ];
-// Kept by the launcher's web view: jaxe.ini is shared with the classic launcher, which drops keys it does not know.
+// Kept by the launcher's web view: vicity.ini is shared with the classic launcher, which drops keys it does not know.
 let look = (() => { try { return localStorage.getItem("vicity.look") ?? "sunset"; } catch { return "sunset"; } })();
 if (demo) look = new URLSearchParams(location.search).get("look") ?? look;
 if (!LOOKS.some((l) => l.id === look)) look = "sunset";
@@ -1035,7 +1035,7 @@ async function slotAct(what: string) {
 
 async function exportSettings() {
   if (settingsWork || modalOpen) return;
-  const path = demo ? "C:\\Users\\you\\Documents\\my-settings.jaxe.ini" : await saveDialog({ title: t("ui.settings.export_title"), defaultPath: "my-settings.jaxe.ini", filters: [{ name: t("ui.settings.export_filter"), extensions: ["ini"] }] });
+  const path = demo ? "C:\\Users\\you\\Documents\\my-settings.vicity.ini" : await saveDialog({ title: t("ui.settings.export_title"), defaultPath: "my-settings.vicity.ini", filters: [{ name: t("ui.settings.export_filter"), extensions: ["ini"] }] });
   if (typeof path !== "string") return;
   settingsWork = true;
   render();
@@ -1048,7 +1048,7 @@ async function exportSettings() {
 
 async function importSettings() {
   if (settingsWork || modalOpen) return;
-  const path = demo ? "C:\\Users\\you\\Documents\\my-settings.jaxe.ini" : await openDialog({ title: t("ui.settings.import_title"), filters: [{ name: t("ui.settings.import_filter"), extensions: ["ini"] }] });
+  const path = demo ? "C:\\Users\\you\\Documents\\my-settings.vicity.ini" : await openDialog({ title: t("ui.settings.import_title"), filters: [{ name: t("ui.settings.import_filter"), extensions: ["ini"] }] });
   if (typeof path !== "string") return;
   let got: Record<string, string>;
   try { got = await call<Record<string, string>>("read_settings_file", { path, choices: choiceLists() }); } catch (e) { toast(String(e), true); return; }
@@ -1315,7 +1315,7 @@ async function loadPreset() {
 
 async function importOtherInstall() {
   if (savesWork || modalOpen || savesLocked()) return;
-  const path = demo ? "D:\\Games\\jaxe-old" : await openDialog({ directory: true, title: t("ui.other.pick_title") });
+  const path = demo ? "D:\\Games\\vicity-old" : await openDialog({ directory: true, title: t("ui.other.pick_title") });
   if (typeof path !== "string") return;
   let o: OtherSaves;
   try { o = await call<OtherSaves>("other_install", { path }); } catch (e) { toast(String(e), true); return; }
@@ -1347,24 +1347,24 @@ const SWITCHES: SwitchRow[] = guides.switches;
 /** A switch's text in the picked language (switch.<NAME>). */
 const switchText = (r: SwitchRow) => t(`switch.${r.name}`);
 /** A switch the launcher never sets shows its stock default instead of "(not set)". */
-const SW_FALLBACK: Record<string, string> = { JAXE_OWNED_SLAB: "0" };
+const SW_FALLBACK: Record<string, string> = { VICITY_OWNED_SLAB: "0" };
 /** Read when shown and when compared (the language can change while the window is open). */
 const NOT_SET = () => t("ui.switches.not_set");
 
-/** The engine's name of a switch typed as NAME, VICITY_NAME or JAXE_NAME (`Get-SwitchName`, `launch.rs` switch_name). */
+/** The engine's name of a switch typed as NAME, VICITY_NAME or JAXE_NAME (its name before the rename to ViCity) (`Get-SwitchName`, `launch.rs` switch_name). */
 function switchName(name: string): string | null {
   let n = name.toUpperCase();
-  if (n.startsWith("JAXE_")) n = n.slice(5);
-  else if (n.startsWith("VICITY_")) n = n.slice(7);
-  return n ? `JAXE_${n}` : null;
+  if (n.startsWith("VICITY_")) n = n.slice(7);
+  else if (n.startsWith("JAXE_")) n = n.slice(5);
+  return n ? `VICITY_${n}` : null;
 }
 
 /** The switches that matter on this card (in the accent colour). */
 function hwSwitches(): Set<string> {
   const hw = boot.hardware;
   const s = new Set<string>();
-  if (["RDNA2", "RDNA3", "RDNA4"].includes(hw.family)) ["JAXE_OWNED_SLAB", "JAXE_HEAP_FIRST_LANE", "JAXE_MESH_COUNTS"].forEach((n) => s.add(n));
-  if (hw.vramGb < 12) s.add("JAXE_LOAD_RESET");
+  if (["RDNA2", "RDNA3", "RDNA4"].includes(hw.family)) ["VICITY_OWNED_SLAB", "VICITY_HEAP_FIRST_LANE", "VICITY_MESH_COUNTS"].forEach((n) => s.add(n));
+  if (hw.vramGb < 12) s.add("VICITY_LOAD_RESET");
   return s;
 }
 
@@ -1375,8 +1375,8 @@ async function switchesGuide() {
   const read = async () => { try { vals = await call<SwitchValues>("switch_values"); } catch { /* shown as not set */ } };
   await read();
   const hw = hwSwitches();
-  const shortOf = (n: string) => n.slice(5);
-  const textOf = (r: SwitchRow) => switchText(r).replace(/\bJAXE_(?=[A-Z0-9])/g, "");
+  const shortOf = (n: string) => n.slice("VICITY_".length);
+  const textOf = (r: SwitchRow) => switchText(r).replace(/\bVICITY_(?=[A-Z0-9])/g, "");
   const valOf = (env: Record<string, string>, n: string) => env[n] ?? SW_FALLBACK[n] ?? NOT_SET();
   let sel = -1;
   const rowHtml = (r: SwitchRow, i: number) => {
@@ -2391,7 +2391,7 @@ function demoTune(kind: string): TuneReport {
   const base = { target: 60, steps: 6, restoreProblems: [] as string[], file, failed: null as string | null, stopped: false };
   if (kind === "stopped") return { ...base, runs: [run(0, 41.2), run(1, 47.9)], outcome: { kept: 1, fps: 47.9, reached: false }, picks: picks(1), stopped: true };
   if (kind === "none") return { ...base, runs: [run(0, null, { endedEarly: true, secs: 131 }), run(1, null, { world: false, secs: 420 })], outcome: { kept: null, fps: null, reached: false }, picks: [] };
-  if (kind === "failed") return { ...base, runs: [run(0, 52.4)], outcome: { kept: 0, fps: 52.4, reached: false }, picks: picks(0), failed: "Windows did not let jaxe.exe start (Access is denied.). If a security prompt or your antivirus asked about jaxe.exe, allow it, then press Play again.", restoreProblems: ["D:\\Games\\ViCity\\bin\\winmm.dll: The process cannot access the file because it is being used by another process."] }; // i18n-ignore: made-up data of the dev preview
+  if (kind === "failed") return { ...base, runs: [run(0, 52.4)], outcome: { kept: 0, fps: 52.4, reached: false }, picks: picks(0), failed: "Windows did not let vicity-engine.exe start (Access is denied.). If a security prompt or your antivirus asked about vicity-engine.exe, allow it, then press Play again.", restoreProblems: ["D:\\Games\\ViCity\\bin\\winmm.dll: The process cannot access the file because it is being used by another process."] }; // i18n-ignore: made-up data of the dev preview
   return { ...base, runs: [run(0, 44.8), run(1, 53.1), run(2, 61.7)], outcome: { kept: 2, fps: 61.7, reached: true }, picks: picks(2) };
 }
 
@@ -2434,7 +2434,7 @@ function shell() {
   $("#w-min").onclick = () => !demo && getCurrentWindow().minimize();
   $("#w-max").onclick = () => !demo && getCurrentWindow().toggleMaximize();
   $("#w-close").onclick = async () => {
-    // Closing ends a compile that runs (else jaxe.exe would go on with no window): asked first.
+    // Closing ends a compile that runs (else vicity-engine.exe would go on with no window): asked first.
     if (compiling && !(await ask(t("ui.win.compile_ask"), { title: "ViCity", kind: "warning" }).catch(() => false))) return;
     if (updStep && !(await ask(t("ui.win.update_ask"), { title: "ViCity", kind: "warning" }).catch(() => false))) return;
     // Closing stops Tune first: its game closes and everything is put back, then the launcher closes.
@@ -2883,7 +2883,7 @@ async function crashCheck() {
         buttons: [{ id: "no", label: t("ui.crash.not_now") }, { id: "yes", label: t("ui.crash.amd_on"), kind: "acc" }],
       });
       if (a === "yes") {
-        set("CrashFix", "On (all AMD cards)"); // i18n-ignore: a value jaxe.ini keeps
+        set("CrashFix", "On (all AMD cards)"); // i18n-ignore: a value vicity.ini keeps
         render();
         toast(t("ui.crash.amd_done"));
       }

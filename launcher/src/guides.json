@@ -13,7 +13,7 @@
       "rows": 7
     },
     {
-      "id": "jaxe",
+      "id": "vicity",
       "rows": 7
     },
     {
@@ -23,167 +23,167 @@
   ],
   "switches": [
     {
-      "name": "JAXE_FRAME_RATE",
+      "name": "VICITY_FRAME_RATE",
       "example": "60"
     },
     {
-      "name": "JAXE_RESOLUTION",
+      "name": "VICITY_RESOLUTION",
       "example": "2560x1440"
     },
     {
-      "name": "JAXE_UPSCALER",
+      "name": "VICITY_UPSCALER",
       "example": "fsr"
     },
     {
-      "name": "JAXE_UPSCALER_SCALE",
+      "name": "VICITY_UPSCALER_SCALE",
       "example": "0.6667"
     },
     {
-      "name": "JAXE_FSR_VERSION",
+      "name": "VICITY_FSR_VERSION",
       "example": "3.1"
     },
     {
-      "name": "JAXE_FRAME_GENERATION",
+      "name": "VICITY_FRAME_GENERATION",
       "example": "2x"
     },
     {
-      "name": "JAXE_FRAME_GENERATOR",
+      "name": "VICITY_FRAME_GENERATOR",
       "example": "fsr"
     },
     {
-      "name": "JAXE_FSR_FG_VERSION",
+      "name": "VICITY_FSR_FG_VERSION",
       "example": "3.1"
     },
     {
-      "name": "JAXE_XESS_FG",
+      "name": "VICITY_XESS_FG",
       "example": "2"
     },
     {
-      "name": "JAXE_ANTILAG2",
+      "name": "VICITY_ANTILAG2",
       "example": "1"
     },
     {
-      "name": "JAXE_REFLEX",
+      "name": "VICITY_REFLEX",
       "example": "off"
     },
     {
-      "name": "JAXE_EVEN_PACING",
+      "name": "VICITY_EVEN_PACING",
       "example": "1"
     },
     {
-      "name": "JAXE_DISPLAY_MODE",
+      "name": "VICITY_DISPLAY_MODE",
       "example": "borderless"
     },
     {
-      "name": "JAXE_BORDERLESS",
+      "name": "VICITY_BORDERLESS",
       "example": "1"
     },
     {
-      "name": "JAXE_BORDERLESS_SHORT",
+      "name": "VICITY_BORDERLESS_SHORT",
       "example": "1"
     },
     {
-      "name": "JAXE_NO_TEARING",
+      "name": "VICITY_NO_TEARING",
       "example": "1"
     },
     {
-      "name": "JAXE_CONTROLS",
+      "name": "VICITY_CONTROLS",
       "example": "mnk"
     },
     {
-      "name": "JAXE_MNK",
+      "name": "VICITY_MNK",
       "example": "0"
     },
     {
-      "name": "JAXE_PROMPTS",
+      "name": "VICITY_PROMPTS",
       "example": "keys"
     },
     {
-      "name": "JAXE_FIRST_PERSON",
+      "name": "VICITY_FIRST_PERSON",
       "example": "on"
     },
     {
-      "name": "JAXE_HDR",
+      "name": "VICITY_HDR",
       "example": "1"
     },
     {
-      "name": "JAXE_HDR_PAPER_WHITE",
+      "name": "VICITY_HDR_PAPER_WHITE",
       "example": "200"
     },
     {
-      "name": "JAXE_STREAM_AUTO",
+      "name": "VICITY_STREAM_AUTO",
       "example": "1"
     },
     {
-      "name": "JAXE_STREAM_FLOOR_MB",
+      "name": "VICITY_STREAM_FLOOR_MB",
       "example": "3600"
     },
     {
-      "name": "JAXE_CARD_BUDGET_MB",
+      "name": "VICITY_CARD_BUDGET_MB",
       "example": "7000"
     },
     {
-      "name": "JAXE_SHADER_OPT",
+      "name": "VICITY_SHADER_OPT",
       "example": "200959"
     },
     {
-      "name": "JAXE_FEED_DIRECT",
+      "name": "VICITY_FEED_DIRECT",
       "example": "1"
     },
     {
-      "name": "JAXE_PIPELINE_SMOOTH",
+      "name": "VICITY_PIPELINE_SMOOTH",
       "example": "1"
     },
     {
-      "name": "JAXE_PRELOAD_THREADS",
+      "name": "VICITY_PRELOAD_THREADS",
       "example": "medium"
     },
     {
-      "name": "JAXE_LOAD_RESET",
+      "name": "VICITY_LOAD_RESET",
       "example": "0"
     },
     {
-      "name": "JAXE_HEAP_FIRST_LANE",
+      "name": "VICITY_HEAP_FIRST_LANE",
       "example": "1"
     },
     {
-      "name": "JAXE_MESH_COUNTS",
+      "name": "VICITY_MESH_COUNTS",
       "example": "exact"
     },
     {
-      "name": "JAXE_OWNED_SLAB",
+      "name": "VICITY_OWNED_SLAB",
       "example": "0"
     },
     {
-      "name": "JAXE_D3D12_DRED",
+      "name": "VICITY_D3D12_DRED",
       "example": "1"
     },
     {
-      "name": "JAXE_PERF_OVERLAY",
+      "name": "VICITY_PERF_OVERLAY",
       "example": "1"
     },
     {
-      "name": "JAXE_NO_MODS",
+      "name": "VICITY_NO_MODS",
       "example": "1"
     },
     {
-      "name": "JAXE_OWNED_ADDONS",
+      "name": "VICITY_OWNED_ADDONS",
       "example": "0"
     },
     {
-      "name": "JAXE_COOP",
+      "name": "VICITY_COOP",
       "example": "standby"
     },
     {
-      "name": "JAXE_VIGNETTE",
+      "name": "VICITY_VIGNETTE",
       "example": "on"
     },
     {
-      "name": "JAXE_DOF",
+      "name": "VICITY_DOF",
       "example": "on"
     },
     {
-      "name": "JAXE_THEME",
+      "name": "VICITY_THEME",
       "example": "red"
     }
   ]

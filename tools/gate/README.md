@@ -11,27 +11,27 @@ tools\gate\gate.ps1 -Install D:\games\vicity -Scenario spin -DryRun   # what it 
 There are two parts:
 
 - `tools\gate\gate.ps1` drives a run: it puts the scenario's save in, starts the game through the install's own
-  `jaxe.ps1 -NoGui`, presses through the menus, runs the scenario's segments, stops the game and puts the install
+  `vicity.ps1 -NoGui`, presses through the menus, runs the scenario's segments, stops the game and puts the install
   back as it was.
-- `tools\jaxe-gate` (Rust, no dependencies, its own workspace) reads the run's log and judges it
-  (`jaxe-gate report`), and compares runs of two builds (`jaxe-gate compare`). `gate.ps1` builds it before each run.
+- `tools\vicity-gate` (Rust, no dependencies, its own workspace) reads the run's log and judges it
+  (`vicity-gate report`), and compares runs of two builds (`vicity-gate compare`). `gate.ps1` builds it before each run.
 
 The engine is not changed: the driver reads the layer's log as it grows and plays the pad through
-`JAXE_INPUT_LIVE`, so a build of upstream's can be measured the same way.
+`VICITY_INPUT_LIVE`, so a build of upstream's can be measured the same way.
 
 ## What a run needs
 
-- An install whose `jaxe.ps1` is this tree's `release\jaxe.ps1` (it has the hook gate runs use,
-  `VICITY_GATE_SETTINGS`), started once so that `jaxe.ini` names the game folder.
+- An install whose `vicity.ps1` is this tree's `release\vicity.ps1` (it has the hook gate runs use,
+  `VICITY_GATE_SETTINGS`), started once so that `vicity.ini` names the game folder.
 - No game running. Nobody touching a controller. Mouse and keyboard are free: see "Working while it runs".
-- `cargo`, the first time (to build `tools\jaxe-gate`), or `-Reporter <jaxe-gate.exe>`.
+- `cargo`, the first time (to build `tools\vicity-gate`), or `-Reporter <vicity-gate.exe>`.
 
 ## What a run leaves alone
 
-The run's settings are the install's `jaxe.ini` with the run's own on top, given to the launcher in a file for
-this start only: `jaxe.ini` is not written. A copy of the player's save is set aside and checked before the run
+The run's settings are the install's `vicity.ini` with the run's own on top, given to the launcher in a file for
+this start only: `vicity.ini` is not written. A copy of the player's save is set aside and checked before the run
 changes anything (`data\<title>\saves.gate-keep`), and put back over the run's save after it. With `-Exe`, the
-install's `bin\jaxe.exe` is kept the same way (`jaxe.exe.gate-keep`). The game's settings file is copied and
+install's `bin\vicity-engine.exe` is kept the same way (`vicity-engine.exe.gate-keep`). The game's settings file is copied and
 restored. The launcher's rolling save backup is skipped for gate runs.
 
 A run that died (the PC stopped, the gate was killed) leaves its save in place and the copy beside it. The next
@@ -45,13 +45,13 @@ game then opens with its warnings and boxes to tick, which the gate cannot answe
 A run with world steps turns the mod menu on, and the launcher then puts VISE's files into `bin\`; they stay
 until the next start with the mod menu off.
 
-Everything of a run goes to its own folder under `%LOCALAPPDATA%\vicity\jaxe-gate` (`-Out`), never into a source tree:
+Everything of a run goes to its own folder under `%LOCALAPPDATA%\vicity\vicity-gate` (`-Out`), never into a source tree:
 
 | File | |
 | --- | --- |
 | `report.txt` | the verdict and numbers |
 | `summary.json` | the same for programs (`vicity-gate-summary/1`) |
-| `jaxe.log` | the layer's log, then the gate's own lines |
+| `vicity.log` | the layer's log, then the gate's own lines |
 | `settings.txt` | every setting the launcher gave the run |
 | `gate-lines.txt` | the gate's lines, written as the run goes |
 | `frames\` | pictures the layer saved: one right before each segment's clock starts, and the frames whose number is a power of two |
@@ -81,7 +81,7 @@ CPU and GPU time from the game: for numbers to compare, leave the PC alone or ex
 
 ## Pictures
 
-The layer saves a frame as a PNG right before each segment's clock starts (`frames\`, through `JAXE_CAPTURE`),
+The layer saves a frame as a PNG right before each segment's clock starts (`frames\`, through `VICITY_CAPTURE`),
 so that a run shows where it was and in what light; the gate's line `picture asked at ... for segment ...` says
 which is which (the frame saved next after that moment). A saved frame is shown without frame generation and read
 back from the card, which costs that frame some time: the segment's picture is taken outside the measurement for
@@ -93,7 +93,7 @@ building.
 ## By the second
 
 The log's frame lines come every five seconds. The gate also turns on the layer's performance log
-(`JAXE_PERF_LOG=1`, `logs\perf-<time>.csv`), which has a row a second with the second's rate, the times between
+(`VICITY_PERF_LOG=1`, `logs\perf-<time>.csv`), which has a row a second with the second's rate, the times between
 its presents (median, 95th and 99th percentile, the longest), the CPU the process took with its busiest threads,
 and memory. The report tells them for gameplay and for each segment (`per second ...` lines, `per_second` in
 `summary.json`): the 5th and 1st percentile and the lowest of the seconds' rates, the seconds with a frame over
@@ -105,17 +105,17 @@ segment's first second is left out, so a minute has 59 or 60 rows, and a segment
 for its percentiles to mean much.
 
 The layer writes that log in every build from this tree on; an older build (`-Exe`) writes none and the report
-leaves those lines out. `-More @{ JAXE_PERF_LOG = '0' }` turns it off. With it on, the layer samples its threads
+leaves those lines out. `-More @{ VICITY_PERF_LOG = '0' }` turns it off. With it on, the layer samples its threads
 and the memory once a second, which a game started by hand does not do; what that costs has not been measured.
 
-`JAXE_PERF_LOG` is among the settings `compare` checks. A run from before the gate turned it on compared with one
-from after differs in it as well as in what is being compared: give `--intended` both (`build,JAXE_PERF_LOG`).
+`VICITY_PERF_LOG` is among the settings `compare` checks. A run from before the gate turned it on compared with one
+from after differs in it as well as in what is being compared: give `--intended` both (`build,VICITY_PERF_LOG`).
 
 ## The leaderboards' figures
 
 Benchmark leaderboards report frames, not seconds. From the performance log the report gives them too (`board`
 lines, `board` in `summary.json`), defined as the benchmark the leaderboards take its numbers from (VIctory-xmem's
-`bench_stats.txt`; `tools\jaxe-gate\src\board.rs`):
+`bench_stats.txt`; `tools\vicity-gate\src\board.rs`):
 
 | Figure | |
 | --- | --- |
@@ -143,12 +143,12 @@ percentiles`, and the lows are a ceiling and the counts over 50 and 100 ms a flo
 the longest frame, the memory and the frame time per draw are the same either way. `compare` compares the
 figures only when every run had its frames the same way.
 
-A performance log of a run by hand gives them alone: `jaxe-gate perf <logs\perf-....csv>` takes the whole log,
+A performance log of a run by hand gives them alone: `vicity-gate perf <logs\perf-....csv>` takes the whole log,
 `--mark 1` the rows between the first Ctrl+F3 and the second (`--json <out>` writes them as JSON).
 
 ## Recording a route
 
-The layer writes down what a person does on the pad during a run (`JAXE_INPUT_RECORD`, set by the gate):
+The layer writes down what a person does on the pad during a run (`VICITY_INPUT_RECORD`, set by the gate):
 buttons as they go down and up, sticks and triggers as they move, each with its moment. Two uses:
 
 - A run nobody should have touched says so when somebody did: the report has the note `a person used the pad
@@ -174,8 +174,8 @@ A scenario is a text file in `tools\gate\scenarios` (`-Scenario <name>`) or anyw
 ```
 name city
 save progress-70            # a preset in the install's saves\presets, or a zip or folder
-set FrameGen=Off            # a launcher setting (jaxe.ini's name) for this run
-env JAXE_PERF_LOG=1         # a switch for this run
+set FrameGen=Off            # a launcher setting (vicity.ini's name) for this run
+env VICITY_PERF_LOG=1         # a switch for this run
 menu press A every 3        # what gets through the menus (this is the default)
 warmup 10                   # seconds in the world before the first segment
 
@@ -191,7 +191,7 @@ settle 10                   # seconds after the world step, before the segment's
 A `time` or `weather` before the first segment holds for every segment that names none of its own, so that
 every segment of a scenario is measured in the same light.
 
-Pad steps are the layer's (`crates\jaxe-hle\src\modules\gameinput\script.rs`): `press <button> [<ms>]`,
+Pad steps are the layer's (`crates\vicity-hle\src\modules\gameinput\script.rs`): `press <button> [<ms>]`,
 `down <button>`, `up <button>`, `stick <l|r> <x> <y>`, `trigger <l|r> <v>`, in small letters. The pad is put back at rest when a
 segment ends. Without a `save`, the run plays the save in place (a copy is set aside first and put back after). Without a scenario, the run is one
 segment of `-Seconds`.
@@ -216,7 +216,7 @@ rain does not. The natives' signatures are the ones VISE's own examples use for 
 
 A `time` stops the game's clock where it is set; a `weather` without a `time` stops it where it is. The layer's
 weather fix lets a held weather go after two minutes of the clock running in free roam
-(`apps\jaxe\src\weather.rs`), so a weather held with the clock running would be gone in the third minute of a
+(`apps\vicity\src\weather.rs`), so a weather held with the clock running would be gone in the third minute of a
 long segment. The script says whether it saw the clock stopped (`world step confirmed: ... (clock held)`). Not seen
 in the game yet: the stopping for a weather alone, and that answer.
 
@@ -257,7 +257,7 @@ one have to be chosen in the game.
 
 ### One option against another in one run
 
-Not possible with this layer: its `JAXE_*` switches are read once, when the game starts or when what they shape is
+Not possible with this layer: its `VICITY_*` switches are read once, when the game starts or when what they shape is
 made (most are kept in a `OnceLock` or `LazyLock` at their first use; others decide how a device, a heap or a
 pipeline is made), and nothing changes them while the game runs. A switch that took effect between two phases of
 one run would need its every use made to read it anew, and what it made already (pipelines, heaps) made again.
@@ -274,7 +274,7 @@ or judged. Otherwise PASS, with fps (median, the 5th percentile, the lowest line
 The report also lists what the layer's WARN and ERROR lines say, alike ones once with their count and the time
 of the first (in `summary.json`, `messages`: up to 64 kinds of each level). They do not change the verdict.
 
-A log of a run made by hand can be judged too: `jaxe-gate report <logs\run-....log.err> --allow-unrequested-exit --min-play-s 60` (without `--min-play-s` it asks for 300 seconds of play).
+A log of a run made by hand can be judged too: `vicity-gate report <logs\run-....log.err> --allow-unrequested-exit --min-play-s 60` (without `--min-play-s` it asks for 300 seconds of play).
 
 ## Comparing two builds
 
@@ -284,10 +284,10 @@ on both. (Not seen in the game yet: `-Exe` and `compare` are tested on a made-up
 ```powershell
 foreach ($i in 1..3) {
     tools\gate\gate.ps1 -Install D:\games\vicity -Scenario spin -Label "a$i"
-    tools\gate\gate.ps1 -Install D:\games\vicity -Scenario spin -Label "b$i" -Exe D:\builds\b\jaxe.exe
+    tools\gate\gate.ps1 -Install D:\games\vicity -Scenario spin -Label "b$i" -Exe D:\builds\b\vicity-engine.exe
 }
-$g = "$env:LOCALAPPDATA\vicity\jaxe-gate"
-tools\jaxe-gate\target\release\jaxe-gate.exe compare `
+$g = "$env:LOCALAPPDATA\vicity\vicity-gate"
+tools\vicity-gate\target\release\vicity-gate.exe compare `
     (Get-Item $g\*-a1\summary.json) (Get-Item $g\*-b1\summary.json) `
     (Get-Item $g\*-a2\summary.json) (Get-Item $g\*-b2\summary.json) `
     (Get-Item $g\*-a3\summary.json) (Get-Item $g\*-b3\summary.json) --intended build

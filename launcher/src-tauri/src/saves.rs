@@ -163,7 +163,8 @@ fn is_slot_dir(name: &str) -> bool {
 /// Open folder shows) holds them; only its `saves` are the saves.
 fn beside_saves(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
-    n == "backups" || n == "auto-backups" || n.contains(".vicity-")
+    // (`.jaxe-`: set aside by a launcher from before the rename to ViCity.)
+    n == "backups" || n == "auto-backups" || n.contains(".vicity-") || n.contains(".jaxe-")
 }
 
 /// The save folders (`SARC0003~...`, `Player~...`) under `dir`, a few levels
@@ -552,7 +553,7 @@ pub fn load_preset(root: &Path, title_id: &str, file: &str) -> R<(usize, Option<
     import_noted(root, title_id, &presets_dir(root).join(file), NOTE_PRESET)
 }
 
-/// Saves found in another install (Import Save with another install's jaxe.exe).
+/// Saves found in another install (Import Save with another install's vicity-engine.exe).
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Other {
@@ -564,7 +565,7 @@ pub struct Other {
 }
 
 /// The data folder of this title in the install `picked` names (its folder, or a file in it such as its
-/// `bin\jaxe.exe`): `<folder>\data\<id>`, the one above it, or `%LOCALAPPDATA%\jaxe\data\<id>` (`local`), the first
+/// `bin\vicity-engine.exe`): `<folder>\data\<id>`, the one above it, or `%LOCALAPPDATA%\vicity\data\<id>` (`local`), the first
 /// with saves that is not this install's own (as `Import-SaveFrom` looks).
 fn other_data(root: &Path, title_id: &str, picked: &Path, local: Option<&Path>) -> Option<PathBuf> {
     let base = if picked.is_file() {
@@ -578,6 +579,8 @@ fn other_data(root: &Path, title_id: &str, picked: &Path, local: Option<&Path>) 
         cands.push(up.join("data").join(title_id));
     }
     if let Some(l) = local {
+        cands.push(l.join("vicity").join("data").join(title_id));
+        // Its name before the rename to ViCity (an older install's, or one not moved yet).
         cands.push(l.join("jaxe").join("data").join(title_id));
     }
     cands.into_iter().find(|c| {
@@ -603,7 +606,7 @@ fn other_in(root: &Path, title_id: &str, picked: &Path, local: Option<&Path>) ->
     })
 }
 
-/// Import Save from another install (`Import-SaveFrom` with a jaxe.exe): its saves (and the game's storage, when
+/// Import Save from another install (`Import-SaveFrom` with a vicity-engine.exe): its saves (and the game's storage, when
 /// it has some) in place of this install's, which are kept as a backup first. `expect` is the folder the window
 /// showed: another one found now is refused. The folder the saves came from.
 pub fn import_other(root: &Path, title_id: &str, picked: &Path, expect: &str) -> R<String> {
@@ -1006,12 +1009,12 @@ mod tests {
         fs::create_dir_all(data.join("storage")).unwrap();
         fs::write(data.join("storage").join("theirs"), b"1").unwrap();
         fs::create_dir_all(other.join("bin")).unwrap();
-        fs::write(other.join("bin").join("jaxe.exe"), b"MZ").unwrap();
+        fs::write(other.join("bin").join("vicity-engine.exe"), b"MZ").unwrap();
         let local = t.join("local");
-        // The install's folder, its jaxe.exe in bin\ and its bin\ folder all name it.
+        // The install's folder, its vicity-engine.exe in bin\ and its bin\ folder all name it.
         for picked in [
             other.clone(),
-            other.join("bin").join("jaxe.exe"),
+            other.join("bin").join("vicity-engine.exe"),
             other.join("bin"),
         ] {
             let o = other_in(&root, tid, &picked, Some(&local)).unwrap();
@@ -1058,8 +1061,8 @@ mod tests {
         // The other install is only read.
         assert!(data.join("storage").join("theirs").is_file());
         assert_eq!(slots_in(&data.join("saves"))[0].title, "Theirs");
-        // The fallback under %LOCALAPPDATA%\jaxe when the picked folder has none.
-        let shared = local.join("jaxe").join("data").join(tid);
+        // The fallback under %LOCALAPPDATA%\vicity when the picked folder has none.
+        let shared = local.join("vicity").join("data").join(tid);
         put(
             &shared.join("saves"),
             "SARC0009",

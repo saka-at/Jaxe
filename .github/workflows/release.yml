@@ -6,7 +6,7 @@
 #     git push origin v2026.12.10.1
 # The workflow builds the engine and the launcher, assembles the package (tools/package/package.ps1: version.txt,
 # the third-party files at pinned, hash-checked versions, the check that no game or player data is in it), runs the
-# launcher's updater code over the zip, and publishes the release with jaxe-v<version>.zip and SHA256SUMS.txt (what
+# launcher's updater code over the zip, and publishes the release with vicity-v<version>.zip and SHA256SUMS.txt (what
 # the launcher's updater installs), GitHub's generated notes and how to install.
 #
 # By hand: Actions > Release > Run workflow, with a version. "draft" (on by default) makes a draft release to look
@@ -52,8 +52,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
-  # Names the planned jaxe -> vicity rename changes (tools/package/package.ps1 has its own block of them).
-  PACKAGE_PREFIX: jaxe-v
+  # The names of the package and its launcher (tools/package/package.ps1 has its own block of them).
+  PACKAGE_PREFIX: vicity-v
   LAUNCHER_EXE: vicity.exe
 
 jobs:
@@ -160,13 +160,13 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
       # After the cache step: restoring a cache whose key is not this run's own (a changed Cargo.lock) first clears
       # target of everything cargo did not put there, the downloads folder with it.
-      - name: Shader compiler (pinned dxc, for apps/jaxe/build.rs)
+      - name: Shader compiler (pinned dxc, for apps/vicity/build.rs)
         shell: pwsh
         run: |
           $dxc = ./tools/package/package.ps1 -FetchDxc
           "DXC=$dxc" >> $env:GITHUB_ENV
       - name: Build the engine (release, fat LTO)
-        run: cargo build --release -p jaxe --locked
+        run: cargo build --release -p vicity --locked
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10.34.10
@@ -272,7 +272,9 @@ jobs:
           `Get-FileHash @ZIP@`).
 
           Already have ViCity? **Check updates** in the launcher installs this version and keeps your settings, saves
-          and mods.
+          and mods. An install from before the rename to ViCity (with `jaxe.ps1` and `bin\jaxe.exe`) finds no update
+          by itself: unpack the zip over that install once and start **@LAUNCHER@**. It takes over `jaxe.ini`, the
+          shader cache and the other files under `%LOCALAPPDATA%\jaxe`, removes the old engine and keeps `jaxe.ps1` as a script that starts `vicity.ps1`.
 
           EOF
           sed -i -e "s/@ZIP@/$zip/g" -e "s/@LAUNCHER@/$LAUNCHER_EXE/g" notes.md

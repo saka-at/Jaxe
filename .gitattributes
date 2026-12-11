@@ -1,6 +1,10 @@
 # The translated shader cache hashes these sources verbatim.
 # Keep cache keys stable across Git checkout settings.
-crates/jaxe-shader/src/**/*.rs text eol=lf
-crates/jaxe-gpu/src/shader_cache.rs text eol=lf
-# Frozen upstream translator sources for the shader cache key (crates/jaxe-shader/src/key_sources.rs): bytes as they are.
-crates/jaxe-shader/key-sources/** -text
+crates/vicity-shader/src/**/*.rs text eol=lf
+crates/vicity-gpu/src/shader_cache.rs text eol=lf
+# Frozen upstream translator sources for the shader cache key (crates/vicity-shader/src/key_sources.rs): bytes as they are.
+crates/vicity-shader/key-sources/** -text
+# shader_cache.rs as the key took it before the rename to ViCity (crates/vicity-gpu/src/shader_cache_key.rs): bytes as they are.
+crates/vicity-gpu/key-sources/** -text
+# bcpack.rs and bcpack/avx2.rs as the DirectStorage store's identity took them before the rename (crates/vicity-formats/src/bcpack_key.rs).
+crates/vicity-formats/key-sources/** -text

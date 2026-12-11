@@ -5,14 +5,14 @@
 .DESCRIPTION
     Run from anywhere, after the two builds (from the repository's folder):
 
-        cargo build --release -p jaxe                         # target\release\jaxe.exe, target\shader-replace
+        cargo build --release -p vicity                         # target\release\vicity-engine.exe, target\shader-replace
         cd launcher; pnpm install; pnpm tauri build --no-bundle   # launcher\src-tauri\target\release\vicity.exe
 
         powershell -File tools\package\package.ps1 -Version 2026.12.10.1
 
     It writes into target\package (or -Out):
-      jaxe-v<version>\      the package's files, as an install has them
-      jaxe-v<version>.zip   the same files at the zip's top (what the launcher's updater installs)
+      vicity-v<version>\      the package's files, as an install has them
+      vicity-v<version>.zip   the same files at the zip's top (what the launcher's updater installs)
       SHA256SUMS.txt        the zip's SHA-256 (the updater installs nothing without it)
 
     What goes in: the engine and its replacement shaders, the launcher, the classic launcher script, OptiScaler
@@ -25,7 +25,7 @@
     that is not on the package's list is in it (saves, data, caches, logs, settings, dumps, captures).
 
     -FetchDxc only fetches the pinned shader compiler (dxc) and writes the path of dxc.exe, for the DXC variable
-    of a build (apps\jaxe\build.rs): the same compiler on every machine that builds a package.
+    of a build (apps\vicity\build.rs): the same compiler on every machine that builds a package.
 
     Windows PowerShell 5.1 or PowerShell 7.
 #>
@@ -35,7 +35,7 @@ param(
     [string]$Version,
     # Where the package, its zip and SHA256SUMS.txt are written. Default: target\package.
     [string]$Out,
-    # The engine's build. Default: target\release\jaxe.exe.
+    # The engine's build. Default: target\release\vicity-engine.exe.
     [string]$Engine,
     # The compiled replacement shaders. Default: target\shader-replace.
     [string]$ShaderReplace,
@@ -52,20 +52,24 @@ Set-StrictMode -Version 2.0
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 
-# ---------- names (all in one place: the planned jaxe -> vicity rename changes them here) ----------
+# ---------- names (all in one place; the old names an install may still have are in update.rs and game.rs) ----------
 
 # The engine's program, in bin\.
-$EngineExe = 'jaxe.exe'
+$EngineExe = 'vicity-engine.exe'
 # The launcher's program, at the package's top (update.rs LAUNCHER).
 $LauncherExe = 'vicity.exe'
 # The launcher's build output (its [[bin]] name in launcher\src-tauri\Cargo.toml).
 $LauncherBuild = 'vicity.exe'
 # The classic launcher's script: the updater takes the folder that holds it as the package's root (update.rs
 # package_root), and the launcher finds its install by it (game.rs find_root).
-$ClassicScript = 'jaxe.ps1'
-$ClassicIcon = 'jaxe.ico'
+$ClassicScript = 'vicity.ps1'
+$ClassicIcon = 'vicity.ico'
+# The classic launcher's script before the rename to ViCity, shipped as a script that starts vicity.ps1: unpacked over
+# an install from before the rename, every shortcut, pin and 'jaxe Launcher.cmd' of it starts the new launcher at once
+# (which then takes the rest over). Its text is OLD_SCRIPT_TEXT in launcher\src-tauri\src\names.rs, byte for byte.
+$OldScript = 'jaxe.ps1'
 # The zip's name: <prefix><version>.zip (update.rs PACKAGE_PREFIX).
-$PackagePrefix = 'jaxe-v'
+$PackagePrefix = 'vicity-v'
 # The checksum file published beside the zip (update.rs SUMS).
 $SumsFile = 'SHA256SUMS.txt'
 $NoticesFile = 'THIRD-PARTY-NOTICES.txt'
@@ -78,7 +82,7 @@ $NoticesFile = 'THIRD-PARTY-NOTICES.txt'
 $Parts = @(
     [ordered]@{
         Name = 'Direct3D 12 Agility SDK runtime'; By = 'Microsoft'; Version = '1.620.2'
-        Why = 'bin\D3D12: the D3D12 runtime jaxe.exe asks for (apps\jaxe\src\agility.rs); without it no device is made'
+        Why = 'bin\D3D12: the D3D12 runtime vicity-engine.exe asks for (apps\vicity\src\agility.rs); without it no device is made'
         Licence = 'Microsoft DirectX licence (licenses\DirectX-AgilitySDK-LICENSE.txt); the files are on the package''s own list of distributable files'
         Downloads = @(
             [ordered]@{
@@ -95,7 +99,7 @@ $Parts = @(
     },
     [ordered]@{
         Name = 'AMD FidelityFX SDK runtime (FSR upscaling and frame generation)'; By = 'AMD'; Version = 'FidelityFX SDK v2.4.0 (loader 2.3.0, upscaler 4.1.2, frame generation 4.0.2)'
-        Why = 'bin\fsr: loaded through JAXE_FSR_PATH (crates\jaxe-gpu\src\ffx.rs); OptiScaler uses them too'
+        Why = 'bin\fsr: loaded through VICITY_FSR_PATH (crates\vicity-gpu\src\ffx.rs); OptiScaler uses them too'
         Licence = 'AMD FidelityFX SDK licence: binary redistribution allowed, with its notice (licenses\FidelityFX-SDK-license.md)'
         # The SDK's signed binaries, in its repository at the commit of tag v2.4.0 (Kits/FidelityFX/signedbin).
         Downloads = @(
@@ -123,7 +127,7 @@ $Parts = @(
     },
     [ordered]@{
         Name = 'SDL3'; By = 'the SDL project'; Version = '3.4.20'
-        Why = 'bin\SDL3.dll: host game pads (crates\jaxe-hle\src\modules\gameinput\sdl.rs)'
+        Why = 'bin\SDL3.dll: host game pads (crates\vicity-hle\src\modules\gameinput\sdl.rs)'
         Licence = 'zlib licence (licenses\SDL3-LICENSE.txt)'
         Downloads = @(
             [ordered]@{
@@ -138,7 +142,7 @@ $Parts = @(
     },
     [ordered]@{
         Name = 'Microsoft Visual C++ runtime'; By = 'Microsoft'; Version = '14.50.35719 (Visual Studio 2026, Microsoft.VC145.CRT)'
-        Why = 'bin\: jaxe.exe and the FidelityFX files import msvcp140.dll, vcruntime140.dll and vcruntime140_1.dll; beside jaxe.exe a PC without the Visual C++ Redistributable runs it too'
+        Why = 'bin\: vicity-engine.exe and the FidelityFX files import msvcp140.dll, vcruntime140.dll and vcruntime140_1.dll; beside vicity-engine.exe a PC without the Visual C++ Redistributable runs it too'
         Licence = 'Visual Studio "Distributable Code" (app-local copies of the VC\Redist files are allowed); see licenses\VC-Runtime-NOTICE.txt'
         # Visual Studio's own package of the redistributable files (Microsoft.VC.14.50.18.0.CRT.Redist.X64.base),
         # as Visual Studio 2026's channel manifest lists it with this SHA-256.
@@ -182,14 +186,14 @@ $Dxc = [ordered]@{
 
 # ---------- what the package may hold ----------
 
-# Its top: nothing else. bin\: nothing else. Everything a player makes (jaxe.ini, data, saves, mods, cache, logs,
+# Its top: nothing else. bin\: nothing else. Everything a player makes (vicity.ini, data, saves, mods, cache, logs,
 # bindings.ini, the shader pack) and everything the launcher downloads at Play (VISE, sixm, DLSS, XeSS, ANR,
 # ultrawide) stays out.
-$AllowedTop = @($LauncherExe, $ClassicScript, $ClassicIcon, 'LICENSE', 'version.txt', $NoticesFile, 'bin', 'optiscaler', 'licenses')
+$AllowedTop = @($LauncherExe, $ClassicScript, $OldScript, $ClassicIcon, 'LICENSE', 'version.txt', $NoticesFile, 'bin', 'optiscaler', 'licenses')
 $AllowedBin = @($EngineExe, 'SDL3.dll', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'D3D12', 'fsr', 'shader-replace')
 # Never anywhere in it, whatever the lists above say: game data, player data, logs, dumps, captures, source markers.
-$ForbiddenNames = @('saves', 'data', 'cache', 'cache-pack', 'logs', 'mods', 'hashes.txt', 'jaxe.ini', 'bindings.ini',
-    'winpos.json', 'profiles.json', '.jaxe-root', '.vicity-update', 'MicrosoftGame.Config', 'e', 'vise', 'vise-scripts',
+$ForbiddenNames = @('saves', 'data', 'cache', 'cache-pack', 'logs', 'mods', 'hashes.txt', 'vicity.ini', 'jaxe.ini', 'bindings.ini',
+    'winpos.json', 'profiles.json', '.vicity-root', '.jaxe-root', '.vicity-update', 'MicrosoftGame.Config', 'e', 'vise', 'vise-scripts',
     'sixm', 'dlss', 'xess', 'ultrawide', 'plugins', 'profiles', 'scripts')
 $ForbiddenExtensions = @('.log', '.dmp', '.mdmp', '.jxcap', '.pdb', '.part', '.tmp', '.rpf', '.xvd', '.xvc', '.msixvc', '.bk2', '.ini.bak')
 # OptiScaler's own folder keeps its layout (release\optiscaler: plugins\ is MFG Unlocker), so the name rules for
@@ -270,9 +274,9 @@ if (-not $Out) { $Out = Join-Path $Repo 'target\package' }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path -LiteralPath $Out).Path
 foreach ($p in $Engine, $Launcher) { if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "Not built: $p" } }
-if (-not (Test-Path -LiteralPath $ShaderReplace -PathType Container)) { throw "Not built: $ShaderReplace (cargo build --release -p jaxe writes it)" }
+if (-not (Test-Path -LiteralPath $ShaderReplace -PathType Container)) { throw "Not built: $ShaderReplace (cargo build --release -p vicity writes it)" }
 
-# A build with the diagnostics feature compiles the shaders with its defines (apps\jaxe\build.rs): not for players.
+# A build with the diagnostics feature compiles the shaders with its defines (apps\vicity\build.rs): not for players.
 $stamp = "$ShaderReplace.defines"
 if ((Test-Path -LiteralPath $stamp) -and (Get-Content -LiteralPath $stamp | Where-Object { $_.Trim() })) {
     throw "The replacement shaders in $ShaderReplace were compiled for a diagnostics build (${stamp}: $((Get-Content -LiteralPath $stamp) -join ', ')). Build without features."
@@ -295,6 +299,11 @@ function Copy-To([string]$from, [string]$rel) {
 # From the repository.
 Copy-To (Join-Path $Repo "release\$ClassicScript") $ClassicScript
 Copy-To (Join-Path $Repo "release\$ClassicIcon") $ClassicIcon
+$namesRs = [IO.File]::ReadAllText((Join-Path $Repo 'launcher\src-tauri\src\names.rs'))
+$m = [regex]::Match($namesRs, 'pub const OLD_SCRIPT_TEXT: &str = "((?:[^"\\]|\\.)*)"')
+if (-not $m.Success) { throw "launcher\src-tauri\src\names.rs has no OLD_SCRIPT_TEXT" }
+$OldScriptText = $m.Groups[1].Value.Replace('\r', "`r").Replace('\n', "`n")
+[IO.File]::WriteAllText((Join-Path $pkg $OldScript), $OldScriptText, (New-Object Text.ASCIIEncoding))
 Copy-To (Join-Path $Repo 'LICENSE') 'LICENSE'
 $opti = Join-Path $Repo 'release\optiscaler'
 foreach ($f in Get-ChildItem -LiteralPath $opti -Recurse -File) {
@@ -362,7 +371,7 @@ foreach ($part in $Parts) {
     }
 }
 [IO.File]::WriteAllText((Join-Path $pkg $NoticesFile), ($notice.ToString() -replace "`r?`n", "`r`n"), (New-Object Text.UTF8Encoding $false))
-# The version as the launchers read it (game.rs version, jaxe.ps1): the numbers alone, no line end.
+# The version as the launchers read it (game.rs version, vicity.ps1): the numbers alone, no line end.
 [IO.File]::WriteAllText((Join-Path $pkg 'version.txt'), $Version, (New-Object Text.ASCIIEncoding))
 
 # ---------- the check: only what belongs in a package ----------
@@ -387,7 +396,8 @@ function Test-Package([string]$dir) {
         if ($i.Name -match '[\x00-\x1f<>:"|?*~]' -or $i.Name -match '[. ]$') { $bad.Add("$rel (a name the updater refuses)") }
         if (-not $i.PSIsContainer -and $i.Length -gt $MaxFile) { $bad.Add("$rel ($([math]::Round($i.Length / 1MB)) MB: larger than any file of a package)") }
     }
-    foreach ($need in @($LauncherExe, $ClassicScript, 'version.txt', 'LICENSE', "bin\$EngineExe", 'bin\D3D12\D3D12Core.dll', 'bin\fsr\amd_fidelityfx_loader_dx12.dll', 'bin\shader-replace')) {
+    if ([IO.File]::ReadAllText((Join-Path $dir $OldScript)) -cne $OldScriptText) { $bad.Add("$OldScript (not OLD_SCRIPT_TEXT of names.rs)") }
+    foreach ($need in @($LauncherExe, $ClassicScript, $OldScript, 'version.txt', 'LICENSE', "bin\$EngineExe", 'bin\D3D12\D3D12Core.dll', 'bin\fsr\amd_fidelityfx_loader_dx12.dll', 'bin\shader-replace')) {
         if (-not (Test-Path -LiteralPath (Join-Path $dir $need))) { $bad.Add("$need is missing") }
     }
     if ($bad.Count) { throw "The package has what it must not have, or misses what it needs:`n  $($bad -join "`n  ")" }

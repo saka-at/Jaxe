@@ -181,7 +181,7 @@ pub fn find_dir_with(dir: &Path, file: &str) -> Option<PathBuf> {
 }
 
 /// Takes Windows' "from the internet" mark off every file under `dir`
-/// (`Unblock-File`): a marked jaxe.exe asks before it starts.
+/// (`Unblock-File`): a marked vicity-engine.exe asks before it starts.
 pub fn unblock(dir: &Path) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     for e in rd.flatten() {

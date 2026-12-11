@@ -1,8 +1,8 @@
-//! Crash reports, feedback and log zips: `jaxe.ps1`'s reports, sent to the
+//! Crash reports, feedback and log zips: `vicity.ps1`'s reports, sent to the
 //! same relay (`tools\report-relay`) in the same form, so the relay and its
 //! channel see no difference between the two launchers.
 //!
-//! What leaves the PC: this PC's parts, jaxe's version, the crash's headline,
+//! What leaves the PC: this PC's parts, ViCity's version, the crash's headline,
 //! the user's words and (when asked for) the newest logs and settings, with the
 //! Windows user name, the PC's name and IPv4 addresses taken out.
 
@@ -18,11 +18,19 @@ use crate::fetch::R;
 use crate::hardware::Hardware;
 use crate::i18n::tr;
 
-/// The relay; `JAXE_REPORT_URL` points the launcher at another (a test relay).
+/// The relay; `VICITY_REPORT_URL` points the launcher at another (a test relay). (Its address is the Cloudflare
+/// account's, named before the rename to ViCity; it stays.)
 const REPORT_URL: &str = "https://vicity-report-relay.jaxe-reports.workers.dev/v1/report";
 
+/// The name the launcher gives the relay (its User-Agent, `<name>/<version>`), and the tester key's header.
+/// STILL THE NAMES FROM BEFORE THE RENAME TO VICITY, on purpose: the relay as deployed takes only these. The relay
+/// in `tools/report-relay` takes both; once it is deployed, these two lines switch to `vicity-launcher` and
+/// `X-ViCity-Tester` (and `vicity.ps1` `$RelayClient` / `$RelayTesterHeader` with them).
+const RELAY_CLIENT: &str = "jaxe-launcher";
+const RELAY_TESTER_HEADER: &str = "X-Jaxe-Tester";
+
 fn report_url() -> String {
-    std::env::var("JAXE_REPORT_URL")
+    std::env::var("VICITY_REPORT_URL")
         .ok()
         .filter(|u| !u.trim().is_empty())
         .unwrap_or_else(|| REPORT_URL.to_owned())
@@ -425,7 +433,7 @@ fn agent(version: &str) -> ureq::Agent {
         .timeout_global(Some(Duration::from_secs(25)))
         .http_status_as_error(false)
         // The relay only takes the launcher's own name with a version.
-        .user_agent(format!("jaxe-launcher/{version}"))
+        .user_agent(format!("{RELAY_CLIENT}/{version}"))
         .build()
         .new_agent()
 }
@@ -493,7 +501,7 @@ pub fn send(ctx: &Ctx, kind: &str, message: &str, with_logs: bool) -> Sent {
         }
     }
     let boundary = format!(
-        "jaxe{:032x}",
+        "vicity{:032x}",
         SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos())
@@ -523,7 +531,7 @@ pub fn send(ctx: &Ctx, kind: &str, message: &str, with_logs: bool) -> Sent {
     );
     let key = ctx.tester_key.trim();
     if !key.is_empty() {
-        req = req.header("X-Jaxe-Tester", key);
+        req = req.header(RELAY_TESTER_HEADER, key);
     }
     let Ok(mut resp) = req.send(&body[..]) else {
         return out;
@@ -598,7 +606,7 @@ pub fn save_logs(root: &Path, title_id: Option<&str>) -> R<PathBuf> {
     let zip =
         bundle(root, title_id, 0, &Scrub::from_env())?.ok_or_else(|| tr!("reports.no_logs"))?;
     let dir = desktop();
-    let dest = dir.join(format!("jaxe-logs-{}.zip", crate::start::stamp()));
+    let dest = dir.join(format!("vicity-logs-{}.zip", crate::start::stamp()));
     fs::write(&dest, zip).map_err(|e| format!("{}: {e}", dest.display()))?;
     Ok(dest)
 }
@@ -709,7 +717,7 @@ mod tests {
         );
     }
 
-    /// The same signatures `jaxe.ps1` makes (worked out with its own PowerShell), so the relay counts one crash
+    /// The same signatures `vicity.ps1` makes (worked out with its own PowerShell), so the relay counts one crash
     /// from both launchers together.
     #[test]
     fn signature_as_the_classic_launcher() {
@@ -718,6 +726,7 @@ mod tests {
             "3323e60c2ea444de"
         );
         assert_eq!(
+            // (A crate's name from before the rename to ViCity: the value was worked out for this text.)
             signature_of("panicked at 0x00007FF6A1B2C3D4 in jaxe_gpu"),
             "b24f25038e61fe88"
         );
@@ -737,7 +746,7 @@ mod tests {
         assert!(relay_name("run-20261210-101010.log.err"));
         assert!(relay_name("settings-20261210-101010.txt"));
         assert!(relay_name("crashes.log"));
-        assert!(!relay_name("jaxe-logs.zip"));
+        assert!(!relay_name("vicity-logs.zip"));
         assert!(!relay_name("résumé.log"));
     }
 
@@ -794,16 +803,16 @@ mod tests {
     #[test]
     fn session_watch_and_memory_lines_are_no_crash() {
         let lines = [
-            "2026-12-10T10:01:00.0Z  INFO jaxe_gpu::sessionwatch: session watch: minute 12: in the world 58.2 fps, \
+            "2026-12-10T10:01:00.0Z  INFO vicity_gpu::sessionwatch: session watch: minute 12: in the world 58.2 fps, \
              9.4 ms a frame waiting for the GPU (best minute so far 61.0 fps, 8.8 ms); MB, with the change since the \
              last line: card in use 7310 (+212), card budget 7650, on the card in no pool of the layer's 905 (+4), \
              streamed textures 2950 (+180), alias pool, shared 1210, process commit 14820 (+260), system commit 21950 (+300)",
-            "2026-12-10T10:02:00.0Z  WARN jaxe_gpu::sessionwatch: session watch: frames wait for the GPU 48.0 ms in \
+            "2026-12-10T10:02:00.0Z  WARN vicity_gpu::sessionwatch: session watch: frames wait for the GPU 48.0 ms in \
              the world this minute, 5 times the best minute's (8.8 ms): 14.1 fps against 61.0. If it stays, also in a \
              menu, the system has likely moved memory of the layer's off the card (the card's memory in use at its \
              budget); starting the game again undoes it. changed since minute 12, the last near the best, MB: \
              streamed textures +310 (now 3260)",
-            "2026-12-10T10:02:00.1Z  INFO jaxe_gpu::shadow: memory: process 9105 MB private and resident; host \
+            "2026-12-10T10:02:00.1Z  INFO vicity_gpu::shadow: memory: process 9105 MB private and resident; host \
              copies of title memory 6340 alive 1144 MB; objects waiting for one to finish 3; process commit 14820 MB; \
              system commit 21950 of 32511 MB",
         ];
@@ -830,7 +839,7 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
-    /// Against a relay at `JAXE_REPORT_URL` (a local stand-in): `cargo test sends -- --ignored`.
+    /// Against a relay at `VICITY_REPORT_URL` (a local stand-in): `cargo test sends -- --ignored`.
     #[test]
     #[ignore]
     fn sends_to_the_relay_in_its_form() {

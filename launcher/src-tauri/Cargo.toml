@@ -27,6 +27,8 @@ zip = { version = "4", default-features = false, features = ["deflate-flate2-zli
 sha2 = "0.11"
 
 [target.'cfg(windows)'.dependencies]
+# The engine's `renamed` (the player's folder taken over from its old name), included by path.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl"] }
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dxgi",

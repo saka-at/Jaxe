@@ -699,7 +699,7 @@ pub fn paging_entries() -> Option<Vec<String>> {
     None
 }
 
-/// The driver key of the card named `gpu` (the display class's subkey whose DriverDesc is its name, as `jaxe.ps1`
+/// The driver key of the card named `gpu` (the display class's subkey whose DriverDesc is its name, as `vicity.ps1`
 /// finds the card's memory).
 #[cfg(windows)]
 fn driver(gpu: &str) -> Option<Driver> {

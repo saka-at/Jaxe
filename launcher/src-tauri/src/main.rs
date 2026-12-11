@@ -1,5 +1,5 @@
-//! ViCity launcher: a window over the install's `jaxe.ini` that prepares and
-//! starts the game itself (`start`, a port of `jaxe.ps1`'s Play).
+//! ViCity launcher: a window over the install's `vicity.ini` that prepares and
+//! starts the game itself (`start`, a port of `vicity.ps1`'s Play).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -10,12 +10,21 @@ mod hardware;
 mod i18n;
 mod launch;
 mod mods;
+mod names;
 mod pcsetup;
+/// The player's folder under its old name (`%LOCALAPPDATA%\jaxe`) taken over: the engine's own rule.
+#[allow(dead_code)]
+#[path = "../../../crates/vicity-core/src/renamed.rs"]
+mod renamed;
 mod reports;
 mod saves;
 mod settings;
 mod shaders;
 mod start;
+/// `JAXE_<NAME>` (a switch's name before the rename to ViCity) as `VICITY_<NAME>`: the engine's own rule.
+#[allow(dead_code)]
+#[path = "../../../crates/vicity-core/src/switches.rs"]
+mod switches;
 mod tools;
 mod tune;
 mod update;
@@ -96,17 +105,17 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 
 impl App {
-    /// The install, if `jaxe.ps1` is there (else every action that needs it
+    /// The install, if `vicity.ps1` is there (else every action that needs it
     /// says so).
     fn install(&self) -> Reply<&Path> {
         match &self.root {
-            Some(r) if r.join("jaxe.ps1").is_file() => Ok(r),
-            Some(r) => Err(tr!("main.no_jaxe_ps1", path = r.display())),
+            Some(r) if r.join("vicity.ps1").is_file() => Ok(r),
+            Some(r) => Err(tr!("main.no_vicity_ps1", path = r.display())),
             None => Err(tr!("main.no_install")),
         }
     }
     fn ini(&self) -> Reply<PathBuf> {
-        Ok(self.install()?.join("jaxe.ini"))
+        Ok(self.install()?.join("vicity.ini"))
     }
 }
 
@@ -130,8 +139,8 @@ struct Boot {
 
 #[tauri::command]
 fn boot(app: State<'_, App>) -> Boot {
-    // An older install's settings: the one-time changes jaxe.ps1 makes at its first start, made and saved now.
-    // Best effort: a file that cannot be written (read-only, a protected folder) still opens; jaxe.ps1 then
+    // An older install's settings: the one-time changes vicity.ps1 makes at its first start, made and saved now.
+    // Best effort: a file that cannot be written (read-only, a protected folder) still opens; vicity.ps1 then
     // makes the changes itself, and saving a pick shows the write error.
     if tune_quiet(&app)
         && let (Ok(ini), Ok(_lock)) = (app.ini(), app.io.lock())
@@ -157,7 +166,7 @@ fn boot_of(app: &App) -> Boot {
     };
     let mut settings: BTreeMap<String, String> = BTreeMap::new();
     if root_ok {
-        if let Ok(entries) = settings::load(&root.join("jaxe.ini")) {
+        if let Ok(entries) = settings::load(&root.join("vicity.ini")) {
             settings.extend(entries);
         }
         // No game folder saved: the one the classic launcher finds by itself.
@@ -185,7 +194,7 @@ fn boot_of(app: &App) -> Boot {
     }
 }
 
-/// Saves `values` over the settings file. A file `jaxe.ps1` has never
+/// Saves `values` over the settings file. A file `vicity.ps1` has never
 /// written gets `SmoothOnce=4`, else its first start would treat the picks as
 /// an old install's and put several back to defaults.
 #[tauri::command]
@@ -284,7 +293,7 @@ async fn play(
         app.preparing.store(false, Ordering::SeqCst);
         return Err(tr!("main.play.fetching"));
     }
-    // Shaders being compiled: jaxe.exe already runs (and Restart would end the compile).
+    // Shaders being compiled: vicity-engine.exe already runs (and Restart would end the compile).
     if app.compiling.load(Ordering::SeqCst) {
         app.preparing.store(false, Ordering::SeqCst);
         return Err(tr!("main.play.compiling"));
@@ -346,7 +355,7 @@ async fn play(
     .map_err(err)?
 }
 
-/// "compiling" (the shader compile runs), "running" (jaxe.exe is there), "preparing" (Play still prepares) or
+/// "compiling" (the shader compile runs), "running" (vicity-engine.exe is there), "preparing" (Play still prepares) or
 /// "idle".
 #[tauri::command]
 fn status(app: State<'_, App>) -> &'static str {
@@ -439,8 +448,9 @@ async fn cache_info(dir: String) -> game::CacheInfo {
 
 /// The saved settings with their defaults, and the game's title id (from the saved or found game folder).
 fn saved(root: &Path) -> (launch::Settings, Option<String>) {
-    let s =
-        launch::Settings::from_entries(&settings::load(&root.join("jaxe.ini")).unwrap_or_default());
+    let s = launch::Settings::from_entries(
+        &settings::load(&root.join("vicity.ini")).unwrap_or_default(),
+    );
     let dir = if s.get("GameDir").trim().is_empty() {
         game::guess_game_dir(root)
     } else {
@@ -467,7 +477,7 @@ fn crash_check_now(app: &App) -> Option<reports::Crash> {
     }
     let root = app.install().ok()?;
     let (s, tid) = saved(root);
-    let ini = root.join("jaxe.ini");
+    let ini = root.join("vicity.ini");
     reports::check(root, &tid?, s.get("CrashSeen"), &|stamp| {
         if let Ok(_lock) = app.io.lock() {
             let _ = settings::save(
@@ -498,7 +508,7 @@ async fn send_report(
         let ctx = reports::Ctx {
             root: &root,
             title_id,
-            // The version jaxe.ps1 reports (its fallbacks included), so both launchers name an install alike.
+            // The version vicity.ps1 reports (its fallbacks included), so both launchers name an install alike.
             version: game::release_version(&root),
             hw: &app.hardware,
             profile: s.get("Profile").to_owned(),
@@ -841,7 +851,7 @@ async fn update_go_back(handle: AppHandle) -> Reply<()> {
 /// The mods folders change only with the game closed (it loads the mods as it starts, and holds them while it
 /// runs), and not while Play prepares (it puts multiplayer's files into mods\), shaders compile or an update runs.
 /// Called with `mods_io` held: Play sets `preparing` first and then looks at that lock, so one of the two waits. A
-/// compile (`jaxe.exe precompile` loads no mods) and an update (it keeps mods\) do not look at the lock.
+/// compile (`vicity-engine.exe precompile` loads no mods) and an update (it keeps mods\) do not look at the lock.
 fn mods_free(app: &App) -> Reply<()> {
     tune_free(app, app.install()?, true)?;
     if app.preparing.load(Ordering::SeqCst) {
@@ -1078,7 +1088,7 @@ async fn load_preset(handle: AppHandle, file: String) -> Reply<usize> {
     .await
 }
 
-/// What another install (its folder, or its jaxe.exe) holds for this game.
+/// What another install (its folder, or its vicity-engine.exe) holds for this game.
 #[tauri::command]
 async fn other_install(handle: AppHandle, path: String) -> Reply<saves::Other> {
     with_saves(handle, SaveUse::Look, move |r, t| {
@@ -1198,7 +1208,7 @@ async fn cache_move_plan(handle: AppHandle, picked: String) -> Reply<tools::Cach
     .map_err(err)?
 }
 
-/// Shader Cache Folder: moves the cache into `jaxe-cache` in `picked` (`cache-move-progress` says how far) and
+/// Shader Cache Folder: moves the cache into `vicity-cache` in `picked` (`cache-move-progress` says how far) and
 /// saves it as the cache folder; its new path. Not while the game runs or starts, or shaders compile.
 #[tauri::command]
 async fn cache_move(handle: AppHandle, picked: String) -> Reply<String> {
@@ -1241,7 +1251,7 @@ async fn cache_move(handle: AppHandle, picked: String) -> Reply<String> {
         tools::move_cache(&from, &to, &step)?;
         let _lock = app.io.lock().map_err(err)?;
         settings::save(
-            &root.join("jaxe.ini"),
+            &root.join("vicity.ini"),
             &BTreeMap::from([("CacheDir".to_owned(), plan.to.clone())]),
         )
         .map_err(|e| tr!("main.cache.not_saved", path = plan.to, error = e))?;
@@ -1591,10 +1601,10 @@ fn tune_cli(app: &App, root: &Path, args: &[String]) -> i32 {
                     .io
                     .lock()
                     .map_err(err)
-                    .and_then(|_l| settings::save(&root.join("jaxe.ini"), &map).map_err(err))
+                    .and_then(|_l| settings::save(&root.join("vicity.ini"), &map).map_err(err))
                 {
                     Ok(_) => println!("{}", tr!("main.tune_cli.saved")),
-                    Err(e) => eprintln!("jaxe.ini: {e}"),
+                    Err(e) => eprintln!("vicity.ini: {e}"),
                 }
             }
             println!("{}", tr!("main.tune_cli.report", file = r.file));
@@ -1614,6 +1624,8 @@ fn tune_cli(app: &App, root: &Path, args: &[String]) -> i32 {
 }
 
 fn main() {
+    // Before anything reads a variable: the old names of the launcher's own (`JAXE_REPORT_URL`) too.
+    switches::apply();
     let app = App {
         root: game::find_root(),
         hardware: hardware::detect(),
@@ -1663,10 +1675,20 @@ fn main() {
         );
         return;
     }
+    // An install from before the rename to ViCity: its settings, old programs and desktop shortcut under the new
+    // names (`names::migrate_install`), before anything reads them.
+    if let Some(root) = app.root.as_deref()
+        && names::is_install(root)
+    {
+        let m = names::migrate_install(root);
+        if m != names::Migrated::default() {
+            eprintln!("renamed: {m:?}");
+        }
+    }
     // The language the settings name, for what the launcher says from here on (the window tells it again; `--info` and
     // `--plan` above stay English, for bug reports).
     if let Ok(root) = app.install()
-        && let Ok(entries) = settings::load(&root.join("jaxe.ini"))
+        && let Ok(entries) = settings::load(&root.join("vicity.ini"))
         && let Some((_, lang)) = entries.iter().find(|(k, _)| k == "Language")
     {
         i18n::set_language(lang);
@@ -1836,7 +1858,7 @@ fn main() {
                     });
                 }
             }
-            // A compile left running with no window would hold jaxe.exe (the next launcher would see the game).
+            // A compile left running with no window would hold vicity-engine.exe (the next launcher would see the game).
             if let tauri::RunEvent::Exit = e {
                 let app = h.state::<App>();
                 shaders::stop(&app.compile, &app.stop);

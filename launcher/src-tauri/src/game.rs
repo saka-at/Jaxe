@@ -11,8 +11,9 @@ use serde::Serialize;
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// The install's folder: `VICITY_ROOT`, else the folder of this program or
-/// the nearest one above it that has `jaxe.ps1` (a build run from
-/// `launcher\src-tauri\target\...` finds the source tree's `release\`).
+/// the nearest one above it that has `vicity.ps1` (or `jaxe.ps1`, its name
+/// before the rename to ViCity: `names::is_install`); a build run from
+/// `launcher\src-tauri\target\...` finds the source tree's `release\`.
 pub fn find_root() -> Option<PathBuf> {
     if let Some(r) = std::env::var_os("VICITY_ROOT").map(PathBuf::from) {
         return Some(r);
@@ -20,7 +21,7 @@ pub fn find_root() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let mut dir = exe.parent();
     while let Some(d) = dir {
-        if d.join("jaxe.ps1").is_file() {
+        if crate::names::is_install(d) {
             return Some(d.to_path_buf());
         }
         dir = d.parent();
@@ -42,7 +43,7 @@ fn between<'a>(text: &'a str, start: &str, end: &str) -> Option<&'a str> {
 }
 
 /// The title's executable and ID from the folder's `MicrosoftGame.Config`
-/// (as `jaxe.ps1` Read-TitleInfo reads them).
+/// (as `vicity.ps1` Read-TitleInfo reads them).
 pub fn read_title(dir: &Path) -> Option<Title> {
     let text = std::fs::read_to_string(dir.join("MicrosoftGame.Config")).ok()?;
     let exe_at = text.find("<Executable")?;
@@ -66,7 +67,7 @@ pub fn guess_game_dir(root: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// The release's version as `jaxe.ps1` reads it for the shader pack's stamp
+/// The release's version as `vicity.ps1` reads it for the shader pack's stamp
 /// (`$Version`): 2026.12.09.1 shipped saying .2's files.
 pub fn release_version(root: &Path) -> String {
     match version(root).as_str() {
@@ -81,16 +82,18 @@ pub fn version(root: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// The shared shader cache (`%LOCALAPPDATA%\jaxe\cache`) unless the settings
-/// moved it (`CacheDir`).
+/// The shared shader cache (`%LOCALAPPDATA%\vicity\cache`, taken over from
+/// `%LOCALAPPDATA%\jaxe\cache` by the engine's rule, `renamed`) unless the
+/// settings moved it (`CacheDir`).
 pub fn cache_dir(setting: &str) -> PathBuf {
     if !setting.trim().is_empty() {
         return PathBuf::from(setting.trim());
     }
     let local = std::env::var_os("LOCALAPPDATA")
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    local.join("jaxe").join("cache")
+    crate::renamed::user_item(&local, "cache")
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -154,7 +157,8 @@ pub fn message(title: &str, text: &str) {
 #[cfg(not(windows))]
 pub fn message(_title: &str, _text: &str) {}
 
-/// The process ids of every running `jaxe.exe`.
+/// The process ids of every running `vicity-engine.exe` (or `jaxe.exe`, an
+/// older install's: `names::is_engine_exe`).
 #[cfg(windows)]
 pub fn game_pids() -> Vec<u32> {
     use windows::Win32::Foundation::CloseHandle;
@@ -179,7 +183,7 @@ pub fn game_pids() -> Vec<u32> {
                 .iter()
                 .position(|&c| c == 0)
                 .unwrap_or(e.szExeFile.len());
-            if String::from_utf16_lossy(&e.szExeFile[..len]).eq_ignore_ascii_case("jaxe.exe") {
+            if crate::names::is_engine_exe(&String::from_utf16_lossy(&e.szExeFile[..len])) {
                 pids.push(e.th32ProcessID);
             }
             ok = Process32NextW(snap, &mut e).is_ok();
@@ -194,12 +198,12 @@ pub fn game_pids() -> Vec<u32> {
     Vec::new()
 }
 
-/// Whether `jaxe.exe` runs.
+/// Whether `vicity-engine.exe` runs.
 pub fn running() -> bool {
     !game_pids().is_empty()
 }
 
-/// Ends every `jaxe.exe` (a game stuck starting, or with no window) and
+/// Ends every `vicity-engine.exe` (a game stuck starting, or with no window) and
 /// waits up to 10 seconds for them to go.
 #[cfg(windows)]
 pub fn end_game() {
