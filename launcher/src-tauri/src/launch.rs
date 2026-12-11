@@ -755,6 +755,11 @@ pub fn plan(hw: &Hardware, s: &Settings, ctx: &Ctx) -> Plan {
     if !fg.is_empty() && !is(fg, "Off") && !starts(fg, "XeSS") {
         e.set("VICITY_EVEN_PACING", "1");
     }
+    // With 24 GB of RAM or more every compute pipeline is made while loading, none in play (Jaxe v2026.12.11.1:
+    // players' 2-20 s freezes went with it); it costs RAM, so PCs with less keep the lazy preload.
+    if hw.ram_gb >= 23 {
+        e.set("VICITY_LAZY_COMPUTE", "0");
+    }
     if is(s.get("Compile"), "Smooth") {
         e.set("VICITY_PIPELINE_SMOOTH", "1");
     }
@@ -969,6 +974,24 @@ mod tests {
         for fg in ["FSR 2x", "MV 2x (experimental)", "ANR 2x (OptiScaler)"] {
             assert_eq!(pacing(fg).as_deref(), Some("1"), "{fg}");
         }
+    }
+
+    #[test]
+    fn every_compute_pipeline_while_loading_with_24_gb() {
+        let lazy = |ram: u32| {
+            plan(
+                &hw("AMD Radeon RX 9070 XT", "RDNA4", false, 16, ram, 16),
+                &settings(&[]),
+                &Ctx::default(),
+            )
+            .env
+            .get("VICITY_LAZY_COMPUTE")
+            .map(str::to_owned)
+        };
+        assert_eq!(lazy(16), None);
+        assert_eq!(lazy(22), None);
+        assert_eq!(lazy(23).as_deref(), Some("0"));
+        assert_eq!(lazy(32).as_deref(), Some("0"));
     }
 
     #[test]
