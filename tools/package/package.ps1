@@ -188,8 +188,8 @@ $Dxc = [ordered]@{
 $AllowedTop = @($LauncherExe, $ClassicScript, $ClassicIcon, 'LICENSE', 'version.txt', $NoticesFile, 'bin', 'optiscaler', 'licenses')
 $AllowedBin = @($EngineExe, 'SDL3.dll', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'D3D12', 'fsr', 'shader-replace')
 # Never anywhere in it, whatever the lists above say: game data, player data, logs, dumps, captures, source markers.
-$ForbiddenNames = @('saves', 'data', 'cache', 'cache-pack', 'logs', 'mods', 'hashes.txt', 'vicity.ini', 'bindings.ini',
-    'winpos.json', 'profiles.json', '.vicity-root', '.vicity-update', 'MicrosoftGame.Config', 'e', 'vise', 'vise-scripts',
+$ForbiddenNames = @('saves', 'data', 'cache', 'cache-pack', 'logs', 'mods', 'hashes.txt', 'vicity.ini', 'jaxe.ini', 'bindings.ini',
+    'winpos.json', 'profiles.json', '.vicity-root', '.jaxe-root', '.vicity-update', 'MicrosoftGame.Config', 'e', 'vise', 'vise-scripts',
     'sixm', 'dlss', 'xess', 'ultrawide', 'plugins', 'profiles', 'scripts')
 $ForbiddenExtensions = @('.log', '.dmp', '.mdmp', '.jxcap', '.pdb', '.part', '.tmp', '.rpf', '.xvd', '.xvc', '.msixvc', '.bk2', '.ini.bak')
 # OptiScaler's own folder keeps its layout (release\optiscaler: plugins\ is MFG Unlocker), so the name rules for

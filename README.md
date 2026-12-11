@@ -220,9 +220,9 @@ An update keeps your settings, saves, mods, caches and logs.
 
 Almost everything is a setting in the launcher. For the rest, **System › Advanced switches** takes `NAME=value`
 pairs separated by `;`, for example `CAPTION=detail ; FRAME_RATE=60`. They are applied last, over every other
-setting. A name also works with `VICITY_` or `VICITY_` before it, in any letter case (`CAPTION`, `VICITY_CAPTION` and
+setting. A name also works with `JAXE_` or `VICITY_` before it, in any letter case (`CAPTION`, `JAXE_CAPTION` and
 `VICITY_CAPTION` are one switch; the later one given wins). A variable set outside the launcher (a shortcut, a
-console) needs the prefix, `VICITY_CAPTION` or `VICITY_CAPTION`: the engine reads no names without one from the
+console) needs the prefix, `JAXE_CAPTION` or `VICITY_CAPTION`: the engine reads no names without one from the
 environment, where names like `RT`, `HDR` or `DUMPS` belong to other programs too, and when both are set the `VICITY_`
 one wins. The ones asked for most:
 

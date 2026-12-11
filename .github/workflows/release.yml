@@ -272,7 +272,9 @@ jobs:
           `Get-FileHash @ZIP@`).
 
           Already have ViCity? **Check updates** in the launcher installs this version and keeps your settings, saves
-          and mods.
+          and mods. An install from before the rename to ViCity (with `jaxe.ps1` and `bin\jaxe.exe`) finds no update
+          by itself: unpack the zip over that install once and start **@LAUNCHER@**. It takes over `jaxe.ini`, the
+          shader cache and the other files under `%LOCALAPPDATA%\jaxe`, and removes the old programs.
 
           EOF
           sed -i -e "s/@ZIP@/$zip/g" -e "s/@LAUNCHER@/$LAUNCHER_EXE/g" notes.md
