@@ -239,6 +239,8 @@ let checks: SetupCheck[] | null = null;
 let gcheck: GameCheck | null | undefined;
 let gcheckGen = 0;
 /** The full check's progress while it runs. */
+/** The page `movePill` last showed (it brings a newly picked one into the rail's view; "" after a resize). */
+let pillPage = "";
 let fullCheck: VerifyProgress | null = demoState === "fullcheck" ? { done: 61e9, total: 225e9, filesDone: 23, files: 108, current: "data/world.pak" } : null; // i18n-ignore
 let fullStopping = false;
 let checksBusy = false;
@@ -3012,12 +3014,15 @@ function movePill() {
   const on = document.querySelector<HTMLElement>(".nav.on");
   const pill = document.querySelector<HTMLElement>(".pill");
   if (on && pill) pill.style.transform = `translateY(${on.offsetTop}px)`;
-  // A window too short for every page: the pages scroll above Play; the picked one is kept in view.
+  // A window too short for every page: the pages scroll above Play; a page just picked is brought into view, clear
+  // of the fade at the edges (only when the page changes: a render while the player scrolls the list leaves it).
   const navs = document.querySelector<HTMLElement>(".navs");
-  if (on && navs && navs.scrollHeight > navs.clientHeight) {
-    if (on.offsetTop < navs.scrollTop) navs.scrollTop = on.offsetTop - 4;
-    else if (on.offsetTop + on.offsetHeight > navs.scrollTop + navs.clientHeight) navs.scrollTop = on.offsetTop + on.offsetHeight - navs.clientHeight + 4;
+  if (on && navs && on.dataset.page !== pillPage && navs.scrollHeight > navs.clientHeight) {
+    const fade = 32;
+    if (on.offsetTop - fade < navs.scrollTop) navs.scrollTop = on.offsetTop - fade;
+    else if (on.offsetTop + on.offsetHeight + fade > navs.scrollTop + navs.clientHeight) navs.scrollTop = on.offsetTop + on.offsetHeight + fade - navs.clientHeight;
   }
+  pillPage = on?.dataset.page ?? "";
   navsMore();
 }
 
@@ -3823,7 +3828,7 @@ async function start() {
     else clearTimeout(tipTimer);
     if (menu && !menu.el.contains(e.target as Node) && !menu.btn.contains(e.target as Node)) closeMenu();
   });
-  window.addEventListener("resize", () => { closeMenu(); hideTip(true); movePill(); });
+  window.addEventListener("resize", () => { closeMenu(); hideTip(true); pillPage = ""; movePill(); });
   window.addEventListener("keydown", (e) => {
     if (menuKey(e)) return;
     if (e.key === "Escape") hideTip(true);

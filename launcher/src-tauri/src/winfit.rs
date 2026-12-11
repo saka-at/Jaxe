@@ -4,7 +4,7 @@
 //! below the screen's edge, so the size, the minimum and the position are brought inside the work area first. The
 //! window keeps no size or position of its own between starts, so this is all there is to correct.
 
-use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
+use tauri::{LogicalSize, PhysicalPosition, PhysicalSize, WebviewWindow};
 
 /// A rectangle in physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,11 +55,12 @@ pub fn fit(win: Rect, min: (u32, u32), work: Rect) -> Fit {
 /// [`fit`] works on the outer size (the frame's invisible resize borders included, which must fit too); the window's
 /// size and minimum are set as inner sizes, so the frame is taken off again.
 pub fn apply(window: &WebviewWindow) {
-    let Ok(Some(monitor)) = window
-        .current_monitor()
-        .or_else(|_| window.primary_monitor())
-    else {
-        return;
+    let monitor = match window.current_monitor() {
+        Ok(Some(m)) => m,
+        _ => match window.primary_monitor() {
+            Ok(Some(m)) => m,
+            _ => return,
+        },
     };
     let (Ok(pos), Ok(outer), Ok(inner)) = (
         window.outer_position(),
@@ -97,8 +98,14 @@ pub fn apply(window: &WebviewWindow) {
     let inner_of = |(w, h): (u32, u32)| {
         PhysicalSize::new(w.saturating_sub(frame.0), h.saturating_sub(frame.1))
     };
+    // The minimum in logical pixels: a physical one would stay as it is when the window moves to a screen of
+    // another scale (and be too large or too small there).
     if let Some(m) = f.min {
-        let _ = window.set_min_size(Some(inner_of(m)));
+        let m = inner_of(m);
+        let _ = window.set_min_size(Some(LogicalSize::new(
+            f64::from(m.width) / scale,
+            f64::from(m.height) / scale,
+        )));
     }
     if let Some(s) = f.size {
         let _ = window.set_size(inner_of(s));
