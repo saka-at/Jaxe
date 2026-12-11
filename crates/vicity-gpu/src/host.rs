@@ -1247,6 +1247,62 @@ static TRAIL: Mutex<std::collections::VecDeque<(u64, u32, String)>> = Mutex::new
 /// The entries kept.
 const TRAIL_MOST: usize = 96;
 
+/// The title's last moments the layer marks ([`title_event`]): when ([`now_us`]), the frames presented then, and
+/// what. Said with a removal ([`title_events_note`]): the losses of 11 December 2026 (RX 9070 XT, 0x887A0006) all
+/// came some seconds after the frame reset the layer asks for after a load, and the log alone had to be read to see it.
+static TITLE_EVENTS: Mutex<std::collections::VecDeque<(u64, u64, &'static str)>> =
+    Mutex::new(std::collections::VecDeque::new());
+/// The moments kept.
+const TITLE_EVENTS_MOST: usize = 6;
+
+/// Marks a moment of the title's (its render phases built at a loading screen's end, a frame reset asked of it):
+/// a removal says how long before it the last ones were.
+pub fn title_event(what: &'static str) {
+    let entry = (now_us(), crate::queue::presented(), what);
+    let mut events = TITLE_EVENTS.lock().unwrap_or_else(|e| e.into_inner());
+    if events.len() >= TITLE_EVENTS_MOST {
+        events.pop_front();
+    }
+    events.push_back(entry);
+}
+
+/// The title's last moments ([`title_event`]), newest first, as seconds and frames before now; empty without any.
+pub(crate) fn title_events_note() -> String {
+    let events = TITLE_EVENTS.lock().unwrap_or_else(|e| e.into_inner());
+    title_events_text(&events, now_us(), crate::queue::presented())
+}
+
+/// [`title_events_note`] of `events` at `now` ([`now_us`]) and `frame` (frames presented).
+fn title_events_text(events: &std::collections::VecDeque<(u64, u64, &'static str)>, now: u64, frame: u64) -> String {
+    if events.is_empty() {
+        return String::new();
+    }
+    let said: Vec<String> = events
+        .iter()
+        .rev()
+        .map(|&(at, presented, what)| {
+            format!(
+                "{what} {:.1} s and {} frames before",
+                now.saturating_sub(at) as f64 / 1e6,
+                frame.saturating_sub(presented)
+            )
+        })
+        .collect();
+    format!("the title's last moments: {}", said.join(", "))
+}
+
+#[cfg(test)]
+#[test]
+fn title_events_say_the_newest_first() {
+    let events: std::collections::VecDeque<(u64, u64, &'static str)> =
+        [(1_000_000, 100, "render phases built"), (6_000_000, 400, "frame reset")].into();
+    assert_eq!(
+        title_events_text(&events, 12_500_000, 900),
+        "the title's last moments: frame reset 6.5 s and 500 frames before, render phases built 11.5 s and 800 frames before"
+    );
+    assert_eq!(title_events_text(&std::collections::VecDeque::new(), 5, 5), "");
+}
+
 /// Microseconds since the first call.
 pub(crate) fn now_us() -> u64 {
     static EPOCH: OnceLock<std::time::Instant> = OnceLock::new();
@@ -2073,6 +2129,10 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
             let since_ms = DEVICE_MADE_AT.get().map_or(0, |at| at.elapsed().as_millis() as u64);
             if let Some(note) = start_note(STARTED.load(Ordering::Relaxed), DEVICE_MADE.get().copied(), since_ms) {
                 text.push_str(&format!("; {note}"));
+            }
+            let moments = title_events_note();
+            if !moments.is_empty() {
+                text.push_str(&format!("; {moments}"));
             }
         }
         // VICITY_SHADER_OPT bit 4096: whether the programs the failure names have its form.

@@ -184,8 +184,10 @@ pub fn reset_frame(why: &'static str) {
                     let now = s.opts[o].wanted;
                     REST.store(now.map_or(usize::MAX, |i| i), std::sync::atomic::Ordering::Relaxed);
                     tracing::info!(why, "settings: frame reset asked (taa toggled and put back)");
+                    vicity_gpu::title_event("frame reset asked (taa toggled)");
                     change(s, o, Some(now.map_or(0, |i| (i + 1) % n)));
                 } else {
+                    vicity_gpu::title_event("frame reset's taa put back");
                     let back = REST.load(std::sync::atomic::Ordering::Relaxed);
                     change(s, o, if back == usize::MAX { None } else { Some(back) });
                 }
@@ -201,6 +203,7 @@ static REST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::ne
 /// Test switch `VICITY_RESET_AT_S=<s>`: that many seconds after the start, the title's frame reset an F10 change of
 /// a restart-list option asks for (the renderer's resources made again), by toggling "taa" and back 2 s later.
 pub fn reset_test_thread() {
+    reset_repeat_thread();
     let Some(secs) = std::env::var("VICITY_RESET_AT_S").ok().and_then(|v| v.trim().parse::<u64>().ok()) else { return };
     let _ = std::thread::Builder::new().name("vicity reset test".into()).spawn(move || {
         std::thread::sleep(Duration::from_secs(secs));
@@ -213,9 +216,26 @@ pub fn reset_test_thread() {
                 let n = s.opts[o].def.choices.len();
                 let to = if step == 0 { Some(now.map_or(0, |i| (i + 1) % n)) } else { None };
                 tracing::info!(step, "settings: reset test toggles taa (VICITY_RESET_AT_S)");
+                vicity_gpu::title_event(if step == 0 { "frame reset asked (taa toggled)" } else { "frame reset's taa put back" });
                 change(s, o, to);
             }
             std::thread::sleep(Duration::from_secs(2));
+        }
+    });
+}
+
+/// Test switch `VICITY_RESET_EVERY_S=<s>`: the title's frame reset of a load ([`reset_frame`]: "taa" toggled and put
+/// back 2 s later) again every `s` seconds (at least 6: a reset takes 4) from `VICITY_RESET_FROM_S` seconds after the start (default
+/// 90), for stress runs of what the renderer's resources made again do to the card.
+fn reset_repeat_thread() {
+    let Some(every) = std::env::var("VICITY_RESET_EVERY_S").ok().and_then(|v| v.trim().parse::<u64>().ok()) else { return };
+    let every = every.max(6);
+    let from = std::env::var("VICITY_RESET_FROM_S").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(90);
+    let _ = std::thread::Builder::new().name("vicity reset repeat".into()).spawn(move || {
+        std::thread::sleep(Duration::from_secs(from));
+        loop {
+            reset_frame("test: again (VICITY_RESET_EVERY_S)");
+            std::thread::sleep(Duration::from_secs(every));
         }
     });
 }
