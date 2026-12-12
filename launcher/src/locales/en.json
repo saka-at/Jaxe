@@ -209,7 +209,7 @@
   "controls.vicity.1.key": "F10",
   "controls.vicity.1.does": "In-game settings and key rebinding",
   "controls.vicity.2.key": "F3",
-  "controls.vicity.2.does": "Performance panel (Full -> FPS only -> Off)",
+  "controls.vicity.2.does": "Performance panel (Compact -> Detailed -> FPS only -> Off)",
   "controls.vicity.3.key": "Shift + 2",
   "controls.vicity.3.does": "Copy the current frame (panel included) to the clipboard",
   "controls.vicity.4.key": "F7",

@@ -209,7 +209,7 @@
   "controls.vicity.1.key": "F10",
   "controls.vicity.1.does": "遊戲內設定與按鍵重綁定",
   "controls.vicity.2.key": "F3",
-  "controls.vicity.2.does": "效能面板（完整 -> 僅 FPS -> 關閉）",
+  "controls.vicity.2.does": "效能面板（精簡 -> 詳細 -> 僅 FPS -> 關閉）",
   "controls.vicity.3.key": "Shift + 2",
   "controls.vicity.3.does": "把目前畫面（含面板）複製到剪貼簿",
   "controls.vicity.4.key": "F7",

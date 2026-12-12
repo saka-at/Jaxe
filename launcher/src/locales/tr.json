@@ -209,7 +209,7 @@
   "controls.vicity.1.key": "F10",
   "controls.vicity.1.does": "Oyun içi ayarlar ve tuş atama",
   "controls.vicity.2.key": "F3",
-  "controls.vicity.2.does": "Performans paneli (Tam -> Yalnızca FPS -> Kapalı)",
+  "controls.vicity.2.does": "Performans paneli (Kompakt -> Ayrıntılı -> Yalnızca FPS -> Kapalı)",
   "controls.vicity.3.key": "Shift + 2",
   "controls.vicity.3.does": "Geçerli kareyi (panel dahil) panoya kopyala",
   "controls.vicity.4.key": "F7",

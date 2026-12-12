@@ -25,7 +25,7 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
-use crate::overlay::{Band, Panel, Row, Span, Texel, Tone};
+use crate::overlay::Texel;
 
 /// Pending screenshot request set by input polling and consumed by the next
 /// present that records onto the swap chain back buffer.
@@ -344,19 +344,19 @@ fn set_clipboard_dib(hmem: HGLOBAL) -> bool {
 }
 
 fn show_copied_note() {
-    const TEXT: &str = "Screenshot copied";
-    let panel = Panel {
-        columns: TEXT.len() as u16,
-        rows: vec![Row {
-            band: Band::Plain,
-            spans: vec![Span {
-                column: 0,
-                text: TEXT.to_owned(),
-                tone: Tone::Now,
-            }],
-        }],
+    use crate::overlay::card::{Align, Card, Item, piece, text_width, theme};
+    let t = theme();
+    let words = piece(vicity_core::i18n::text("overlay.screenshot_copied"), 15.0, crate::overlay::FontWeight::Semibold, t.ink);
+    let width = 16.0 + 24.0 + 12.0 + text_width(std::slice::from_ref(&words)) + 20.0;
+    let card = Card {
+        width,
+        height: 52.0,
+        items: vec![
+            Item::Mark { x: 16.0, y: 14.0, size: 24.0 },
+            Item::Text { x: 52.0, y: 32.0, align: Align::Left, max: 0.0, pieces: vec![words] },
+        ],
     };
-    let id = crate::overlay::show_at_top_numbered(panel);
+    let id = crate::overlay::show_card_at_top(card);
     std::thread::sleep(NOTE_DURATION);
     crate::overlay::hide_top_if(id);
 }

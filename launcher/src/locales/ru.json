@@ -209,7 +209,7 @@
   "controls.vicity.1.key": "F10",
   "controls.vicity.1.does": "Настройки игры и переназначение клавиш",
   "controls.vicity.2.key": "F3",
-  "controls.vicity.2.does": "Панель производительности (Полная -> Только FPS -> Выкл.)",
+  "controls.vicity.2.does": "Панель производительности (Компактная -> Подробная -> Только FPS -> Выкл.)",
   "controls.vicity.3.key": "Shift + 2",
   "controls.vicity.3.does": "Копировать текущий кадр (вместе с панелью) в буфер обмена",
   "controls.vicity.4.key": "F7",

@@ -209,7 +209,7 @@
   "controls.vicity.1.key": "F10",
   "controls.vicity.1.does": "ゲーム内設定とキー割り当て変更",
   "controls.vicity.2.key": "F3",
-  "controls.vicity.2.does": "パフォーマンスパネル（フル -> FPSのみ -> オフ）",
+  "controls.vicity.2.does": "パフォーマンスパネル（コンパクト -> 詳細 -> FPSのみ -> オフ）",
   "controls.vicity.3.key": "Shift + 2",
   "controls.vicity.3.does": "現在の画面（パネル込み）をクリップボードにコピー",
   "controls.vicity.4.key": "F7",

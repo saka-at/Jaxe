@@ -38,6 +38,9 @@ pub(crate) struct Figures {
     pub(crate) top: Vec<Busy>,
     /// The submitting thread ([`SUBMITTER`]), if known.
     pub(crate) submitter: Option<Busy>,
+    /// The process's share of the card's 3D engine in percent ([`super::gpuload`]): read only while the panel shows
+    /// its rows, `None` otherwise and where the system does not tell.
+    pub(crate) gpu: Option<f32>,
 }
 
 static LAST: Mutex<Option<Figures>> = Mutex::new(None);
@@ -92,11 +95,19 @@ struct Sampler {
     times: HashMap<u32, u64>,
     process: u64,
     at: Option<Instant>,
+    /// The card's counters, open while the panel shows its rows (not for the performance log alone).
+    engine: Option<super::gpuload::Engine3d>,
 }
 
 impl Sampler {
     /// The figures since the last sample (`None` at the first).
     fn sample(&mut self) -> Option<Figures> {
+        let gpu = if super::perf::sampling() {
+            self.engine.get_or_insert_with(|| super::gpuload::Engine3d::new(std::process::id())).sample()
+        } else {
+            self.engine = None;
+            None
+        };
         let now = Instant::now();
         let threads = threads();
         let process = process_time();
@@ -120,7 +131,7 @@ impl Sampler {
             .then(|| busy.iter().find(|b| b.0 == submitter_id).map(|&b| named(b)))
             .flatten();
         let processors = std::thread::available_parallelism().map_or(1, |n| n.get()) as f32;
-        Some(Figures { process: percent(process.saturating_sub(process_before)) / processors, top, submitter })
+        Some(Figures { process: percent(process.saturating_sub(process_before)) / processors, top, submitter, gpu })
     }
 }
 

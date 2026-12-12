@@ -209,7 +209,7 @@
   "controls.vicity.1.key": "F10",
   "controls.vicity.1.does": "Réglages du jeu et réassignation des touches",
   "controls.vicity.2.key": "F3",
-  "controls.vicity.2.does": "Panneau de performance (Complet -> FPS seul -> Off)",
+  "controls.vicity.2.does": "Panneau de performance (Compact -> Détaillé -> FPS seul -> Off)",
   "controls.vicity.3.key": "Shift + 2",
   "controls.vicity.3.does": "Copie l'image actuelle (panneau inclus) dans le presse-papiers",
   "controls.vicity.4.key": "F7",

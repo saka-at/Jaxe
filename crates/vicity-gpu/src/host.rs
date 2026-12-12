@@ -1699,8 +1699,9 @@ fn presents_ahead_line() {
 }
 
 /// For the frame-rate line: [`CARD_CLOCK_US`] per frame, `ms` being the
-/// frame's time. Returns the card's busy share by this count, in percent.
-fn card_clock_line(frames: f64, ms: f64) -> f64 {
+/// frame's time. Its busy share counts the time something of ours stood queued, waits at fences included: not the
+/// card's engine running (the performance panel takes the system's figure, `overlay::gpuload`).
+fn card_clock_line(frames: f64, ms: f64) {
     let [idle, behind, stood, both, graphics, compute] =
         CARD_CLOCK_US.each_ref().map(|c| c.swap(0, Ordering::Relaxed) as f64 / 1000.0 / frames);
     let busy = if ms > 0.0 { (100.0 * (1.0 - idle / ms)).clamp(0.0, 100.0) } else { 0.0 };
@@ -1713,7 +1714,6 @@ fn card_clock_line(frames: f64, ms: f64) -> f64 {
          the other queue: the graphics queue {graphics:.1} ms, the compute queue {compute:.1} ms",
         busy
     );
-    busy
 }
 
 /// Of the preparing: title memory copies (microseconds, bytes), since the
@@ -14079,7 +14079,8 @@ impl Meter {
         crate::skinstat::line(frames);
         #[cfg(feature = "diagnostics")]
         crate::nullviews::line(frames);
-        crate::overlay::perf::second(card_clock_line(frames, ms), copy_mb);
+        card_clock_line(frames, ms);
+        crate::overlay::perf::second(copy_mb);
         crate::hostmem::second();
         crate::sessionwatch::second(&mut self.session, elapsed.as_secs_f64(), fps, gpu, draws);
         crate::heapfeed::line(frames);
@@ -14898,7 +14899,7 @@ impl Host {
             }
             // The layer's panel over the frame, if one shows.
             let overlay =
-                if show_overlay { crate::overlay::record(self, list, &back, format, width, height) } else { None };
+                if show_overlay { crate::overlay::record(list, &back, format, width, height) } else { None };
             // Clipboard screenshot (Shift+2): recorded after the overlay copy so
             // any visible panel (such as the F3 performance overlay) is included.
             let shot = crate::screenshot::take()
@@ -15095,6 +15096,40 @@ static TITLE_WINDOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicU
 /// clicks) is handled by that procedure only, and a window of ours passes none of it on.
 pub fn note_title_window(hwnd: *mut std::ffi::c_void) {
     TITLE_WINDOW.store(hwnd as usize, Ordering::Release);
+    // The title registered its window class without an icon (the system's showed in the title bar, the taskbar and
+    // Alt+Tab): the class gets the program's, as our own class does. A program without one (a test) leaves it as it is.
+    let hwnd = HWND(hwnd);
+    let (large, small) = (program_icon(SM_CXICON, SM_CYICON), program_icon(SM_CXSMICON, SM_CYSMICON));
+    // SAFETY: the title's window, just made on this thread; the icons are shared ones, never destroyed.
+    unsafe {
+        if !large.is_invalid() {
+            SetClassLongPtrW(hwnd, GCLP_HICON, large.0 as isize);
+        }
+        if !small.is_invalid() {
+            SetClassLongPtrW(hwnd, GCLP_HICONSM, small.0 as isize);
+        }
+    }
+}
+
+/// The program's icon (its icon group 1, `apps/vicity/build.rs`) at the size the system asks for: the large one for
+/// Alt+Tab and the taskbar, the small one for the title bar. Null in a program without one (a test).
+fn program_icon(w: SYSTEM_METRICS_INDEX, h: SYSTEM_METRICS_INDEX) -> HICON {
+    // SAFETY: plain queries; a shared icon is owned by the system and stays for the life of the module.
+    unsafe {
+        let Ok(instance) = GetModuleHandleW(None) else {
+            return HICON::default();
+        };
+        LoadImageW(
+            Some(instance.into()),
+            PCWSTR(1 as _),
+            IMAGE_ICON,
+            GetSystemMetrics(w),
+            GetSystemMetrics(h),
+            LR_DEFAULTCOLOR | LR_SHARED,
+        )
+        .map(|image| HICON(image.0))
+        .unwrap_or_default()
+    }
 }
 
 /// [`TITLE_WINDOW`] if it is still a window, shown if the title left it hidden: the title shows its window with a
@@ -16178,6 +16213,8 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
             hInstance: instance.into(),
             lpszClassName: CLASS,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
+            hIcon: program_icon(SM_CXICON, SM_CYICON),
+            hIconSm: program_icon(SM_CXSMICON, SM_CYSMICON),
             ..Default::default()
         };
         RegisterClassExW(&class);
