@@ -84,7 +84,7 @@ $cases = New-Object System.Collections.ArrayList
 $expected = New-Object System.Collections.ArrayList
 for ($i = 0; $i -lt $Count; $i++) {
     $g = Pick $gpus
-    $hw = [pscustomobject]@{ Gpu = $g.Gpu; Gen = $g.Gen; Rtx = $g.Rtx; VramGB = (Pick @(6, 8, 10, 12, 16, 24)); RamGB = (Pick @(8, 16, 24, 32)); Threads = (Pick @(6, 8, 12, 16, 32)); Hz = (Pick @(0, 1, 59, 60, 60, 119, 120, 144, 165)) }
+    $hw = [pscustomobject]@{ Gpu = $g.Gpu; Gen = $g.Gen; Rtx = $g.Rtx; VramGB = (Pick @(6, 8, 10, 12, 16, 24)); RamGB = (Pick @(8, 16, 24, 32)); Threads = (Pick @(6, 8, 12, 16, 32)); Hz = (Pick @(0, 1, 59, 60, 60, 119, 120, 144, 165)); ModeHeight = (Pick @(0, 0, 1080, 1152, 1440, 1600, 2160)) }
     $s = [ordered]@{}; foreach ($k in $Defaults.Keys) { $s[$k] = $Defaults[$k] }
     $given = [ordered]@{}
     foreach ($k in $opts.Keys) { if ($rnd.Next(3) -ne 0) { $v = Pick $opts[$k]; $s[$k] = $v; $given[$k] = $v } }
