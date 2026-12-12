@@ -1258,6 +1258,8 @@ const TITLE_EVENTS_MOST: usize = 6;
 /// Marks a moment of the title's (its render phases built at a loading screen's end, a frame reset asked of it):
 /// a removal says how long before it the last ones were.
 pub fn title_event(what: &'static str) {
+    #[cfg(feature = "diagnostics")]
+    crate::rt::race_mark(what);
     let entry = (now_us(), crate::queue::presented(), what);
     let mut events = TITLE_EVENTS.lock().unwrap_or_else(|e| e.into_inner());
     if events.len() >= TITLE_EVENTS_MOST {
@@ -10893,6 +10895,9 @@ impl Host {
                 }
                 text.push_str(&crate::shadow::near(va));
                 text.push_str(&crate::descriptor::host::near_heaps(va));
+                // Diagnostics: the order of the structure builds and the traces of them (`crate::rt`'s `race`).
+                #[cfg(feature = "diagnostics")]
+                crate::rt::race_at_fault(va);
             }
             // The plain output: the extended one (with marker texts) came
             // back without stopped lists on this host.
@@ -13294,6 +13299,16 @@ fn say_flights(flights: &[&Flight], what: &str, noted: usize, error: bool) {
             if i < noted {
                 for note in notes.iter().take(400) {
                     say!("{what}, submission {}, list {n} command: {}", f.number, note.0.chars().take(6000).collect::<String>());
+                }
+            }
+            // The structure builds and the ray-query dispatches of the two programs of the faults after a
+            // load (`crate::rt`'s `race`), of every list.
+            #[cfg(feature = "diagnostics")]
+            for (j, note) in notes.iter().enumerate() {
+                if (i >= noted || j >= 400)
+                    && (note.0.starts_with("host ray tracing builds") || note.0.contains("3592426e3e9142d8") || note.0.contains("b58eb3ca6ee46427"))
+                {
+                    say!("{what}, submission {}, list {n} command {j}: {}", f.number, note.0.chars().take(1500).collect::<String>());
                 }
             }
         }

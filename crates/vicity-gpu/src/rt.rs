@@ -111,6 +111,11 @@ use crate::askwhy::{Ask, Who};
 use crate::host::{HostList, host, transition};
 use crate::sparse::{Class, Span, Sparse};
 
+#[cfg(feature = "diagnostics")]
+mod race;
+#[cfg(feature = "diagnostics")]
+pub(crate) use race::{at_fault as race_at_fault, mark as race_mark};
+
 /// The pool's size, `VICITY_RT_POSITIONS_MB` (MiB, 1 to 4095: a pool offset is a dword),
 /// default [`POOL_MB`]. The triangles alive are not known before a run counts them; the report
 /// says the pool's most used.
@@ -1262,6 +1267,8 @@ pub(crate) fn structure(list: &HostList, title: Option<u64>, hash: &str, view: u
             None => pool,
         };
         count(hash, P_BOUND_HOST);
+        #[cfg(feature = "diagnostics")]
+        race::trace(list, hash, view, s.gpu);
         return Some((s.gpu, array));
     }
     list.keep(&ready.empty);
@@ -3240,6 +3247,9 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     // level's instance array. Entries stay in job-index order for the cursor below.
     type InstanceTable = (ID3D12Resource, Arc<Holds>, Arc<Vec<Arc<Range>>>);
     let mut tables: Vec<(usize, InstanceTable)> = Vec::new();
+    // Diagnostics: each top level's bottom levels named and the table it was recorded with (`race`).
+    #[cfg(feature = "diagnostics")]
+    let mut race_tops: HashMap<usize, (Arc<Vec<u64>>, Arc<Live>)> = HashMap::new();
     for (k, job) in jobs.iter_mut().enumerate() {
         // (an empty top level has its array too: a list recorded while it was empty binds it, and
         // may run after a build with instances)
@@ -3270,6 +3280,8 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
         l.hold(Box::new(array.clone()));
         #[cfg(feature = "diagnostics")]
         count_instances(&job.described, table, offsets);
+        #[cfg(feature = "diagnostics")]
+        race_tops.insert(k, (Arc::new(race::named(&job.described, table)), live.clone()));
         let array_gpu = ready.copies.gpu + array.at;
         // SAFETY: an open list, live buffers.
         unsafe {
@@ -3304,6 +3316,13 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
         unsafe { l.list.ResourceBarrier(&barriers) };
         for w in &written {
             l.keep(w);
+        }
+        // Diagnostics: a large top level's instance descriptions as its build will read them.
+        #[cfg(feature = "diagnostics")]
+        for (k, (out, ..)) in &tables {
+            if let Some((_, live)) = race_tops.get(k) {
+                race::read_back(l, out, jobs[*k].count, jobs[*k].dest, &jobs[*k].described, live.clone());
+            }
         }
     }
     // The builds.
@@ -3511,6 +3530,17 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                 at,
             ));
             shapes.push(Shape { top: job.top, dest: (gpu, size.max(1)), scratch: scratch_bytes });
+            #[cfg(feature = "diagnostics")]
+            race::build(
+                l,
+                gpu,
+                job.top,
+                if job.top { job.count } else { job.geometries.len() as u32 },
+                flags,
+                scratch_bytes.map_or(0, |s| s.0),
+                instance_descs,
+                race_tops.get(&k).map(|t| t.0.clone()),
+            );
             let counter = match (rehydrate, job.top, updating) {
                 (true, ..) => C_REHYDRATES,
                 (_, true, _) => C_TOPS,
@@ -3598,6 +3628,15 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     }
     crate::cardzones::own(l, "layer: ray-tracing structure builds");
     MOST_BUILDS.fetch_max(descs.len() as u64, Ordering::Relaxed);
+    #[cfg(feature = "diagnostics")]
+    l.note_op(|| {
+        let some: Vec<String> = shapes
+            .iter()
+            .take(24)
+            .map(|s| format!("{} {:#x}+{:#x} scratch {:x?}", if s.top { "top" } else { "bottom" }, s.dest.0, s.dest.1, s.scratch))
+            .collect();
+        format!("host ray tracing builds (frame {}, {} builds): {}", crate::frame::current(), shapes.len(), some.join("; "))
+    });
     let serial = build_barriers();
     // SAFETY: an open list; the structures, scratch and inputs live while the list holds
     // them; the geometry descriptions live through the calls.
