@@ -346,6 +346,19 @@ ViCity is a fork of [Jaxe](https://github.com/JaxeMaster/Jaxe) and stands on its
 improvements were ported from other projects of the same family, named in the code where they are used: larp and
 larp-amd, Darner, DropItLikeItsHot, vodka and VIctory-xmem.
 
+Ported from Jaxe after the fork, with the people Jaxe's release notes and pull requests name for them:
+
+- The shader rules by hash against GPU timeouts (`crates/vicity-shader/src/emit/by_hash/code.rs`, Jaxe v2026.12.10.1),
+  which Jaxe took from **DexterZoo**'s hotfixes; the settings file's save retry (Jaxe v2026.12.10.1's F10 work, also
+  thanks to DexterZoo).
+- The rounded `v_rcp_f32` and the wave32 lane mask of `v_mbcnt` against 4x4 squares and dithering in glass (Jaxe pull
+  request #30 by **DAIIZIK**, itself a port from larp), in the shader translator's `emit/lower.rs`.
+- The camera turn clamp kept by default (Jaxe v2026.12.10.1).
+- From Jaxe v2026.12.11.1: compute pipelines made by the workers, not in play; the F3 panel asking FSR for its version
+  once; the controller after F10 closes (a community fix, Jaxe's notes say); a queued DirectStorage read holding its
+  file and the depth twin's copy range clamped (both from a community fork Jaxe's notes do not name); laptop core placement; XeSS frame
+  generation counted only once its swap chain is Intel's; no even pacing with XeSS frame generation.
+
 Licensed under the **GNU General Public License v3.0 or later** (see [LICENSE](LICENSE)); this is a modified version
 of GPL-3.0 code. Parts from others keep their own licences:
 

@@ -63,7 +63,7 @@
   --ink: #f5f3f8;
   --sub: #c4bed0;
   --dim: #9890a8;
-  --faint: #6f6882;
+  --faint: #8a839e; /* 4.5:1 on a card: small text in it stays readable */
   --on-acc: #14101a;
   --good: #5edbab;
   --amber: #ffbd5c;
@@ -139,22 +139,33 @@ p { text-wrap: pretty; }
 /* ---- rail ------------------------------------------------------------------- */
 
 .rail { display: flex; flex-direction: column; padding: 12px 16px 18px; min-height: 0; }
-.navs { position: relative; display: flex; flex-direction: column; gap: 4px; }
+/* The rail: the pages above, Play pinned at the foot. Play and what is above it never shrink; when the window is too
+   short for both (a high display scale, a long language), the pages scroll in their own area instead of Play being
+   cut off at the window's edge. The padding keeps the focus ring inside the scroll area. */
+.navs {
+  position: relative; display: flex; flex-direction: column; gap: 4px; flex: 0 1 auto; min-height: 0;
+  margin: -4px -6px 0; padding: 4px 6px; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  scroll-padding-block: 32px; /* a row reached with Tab stops clear of the fade below */
+}
+/* when they scroll: a fade at the edge with more pages past it */
+.navs.more { --fb: 28px; }
+.navs.above { --ft: 28px; }
+.navs:is(.more, .above) { -webkit-mask: linear-gradient(180deg, transparent, #000 var(--ft, 0px), #000 calc(100% - var(--fb, 0px)), transparent); mask: linear-gradient(180deg, transparent, #000 var(--ft, 0px), #000 calc(100% - var(--fb, 0px)), transparent); }
 .pill {
-  position: absolute; left: 0; right: 0; top: 0; height: 44px; border-radius: 14px; pointer-events: none;
+  position: absolute; left: 6px; right: 6px; top: 0; height: 44px; border-radius: 14px; pointer-events: none;
   background: rgba(255, 255, 255, 0.065); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
   transition: transform 0.5s var(--spring);
 }
 .still .pill { transition: none; }
-.nav { position: relative; display: flex; align-items: center; gap: 14px; height: 44px; padding: 0 14px; border-radius: 14px; color: var(--dim); font-weight: 500; transition: color 0.2s; }
+.nav { position: relative; display: flex; flex-shrink: 0; align-items: center; gap: 14px; height: 44px; padding: 0 14px; border-radius: 14px; color: var(--dim); font-weight: 500; transition: color 0.2s; }
 .nav:hover { color: var(--ink); }
 .nav.on { color: var(--ink); }
 .nav svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: color 0.2s; }
 .nav.on svg { color: var(--acc); }
-.grow { flex: 1; min-height: 16px; }
+.grow { flex: 1 0 10px; }
 
 /* Play lives here, on every page */
-.launch { display: flex; flex-direction: column; gap: 12px; }
+.launch { display: flex; flex-direction: column; gap: 12px; flex-shrink: 0; }
 /* above Play: the community's buttons and the build's version (one row when the window is short) */
 .side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .clinks { display: flex; flex-direction: column; gap: 8px; }
@@ -178,7 +189,15 @@ p { text-wrap: pretty; }
 .ver button:disabled { opacity: 0.45; }
 .ver button svg { display: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .ver button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-@media (max-height: 679px) {
+/* A window under 760 pixels tall: the pages' rows a little lower and the community's buttons on one line each; under
+   640 the buttons are icons in one row with the version. (Below what even that fits, the pages scroll, see .navs.) */
+@media (max-height: 759px) {
+  .nav, .pill { height: 38px; }
+  .navs { gap: 2px; }
+  .clink { height: 42px; }
+  .clink small { display: none; }
+}
+@media (max-height: 639px) {
   .side { flex-direction: row; align-items: center; gap: 6px; }
   .clinks { flex-direction: row; gap: 6px; }
   .clink { width: 34px; height: 38px; padding: 0; justify-content: center; border-radius: 12px; }
@@ -235,8 +254,8 @@ p { text-wrap: pretty; }
 
 main { position: relative; overflow-y: auto; overflow-x: hidden; min-height: 0; padding: 12px 28px 32px 12px; scrollbar-gutter: stable; }
 main::-webkit-scrollbar { width: 10px; }
-main::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.07); border-radius: 10px; border: 3px solid transparent; background-clip: content-box; }
-main::-webkit-scrollbar-thumb:hover { background-color: rgba(255, 255, 255, 0.14); }
+main::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: 10px; border: 3px solid transparent; background-clip: content-box; }
+main::-webkit-scrollbar-thumb:hover { background-color: rgba(255, 255, 255, 0.24); }
 .page { display: flex; flex-direction: column; gap: 16px; max-width: 1080px; }
 
 .enter .reveal { animation: rise 0.75s var(--ease) both; animation-delay: calc(var(--i, 0) * 60ms + 30ms); }
@@ -327,7 +346,7 @@ h2 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.005em; }
 
 .game .name { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .game .path { margin-top: 2px; font-size: 12.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
-.btns { display: flex; gap: 8px; margin-top: 16px; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 /* Recommended for this PC: the setting, now -> proposed, and why in one line. */
 .rec { display: flex; flex-direction: column; gap: 10px; }
 .rec-row { display: grid; grid-template-columns: minmax(120px, 0.8fr) 1.2fr; column-gap: 16px; font-size: 13.5px; }
@@ -595,7 +614,7 @@ input.text::placeholder { color: var(--faint); }
 .notes { max-height: 220px; overflow-y: auto; margin-top: 4px; padding: 12px 14px; border-radius: 12px; background: var(--well); border: 1px solid var(--edge); font-size: 12.5px; color: var(--sub); user-select: text; }
 .notes p { margin: 0 0 4px; overflow-wrap: anywhere; }
 .notes::-webkit-scrollbar { width: 8px; }
-.notes::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.08); border-radius: 8px; }
+.notes::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: 8px; }
 .upd .bg-h { margin-top: 16px; }
 .upd .btns { align-items: center; flex-wrap: wrap; }
 .warnline { color: var(--amber); margin-top: 10px; }
@@ -642,8 +661,6 @@ input.text::placeholder { color: var(--faint); }
 .modal .warnbox { padding: 10px 12px; border-radius: 12px; font-size: 12.5px; color: var(--ink); background: color-mix(in srgb, var(--amber) 10%, transparent); border: 1px solid color-mix(in srgb, var(--amber) 35%, transparent); }
 .modal .check { display: flex; margin: 8px 0; }
 .modal ul.changes .hash { margin-top: 2px; }
-/* Eight pages in the rail: on a short window its rows are a little lower, so Play stays in view. */
-@media (max-height: 679px) { .nav, .pill { height: 38px; } .navs { gap: 2px; } }
 
 /* The game files' check on the game card */
 .game .files { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--edge); font-size: 12.5px; color: var(--dim); }
@@ -670,9 +687,9 @@ input.text::placeholder { color: var(--faint); }
 .pslot .pl { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .pslot .pl b { font-size: 13px; font-weight: 600; }
 .pslot .pl small { font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pslot.on .pl small { color: var(--dim); }
-.pslot .pb { display: flex; gap: 6px; }
-.pslot .pb .btn { flex: 1; justify-content: center; padding: 0 8px; height: 28px; }
+.pslot.on .pl small { color: var(--sub); }
+.pslot .pb { display: flex; flex-wrap: wrap; gap: 6px; }
+.pslot .pb .btn { flex: 1 1 auto; justify-content: center; padding: 0 8px; height: 28px; }
 @media (max-width: 1000px) { .pslots { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* Tools: shader cache folder, downloads */
@@ -738,6 +755,8 @@ input.text::placeholder { color: var(--faint); }
 /* Tune: Home's card, the window over the page while it runs, and its answer */
 .tune-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-top: 16px; }
 .tseg button { min-width: 44px; padding: 0 10px; }
+/* the button beside a picker is as high as the picker (38) */
+.tune-row > .btn { height: 38px; }
 .tlast { display: flex; align-items: center; gap: 10px; margin-top: 14px; font-size: 12.5px; color: var(--sub); }
 .tlast span:nth-child(2) { flex: 1; min-width: 0; }
 .tune-wrap { z-index: 55; }
@@ -777,9 +796,12 @@ input.text::placeholder { color: var(--faint); }
 .modal.bench .bpass, .modal.bench .bpc { margin: 0 0 12px; padding: 12px 14px; border-radius: 14px; background: var(--well); border: 1px solid var(--edge); }
 .modal.bench .bhead { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .modal.bench .bhead b, .modal.bench .bpc > b { font-size: 13px; font-weight: 600; color: var(--ink); }
-.modal.bench .bbadge { margin-left: auto; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
-.modal.bench .bbadge.ok { color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, transparent); }
-.modal.bench .bbadge.bad { color: var(--amber); background: color-mix(in srgb, var(--amber) 12%, transparent); }
+/* a small label: the Benchmark's dialog, and the saves list's Benchmark save */
+.bbadge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; line-height: 1.4; vertical-align: 1px; }
+.catname .bbadge { margin-left: 6px; }
+.modal.bench .bbadge { margin-left: auto; }
+.bbadge.ok { color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, transparent); }
+.bbadge.bad { color: var(--amber); background: color-mix(in srgb, var(--amber) 12%, transparent); }
 .modal.bench .bfig { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
 .modal.bench .bcell { padding: 8px 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); }
 .modal.bench .bcell small { display: block; font-size: 11.5px; color: var(--dim); }
@@ -797,8 +819,14 @@ input.text::placeholder { color: var(--faint); }
 .catname small { font-size: 12px; color: var(--dim); }
 .catact { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
 .catact .bproblem { flex-basis: 100%; margin: 0; text-align: right; }
-.bsave { margin: 12px 0 8px; }
-.dlbar { display: flex; align-items: center; gap: 10px; min-width: 220px; font-size: 12.5px; color: var(--sub); }
+/* the Benchmark card's save: the line and its Download button on one row (wrapping on a narrow window) */
+.bsave { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin-top: 14px; }
+.card .bsave .fine { margin: 0; }
+/* a download's progress in place of its button: as high as the button, so the row does not jump */
+.dlbar { display: flex; align-items: center; gap: 10px; min-width: 220px; min-height: 32px; font-size: 12.5px; color: var(--sub); }
+/* outside a dialog too: a quiet line */
+.fine { font-size: 12.5px; color: var(--dim); }
+.card p.fine { margin: 8px 0; }
 .tsave-dl { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 12px; }
 .tsave-dl:empty { display: none; }
 .tsave-dl p { margin: 0; }

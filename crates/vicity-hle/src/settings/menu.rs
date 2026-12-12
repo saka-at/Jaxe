@@ -109,8 +109,6 @@ pub(super) struct Menu {
     held: u32,
     /// The direction repeating and when it repeats next.
     repeat: Option<(u32, Instant)>,
-    /// Closed, and the title gets nothing until all is let go.
-    swallow: bool,
     /// A line for the next panel (a confirmation or refused change).
     note: Option<String>,
 }
@@ -257,7 +255,6 @@ pub fn input_with_keys(held: u32, anything: bool, raw_vks: &[u8]) -> bool {
         if let Some(at) = rows.iter().position(|&r| r == ControlRow::Quit) {
             s.menu.open = true;
             super::set_menu_open(true);
-            s.menu.swallow = false;
             s.menu.page = TAB_CONTROLS;
             s.menu.cursor[TAB_CONTROLS] = at;
             s.menu.edit = Some(1);
@@ -368,16 +365,14 @@ pub fn input_with_keys(held: u32, anything: bool, raw_vks: &[u8]) -> bool {
         } else {
             s.menu.open = true;
             super::set_menu_open(true);
-            s.menu.swallow = false;
             show(s);
         }
         return true;
     }
     if !s.menu.open {
-        if s.menu.swallow && anything {
-            return true;
-        }
-        s.menu.swallow = false;
+        // What was held as it closed waits for its release in the input hub (`gameinput` `HELD_AT_CLOSE`): no longer
+        // everything until all is let go, which a drifting stick never was (the pad dead after F10 closed).
+        let _ = anything;
         return false;
     }
     let now = Instant::now();
@@ -412,7 +407,6 @@ fn close(s: &mut State) {
     mnk::set_capturing_rebind(false);
     s.menu.repeat = None;
     s.menu.note = None;
-    s.menu.swallow = true;
     overlay::hide();
 }
 

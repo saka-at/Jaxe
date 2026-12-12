@@ -1,6 +1,10 @@
 // The entries of `by_hash::CODE`: data only, read by the code there (which says what
 // an entry means); not part of the translator's identity (`crate::sources`): each
 // program's cache key takes what applies to it (`crate::emit::rules_for`).
+//
+// Ported from Jaxe v2026.12.10.1 (GPL-3.0-or-later), whose release took these rules from
+// DexterZoo's hotfixes (the GPU-hang fix for ~333 pixel programs and the foliage program).
+// Comments here are not in any cache key: `rules_for` digests the entries, not this text.
 {
 // PS_PedTexturedCutOutTint_Zero's entry into its ordered section with no earlier wave to
 // wait for: the stretch of the entries of its ten builds below, from the first read of
