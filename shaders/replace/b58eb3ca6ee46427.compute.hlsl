@@ -1066,22 +1066,39 @@ void comp_main()
                             {
                                 uint _2343 = _2284.CommittedStatus();
                                 float _2345 = _2284.CommittedRayT();
-                                bool _2346 = _2284.CommittedTriangleFrontFace();
-                                float2 _2347 = _2284.CommittedTriangleBarycentrics();
-                                float2 _2349 = _2284.CommittedTriangleBarycentrics();
-                                uint _2351 = _2284.CommittedInstanceContributionToHitGroupIndex();
-                                uint _2352 = _2284.CommittedInstanceIndex();
-                                uint _2353 = _2284.CommittedGeometryIndex();
-                                uint _2355 = _2284.CommittedPrimitiveIndex();
-                                _2356 = _2343 == 1u;
-                                _2357 = _2345;
-                                _2358 = _2346;
-                                _2359 = _2347.x;
-                                _2360 = _2349.y;
-                                _2361 = _2351;
-                                _2362 = _2352;
-                                _2363 = _2353 << 8u;
-                                _2364 = _2355;
+                                // The committed record getters only on a committed triangle hit (S3): every value they give is read only
+                                // under that hit, and on a miss they would read a record the walk never named.
+                                if (_2343 == 1u)
+                                {
+                                    bool _2346 = _2284.CommittedTriangleFrontFace();
+                                    float2 _2347 = _2284.CommittedTriangleBarycentrics();
+                                    float2 _2349 = _2284.CommittedTriangleBarycentrics();
+                                    uint _2351 = _2284.CommittedInstanceContributionToHitGroupIndex();
+                                    uint _2352 = _2284.CommittedInstanceIndex();
+                                    uint _2353 = _2284.CommittedGeometryIndex();
+                                    uint _2355 = _2284.CommittedPrimitiveIndex();
+                                    _2356 = _2343 == 1u;
+                                    _2357 = _2345;
+                                    _2358 = _2346;
+                                    _2359 = _2347.x;
+                                    _2360 = _2349.y;
+                                    _2361 = _2351;
+                                    _2362 = _2352;
+                                    _2363 = _2353 << 8u;
+                                    _2364 = _2355;
+                                }
+                                else
+                                {
+                                    _2356 = false;
+                                    _2357 = _2345;
+                                    _2358 = false;
+                                    _2359 = 0.0f;
+                                    _2360 = 0.0f;
+                                    _2361 = 0u;
+                                    _2362 = 0u;
+                                    _2363 = 0u;
+                                    _2364 = 0u;
+                                }
                             }
                             else
                             {
@@ -2087,22 +2104,39 @@ void comp_main()
                                 {
                                     uint _1894 = _1845.CommittedStatus();
                                     float _1896 = _1845.CommittedRayT();
-                                    bool _1897 = _1845.CommittedTriangleFrontFace();
-                                    float2 _1898 = _1845.CommittedTriangleBarycentrics();
-                                    float2 _1900 = _1845.CommittedTriangleBarycentrics();
-                                    uint _1902 = _1845.CommittedInstanceContributionToHitGroupIndex();
-                                    uint _1903 = _1845.CommittedInstanceIndex();
-                                    uint _1904 = _1845.CommittedGeometryIndex();
-                                    uint _1906 = _1845.CommittedPrimitiveIndex();
-                                    _1907 = _1894 == 1u;
-                                    _1908 = _1896;
-                                    _1909 = _1897;
-                                    _1910 = _1898.x;
-                                    _1911 = _1900.y;
-                                    _1912 = _1902;
-                                    _1913 = _1903;
-                                    _1914 = _1904 << 8u;
-                                    _1915 = _1906;
+                                    // The committed record getters only on a committed triangle hit (S3): every value they give is read only
+                                    // under that hit, and on a miss they would read a record the walk never named.
+                                    if (_1894 == 1u)
+                                    {
+                                        bool _1897 = _1845.CommittedTriangleFrontFace();
+                                        float2 _1898 = _1845.CommittedTriangleBarycentrics();
+                                        float2 _1900 = _1845.CommittedTriangleBarycentrics();
+                                        uint _1902 = _1845.CommittedInstanceContributionToHitGroupIndex();
+                                        uint _1903 = _1845.CommittedInstanceIndex();
+                                        uint _1904 = _1845.CommittedGeometryIndex();
+                                        uint _1906 = _1845.CommittedPrimitiveIndex();
+                                        _1907 = _1894 == 1u;
+                                        _1908 = _1896;
+                                        _1909 = _1897;
+                                        _1910 = _1898.x;
+                                        _1911 = _1900.y;
+                                        _1912 = _1902;
+                                        _1913 = _1903;
+                                        _1914 = _1904 << 8u;
+                                        _1915 = _1906;
+                                    }
+                                    else
+                                    {
+                                        _1907 = false;
+                                        _1908 = _1896;
+                                        _1909 = false;
+                                        _1910 = 0.0f;
+                                        _1911 = 0.0f;
+                                        _1912 = 0u;
+                                        _1913 = 0u;
+                                        _1914 = 0u;
+                                        _1915 = 0u;
+                                    }
                                 }
                                 else
                                 {
@@ -3153,22 +3187,39 @@ void comp_main()
                                 {
                                     uint _1118 = _1058.CommittedStatus();
                                     float _1120 = _1058.CommittedRayT();
-                                    bool _1121 = _1058.CommittedTriangleFrontFace();
-                                    float2 _1122 = _1058.CommittedTriangleBarycentrics();
-                                    float2 _1124 = _1058.CommittedTriangleBarycentrics();
-                                    uint _1126 = _1058.CommittedInstanceContributionToHitGroupIndex();
-                                    uint _1127 = _1058.CommittedInstanceIndex();
-                                    uint _1128 = _1058.CommittedGeometryIndex();
-                                    uint _1130 = _1058.CommittedPrimitiveIndex();
-                                    _1131 = _1118 == 1u;
-                                    _1132 = _1120;
-                                    _1133 = _1121;
-                                    _1134 = _1122.x;
-                                    _1135 = _1124.y;
-                                    _1136 = _1126;
-                                    _1137 = _1127;
-                                    _1138 = _1128 << 8u;
-                                    _1139 = _1130;
+                                    // The committed record getters only on a committed triangle hit (S3): every value they give is read only
+                                    // under that hit, and on a miss they would read a record the walk never named.
+                                    if (_1118 == 1u)
+                                    {
+                                        bool _1121 = _1058.CommittedTriangleFrontFace();
+                                        float2 _1122 = _1058.CommittedTriangleBarycentrics();
+                                        float2 _1124 = _1058.CommittedTriangleBarycentrics();
+                                        uint _1126 = _1058.CommittedInstanceContributionToHitGroupIndex();
+                                        uint _1127 = _1058.CommittedInstanceIndex();
+                                        uint _1128 = _1058.CommittedGeometryIndex();
+                                        uint _1130 = _1058.CommittedPrimitiveIndex();
+                                        _1131 = _1118 == 1u;
+                                        _1132 = _1120;
+                                        _1133 = _1121;
+                                        _1134 = _1122.x;
+                                        _1135 = _1124.y;
+                                        _1136 = _1126;
+                                        _1137 = _1127;
+                                        _1138 = _1128 << 8u;
+                                        _1139 = _1130;
+                                    }
+                                    else
+                                    {
+                                        _1131 = false;
+                                        _1132 = _1120;
+                                        _1133 = false;
+                                        _1134 = 0.0f;
+                                        _1135 = 0.0f;
+                                        _1136 = 0u;
+                                        _1137 = 0u;
+                                        _1138 = 0u;
+                                        _1139 = 0u;
+                                    }
                                 }
                                 else
                                 {
@@ -3464,22 +3515,39 @@ void comp_main()
                                             {
                                                 uint _1236 = _1198.CommittedStatus();
                                                 float _1238 = _1198.CommittedRayT();
-                                                bool _1239 = _1198.CommittedTriangleFrontFace();
-                                                float2 _1240 = _1198.CommittedTriangleBarycentrics();
-                                                float2 _1242 = _1198.CommittedTriangleBarycentrics();
-                                                uint _1244 = _1198.CommittedInstanceContributionToHitGroupIndex();
-                                                uint _1245 = _1198.CommittedInstanceIndex();
-                                                uint _1246 = _1198.CommittedGeometryIndex();
-                                                uint _1248 = _1198.CommittedPrimitiveIndex();
-                                                _1249 = _1236 == 1u;
-                                                _1250 = _1238;
-                                                _1251 = _1239;
-                                                _1252 = _1240.x;
-                                                _1253 = _1242.y;
-                                                _1254 = _1244;
-                                                _1255 = _1245;
-                                                _1256 = _1246 << 8u;
-                                                _1257 = _1248;
+                                                // The committed record getters only on a committed triangle hit (S3): every value they give is read only
+                                                // under that hit, and on a miss they would read a record the walk never named.
+                                                if (_1236 == 1u)
+                                                {
+                                                    bool _1239 = _1198.CommittedTriangleFrontFace();
+                                                    float2 _1240 = _1198.CommittedTriangleBarycentrics();
+                                                    float2 _1242 = _1198.CommittedTriangleBarycentrics();
+                                                    uint _1244 = _1198.CommittedInstanceContributionToHitGroupIndex();
+                                                    uint _1245 = _1198.CommittedInstanceIndex();
+                                                    uint _1246 = _1198.CommittedGeometryIndex();
+                                                    uint _1248 = _1198.CommittedPrimitiveIndex();
+                                                    _1249 = _1236 == 1u;
+                                                    _1250 = _1238;
+                                                    _1251 = _1239;
+                                                    _1252 = _1240.x;
+                                                    _1253 = _1242.y;
+                                                    _1254 = _1244;
+                                                    _1255 = _1245;
+                                                    _1256 = _1246 << 8u;
+                                                    _1257 = _1248;
+                                                }
+                                                else
+                                                {
+                                                    _1249 = false;
+                                                    _1250 = _1238;
+                                                    _1251 = false;
+                                                    _1252 = 0.0f;
+                                                    _1253 = 0.0f;
+                                                    _1254 = 0u;
+                                                    _1255 = 0u;
+                                                    _1256 = 0u;
+                                                    _1257 = 0u;
+                                                }
                                             }
                                             else
                                             {
@@ -4681,22 +4749,39 @@ void comp_main()
                                     {
                                         uint _2959 = _2912.CommittedStatus();
                                         float _2961 = _2912.CommittedRayT();
-                                        bool _2962 = _2912.CommittedTriangleFrontFace();
-                                        float2 _2963 = _2912.CommittedTriangleBarycentrics();
-                                        float2 _2965 = _2912.CommittedTriangleBarycentrics();
-                                        uint _2967 = _2912.CommittedInstanceContributionToHitGroupIndex();
-                                        uint _2968 = _2912.CommittedInstanceIndex();
-                                        uint _2969 = _2912.CommittedGeometryIndex();
-                                        uint _2971 = _2912.CommittedPrimitiveIndex();
-                                        _2972 = _2959 == 1u;
-                                        _2973 = _2961;
-                                        _2974 = _2962;
-                                        _2975 = _2963.x;
-                                        _2976 = _2965.y;
-                                        _2977 = _2967;
-                                        _2978 = _2968;
-                                        _2979 = _2969 << 8u;
-                                        _2980 = _2971;
+                                        // The committed record getters only on a committed triangle hit (S3): every value they give is read only
+                                        // under that hit, and on a miss they would read a record the walk never named.
+                                        if (_2959 == 1u)
+                                        {
+                                            bool _2962 = _2912.CommittedTriangleFrontFace();
+                                            float2 _2963 = _2912.CommittedTriangleBarycentrics();
+                                            float2 _2965 = _2912.CommittedTriangleBarycentrics();
+                                            uint _2967 = _2912.CommittedInstanceContributionToHitGroupIndex();
+                                            uint _2968 = _2912.CommittedInstanceIndex();
+                                            uint _2969 = _2912.CommittedGeometryIndex();
+                                            uint _2971 = _2912.CommittedPrimitiveIndex();
+                                            _2972 = _2959 == 1u;
+                                            _2973 = _2961;
+                                            _2974 = _2962;
+                                            _2975 = _2963.x;
+                                            _2976 = _2965.y;
+                                            _2977 = _2967;
+                                            _2978 = _2968;
+                                            _2979 = _2969 << 8u;
+                                            _2980 = _2971;
+                                        }
+                                        else
+                                        {
+                                            _2972 = false;
+                                            _2973 = _2961;
+                                            _2974 = false;
+                                            _2975 = 0.0f;
+                                            _2976 = 0.0f;
+                                            _2977 = 0u;
+                                            _2978 = 0u;
+                                            _2979 = 0u;
+                                            _2980 = 0u;
+                                        }
                                     }
                                     else
                                     {
@@ -5608,22 +5693,39 @@ void comp_main()
                                         {
                                             uint _3489 = _3431.CommittedStatus();
                                             float _3491 = _3431.CommittedRayT();
-                                            bool _3492 = _3431.CommittedTriangleFrontFace();
-                                            float2 _3493 = _3431.CommittedTriangleBarycentrics();
-                                            float2 _3495 = _3431.CommittedTriangleBarycentrics();
-                                            uint _3497 = _3431.CommittedInstanceContributionToHitGroupIndex();
-                                            uint _3498 = _3431.CommittedInstanceIndex();
-                                            uint _3499 = _3431.CommittedGeometryIndex();
-                                            uint _3501 = _3431.CommittedPrimitiveIndex();
-                                            _3502 = _3489 == 1u;
-                                            _3503 = _3491;
-                                            _3504 = _3492;
-                                            _3505 = _3493.x;
-                                            _3506 = _3495.y;
-                                            _3507 = _3497;
-                                            _3508 = _3498;
-                                            _3509 = _3499 << 8u;
-                                            _3510 = _3501;
+                                            // The committed record getters only on a committed triangle hit (S3): every value they give is read only
+                                            // under that hit, and on a miss they would read a record the walk never named.
+                                            if (_3489 == 1u)
+                                            {
+                                                bool _3492 = _3431.CommittedTriangleFrontFace();
+                                                float2 _3493 = _3431.CommittedTriangleBarycentrics();
+                                                float2 _3495 = _3431.CommittedTriangleBarycentrics();
+                                                uint _3497 = _3431.CommittedInstanceContributionToHitGroupIndex();
+                                                uint _3498 = _3431.CommittedInstanceIndex();
+                                                uint _3499 = _3431.CommittedGeometryIndex();
+                                                uint _3501 = _3431.CommittedPrimitiveIndex();
+                                                _3502 = _3489 == 1u;
+                                                _3503 = _3491;
+                                                _3504 = _3492;
+                                                _3505 = _3493.x;
+                                                _3506 = _3495.y;
+                                                _3507 = _3497;
+                                                _3508 = _3498;
+                                                _3509 = _3499 << 8u;
+                                                _3510 = _3501;
+                                            }
+                                            else
+                                            {
+                                                _3502 = false;
+                                                _3503 = _3491;
+                                                _3504 = false;
+                                                _3505 = 0.0f;
+                                                _3506 = 0.0f;
+                                                _3507 = 0u;
+                                                _3508 = 0u;
+                                                _3509 = 0u;
+                                                _3510 = 0u;
+                                            }
                                         }
                                         else
                                         {
@@ -5900,22 +6002,39 @@ void comp_main()
                                                     {
                                                         uint _3605 = _3569.CommittedStatus();
                                                         float _3607 = _3569.CommittedRayT();
-                                                        bool _3608 = _3569.CommittedTriangleFrontFace();
-                                                        float2 _3609 = _3569.CommittedTriangleBarycentrics();
-                                                        float2 _3611 = _3569.CommittedTriangleBarycentrics();
-                                                        uint _3613 = _3569.CommittedInstanceContributionToHitGroupIndex();
-                                                        uint _3614 = _3569.CommittedInstanceIndex();
-                                                        uint _3615 = _3569.CommittedGeometryIndex();
-                                                        uint _3617 = _3569.CommittedPrimitiveIndex();
-                                                        _3618 = _3605 == 1u;
-                                                        _3619 = _3607;
-                                                        _3620 = _3608;
-                                                        _3621 = _3609.x;
-                                                        _3622 = _3611.y;
-                                                        _3623 = _3613;
-                                                        _3624 = _3614;
-                                                        _3625 = _3615 << 8u;
-                                                        _3626 = _3617;
+                                                        // The committed record getters only on a committed triangle hit (S3): every value they give is read only
+                                                        // under that hit, and on a miss they would read a record the walk never named.
+                                                        if (_3605 == 1u)
+                                                        {
+                                                            bool _3608 = _3569.CommittedTriangleFrontFace();
+                                                            float2 _3609 = _3569.CommittedTriangleBarycentrics();
+                                                            float2 _3611 = _3569.CommittedTriangleBarycentrics();
+                                                            uint _3613 = _3569.CommittedInstanceContributionToHitGroupIndex();
+                                                            uint _3614 = _3569.CommittedInstanceIndex();
+                                                            uint _3615 = _3569.CommittedGeometryIndex();
+                                                            uint _3617 = _3569.CommittedPrimitiveIndex();
+                                                            _3618 = _3605 == 1u;
+                                                            _3619 = _3607;
+                                                            _3620 = _3608;
+                                                            _3621 = _3609.x;
+                                                            _3622 = _3611.y;
+                                                            _3623 = _3613;
+                                                            _3624 = _3614;
+                                                            _3625 = _3615 << 8u;
+                                                            _3626 = _3617;
+                                                        }
+                                                        else
+                                                        {
+                                                            _3618 = false;
+                                                            _3619 = _3607;
+                                                            _3620 = false;
+                                                            _3621 = 0.0f;
+                                                            _3622 = 0.0f;
+                                                            _3623 = 0u;
+                                                            _3624 = 0u;
+                                                            _3625 = 0u;
+                                                            _3626 = 0u;
+                                                        }
                                                     }
                                                     else
                                                     {
